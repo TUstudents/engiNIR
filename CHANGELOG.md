@@ -1,6 +1,54 @@
 # Changelog
 
-## Unreleased
+## 1.8.3 (2026-11-29)
+
+Reading and saving a project on a slow network drive: a project opens about
+twice as fast, edits no longer freeze the window, later sessions read the ROI
+pixels from the local disk, and the project is backed up before a session's
+first change. No change of the file format (`enginir-1.7`); plan
+`plans/project-io.md`.
+
+### Added
+
+- **Small edits are written in the background** (target values, sample
+  labels, ROI jobs, dataset and model names): the window shows them at once
+  and a write queue, one per project file in the process, writes them in
+  order. Every other write and every read of the project's objects waits for
+  the queue first. A failed write is shown, names the edits not stored and
+  reads the project again; closing a window waits for its last edits. Each
+  edit froze the window about 0.8 s on the user's share. `Project.writing_behind`;
+  `ProjectState.write_failed`, `wait_for_writes`, `pending_writes`; contract:
+  viewer-workspace-ui, Small edits.
+- **A local cache of ROI pixels** for projects on a network drive
+  (`~/.enginir/cache`, at most 400 MB, the least recently used first): from
+  the second session on, the Project ROIs tab and the fits read the stored
+  pixels from the local disk (on the user's share: about 65 s -> 2 s for the
+  tab, about 50 s per fit). Edit > Preferences > Performance shows its size
+  and clears it.
+- **A backup before a session's first write** to a project on a network
+  drive (`~/.enginir/backups`, the last 3 per project): HDF5 has no journal,
+  and a write cut off by a lost connection can damage the whole file.
+- `save_target_assignments`, `save_roi_samples`, `save_roi_jobs` in
+  `enginir.io.project_store`, and `Project.save_roi_samples`,
+  `Project.save_roi_jobs`, `Project.save_assignments(..., remove=)`: a batch
+  of edits in one write.
+- `Project.update_from`: take another `Project`'s objects on the same file
+  without reading it.
+
+### Changed
+
+- **A project's objects are read through 64 KB blocks:** about 50 file reads
+  instead of about 1,000 small ones, each a round trip on a network drive;
+  opening a 70 MB project on the user's share: 9-12 s -> about 5 s.
+- **A pasted column of values, sample labels or ROI jobs is one write**
+  instead of one per row (15 values: about 12 s -> about 1 s on the share).
+- **Another window on the same project takes a write from memory** instead
+  of reading the whole project again (about 10 s per write on the share).
+- `benchmarks/io_check.py`: a scan, a project or both; `--other-project`
+  reads a second project's objects through a 64 KB block cache against the
+  first's read the 1.8.2 way, and counts HDF5's reads; it times sample-label
+  edits and flushes the copy before the writes; `--make-paged` keeps a copy
+  of the project in HDF5's paged layout for a later run.
 
 ### Fixed
 
@@ -18,14 +66,6 @@
   files (`enginir.io`, `enginir.project`) now load none of them; they load
   when a model is fitted or a recipe is applied. `enginir.preprocessing`
   loads its names on first use, as `enginir` does.
-
-### Changed
-
-- `benchmarks/io_check.py`: a scan, a project or both; `--other-project`
-  reads a second project's objects through a 64 KB block cache against the
-  first's read the 1.8.2 way, and counts HDF5's reads; it times sample-label
-  edits and flushes the copy before the writes; `--make-paged` keeps a copy
-  of the project in HDF5's paged layout for a later run.
 
 ## 1.8.2 (2026-11-29)
 
