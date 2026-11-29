@@ -2410,27 +2410,33 @@ class ModelingView(QWidget):
             self._fitted_key = self._fit_form.settings_key()
             self._fitted_run_id = model_run_result.model_run.model_run_id
         state = self.project_state
-        try:
-            if sample_set is not None and recipe is not None \
-                    and sample_set.preprocessing_recipe_id not in state.recipes:
+        new_recipe = sample_set is not None and recipe is not None \
+            and sample_set.preprocessing_recipe_id not in state.recipes
+        new_sample_set = sample_set is not None and sample_set.sample_set_id not in state.sample_sets
+
+        def write() -> None:
+            if new_recipe and sample_set is not None and recipe is not None:
                 state.register_recipe(sample_set.preprocessing_recipe_id, recipe.to_dict())
-            if sample_set is not None and sample_set.sample_set_id not in state.sample_sets:
+            if new_sample_set and sample_set is not None:
                 state.create_sample_set(sample_set)
-            self.project_state.finalize_model_run_result(
-                model_run_result=model_run_result,
-                signal_domain=signal_domain,
-            )
-        except Exception as exc:
-            logger.exception("Persisting the fitted model failed")
-            self._on_job_error("Fit model failed", str(exc))
-            return
-        self._last_sample_set_id = model_run_result.model_run.sample_set_id
-        fitted = model_run_result.model_run
-        if fitted is not None:  # the stored run carries the name given when it was saved
-            stored = self.project_state.model_runs.get(fitted.model_run_id) or fitted
-            self._service_status.set_idle(f"Service: model {model_label(stored)}")
-        self._update_model_status()
-        self._update_fit_changed_mark()
+            state.finalize_model_run_result(model_run_result=model_run_result,
+                                            signal_domain=signal_domain)
+
+        def stored(_result: Any) -> None:
+            self._last_sample_set_id = model_run_result.model_run.sample_set_id
+            fitted = model_run_result.model_run
+            if fitted is not None:  # the stored run carries the name given when it was saved
+                run = self.project_state.model_runs.get(fitted.model_run_id) or fitted
+                self._service_status.set_idle(f"Service: model {model_label(run)}")
+            self._update_model_status()
+            self._update_fit_changed_mark()
+
+        # The model's per-pixel diagnostics take seconds to write on a network drive: in a
+        # job behind a progress window (plan network-speed, P4).
+        state.write_in_background(window=self.window(), text="Saving the model in the project…",
+                                  write=write, on_done=stored,
+                                  on_error=lambda message: self._on_job_error("Fit model failed",
+                                                                              message))
 
     def _on_job_error(self, title: str, message: str) -> None:
         self._service_status.set_idle("Service: idle")

@@ -299,6 +299,29 @@ Decided 2026-11-18:
 - closing a window never closes another one, and every open window stays
   alive until it is closed (no window depends on another to stay alive)
 
+## Large writes
+
+Decided 2026-11-29 (plan `plans/network-speed.md`, P4): on a slow network
+drive storing ROIs, saving a fitted model and compacting a project take
+seconds to minutes; on the UI thread they froze the window, and Windows
+offers to close a window that has not answered for 5 s.
+
+- storing an ROI or a grid of ROIs, saving a fitted model (its recipe,
+  sample set, signal domain and model run) and Compact Project run in a
+  background job (`ProjectState.write_in_background`), through
+  `Project.save_*` as every write
+- a `Project` is used by one thread at a time: while a large write runs, the
+  window reads nothing from the project (the checks, the Project ROIs tiles
+  and summaries wait), its mirror and change signals wait, and no second
+  large write starts; they run once when the write has ended, also after a
+  failure, so the window shows what was stored
+- the window keeps painting but takes no input and cannot be closed; after a
+  short delay (0.4 s) a progress window says what is written; it has no
+  Cancel (a single ROI or model write cannot stop half way)
+- small edits (values, sample labels, ROI jobs, names, retiring) stay on the
+  UI thread
+- a failed write shows its error; the window is usable afterwards
+
 ## Identity in the viewer
 
 Stable ids are the only identity of project objects

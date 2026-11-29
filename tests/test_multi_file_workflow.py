@@ -5,6 +5,8 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
+from tests._qt import wait_for_writes
+
 
 
 @pytest.fixture()
@@ -191,6 +193,7 @@ def test_rois_on_an_added_file_keep_its_calibration(qapp, two_file_project, tray
         n_calibrations = len(window.project_state.reference_corrections)
         window.state.set_y_unit("DN")  # a preview only
         window._eda_view.on_training_roi_selected(3, 5, 1, 3)
+        wait_for_writes(qapp, window.project_state)
         roi = window.project_state.rois[next(r for r, v in window.project_state.rois.items()
                                              if v.name == "C1")]
         assert reference_correction is not None and roi.reference_correction_id == reference_correction.reference_correction_id
@@ -217,6 +220,7 @@ def test_new_references_on_a_file_with_rois_ask_first(qapp, two_file_project, mo
         window.state.set_dark_ref(np.full((8, 12), 90.0))
         window.state.set_white_ref(np.full((8, 12), 3600.0))
         window._eda_view.on_training_roi_selected(10, 13, 4, 7)
+        wait_for_writes(qapp, window.project_state)
         assert asked and "2 ROI(s) drawn before keep their own reference correction" in asked[0]
         assert "A3" not in {roi.name for roi in window.project_state.rois.values()}
     finally:
@@ -403,6 +407,7 @@ def test_a_grid_starts_from_the_options_defaults_every_time(qapp, two_file_proje
     try:
         eda = window._eda_view
         eda._btn_roi_grid.click()  # opens the dialog at once; no dragging
+        wait_for_writes(qapp, window.project_state)
         state = window.project_state
         names = sorted(r.name for r in state.rois.values() if r.name.startswith("tray_b-"))
         assert names == ["tray_b-A01", "tray_b-B01", "tray_b-B02"]
@@ -424,9 +429,11 @@ def test_a_grid_starts_from_the_options_defaults_every_time(qapp, two_file_proje
 
         _grid_answers(monkeypatch, second)
         eda._btn_roi_grid.click()
+        wait_for_writes(qapp, window.project_state)
         _grid_answers(monkeypatch, lambda d: opened.append(d.form.values()) or
                       d.set_grid(n_rows=1, n_columns=1, name_pattern="{file}-Y"))
         eda._btn_roi_grid.click()
+        wait_for_writes(qapp, window.project_state)
         assert opened == [defaults, defaults, defaults]
     finally:
         window.close()
@@ -462,9 +469,11 @@ def test_two_trays_with_the_same_file_name_work_by_id(qapp, tmp_path, monkeypatc
     try:
         state = window.project_state
         window._eda_view._btn_roi_grid.click()
+        wait_for_writes(qapp, window.project_state)
         window.show_data_file(window._registered_dataset_id(str(paths[1])))
         window.wait_for_data_file()
         window._eda_view._btn_roi_grid.click()  # the same names on the second tray
+        wait_for_writes(qapp, window.project_state)
         assert notes[0] == "2 ROIs will be created"
         assert "2 name(s) repeat ROIs of the project, e.g. 'stream_hsi-A01'" in notes[1]
         rois = sorted(state.rois.values(), key=lambda r: (r.dataset_id, r.name))
@@ -608,11 +617,13 @@ def test_the_grid_names_rois_after_the_datasets_name(qapp, two_file_project, mon
         state.set_dataset_label(dataset_id, "Layer 7")
         _grid_answers(monkeypatch, lambda dialog: None)
         window._eda_view._btn_roi_grid.click()
+        wait_for_writes(qapp, window.project_state)
         assert sorted(r.name for r in state.rois.values() if r.name.startswith("Layer 7")) \
             == ["Layer 7-A01", "Layer 7-A02"]
         folder = paths["tray_b"].parent.name
         _grid_answers(monkeypatch, lambda d: d.set_grid(name_pattern="{folder}+{n}"))
         window._eda_view._btn_roi_grid.click()
+        wait_for_writes(qapp, window.project_state)
         assert {f"{folder}+1", f"{folder}+2"} <= {r.name for r in state.rois.values()}
     finally:
         window.close()
@@ -652,6 +663,7 @@ def test_add_roi_grid_without_an_image_asks_shows_and_opens_the_dialog(
     try:
         assert window._eda_view._btn_roi_grid.isEnabled(), "also without an image"
         window._eda_view._btn_roi_grid.click()
+        wait_for_writes(qapp, window.project_state)
         window.wait_for_data_file()
         qapp.processEvents()
         assert asked, "two datasets and none shown before: the user picks"

@@ -24,6 +24,14 @@ The viewer on a slow network drive (plan `plans/network-speed.md`).
   stream_hsi.h5 (40 %)"). `load_spectra(..., progress=)` and
   `load_hdf5(..., progress=)` report `(frames_read, total)`; formats that do
   not read in blocks do not call it.
+- **Large writes no longer freeze the window.** Storing an ROI or a grid,
+  saving a fitted model and Compact Project wrote on the UI thread: seconds
+  per ROI or model on a network drive, long enough for Windows to mark the
+  window "Not Responding" and offer to close it in the middle of a write. They
+  now run in a background job; the window keeps painting but takes no input,
+  and after a moment a progress window says what is written. Nothing else
+  reads the project meanwhile; the window updates once when the write has
+  ended (viewer contract, Large writes).
 - **The Project ROIs tab reads only new ROIs.** It read the pixels of every
   ROI again after any ROI or dataset change, a sample label or an ROI's job
   included (about 30 s on a network drive, twice after Add Dataset), though

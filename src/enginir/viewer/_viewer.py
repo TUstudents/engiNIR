@@ -2098,7 +2098,7 @@ class HSIViewer(QMainWindow):
         for signal in (state.project_loaded, state.datasets_changed, state.rois_changed,
                        state.targets_changed, state.target_assignments_changed,
                        state.model_runs_changed, state.sample_sets_changed,
-                       state.data_files_checked):
+                       state.data_files_checked, state.write_finished):
             signal.connect(self._checks_timer.start)
         self._explore_tabs.currentChanged.connect(self._sync_workflow_step)
         self._explore_tabs.currentChanged.connect(self._update_status_strip)
@@ -2158,6 +2158,8 @@ class HSIViewer(QMainWindow):
         checks (``predict.rois_outside``) predict the prediction ROIs and come from
         a background job, which replaces the Predict step's checks when it ends.
         """
+        if self.project_state.writing:
+            return  # the checks read the project; they run at write_finished (P4)
         self._checks_generation += 1
         project = self.project_state.project
         if project is None:
@@ -3019,18 +3021,27 @@ class HSIViewer(QMainWindow):
         return True
 
     def compact_project(self) -> bool:
-        """File > Compact Project: rewrite the project file without its free space."""
+        """File > Compact Project: rewrite the project file without its free space.
+
+        The rewrite runs in a job behind a progress window (minutes on a network
+        drive; plan network-speed, P4); returns whether it started.
+        """
         if self.project_state.project_path is None:
             QMessageBox.information(self, "Compact project", "No project is open.")
             return False
-        try:
-            before, after = self.project_state.compact_project()
-        except (OSError, ValueError) as exc:
-            QMessageBox.warning(self, "Cannot compact project", str(exc))
-            return False
-        QMessageBox.information(self, "Compact project",
-                                f"The project file is {after / 1e6:.1f} MB (was "
-                                f"{before / 1e6:.1f} MB).")
+
+        def done(sizes: Any) -> None:
+            before, after = sizes
+            QMessageBox.information(self, "Compact project",
+                                    f"The project file is {after / 1e6:.1f} MB (was "
+                                    f"{before / 1e6:.1f} MB).")
+
+        def failed(message: str) -> None:
+            QMessageBox.warning(self, "Cannot compact project", message)
+
+        self.project_state.write_in_background(
+            window=self, text="Compacting the project…", write=self.project_state.compact_project,
+            on_done=done, on_error=failed)
         return True
 
     def remove_dataset(self, dataset_id: str | None = None) -> bool:

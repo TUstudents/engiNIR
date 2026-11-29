@@ -7,7 +7,9 @@ in the panels; all derived data is computed here.
 from __future__ import annotations
 
 import os
+import threading
 import weakref
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -93,6 +95,10 @@ class PredictionJobContext:
 _OPEN_STATES: weakref.WeakSet[ProjectState] = weakref.WeakSet()
 
 
+#: The mark of a deferred :meth:`ProjectState._written` (not a signal).
+_MIRRORED = object()
+
+
 class ProjectState(QObject):
     """Qt adapter of :class:`enginir.Project` for the viewer.
 
@@ -123,6 +129,10 @@ class ProjectState(QObject):
     #: The background lookup of data files has answered for more datasets
     #: (:meth:`data_file_known`).
     data_files_checked = pyqtSignal()
+    #: A large write (:meth:`write_in_background`) has ended; the mirror and the change
+    #: signals of the write came just before. Readers held back while :attr:`writing`
+    #: run now.
+    write_finished = pyqtSignal()
 
     def __init__(self) -> None:
         super().__init__()
@@ -155,6 +165,13 @@ class ProjectState(QObject):
         self._reload_timer.setSingleShot(True)
         self._reload_timer.setInterval(0)
         self._reload_timer.timeout.connect(self.reload)
+        #: A large write runs in a background job: the window reads nothing from the project
+        #: until :attr:`write_finished` (viewer-workspace-ui contract, Large writes).
+        self.writing = False
+        #: While a large write runs, its thread's mirror updates and signals wait here.
+        self._deferred: list[tuple[Any, tuple[Any, ...]]] = []
+        self._deferring_thread: int | None = None
+        self._closed = False
         _OPEN_STATES.add(self)
 
     def close(self) -> None:
@@ -166,6 +183,7 @@ class ProjectState(QObject):
         """
         _OPEN_STATES.discard(self)
         self._reload_timer.stop()
+        self._closed = True
 
     # -- stale sample sets ---------------------------------------------------------
 
@@ -471,16 +489,16 @@ class ProjectState(QObject):
                                                    white_ref_spectra=white_ref_spectra)
         self._written()
         logger.info("Added ROI '{}' ({} pixels)", roi.name, roi.n_pixels)
-        self.rois_changed.emit()
-        self.saved.emit(f"ROI '{roi.name}' saved to project ({roi.n_pixels} pixels)")
+        self._emit(self.rois_changed)
+        self._emit(self.saved, f"ROI '{roi.name}' saved to project ({roi.n_pixels} pixels)")
 
     def add_rois(self, rois: list[Any]) -> None:
         """Persist several ROIs (``(roi, spectra, refs)``) completely or not at all."""
         self._require_project("add_rois").save_rois(rois)
         self._written()
         logger.info("Added {} ROIs", len(rois))
-        self.rois_changed.emit()
-        self.saved.emit(f"{len(rois)} ROIs saved to project")
+        self._emit(self.rois_changed)
+        self._emit(self.saved, f"{len(rois)} ROIs saved to project")
 
     def register_recipe(self, recipe_id: str, recipe_dict: dict[str, Any]) -> None:
         """Persist a preprocessing recipe."""
@@ -489,19 +507,19 @@ class ProjectState(QObject):
             log_and_raise("recipe_id must be a non-empty string")
         self._require_project("register_recipe").save_recipe(recipe_id, recipe_dict)
         self._written()
-        self.recipes_changed.emit()
+        self._emit(self.recipes_changed)
 
     def register_signal_domain(self, signal_domain: SignalDomainContract) -> None:
         """Persist a signal-domain contract."""
         self._require_project("register_signal_domain").save_signal_domain(signal_domain)
         self._written()
-        self.signal_domains_changed.emit()
+        self._emit(self.signal_domains_changed)
 
     def create_sample_set(self, sample_set: SampleSet) -> None:
         """Persist a sample set."""
         self._require_project("create_sample_set").save_sample_set(sample_set)
         self._written()
-        self.sample_sets_changed.emit()
+        self._emit(self.sample_sets_changed)
 
     def remove_dataset(self, dataset_id: str) -> None:
         """Remove a dataset nothing refers to (see :meth:`enginir.Project.remove_dataset`)."""
@@ -529,7 +547,7 @@ class ProjectState(QObject):
     def compact_project(self) -> tuple[int, int]:
         """Rewrite the project file without its free space (:meth:`enginir.Project.compact`)."""
         sizes = self._require_project("compact_project").compact()
-        self.saved.emit(f"Project compacted to {sizes[1] / 1e6:.1f} MB")
+        self._emit(self.saved, f"Project compacted to {sizes[1] / 1e6:.1f} MB")
         return sizes
 
     def rename_model(self, model_run_id: str, name: str) -> None:
@@ -546,7 +564,7 @@ class ProjectState(QObject):
         """Persist a model run."""
         self._require_project("register_model_run").save_model_run(model_run)
         self._written()
-        self.model_runs_changed.emit()
+        self._emit(self.model_runs_changed)
 
     def finalize_model_run_result(
         self,
@@ -564,8 +582,8 @@ class ProjectState(QObject):
         self.register_model_run(model_run)
         self.model_registry[model_run.model_run_id] = model_run_result.predictor
         self.active_model_name = model_run.model_run_id
-        self.model_fitted.emit(model_run.model_run_id)
-        self.active_model_changed.emit(model_run.model_run_id)
+        self._emit(self.model_fitted, model_run.model_run_id)
+        self._emit(self.active_model_changed, model_run.model_run_id)
 
     def build_prediction_job_context(self, *, model_run_id: str) -> PredictionJobContext:
         """Return a snapshot of everything a background prediction needs."""
@@ -653,8 +671,77 @@ class ProjectState(QObject):
         logger.info("Reloaded project {} after a write from another window", self.project_path)
         self._emit_workspace_signals()
 
+    def _emit(self, signal: Any, *args: Any) -> None:
+        """Emit ``signal``, or, in the thread of a large write, keep it for the write's end."""
+        if self._deferring_thread == threading.get_ident():
+            self._deferred.append((signal, args))
+        else:
+            signal.emit(*args)
+
+    def write_in_background(self, *, window: Any, text: str, write: Callable[[], Any],
+                            on_done: Callable[[Any], None] | None = None,
+                            on_error: Callable[[str], None] | None = None) -> None:
+        """Run a large write (``write`` calls this object's writers) in a background job.
+
+        For writes that take seconds on a network drive: storing ROIs, saving a
+        fitted model, compacting the project. While it runs, :attr:`writing` is
+        set, ``window`` takes no input and, after a moment, shows ``text`` in a
+        progress window; the writers' mirror updates and change signals wait and
+        run once on the UI thread when it ends, also after a failure, so the
+        window shows what was stored. Then :attr:`write_finished`, then
+        ``on_done(result)`` or ``on_error(message)`` (viewer-workspace-ui
+        contract, Large writes).
+        """
+        from ._jobs import start_background_job
+        from ._write_progress import WriteProgress
+
+        if self.writing:
+            log_and_raise("A project write is running; {} has to wait", text, error=RuntimeError)
+        self.writing = True
+        progress = WriteProgress(window, text)
+        outcome: dict[str, Any] = {}
+
+        def run() -> Any:
+            self._deferring_thread = threading.get_ident()
+            try:
+                return write()
+            finally:
+                self._deferring_thread = None
+
+        def finished() -> None:
+            deferred, self._deferred = self._deferred, []
+            self.writing = False
+            progress.close()
+            if self.project is not None:
+                self._written()
+            for signal, args in deferred:
+                if signal is not _MIRRORED:
+                    signal.emit(*args)
+            self.write_finished.emit()
+            if self._closed:  # the window went while the job wrote: nothing of it to update
+                if "error" in outcome:
+                    logger.error("{} failed after its window closed: {}", text, outcome["error"])
+                return
+            if "error" in outcome:
+                if on_error is not None:
+                    on_error(outcome["error"])
+            elif on_done is not None:
+                on_done(outcome.get("result"))
+
+        start_background_job(owner=self, fn=run,
+                             on_success=lambda result: outcome.update(result=result),
+                             on_error=lambda message: outcome.update(error=message),
+                             on_finished=finished)
+
     def _written(self) -> None:
-        """Mirror this project after a write and have other windows on it re-read it."""
+        """Mirror this project after a write and have other windows on it re-read it.
+
+        In the thread of a large write the mirror waits for the write's end (the UI
+        thread reads it meanwhile).
+        """
+        if self._deferring_thread == threading.get_ident():
+            self._deferred.append((_MIRRORED, ()))
+            return
         self._sync()
         path = self.project_path
         if path is None:

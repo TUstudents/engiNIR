@@ -138,49 +138,51 @@ laptop with the installed Python before P1 and after P4.
   only it; MSC: all, and all again for a new ROI). Faults injected, each
   caught: no cache; MSC ignored; tiles one per ROI; summaries one per ROI.
 
-### P4. Writes off the UI thread, one open per grid (cause 4)
+### P4. Large writes in a job behind a progress window (cause 4) - done 2026-11-29
 
 The laptop's run (Results, P0) showed the chunk size does not matter there:
 writing one 7 MB ROI took 2.72 s with h5py's chunks and 3.09 s with 1 MB
 chunks. Writes are limited by the connection (about 1.6 MB/s), so no layout
-makes a 5-ROI grid or a model save fast; what can change is that the window
-waits for them. The chunk change is dropped.
+makes a 5-ROI grid or a model save fast; what changed is that the window
+waits for them. The chunk change is dropped. One open per grid is dropped
+too: storing an ROI opens the file once (the "two opens per ROI" of the first
+measurement counted h5py's `File` wrappers), so a grid in one open would
+save about 70 ms per ROI of 3-4 s (2 %).
 
-- `save_rois` writes the whole grid in one writable open, keeping all-or-none
-  (ROI/target contract, ROI grid); saves 2 opens of about 70 ms per ROI.
-- **Decided (2026-11-29): the large writes run in a background job behind a
-  modal progress window.** They are storing an ROI or a grid, saving a fitted
-  model (recipe, sample set, signal domain and model run, now in the fit's
-  success handler on the UI thread) and Compact Project. On the laptop they
-  take about 4 s per ROI, 9-14 s per model and about 1-2 min for a compaction;
-  Windows marks a window that has not answered for 5 s "Not Responding" and
-  offers to close it, and a kill in the middle of an HDF5 write can damage the
-  project.
-  - The job calls `Project.save_*` as now (writes only through the library).
-  - The progress window says what is written ("Storing ROI 3 of 5",
-    "Saving the model", "Compacting the project"); the main window keeps
-    painting but takes no input. No Cancel at first (a single ROI or model
-    write cannot stop half way).
-  - While the job runs, nothing else touches the project: the checks refresh,
-    the Project ROIs tiles and summaries, the verdicts and the data file
-    lookup wait for its end (one `ProjectState.writing` flag the timers and
-    jobs ask), so no h5py call of the window waits for the job's lock and no
-    reader iterates the workspace while the job changes it.
-  - When it ends, the window mirrors the project once (`_written`) and runs
-    the waiting refreshes once.
-  - Small edits (values, sample labels, ROI jobs, names, retiring) stay on
-    the UI thread: a few attributes, 0.1-0.5 s on the laptop; a write queue
-    would show values before they are stored.
-- Viewer contract (viewer-workspace-ui, Window lifetime or a new "Writes"
-  part): a `Project` is used by one thread at a time; a large write runs
-  alone, behind a progress window. Coverage row in `contracts/coverage.md`.
-- Tests: a grid is written with one open; a grid that fails half way leaves
-  no ROI (existing test); while a large write runs, no checks refresh, tile
-  or summary read and no other write starts, and each runs once afterwards;
-  the window shows the progress window and takes no input meanwhile; a
-  failed write shows its error and leaves the window usable. Fault
-  injection: one open per ROI; a refresh during the write; the write on the
-  UI thread again.
+Decided 2026-11-29: the large writes run in a background job behind a
+modal progress window.
+
+- `ProjectState.write_in_background(window=, text=, write=, on_done=,
+  on_error=)`: `write` calls the usual ProjectState writers (and so
+  `Project.save_*`) in a job. In that thread their `_written()` and change
+  signals (through `_emit`) are kept and replayed once on the UI thread when
+  the write ends, also after a failure, so no widget reacts and the mirror is
+  never updated from the worker; then `write_finished`, then `on_done` or
+  `on_error`. `writing` is set meanwhile; a second large write is refused.
+  A write that ends after its window closed calls nothing of the window.
+- `_write_progress.WriteProgress`: an application event filter swallows input
+  (mouse, keys, wheel, shortcuts, context menu, drop) except to the progress
+  window, and refuses closing the window; the progress window (no Cancel)
+  appears after 0.4 s, so a fast local write shows none.
+- Callers: storing a grid (`EDAView.open_roi_grid_dialog`), a drawn ROI
+  (`EDAView.on_training_roi_selected`; its value is assigned after the
+  write), saving a fitted model (`ModelingView._on_fit_model_success`),
+  Compact Project (`HSIViewer.compact_project`, which returns whether it
+  started).
+- Held back while writing: `HSIViewer.refresh_checks` (runs at
+  `write_finished`), `ProjectRoisView.rebuild`, `_load_next_tiles` and
+  `_compute_spectra` (resume at `write_finished`). Other triggers need input
+  (step switches, edits) or the deferred signals.
+- Small edits stay on the UI thread.
+- Viewer contract: new part "Large writes"; coverage row.
+- Tests: `tests/test_large_writes.py` (a drawn ROI written in a job; no input,
+  no close, no checks or Project ROIs read, no second write meanwhile; the
+  progress window; the signals once afterwards with the mirror on the UI
+  thread; a failed write says why and leaves the window usable). Faults
+  injected, each caught: the write on the UI thread; input not blocked;
+  signals not deferred; the mirror not deferred; checks not held back; the
+  window closable; `writing` left set after a failure. Tests that store ROIs
+  through the viewer wait for the write (`tests/_qt.wait_for_writes`).
 
 ### P5. Less UI work per edit (cause 5)
 

@@ -963,6 +963,7 @@ class ProjectRoisView(QWidget):
             signal.connect(self._refresh_files)
         project_state.target_assignments_changed.connect(self._refresh_labels)
         project_state.targets_changed.connect(self._refresh_labels)
+        project_state.write_finished.connect(self._resume_after_write)
         state.units_changed.connect(self._spectra_settings_changed)
         self._refresh_files()
 
@@ -1041,6 +1042,9 @@ class ProjectRoisView(QWidget):
 
     def rebuild(self) -> None:
         """Lay out the shown ROIs and (re)load their tiles and spectra in the background."""
+        if self.project_state.writing:  # nothing is read while a large write runs (P4)
+            self._rebuild_pending = True
+            return
         self._generation += 1
         rois = self._shown_rois()
         self.mosaic.set_rois(rois, self._file_names(), self._labels(), self._values())
@@ -1062,8 +1066,19 @@ class ProjectRoisView(QWidget):
         self._spectra_stale = True
         self._schedule_rebuild()
 
+    def _resume_after_write(self) -> None:
+        """A large write has ended: do what waited for it (a rebuild, the next tiles)."""
+        if self._rebuild_pending and self.isVisible():
+            self._rebuild_pending = False
+            self._rebuild_timer.start()
+            return
+        self._load_next_tiles()
+        if self._spectra_stale:
+            self._compute_spectra()
+
     def _load_next_tiles(self) -> None:
-        if self._tile_job is not None or self.project_state.project_path is None:
+        if self._tile_job is not None or self.project_state.project_path is None \
+                or self.project_state.writing:
             return
         missing = self.mosaic.missing_patches()[:_TILE_BATCH]
         if not missing:
@@ -1095,6 +1110,9 @@ class ProjectRoisView(QWidget):
         self._update_status()
 
     def _compute_spectra(self) -> None:
+        if self.project_state.writing:
+            self._spectra_stale = True  # computed at the write's end (P4)
+            return
         if self._spectra_job is not None or self.project_state.project_path is None:
             return
         rois = self._shown_rois()
