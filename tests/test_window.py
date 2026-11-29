@@ -740,7 +740,7 @@ def test_a_loading_dataset_shows_how_much_of_it_is_read(qapp, tmp_path, monkeypa
     it is (plan network-speed, P1)."""
     import h5py
 
-    from enginir.io import hdf5_io
+    from enginir.io import _blocks
     from enginir.viewer import open_project
 
     cube = np.random.default_rng(3).integers(1500, 2500, (20, 6, 10)).astype(np.uint16)
@@ -750,7 +750,7 @@ def test_a_loading_dataset_shows_how_much_of_it_is_read(qapp, tmp_path, monkeypa
         f["wavelengths"] = np.linspace(1000, 1600, 10)
     project = Project.create(tmp_path / "p.h5")
     scan = project.add_dataset(path)
-    monkeypatch.setattr(hdf5_io, "_BLOCK_BYTES", 5 * 6 * 10 * 2)  # 4 blocks of 5 frames
+    monkeypatch.setattr(_blocks, "BLOCK_BYTES", 5 * 6 * 10 * 2)  # 4 blocks of 5 frames
     window = open_project(project.path)
     messages: list[str] = []
     status_bar = window.statusBar()

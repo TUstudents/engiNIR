@@ -10,18 +10,20 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass, fields
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
-from sklearn.base import TransformerMixin
 
 from enginir._checks import check_choice, check_integer, check_real, log_and_raise
 from enginir._logging import get_logger
 
-from .baseline import AsLSBaseline, Detrend
-from .derivatives import SG_EDGES, SavitzkyGolay
-from .scatter import EMSC, MSC, SNV
-from .selection import BandSelection
+from ._options import SG_EDGES
+
+if TYPE_CHECKING:
+    from sklearn.base import TransformerMixin
+
+# The transformers (SciPy, scikit-learn) load in build_steps: a recipe read from or
+# written to a project file needs neither.
 
 logger = get_logger(__name__)
 
@@ -286,6 +288,11 @@ class PreprocessingRecipe:
             is enabled without a signal unit, or the band selection selects
             no band.
         """
+        from .baseline import AsLSBaseline, Detrend
+        from .derivatives import SavitzkyGolay
+        from .scatter import EMSC, MSC, SNV
+        from .selection import BandSelection
+
         wavelengths = np.asarray(wavelengths, dtype=np.float64)
         if wavelengths.ndim != 1:
             log_and_raise("wavelengths must be 1-D, got shape {}", wavelengths.shape)

@@ -54,6 +54,7 @@ from enginir._checks import log_and_raise
 from enginir._logging import get_logger
 
 from . import _file_access
+from ._blocks import read_rows
 
 from ._hdf5_groups import (
     MAX_ATTRIBUTE_VECTOR,
@@ -889,9 +890,10 @@ def load_roi_spectra_batch(path: PathLike, hdf5_keys: Iterable[str]) -> dict[str
     spectra: dict[str, np.ndarray] = {}
     with _read_file(path) as f:
         for key in map(str, hdf5_keys):
-            if key not in f:
+            dataset = f.get(key)
+            if not isinstance(dataset, h5py.Dataset):
                 log_and_raise("HDF5 key '{}' not found in {}", key, path, error=KeyError)
-            spectra[key] = as_roi_storage_array(f[key][()])
+            spectra[key] = as_roi_storage_array(read_rows(dataset))
     return spectra
 
 
@@ -934,7 +936,7 @@ def load_roi_spectra_matrix(
         start = 0
         for key, dataset in zip(keys, datasets):
             rows[key] = slice(start, start + dataset.shape[0])
-            dataset.read_direct(matrix, dest_sel=np.s_[rows[key], :])
+            read_rows(dataset, out=matrix[rows[key]])
             start = rows[key].stop
     return matrix, rows
 
@@ -971,7 +973,7 @@ def load_roi_band_images(
             dataset = f[f"/rois/{roi_id}/spectra"]
             if not isinstance(dataset, h5py.Dataset):
                 log_and_raise("ROI '{}' has no stored spectra", roi_id, error=KeyError)
-            picked = np.asarray(dataset[:, order])[:, [order.index(b) for b in bands]]
+            picked = read_rows(dataset, columns=order)[:, [order.index(b) for b in bands]]
             images[roi_id] = picked.reshape(f1 - f0 + 1, r1 - r0 + 1, len(bands))
     return images
 

@@ -871,6 +871,45 @@ def test_a_project_of_an_earlier_format_is_refused_as_a_project_not_read_as_data
             read(old)
 
 
+def test_roi_pixels_are_read_chunk_by_chunk_by_every_reader(tmp_path, monkeypatch):
+    """h5py runs one call at a time per process: a 7 MB ROI read in one call kept every other
+    h5py call of the window waiting about 6 s on a network drive, three times while a dataset
+    was added (plan network-speed, P8)."""
+    from enginir.io import _blocks, save_hdf5
+    from enginir.io.project_store import load_roi_band_images, load_roi_spectra_matrix
+
+    cube = np.random.default_rng(5).integers(1000, 3000, (200, 10, 10)).astype(np.uint16)
+    save_hdf5(str(tmp_path / "s.h5"), cube, np.linspace(1000.0, 1600.0, 10))
+    project = Project.create(tmp_path / "p.h5")
+    roi = project.add_dataset(tmp_path / "s.h5", unit="DN").add_roi(
+        "R", frames=(0, 199), rows=(0, 9))
+    key = f"/rois/{roi.roi_id}/spectra"
+    with h5py.File(project.path, "r") as f:
+        chunk_rows = f[key].chunks[0]
+    assert chunk_rows < roi.n_pixels, "the test needs a ROI of several chunks"
+    monkeypatch.setattr(_blocks, "BLOCK_BYTES", 1)  # one chunk per read
+
+    reads: list[int] = []
+    real_getitem = h5py.Dataset.__getitem__
+
+    def counting(self, selection, *args, **kwargs):
+        block = real_getitem(self, selection, *args, **kwargs)
+        if self.name == key:
+            reads.append(int(np.shape(block)[0]))
+        return block
+
+    monkeypatch.setattr(h5py.Dataset, "__getitem__", counting)
+    pixels = cube.reshape(-1, 10)
+    for read, expected in (
+            (lambda: load_roi_spectra_batch(project.path, [key])[key], pixels),
+            (lambda: load_roi_spectra_matrix(project.path, [key], n_bands=10)[0], pixels),
+            (lambda: load_roi_band_images(project.path, {roi.roi_id: roi}, [7, 2])[roi.roi_id],
+             cube[:, :, [7, 2]])):
+        reads.clear()
+        np.testing.assert_array_equal(read(), expected)
+        assert len(reads) > 1 and max(reads) <= chunk_rows, reads
+
+
 def test_roi_spectra_preserve_float32_for_already_corrected_sources(project_path, wavelengths):
     create_project(project_path)
     _seed_dataset_context(project_path, wavelengths)
