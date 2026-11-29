@@ -53,7 +53,7 @@ import numpy as np
 from enginir._checks import log_and_raise
 from enginir._logging import get_logger
 
-from . import _file_access
+from . import _block_cache, _file_access
 from ._blocks import read_rows
 
 from ._hdf5_groups import (
@@ -222,7 +222,7 @@ def load_project_store(
     if not include_artifact_arrays:
         artifact_options = {"metadata_only_groups": ("artifact_refs",)}
 
-    with _open_project(path) as f:
+    with _read_metadata(path) as f:
         def read_all(collection: str, **options: Any) -> dict[str, dict[str, Any]]:
             return {key: read_mapping(group, **options) for key, group in f[collection].items()}
 
@@ -1158,6 +1158,24 @@ def _open_project(path: PathLike, *, writable: bool = False) -> Iterator[h5py.Fi
         if writable:
             f["project_meta"].attrs["FileWriter"] = file_writer_label()
             f["project_meta"].attrs["updated_at"] = _now_iso()
+
+
+@contextmanager
+def _read_metadata(path: PathLike) -> Iterator[h5py.File]:
+    """Open a project read-only through a cache of 64 KB blocks, for reading its objects.
+
+    About 50 reads instead of about a thousand small ones, which on a network drive
+    each cost a round trip (plan project-io, I2). Not for ROI pixels or other large
+    arrays: they are read with HDF5's own driver (:func:`_read_file`).
+    """
+    with _file_access.reading(path):
+        cache = _block_cache.BlockCacheFile(path)
+        try:
+            with h5py.File(cache, "r") as f:
+                _check_project_file(f, path)
+                yield f
+        finally:
+            cache.close()
 
 
 def _check_project_file(f: h5py.File, path: PathLike) -> None:

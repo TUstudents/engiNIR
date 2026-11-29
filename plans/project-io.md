@@ -192,7 +192,7 @@ user's rule. Kept as the design if two writers ever damage a project:
   (unchecked), and tools turn it off (engiNIR-PRINT sets
   `HDF5_USE_FILE_LOCKING=FALSE`, backlog 15).
 
-### I7. A local cache of ROI data (weakness 3) - 1.9, decided 2026-11-29
+### I7. A local cache of ROI data (weakness 3) - 1.8.3, decided 2026-11-29
 
 - `~/.enginir/cache` (or `$ENGINIR_CACHE_DIR`), not part of the format:
   - ROI pixels and reference snapshots as `.npy` under the project id and ROI
@@ -210,14 +210,14 @@ user's rule. Kept as the design if two writers ever damage a project:
 - Expected on `Z:`: from the second session on, the Project ROIs tab about
   65 s -> about 1 s and a fit's pixel read about 50 s -> about 1 s; the first
   session unchanged.
-- Left for the implementation, proposed: only for projects on a network drive
-  (as I8; on a local disk the cache would copy local data), and a limit of
-  5 GB (about 50 projects like the user's).
+- Only for projects on a network drive (as I8; on a local disk the cache
+  would copy local data). Limit 400 MB (decided by the user; about 3 projects
+  like the user's, 105 MB of ROI pixels each).
 - Tests: a second session reads no ROI pixels from the project file; a
   mismatching entry is ignored and replaced; the limit evicts the oldest.
   Faults: a stale entry used; the limit ignored.
 
-### I8. A backup before a session's first write (weakness 6) - 1.9, decided 2026-11-29
+### I8. A backup before a session's first write (weakness 6) - 1.8.3, decided 2026-11-29
 
 - Decided: only for projects on a network drive, at the first write.
 - Before the first write of a viewer session, the project is copied to
@@ -258,8 +258,9 @@ the share: not planned.
 
 ## Order and release
 
-- **1.8.3:** I1 (done), I2, I3, I4, I5 (with its contract change).
-- **1.9:** I7 and I8, I9 (after the measurement).
+- **1.8.3** (decided by the user 2026-11-29: all phases): I1 (done), I2, I3, I4,
+  I5 (with its contract change), I7, I8; I9 if the paged copy's cold run comes
+  before the release and shows a gain.
 - Viewer docs where behavior shows: the queue and a failed write (I5), the
   cache and its Preferences entry (I7), the backups (I8); the "Projects on a network drive" note in the user guide gains the
   cache and the backups. `docs/viewer_architecture.md` and `docs/api/viewer.rst`
@@ -282,8 +283,10 @@ Taken by the user 2026-11-29:
    summaries), not scans.
 4. I8: backups only for projects on a network drive, at the first write.
 
-Open: I9, after the paged copy's cold run; I7's drive rule and limit, as
-proposed unless the user says otherwise.
+5. All phases in 1.8.3; the cache limit is 400 MB; the cache, like the
+   backups, only for projects on a network drive.
+
+Open: I9, after the paged copy's cold run.
 
 ## Open
 

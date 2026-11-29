@@ -871,6 +871,49 @@ def test_a_project_of_an_earlier_format_is_refused_as_a_project_not_read_as_data
             read(old)
 
 
+def test_the_projects_objects_are_read_in_few_blocks_and_its_pixels_without_them(
+        example, monkeypatch):
+    """HDF5 reads a project's objects in about a thousand small reads, each a round trip on
+    a network drive (12 s for a 70 MB project); read through 64 KB blocks they are about 50
+    (5 s on the same share; plan project-io, I2)."""
+    from enginir.io import _block_cache
+    from enginir.io._hdf5_groups import values_equal
+
+    caches: list = []
+    calls: list[int] = []
+
+    class Recorded(_block_cache.BlockCacheFile):
+        def __init__(self, path):
+            super().__init__(path)
+            caches.append(self)
+
+        def readinto(self, buffer):
+            calls.append(len(buffer))
+            return super().readinto(buffer)
+
+    monkeypatch.setattr(_block_cache, "BlockCacheFile", Recorded)
+    cached = load_project_store(example)
+    assert len(caches) == 1 and caches[0].closed
+    assert 0 < caches[0].reads <= 40 and len(calls) >= 10 * caches[0].reads, (caches[0].reads,
+                                                                           len(calls))
+
+    class Uncached(_block_cache.BlockCacheFile):  # every read of HDF5 a read of the file
+        def readinto(self, buffer):
+            self._file.seek(self._pos)
+            n = self._file.readinto(buffer) or 0
+            self._pos += n
+            return n
+
+    monkeypatch.setattr(_block_cache, "BlockCacheFile", Uncached)
+    assert values_equal(cached, load_project_store(example))
+
+    monkeypatch.setattr(_block_cache, "BlockCacheFile", Recorded)
+    caches.clear()
+    roi_id = sorted(cached["rois"])[0]
+    load_roi_spectra_batch(example, [f"/rois/{roi_id}/spectra"])
+    assert caches == [], "ROI pixels are read with HDF5's own driver, not through the cache"
+
+
 def test_roi_pixels_are_read_chunk_by_chunk_by_every_reader(tmp_path, monkeypatch):
     """h5py runs one call at a time per process: a 7 MB ROI read in one call kept every other
     h5py call of the window waiting about 6 s on a network drive, three times while a dataset
