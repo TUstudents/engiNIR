@@ -92,7 +92,7 @@ then the viewer as a tool, and start it from a terminal:
 
 ```bash
 curl -LsSf https://astral.sh/uv/install.sh | sh
-uv tool install enginir
+uv tool install --python 3.13 enginir
 enginir-viewer
 ```
 

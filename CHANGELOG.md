@@ -1,5 +1,65 @@
 # Changelog
 
+## 1.8.2 (unreleased)
+
+The viewer on a slow network drive (plan `plans/network-speed.md`).
+
+### Fixed
+
+- **An edit made while the viewer read the project in the background was
+  lost.** HDF5 refuses to open a file for writing while the same process
+  reads it; the Project ROIs tiles and spectra and the prediction-ROI checks
+  read in background jobs, so a value, sample label or ROI job edited at that
+  moment failed with "file is already open for read-only". Every open of a
+  project file in the library now goes through one readers-writer lock per
+  file: a write waits for the reads open at that moment (a wait over half a
+  second is logged), and reads wait for a write.
+- **Reading a scan no longer freezes the window.** An HDF5 scan was read in
+  one h5py call, and h5py runs one call at a time per process: until the
+  whole scan was read, every other file access of the window waited, a value
+  edit or a save included (98 s for a 230 MB scan on a 1 MB/s network
+  drive). Scans are now read in blocks of about 2 MB (whole chunks), so other
+  access waits for one block; the read itself takes as long as before.
+- **The status bar shows how far a dataset is read** ("Loading dataset:
+  stream_hsi.h5 (40 %)"). `load_spectra(..., progress=)` and
+  `load_hdf5(..., progress=)` report `(frames_read, total)`; formats that do
+  not read in blocks do not call it.
+- **Large writes no longer freeze the window.** Storing an ROI or a grid,
+  saving a fitted model and Compact Project wrote on the UI thread: seconds
+  per ROI or model on a network drive, long enough for Windows to mark the
+  window "Not Responding" and offer to close it in the middle of a write. They
+  now run in a background job; the window keeps painting but takes no input,
+  and after a moment a progress window says what is written. Nothing else
+  reads the project meanwhile; the window updates once when the write has
+  ended (viewer contract, Large writes).
+- **The Project ROIs tab reads only new ROIs.** It read the pixels of every
+  ROI again after any ROI or dataset change, a sample label or an ROI's job
+  included (about 30 s on a network drive, twice after Add Dataset), though
+  stored spectra never change. It now keeps each ROI's summary and reads only
+  ROIs it has not summarized; with MSC or EMSC, which learn from all shown
+  ROIs, a new ROI still reads all. Small ROIs are read together, a few per
+  file open, for the summaries and the tiles.
+- **Less work per table edit.** A value edit reloaded the ROI table three
+  times, worked out the data file labels once per cell, built the value
+  color map once per tile and redrew the Project ROIs plots even when they
+  showed nothing that changed. Now the table reloads once, the labels are
+  kept with the project's mirror, the color map is built once per
+  recoloring, and the plots redraw only when what they show changed (a
+  hidden tab draws when it is shown).
+- **No false errors in the log.** The Fit page asks after every change
+  whether a fit is possible; asking logged `ERROR No selected ROI has a
+  value for target ...` and, after every value edit, a warning listing every
+  ROI without a value. The new shared rule `preview_sample_set` answers with
+  the sample set or the reason and logs nothing; a fit still logs both.
+- **Edits and step switches no longer read every model's results.** The
+  checks, the verdicts and the Models panel read each model's whole
+  diagnostics (per-pixel scores, T², DModX) after every value, ROI or model
+  change and several times per step switch, on the UI thread: 1-2 s per
+  model and read on a network drive. They now read each model's
+  cross-validation outputs once per session. The Model page keeps the
+  results it read across ROI and sample-set changes (a model change still
+  reads them again).
+
 ## 1.8.1 (2026-11-24)
 
 The viewer's widgets for other applications: a status window on a production

@@ -114,13 +114,15 @@ class RoiTableModel(QAbstractTableModel):
 
     def set_dataset_filter(self, dataset_id: str | None) -> None:
         """Show only the ROIs of one data file (``None``: all)."""
-        self._dataset_filter = dataset_id
-        self.reload()
+        if dataset_id != self._dataset_filter:  # the filters are set again after every edit
+            self._dataset_filter = dataset_id
+            self.reload()
 
     def set_missing_filter(self, target_id: str | None) -> None:
         """Show only ROIs without a value for ``target_id`` (``None``: all)."""
-        self._missing_target = target_id
-        self.reload()
+        if target_id != self._missing_target:
+            self._missing_target = target_id
+            self.reload()
 
     def reload(self, *_args: Any) -> None:
         """Re-read the project; unchanged rows and columns only refresh their cells.

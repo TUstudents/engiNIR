@@ -9,8 +9,8 @@ from enginir import PreprocessingRecipe, Project
 from enginir._workflow import DEFAULT_BLACK_LEVEL, DEFAULT_WHITE_LEVEL
 from enginir.io import save_hdf5
 from tests._scans import (
-    CONTENT, FRAMES_PER_SAMPLE, HEIGHT, N_BANDS, N_SAMPLES, labelled_project, scan_file,
-    stored_counts, warnings_during,
+    CONTENT, FRAMES_PER_SAMPLE, HEIGHT, N_BANDS, N_SAMPLES, framed_scan, labelled_project,
+    scan_file, stored_counts, warnings_during,
 )
 
 
@@ -293,3 +293,36 @@ def test_refit_reports_changed_values_and_refuses_deleted_rois(tmp_path):
     project.remove_roi(project.roi("s0").roi_id)
     with pytest.raises(ValueError, match="Cannot refit the model: calibration set .* lists deleted"):
         model.refit()
+
+
+def test_previewing_the_sample_set_logs_nothing_and_says_what_a_fit_would_refuse(tmp_path):
+    """The viewer asks whether a fit is possible after every edit; asking logged an ERROR
+    and a WARNING with every ROI id each time (plan network-speed, P6)."""
+    from enginir._workflow import preview_sample_set, resolve_sample_set
+
+    project = Project.create(tmp_path / "p.h5")
+    target = project.add_target("API", unit="%")
+    scan = project.add_dataset(framed_scan(tmp_path / "s.h5"))
+    first = scan.add_roi("a", frames=(3, 5), rows=(0, 5))
+    scan.add_roi("b", frames=(7, 9), rows=(0, 5))
+    ws = project.workspace
+
+    def ask():
+        return preview_sample_set(rois=ws.rois, target_assignments=ws.target_assignments,
+                                  target_id=target.target_id, target_name="API")
+
+    reason, messages = warnings_during(ask)
+    assert reason == "No selected ROI has a value for target 'API'" and messages == []
+    with pytest.raises(ValueError) as refused:
+        warnings_during(lambda: resolve_sample_set(
+            rois=ws.rois, target_assignments=ws.target_assignments, target_id=target.target_id,
+            recipe_id="r", sample_sets={}, target_name="API"))
+    assert str(refused.value) == reason, "the same rule, the same words"
+
+    project.set_value(first, "API", 5.0)
+    planned, messages = warnings_during(ask)
+    assert planned.roi_ids == [first.roi_id] and messages == []
+    _resolved, messages = warnings_during(lambda: resolve_sample_set(
+        rois=ws.rois, target_assignments=ws.target_assignments, target_id=target.target_id,
+        recipe_id="r", sample_sets={}, target_name="API"))
+    assert any("Skipping 1 ROI(s) without a value" in m for m in messages), "a fit still says so"

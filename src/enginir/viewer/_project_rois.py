@@ -18,6 +18,7 @@ background jobs; nothing needs a data file.
 
 from __future__ import annotations
 
+import json
 import math
 import os
 from collections.abc import Callable, Mapping
@@ -280,6 +281,38 @@ def _short_names(names: Mapping[str, str], file_names: Mapping[str, str]) -> dic
 _STRETCH_SAMPLE = 200_000
 
 
+#: Bytes of stored ROI spectra (uint16 estimated) behind one file open of the tile
+#: loader; an edit waits for the read in progress (plan network-speed, P3 and P7).
+_TILE_BATCH_BYTES = 4 << 20
+
+
+def _tile_batches(rois: Mapping[str, TrainingROI]
+                  ) -> list[tuple[tuple[int, ...], dict[str, TrainingROI]]]:
+    """``rois`` by their RGB bands, in batches of about :data:`_TILE_BATCH_BYTES`."""
+    batches: list[tuple[tuple[int, ...], dict[str, TrainingROI]]] = []
+    open_batch: dict[tuple[int, ...], tuple[dict[str, TrainingROI], int]] = {}
+    for roi_id, roi in rois.items():
+        bands = tuple(int(b) for b in rgb_band_indices(roi.wavelengths))
+        roi_bytes = int(roi.n_pixels) * len(roi.wavelengths) * 2
+        batch, size = open_batch.get(bands, ({}, 0))
+        if batch and size + roi_bytes > _TILE_BATCH_BYTES:
+            batches.append((bands, batch))
+            batch, size = {}, 0
+        batch[roi_id] = roi
+        open_batch[bands] = (batch, size + roi_bytes)
+    batches.extend((bands, batch) for bands, (batch, _size) in open_batch.items())
+    return batches
+
+
+def _summary_keys(rois: list[TrainingROI], unit: str, recipe: Any) -> dict[str, tuple[Any, ...]]:
+    """What a summary depends on, per ROI: id, signal unit, recipe, reference correction and
+    wavelength axis (Set Wavelengths changes it; band steps follow it)."""
+    recipe_key = json.dumps(recipe.to_dict(), sort_keys=True, default=str)
+    return {roi.roi_id: (roi.roi_id, unit, recipe_key, roi.reference_correction_id,
+                         np.asarray(roi.wavelengths, dtype=np.float64).tobytes())
+            for roi in rois}
+
+
 def stretch_limits(patches: Mapping[str, np.ndarray]) -> tuple[np.ndarray, np.ndarray]:
     """The 2 and 98 % levels per channel of all patches (from at most ~200,000 pixels)."""
     pooled = np.concatenate([p.reshape(-1, p.shape[-1]) for p in patches.values()])
@@ -310,10 +343,12 @@ def _group_limits(patches: Mapping[str, np.ndarray], groups: Mapping[str, str] |
     return {key: stretch_limits(group) for key, group in members.items()}
 
 
-def _value_color(value: float | None, norm: Normalize | None) -> tuple[int, int, int]:
+def _value_color(value: float | None, norm: Normalize | None,
+                 cmap: Any = None) -> tuple[int, int, int]:
+    """The outline color of a value; pass ``cmap`` (:func:`value_colormap`) when coloring many."""
     if value is None or norm is None:
         return _rgb255(GUIDE_COLOR)
-    r, g, b, _a = value_colormap()(norm(value))
+    r, g, b, _a = (cmap if cmap is not None else value_colormap())(norm(value))
     return int(r * 255), int(g * 255), int(b * 255)
 
 
@@ -566,9 +601,11 @@ class RoiMosaic(QWidget):
 
     def _color_outlines(self) -> None:
         norm = value_norm(self._values.get(roi_id) for roi_id in self._outlines)
+        cmap = value_colormap()  # once, not per tile (plan network-speed, P5)
         for roi_id, outline in self._outlines.items():
             value = self._values.get(roi_id)
-            pen = pg.mkPen(color=_value_color(value, norm), width=1 if value is None else 2.5)
+            pen = pg.mkPen(color=_value_color(value, norm, cmap),
+                           width=1 if value is None else 2.5)
             roi = self._rois.get(roi_id)
             if roi is not None and roi.job == "prediction":  # a sample to predict, not calibration
                 pen.setStyle(Qt.PenStyle.DashLine)
@@ -725,9 +762,10 @@ class RoiMosaic(QWidget):
             ax.imshow(np.transpose(rgb, (1, 0, 2)), extent=(x, x + w, y + h, y),
                       interpolation="nearest")
         norm = value_norm(self._values.get(roi_id) for roi_id in places)
+        cmap = value_colormap()
         for roi_id, (x, y, w, h) in places.items():
             value = self._values.get(roi_id)
-            color = tuple(c / 255 for c in _value_color(value, norm))
+            color = tuple(c / 255 for c in _value_color(value, norm, cmap))
             ax.add_patch(Rectangle((x, y), w, h, fill=False, edgecolor=color,
                                    linewidth=0.5 if value is None else 1.2))
             ax.text(x, y + h, self._labels.get(roi_id, ""), fontsize=5, va="top",
@@ -906,6 +944,14 @@ class ProjectRoisView(QWidget):
         layout.addWidget(self.page, 1)
 
         self._summaries: dict[str, Any] = {}
+        #: Raised whenever :attr:`_summaries` is replaced; the plots redraw only when what
+        #: they show changed (plan network-speed, P5).
+        self._summaries_version = 0
+        self._means_drawn: Any = None
+        self._pixels_drawn: Any = None
+        self._plots_waiting = False  # a redraw waits for the tab to be shown
+        #: ROI summaries (or why there is none) by :func:`_summary_keys`, kept for the session.
+        self._summary_cache: dict[tuple[Any, ...], tuple[Any, str]] = {}
         #: The recipe the summaries were computed with (their band axis).
         self._summaries_recipe: Any = None
         self._skipped: dict[str, str] = {}
@@ -928,6 +974,7 @@ class ProjectRoisView(QWidget):
             signal.connect(self._refresh_files)
         project_state.target_assignments_changed.connect(self._refresh_labels)
         project_state.targets_changed.connect(self._refresh_labels)
+        project_state.write_finished.connect(self._resume_after_write)
         state.units_changed.connect(self._spectra_settings_changed)
         self._refresh_files()
 
@@ -1003,9 +1050,18 @@ class ProjectRoisView(QWidget):
         if self._rebuild_pending:
             self._rebuild_pending = False
             self._rebuild_timer.start()
+        elif self._plots_waiting:
+            self._update_means_plot()
+
+    def _set_summaries(self, summaries: dict[str, Any], skipped: dict[str, str]) -> None:
+        self._summaries, self._skipped = summaries, skipped
+        self._summaries_version += 1
 
     def rebuild(self) -> None:
         """Lay out the shown ROIs and (re)load their tiles and spectra in the background."""
+        if self.project_state.writing:  # nothing is read while a large write runs (P4)
+            self._rebuild_pending = True
+            return
         self._generation += 1
         rois = self._shown_rois()
         self.mosaic.set_rois(rois, self._file_names(), self._labels(), self._values())
@@ -1027,8 +1083,19 @@ class ProjectRoisView(QWidget):
         self._spectra_stale = True
         self._schedule_rebuild()
 
+    def _resume_after_write(self) -> None:
+        """A large write has ended: do what waited for it (a rebuild, the next tiles)."""
+        if self._rebuild_pending and self.isVisible():
+            self._rebuild_pending = False
+            self._rebuild_timer.start()
+            return
+        self._load_next_tiles()
+        if self._spectra_stale:
+            self._compute_spectra()
+
     def _load_next_tiles(self) -> None:
-        if self._tile_job is not None or self.project_state.project_path is None:
+        if self._tile_job is not None or self.project_state.project_path is None \
+                or self.project_state.writing:
             return
         missing = self.mosaic.missing_patches()[:_TILE_BATCH]
         if not missing:
@@ -1040,9 +1107,8 @@ class ProjectRoisView(QWidget):
 
         def load() -> dict[str, np.ndarray]:
             patches: dict[str, np.ndarray] = {}
-            for roi_id, roi in rois.items():  # bands can differ between data files
-                bands = rgb_band_indices(roi.wavelengths)
-                patches.update(load_roi_band_images(path, {roi_id: roi}, bands))
+            for bands, batch in _tile_batches(rois):  # bands can differ between data files
+                patches.update(load_roi_band_images(path, batch, bands))
             return patches
 
         def done() -> None:
@@ -1061,11 +1127,14 @@ class ProjectRoisView(QWidget):
         self._update_status()
 
     def _compute_spectra(self) -> None:
+        if self.project_state.writing:
+            self._spectra_stale = True  # computed at the write's end (P4)
+            return
         if self._spectra_job is not None or self.project_state.project_path is None:
             return
         rois = self._shown_rois()
         if not rois:
-            self._summaries, self._skipped = {}, {}
+            self._set_summaries({}, {})
             self._spectra_stale = False
             self._update_means_plot()
             return
@@ -1073,9 +1142,18 @@ class ProjectRoisView(QWidget):
         path, unit, recipe = str(project.project_path), str(state.y_unit), state.recipe
         datasets, reference_corrections = dict(project.datasets), dict(project.reference_corrections)
         self._spectra_stale = False
+        keys = _summary_keys(rois, unit, recipe)
+        # A stored ROI's spectra never change: only ROIs not summarized yet are read. MSC and
+        # EMSC learn their reference from all shown ROIs, so with them all are read again
+        # and nothing is kept (plan network-speed, P3).
+        missing = list(rois) if recipe.requires_fitting else [
+            roi for roi in rois if keys[roi.roi_id] not in self._summary_cache]
+        if not missing:
+            self._show_summaries(keys, recipe, unit)
+            return
 
         def compute() -> Any:
-            return roi_spectrum_summaries(path, rois, datasets=datasets,
+            return roi_spectrum_summaries(path, missing, datasets=datasets,
                                           reference_corrections=reference_corrections, signal_unit=unit,
                                           recipe=recipe)
 
@@ -1085,17 +1163,37 @@ class ProjectRoisView(QWidget):
                 self._compute_spectra()
 
         def computed(result: Any) -> None:
-            self._summaries, self._skipped = result
-            self._summaries_recipe = recipe
-            described = recipe.describe()
-            shown = signal_label(unit)
-            self._signal_label = shown if described == "none" else f"{shown}, {described}"
-            self._update_means_plot()
+            summaries, skipped = result
+            if recipe.requires_fitting:
+                self._set_summaries(summaries, skipped)
+                self._show_summaries(None, recipe, unit)
+                return
+            for roi in missing:
+                found = summaries.get(roi.roi_id)
+                if found is not None or roi.roi_id in skipped:
+                    self._summary_cache[keys[roi.roi_id]] = (found, skipped.get(roi.roi_id, ""))
+            self._show_summaries(keys, recipe, unit)
 
         self._signal_label = signal_label(unit)
         self._spectra_job = start_background_job(owner=self, fn=compute, on_success=computed,
                                                  on_error=self._job_failed, on_finished=done)
         self._update_status()
+
+    def _show_summaries(self, keys: dict[str, tuple[Any, ...]] | None, recipe: Any,
+                        unit: str) -> None:
+        """Show the summaries of the shown ROIs (``keys``: from the cache; ``None``: as set)."""
+        if keys is not None:
+            cached = {roi_id: self._summary_cache[key] for roi_id, key in keys.items()
+                      if key in self._summary_cache}
+            self._set_summaries(
+                {roi_id: summary for roi_id, (summary, _why) in cached.items()
+                 if summary is not None},
+                {roi_id: why for roi_id, (summary, why) in cached.items() if summary is None})
+        self._summaries_recipe = recipe
+        described = recipe.describe()
+        shown = signal_label(unit)
+        self._signal_label = shown if described == "none" else f"{shown}, {described}"
+        self._update_means_plot()
 
     def _job_failed(self, message: str) -> None:
         logger.error("Project ROIs could not be loaded: {}", message)
@@ -1136,9 +1234,21 @@ class ProjectRoisView(QWidget):
         if not self._summaries and self._skipped:
             payload["message"] = (f"None of the shown ROIs can be shown as {self.state.y_unit}"
                                   " (for example raw counts without references).")
-        self.means.update_data(payload)
-        self._update_pixels_plot()
         self._update_status()
+        if not self.isVisible():  # drawn when the tab is shown (plan network-speed, P5)
+            self._plots_waiting = True
+            return
+        self._plots_waiting = False
+        # Drawn again only when what the plot shows changed: a value of another target or a
+        # label alone changes nothing here.
+        drawn = (self._summaries_version, tuple(payload["values"].items()),
+                 payload["value_label"], tuple(payload["prediction_ids"]),
+                 payload["signal_label"], payload.get("message"),
+                 tuple(payload["names"].items()))
+        if drawn != self._means_drawn:
+            self._means_drawn = drawn
+            self.means.update_data(payload)
+        self._update_pixels_plot()
 
     def _update_pixels_plot(self) -> None:
         selected = self.mosaic.selected_roi
@@ -1146,7 +1256,11 @@ class ProjectRoisView(QWidget):
         if selected is not None and selected in self._summaries:
             payload["selected"] = self._summaries[selected]
             payload["selected_name"] = self.project_state.rois[selected].name
-        self.pixels.update_data(payload)
+        drawn = (self._summaries_version, selected, payload.get("selected_name"),
+                 payload["signal_label"])
+        if drawn != self._pixels_drawn:  # not drawn again for a value or label change
+            self._pixels_drawn = drawn
+            self.pixels.update_data(payload)
 
     def _update_status(self) -> None:
         shown = len(self._shown_rois())

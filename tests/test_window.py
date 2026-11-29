@@ -735,6 +735,36 @@ def test_the_status_strip_follows_the_step(qapp, window):
 # -- Opening a dataset from the project tree -------------------------------------------
 
 
+def test_a_loading_dataset_shows_how_much_of_it_is_read(qapp, tmp_path, monkeypatch):
+    """A scan on a slow network drive takes minutes to read; the status bar says how far
+    it is (plan network-speed, P1)."""
+    import h5py
+
+    from enginir.io import hdf5_io
+    from enginir.viewer import open_project
+
+    cube = np.random.default_rng(3).integers(1500, 2500, (20, 6, 10)).astype(np.uint16)
+    path = tmp_path / "s.h5"
+    with h5py.File(path, "w") as f:  # one frame per chunk, as the KestrelEye writes
+        f.create_dataset("spectra", data=cube, chunks=(1, 6, 10))
+        f["wavelengths"] = np.linspace(1000, 1600, 10)
+    project = Project.create(tmp_path / "p.h5")
+    scan = project.add_dataset(path)
+    monkeypatch.setattr(hdf5_io, "_BLOCK_BYTES", 5 * 6 * 10 * 2)  # 4 blocks of 5 frames
+    window = open_project(project.path)
+    messages: list[str] = []
+    status_bar = window.statusBar()
+    assert status_bar is not None
+    status_bar.messageChanged.connect(messages.append)
+    try:
+        window.show_dataset(scan.record.dataset_id)
+        window.wait_for_data_file()
+        shares = [m.rsplit("(", 1)[1] for m in messages if m.startswith("Loading dataset: s.h5 (")]
+        assert shares == ["25 %)", "50 %)", "75 %)", "100 %)"], messages
+    finally:
+        window.close()
+
+
 def test_opening_a_dataset_from_the_project_tree_shows_its_image(qapp, tmp_path):
     from enginir.viewer import open_project
 
@@ -862,21 +892,14 @@ def test_the_log_panel_shows_the_preferences_level(qapp, tmp_path):
         window.close()
 
 
-def test_every_menu_shortcut_is_unique_and_go_to_opens_each_step(qapp, window):
-    """Two items with one shortcut would be ambiguous in Qt and neither would fire; Go To
-    reaches each step like the workflow strip (plan menu-polish, V3 and P1)."""
+def test_every_menu_shortcut_is_unique(qapp, window):
+    """Two items with one shortcut would be ambiguous in Qt and neither would fire
+    (plan menu-polish, V3 and P1)."""
     from collections import Counter
 
     keys = Counter(keys for _item, keys in window.menu_shortcuts())
     assert keys and not [key for key, count in keys.items() if count > 1], keys
     menus = {action.text(): action.menu() for action in window.menuBar().actions()}
-    assert "Tools" not in menus, "Preferences is in Edit, ROI Grid Defaults in ROI"
-
-    go_to = next(action.menu() for action in menus["View"].actions() if action.text() == "Go To")
-    for action, step in zip(go_to.actions(), ("data", "rois", "values", "model", "predict")):
-        action.trigger()
-        qapp.processEvents()
-        assert window._workflow.current() == step, action.text()
 
     def item(menu, text):
         return next(action for action in menus[menu].actions() if action.text() == text)

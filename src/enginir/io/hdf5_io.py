@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import os
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from functools import cache
 from pathlib import Path
 from typing import Any
@@ -48,8 +48,13 @@ def load_hdf5(
     meta_group: str = "meta",
     frames: slice | None = None,
     header_only: bool = False,
+    progress: Callable[[int, int], None] | None = None,
 ) -> SpectralData:
     """Load spectra or an image cube from an HDF5 file.
+
+    The data are read in blocks of about 2 MB, so other threads' h5py calls
+    (h5py runs one call at a time per process) wait for one block, not for the
+    whole file.
 
     Parameters
     ----------
@@ -68,6 +73,8 @@ def load_hdf5(
     header_only:
         If ``True``, return an empty array with the trailing dimensions of the
         data instead of reading it.
+    progress:
+        Called as ``progress(frames_read, total)`` after each block.
 
     Returns
     -------
@@ -94,7 +101,7 @@ def load_hdf5(
         if header_only:
             X = np.empty((0, *dataset.shape[1:]), dtype=dataset.dtype)
         else:
-            X = _read_frames(dataset, frames)
+            X = _read_frames(dataset, frames, progress)
         n_bands = dataset.shape[-1]
         if wavelengths_key in f:
             wavelengths, x_units = np.asarray(f[wavelengths_key][()]), "nm"
@@ -236,16 +243,42 @@ def _spectral_dataset(f: h5py.File, path: Path, spectra_key: str) -> tuple[h5py.
     return dataset, schema
 
 
-def _read_frames(dataset: h5py.Dataset, frames: slice | None) -> np.ndarray:
-    """Read ``dataset[frames]``; h5py only slices with positive steps, so reverse after."""
-    if frames is None:
-        return np.asarray(dataset[()])
-    indices = range(dataset.shape[0])[frames]
-    if not indices:
-        return np.empty((0, *dataset.shape[1:]), dtype=dataset.dtype)
-    if indices.step > 0:
-        return np.asarray(dataset[indices.start:indices.stop:indices.step])
-    return np.asarray(dataset[indices[-1]:indices[0] + 1:-indices.step])[::-1]
+#: Bytes (uncompressed) read per h5py call. h5py runs every call under one
+#: process-wide lock, so while a block is read every other h5py call of the
+#: process waits; on a slow network drive (about 1 MB/s) a block of this size
+#: keeps that wait near a second (plan network-speed, P1).
+_BLOCK_BYTES = 2 << 20
+
+
+def _block_frames(dataset: h5py.Dataset) -> int:
+    """Frames per read: about :data:`_BLOCK_BYTES`, in whole chunks along the frame axis."""
+    frame_bytes = max(1, int(np.prod(dataset.shape[1:], dtype=np.int64)) * dataset.dtype.itemsize)
+    frames = max(1, _BLOCK_BYTES // frame_bytes)
+    chunk = dataset.chunks[0] if dataset.chunks else 1
+    return max(chunk, frames // chunk * chunk)
+
+
+def _read_frames(dataset: h5py.Dataset, frames: slice | None,
+                 progress: Callable[[int, int], None] | None = None) -> np.ndarray:
+    """Read ``dataset[frames]`` in blocks of :func:`_block_frames` frames.
+
+    One preallocated array is filled, so memory is one copy of the result.
+    h5py only slices with positive steps, so a negative step reads the frames
+    forwards and stores them reversed. ``progress(frames_read, total)`` is
+    called after each block.
+    """
+    indices = range(dataset.shape[0])[frames or slice(None)]
+    out = np.empty((len(indices), *dataset.shape[1:]), dtype=dataset.dtype)
+    step = _block_frames(dataset)
+    for start in range(0, len(indices), step):
+        block = indices[start:start + step]
+        if block.step > 0:
+            out[start:start + len(block)] = dataset[block.start:block[-1] + 1:block.step]
+        else:
+            out[start:start + len(block)] = dataset[block[-1]:block[0] + 1:-block.step][::-1]
+        if progress is not None:
+            progress(start + len(block), len(indices))
+    return out
 
 
 def _selected_shape(shape: tuple[int, ...], frames: slice | None) -> tuple[int, ...]:

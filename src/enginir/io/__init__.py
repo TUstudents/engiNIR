@@ -118,7 +118,13 @@ def file_format(path: str | Path) -> str:
     return _READERS[suffix][0] if suffix in _READERS else suffix.lstrip(".")
 
 
-def load_spectra(path: str | Path, *, binning: int = 1, **kwargs: Any) -> SpectralData:
+#: Readers that read in blocks and report progress (``progress=`` of :func:`load_spectra`).
+_PROGRESS_READERS = frozenset({"hdf5"})
+
+
+def load_spectra(path: str | Path, *, binning: int = 1,
+                 progress: Callable[[int, int], None] | None = None,
+                 **kwargs: Any) -> SpectralData:
     """Load a spectral data file, choosing the reader from the file extension.
 
     Parameters
@@ -129,6 +135,9 @@ def load_spectra(path: str | Path, *, binning: int = 1, **kwargs: Any) -> Spectr
         Average ``k × k`` blocks of frames and rows of an image cube
         (:func:`bin_blocks`); ``1`` reads the pixels as stored. ``frames=``
         then counts binned frames.
+    progress:
+        Called as ``progress(frames_read, total)`` while the file is read, by
+        the readers that read in blocks (HDF5); other formats do not call it.
     **kwargs:
         Passed to the format reader (e.g. ``frames=`` for EIFF and HDF5).
 
@@ -147,6 +156,8 @@ def load_spectra(path: str | Path, *, binning: int = 1, **kwargs: Any) -> Spectr
         log_and_raise("Unsupported file extension {!r} of {}; supported: {}", suffix, path,
                       sorted(_READERS))
     k = check_binning(binning)
+    if progress is not None and _READERS[suffix][0] in _PROGRESS_READERS:
+        kwargs["progress"] = progress
     if k == 1:
         return _READERS[suffix][1](path, **kwargs)
     if "frames" in kwargs:

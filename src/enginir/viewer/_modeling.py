@@ -35,7 +35,7 @@ from PyQt6.QtWidgets import (
 from .._checks import log_and_raise
 from .._logging import get_logger
 from ..io.project_store import load_model_run_artifact_refs
-from .._workflow import recipe_id_for, resolve_sample_set, resolve_signal_domain
+from .._workflow import preview_sample_set, recipe_id_for, resolve_sample_set, resolve_signal_domain
 from ..modeling import fold_warning_text, stored_hyperparameters
 from ..preprocessing import PreprocessingRecipe
 from ..preprocessing.recipe import format_ranges, parse_ranges
@@ -1172,10 +1172,10 @@ class ModelingView(QWidget):
         self.project_state.datasets_changed.connect(self._update_readiness_status)
         self.project_state.reference_corrections_changed.connect(self._update_readiness_status)
         self.project_state.targets_changed.connect(self._sync_selected_target)
-        self.project_state.rois_changed.connect(self._invalidate_diagnostics_cache)
+        self.project_state.rois_changed.connect(self._invalidate_diagnostics_payload)
         self.project_state.rois_changed.connect(self._update_readiness_status)
         self.project_state.target_assignments_changed.connect(self._update_readiness_status)
-        self.project_state.sample_sets_changed.connect(self._invalidate_diagnostics_cache)
+        self.project_state.sample_sets_changed.connect(self._invalidate_diagnostics_payload)
         self.project_state.sample_sets_changed.connect(self._update_model_status)
         self.project_state.model_runs_changed.connect(self._invalidate_diagnostics_cache)
         self.project_state.model_runs_changed.connect(self._update_model_status)
@@ -1782,13 +1782,11 @@ class ModelingView(QWidget):
             if predicted:
                 text += f" ({predicted} prediction ROI(s) not used)"
             lines.append(text)
-        try:
-            sample_set, _new = resolve_sample_set(
-                rois=state.rois, target_assignments=state.target_assignments,
-                target_id=target_id, recipe_id="recipe_preview", sample_sets={},
-                target_name=self._target_name(target_id))
-        except ValueError as exc:
-            lines.append(f"Cannot fit: {exc}")
+        sample_set = preview_sample_set(  # logs nothing: asking is not a failed fit
+            rois=state.rois, target_assignments=state.target_assignments,
+            target_id=target_id, target_name=self._target_name(target_id))
+        if isinstance(sample_set, str):
+            lines.append(f"Cannot fit: {sample_set}")
             return "\n".join(lines), False
         lines.append(f"The model uses {len(sample_set.roi_ids)} ROIs from "
                      f"{len(sample_set.dataset_ids)} dataset(s).")
@@ -2278,10 +2276,18 @@ class ModelingView(QWidget):
         self._show_selected_model_settings()
 
     def _invalidate_diagnostics_cache(self) -> None:
+        """Forget the model results read from the file (a model was added, renamed or retired:
+        retiring deletes its per-pixel diagnostics) and the payload built from them."""
         self._cached_diagnostics_model_key = None
         self._cached_diagnostics_model_artifact = None
         self._cached_cv_outputs_key = None
         self._cached_cv_outputs = None
+        self._invalidate_diagnostics_payload()
+
+    def _invalidate_diagnostics_payload(self) -> None:
+        """Build the payload again (ROI names, sample labels) from the results already read:
+        an ROI or sample-set change leaves a stored model's results as they are, and reading
+        them again costs seconds on a network drive (plan network-speed, P2)."""
         self._cached_workspace_diagnostics_token = None
         self._cached_workspace_diagnostics_payload = None
 
@@ -2404,27 +2410,33 @@ class ModelingView(QWidget):
             self._fitted_key = self._fit_form.settings_key()
             self._fitted_run_id = model_run_result.model_run.model_run_id
         state = self.project_state
-        try:
-            if sample_set is not None and recipe is not None \
-                    and sample_set.preprocessing_recipe_id not in state.recipes:
+        new_recipe = sample_set is not None and recipe is not None \
+            and sample_set.preprocessing_recipe_id not in state.recipes
+        new_sample_set = sample_set is not None and sample_set.sample_set_id not in state.sample_sets
+
+        def write() -> None:
+            if new_recipe and sample_set is not None and recipe is not None:
                 state.register_recipe(sample_set.preprocessing_recipe_id, recipe.to_dict())
-            if sample_set is not None and sample_set.sample_set_id not in state.sample_sets:
+            if new_sample_set and sample_set is not None:
                 state.create_sample_set(sample_set)
-            self.project_state.finalize_model_run_result(
-                model_run_result=model_run_result,
-                signal_domain=signal_domain,
-            )
-        except Exception as exc:
-            logger.exception("Persisting the fitted model failed")
-            self._on_job_error("Fit model failed", str(exc))
-            return
-        self._last_sample_set_id = model_run_result.model_run.sample_set_id
-        fitted = model_run_result.model_run
-        if fitted is not None:  # the stored run carries the name given when it was saved
-            stored = self.project_state.model_runs.get(fitted.model_run_id) or fitted
-            self._service_status.set_idle(f"Service: model {model_label(stored)}")
-        self._update_model_status()
-        self._update_fit_changed_mark()
+            state.finalize_model_run_result(model_run_result=model_run_result,
+                                            signal_domain=signal_domain)
+
+        def stored(_result: Any) -> None:
+            self._last_sample_set_id = model_run_result.model_run.sample_set_id
+            fitted = model_run_result.model_run
+            if fitted is not None:  # the stored run carries the name given when it was saved
+                run = self.project_state.model_runs.get(fitted.model_run_id) or fitted
+                self._service_status.set_idle(f"Service: model {model_label(run)}")
+            self._update_model_status()
+            self._update_fit_changed_mark()
+
+        # The model's per-pixel diagnostics take seconds to write on a network drive: in a
+        # job behind a progress window (plan network-speed, P4).
+        state.write_in_background(window=self.window(), text="Saving the model in the project…",
+                                  write=write, on_done=stored,
+                                  on_error=lambda message: self._on_job_error("Fit model failed",
+                                                                              message))
 
     def _on_job_error(self, title: str, message: str) -> None:
         self._service_status.set_idle("Service: idle")

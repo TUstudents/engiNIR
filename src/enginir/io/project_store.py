@@ -53,6 +53,8 @@ import numpy as np
 from enginir._checks import log_and_raise
 from enginir._logging import get_logger
 
+from . import _file_access
+
 from ._hdf5_groups import (
     MAX_ATTRIBUTE_VECTOR,
     PROJECT_COMPRESSION,
@@ -148,6 +150,12 @@ def create_project(path: PathLike, *, project_id: str | None = None) -> None:
     """
     now = _now_iso()
     writer = file_writer_label()
+    with _file_access.writing(path):
+        _create_project_file(path, project_id, now, writer)
+    logger.info("Created project {}", path)
+
+
+def _create_project_file(path: PathLike, project_id: str | None, now: str, writer: str) -> None:
     try:
         handle = h5py.File(path, "w")
     except OSError as exc:
@@ -165,7 +173,6 @@ def create_project(path: PathLike, *, project_id: str | None = None) -> None:
         )
         for name in PROJECT_TOP_LEVEL_GROUPS[1:]:
             f.create_group(name)
-    logger.info("Created project {}", path)
 
 
 def load_project_store(
@@ -635,19 +642,21 @@ def compact_project(path: PathLike) -> tuple[int, int]:
     removed datasets or ROIs); the space is only reused. Every group, array and
     attribute is copied as stored (same values, dtypes and compression) into a new
     file beside it, which is checked and then replaces the project in one rename.
-    The project is unchanged if anything fails.
+    The project is unchanged if anything fails. No other thread of this process reads
+    or writes the project meanwhile (the file is replaced at the end).
     """
     source = Path(path)
     temporary = source.with_name(source.name + ".compacting")
     before = source.stat().st_size
     try:
-        with _open_project(source) as f, h5py.File(temporary, "w") as copy:
-            copy.attrs.update(dict(f.attrs))
-            for name in f:
-                f.copy(f[name], copy, name=name)
-        with _open_project(temporary):  # the copy is a project in the current format
-            pass
-        os.replace(temporary, source)
+        with _file_access.writing(source):
+            with _open_project(source) as f, h5py.File(temporary, "w") as copy:
+                copy.attrs.update(dict(f.attrs))
+                for name in f:
+                    f.copy(f[name], copy, name=name)
+            with _open_project(temporary):  # the copy is a project in the current format
+                pass
+            os.replace(temporary, source)
     except BaseException:
         temporary.unlink(missing_ok=True)
         raise
@@ -878,7 +887,7 @@ def load_roi_spectra(path: PathLike, hdf5_key: str) -> np.ndarray:
 def load_roi_spectra_batch(path: PathLike, hdf5_keys: Iterable[str]) -> dict[str, np.ndarray]:
     """Return ``{hdf5_key: spectra}`` for several ROIs, opening the file once."""
     spectra: dict[str, np.ndarray] = {}
-    with h5py.File(path, "r") as f:
+    with _read_file(path) as f:
         for key in map(str, hdf5_keys):
             if key not in f:
                 log_and_raise("HDF5 key '{}' not found in {}", key, path, error=KeyError)
@@ -908,7 +917,7 @@ def load_roi_spectra_matrix(
         ``{hdf5_key: slice}`` with the rows of every ROI in ``matrix``.
     """
     keys = [str(key) for key in hdf5_keys]
-    with h5py.File(path, "r") as f:
+    with _read_file(path) as f:
         datasets = []
         for key in keys:
             dataset = f.get(key)
@@ -933,7 +942,7 @@ def load_roi_spectra_matrix(
 def load_roi_spectra_dtypes(path: PathLike, hdf5_keys: Iterable[str]) -> dict[str, np.dtype]:
     """The stored dtype of each ROI spectra dataset, read from HDF5 metadata only."""
     dtypes: dict[str, np.dtype] = {}
-    with h5py.File(path, "r") as f:
+    with _read_file(path) as f:
         for key in (str(k) for k in hdf5_keys):
             dataset = f.get(key)
             if not isinstance(dataset, h5py.Dataset):
@@ -1125,12 +1134,23 @@ def _validate_payload(label: str, location: str, payload: dict[str, Any],
 
 
 @contextmanager
+def _read_file(path: PathLike) -> Iterator[h5py.File]:
+    """Open a project file read-only, sharing it with other reads of this process (P7)."""
+    with _file_access.reading(path), h5py.File(path, "r") as f:
+        yield f
+
+
+@contextmanager
 def _open_project(path: PathLike, *, writable: bool = False) -> Iterator[h5py.File]:
     """Open and validate a project; after a successful write, set ``FileWriter`` and ``updated_at``.
 
     Both change together and only after the write succeeded; reading changes nothing.
+    A write waits for the reads other threads of this process have open, and reads
+    wait for a write (:mod:`enginir.io._file_access`): HDF5 refuses to open a file for
+    writing while the process reads it.
     """
-    with h5py.File(path, "r+" if writable else "r") as f:
+    access = _file_access.writing(path) if writable else _file_access.reading(path)
+    with access, h5py.File(path, "r+" if writable else "r") as f:
         _check_project_file(f, path)
         yield f
         if writable:

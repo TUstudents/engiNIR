@@ -594,6 +594,18 @@ one binning in a project. A model predicts only scans binned like it: a scan
 added from **Predict** gets the model's binning. In a map of a whole scan, the
 blocks at the scan's own reference frames mix reference and sample frames.
 
+While a dataset is read, the status bar shows how much of an HDF5 file is
+read ("Loading dataset: stream_hsi.h5 (40 %)"); on a slow network drive a
+scan can take a minute or more. The window stays usable meanwhile.
+
+Storing ROIs, saving a fitted model and **File > Compact Project** write
+megabytes into the project; on a network drive that takes seconds per ROI or
+model. Meanwhile the window takes no input and, after a moment, a progress
+window says what is written ("Storing 5 ROIs in the project…"); nothing can be
+edited until it has ended. A project and its scans on a slow network drive
+(1-2 MB/s) are much faster on a local disk: copy them there (engiNIR finds
+moved data files next to the project) and copy the project back when done.
+
 The dialog asks for no signal unit: DN, reflectance and absorbance are
 chosen in Explore and in **Fit Model**. Only a file that already holds
 corrected values (floating point) asks what it holds, reflectance or

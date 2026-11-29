@@ -56,7 +56,50 @@ its own plan (`plans/pixel-binning.md`) and the 2.0 items are in
 13. **Rare flakiness, not reproduced since:** a hang in garbage collection, a
     hang of the two-window tests, a Qt `commitData` warning when editing the
     ROI table, a stall of the full run. A fault in any later CI run reopens
-    `G37`.
+    `G37`. **Two new stalls on 2026-11-24 (1.8.1):** CI `gates (3.13)` on
+    tag `v1.8.1` hung 90 s in
+    `test_window.py::test_every_menu_shortcut_is_unique_and_go_to_opens_each_step`
+    at `_viewer.py` `_on_workspace_tab_changed`, the `QDockWidget.raise_()` of
+    the Models dock when Go To switches from Values (ROI table in front) to
+    Model; the rerun and the same commit on `main` passed. Locally the full
+    run hung in `test_project_rois.py::test_the_view_button_switches_layout_and_stretch`
+    inside a pyqtgraph resize, and the per-test timeout did not end the
+    process (killed after 24 min; the file passed 5 times alone). Both under
+    `QT_QPA_PLATFORM=offscreen`, both in plain Qt calls, neither reproduced.
+    Next: find out whether raising a tabified dock can block outside
+    offscreen too (the real window on Windows), and why the 60 s
+    `pytest-timeout` (method `thread`, already set) did not end the local run.
+
+14. **Python 3.15:** h5py 3.16.0 has no cp315 wheels (2026-11-24), so
+    `uv tool install enginir` on a machine whose newest Python is 3.15 tried to
+    build h5py and failed (no `libhdf5.so`). The install docs now name
+    `--python 3.13`. `requires-python = ">=3.12,<3.15"` does not help: uv
+    ignores upper bounds of `requires-python` (tested 2026-11-24, uv 0.13.5:
+    a capped wheel served from an index with `data-requires-python` was
+    installed on 3.15 as "compatible"), and `uv tool install` does not read a
+    package's lock or `.python-version`. When h5py ships cp315 wheels, add
+    3.15 to the CI matrix.
+
+15. **From engiNIR-PRINT (report of 2026-11-25), for 1.9 or 2.0; PRINT does not
+    wait.** PRINT records each job as an engiNIR project holding the job's model
+    and its provenance chain plus a group of its own (`Project.open` warns once
+    about the unknown group; the copied model predicts as the original). Today
+    PRINT copies the chain with h5py by following ids from the model run, so it
+    depends on the file format.
+    - `Project.copy_model(model_run_id, path)`: write a model run with its
+      provenance chain into a new or existing project; also lets the viewer hand
+      a model to a line without the whole project (relates to the 2.0 method
+      file).
+    - A job-file group in engiNIR (PRINT's group is laid out like engiNIR's
+      objects), so the viewer could open a printing job.
+    - `false_color_image(..., wavelengths=)` for files without wavelengths,
+      instead of band indices.
+    PRINT sets `HDF5_USE_FILE_LOCKING=FALSE` itself, so no lock-free open is
+    needed in engiNIR unless the check on the Kestreleye PC finds a problem.
+    PRINT's note that `docs/hdf5_format.md` and the schema contract still say
+    `viewer-v3` and `calibrations/` was checked: both describe `enginir-1.7`
+    and `reference_corrections/` (old names appear only in the migration
+    notes), so it read an older copy.
 
 ## Done since the review
 

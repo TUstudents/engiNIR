@@ -850,6 +850,50 @@ def test_load_hdf5_supports_frame_slices_and_header_only(tmp_path):
     assert header.meta["frames_total"] == 5
 
 
+def test_a_scan_is_read_in_blocks_of_whole_chunks_with_its_progress(tmp_path, monkeypatch):
+    """h5py runs one call at a time per process: a scan read in one call kept every other
+    h5py call (a save of the window) waiting for the whole read, 98 s on a network drive
+    (plan network-speed, P1)."""
+    import h5py
+
+    from enginir.io import hdf5_io, load_hdf5, load_spectra
+
+    cube = np.arange(20 * 4 * 5, dtype=np.uint16).reshape(20, 4, 5)
+    path = tmp_path / "stream_hsi.h5"
+    with h5py.File(path, "w") as f:  # a KestrelEye layout: 'data', chunks of 3 frames
+        f.create_dataset("data", data=cube, chunks=(3, 4, 5))
+    frame_bytes = 4 * 5 * 2
+    monkeypatch.setattr(hdf5_io, "_BLOCK_BYTES", 7 * frame_bytes)  # 7 frames: blocks of 6
+
+    reads: list[int] = []
+    real_getitem = h5py.Dataset.__getitem__
+
+    def counting(self, key, *args, **kwargs):
+        block = real_getitem(self, key, *args, **kwargs)
+        if self.ndim == 3:
+            reads.append(int(np.shape(block)[0]))
+        return block
+
+    monkeypatch.setattr(h5py.Dataset, "__getitem__", counting)
+    for frames in (None, slice(1, 20, 2), slice(None, None, -2), slice(17, 3, -1)):
+        reads.clear()
+        expected = cube if frames is None else cube[frames]
+        np.testing.assert_array_equal(load_hdf5(path, frames=frames).X, expected)
+        assert len(reads) > 1 and max(reads) <= 6, (frames, reads)
+
+    progress: list[tuple[int, int]] = []
+    load_spectra(path, progress=lambda done, total: progress.append((done, total)))
+    assert progress[-1] == (20, 20) and [done for done, _ in progress] == sorted(
+        done for done, _ in progress)
+    load_spectra(_csv_file(tmp_path), progress=lambda *_: pytest.fail("csv reports none"))
+
+
+def _csv_file(tmp_path: Path) -> Path:
+    path = tmp_path / "source.csv"
+    path.write_text("sample,1000,1100\na,1.0,2.0\nb,3.0,4.0\n", encoding="utf-8")
+    return path
+
+
 def test_load_hdf5_supports_blosc_compressed_data_dataset(tmp_path):
     import h5py
     import hdf5plugin

@@ -633,12 +633,21 @@ class EDAView(QWidget):
                               pixels=self.state.cube[cell.frames[0]:cell.frames[1] + 1],
                               preview_recipe=self.state.recipe, grid_cell=cell, job=job)
                      for cell in cells]
-            self.project_state.add_rois(built)
         except (OSError, ValueError, KeyError) as exc:
             logger.error("ROI grid not stored: {}", exc)
             QMessageBox.warning(self.window(), "ROI grid not stored", str(exc))
             return
-        self._canvas.select_roi(built[0][0].roi_id)
+
+        def failed(message: str) -> None:
+            logger.error("ROI grid not stored: {}", message)
+            QMessageBox.warning(self.window(), "ROI grid not stored", message)
+
+        # Seconds per ROI on a network drive: written in a job (plan network-speed, P4).
+        self.project_state.write_in_background(
+            window=self.window(), text=f"Storing {len(built)} ROIs in the project…",
+            write=lambda: self.project_state.add_rois(built),
+            on_done=lambda _result: self._canvas.select_roi(built[0][0].roi_id),
+            on_error=failed)
 
     def _delete_roi_btn_clicked(self) -> None:
         roi_id = self._selected_roi_id_provider()
@@ -715,24 +724,35 @@ class EDAView(QWidget):
             dataset, reference_correction, name=dlg.roi_name, frames=(left, right), rows=(top, bottom),
             pixels=self.state.cube[left:right + 1], preview_recipe=self.state.recipe,
             job=dlg.job)
-        self.project_state.add_roi(roi, spectra,
-                                   dark_ref_spectra=None if refs is None else refs[0],
-                                   white_ref_spectra=None if refs is None else refs[1])
-        self._canvas.select_roi(roi.roi_id)
-        self._canvas.roi_selected.emit(roi.roi_id)
+        target_value = dlg.target_value
 
-        current_target = self._current_target_provider()
-        if current_target is not None and dlg.target_value is not None:
-            from ..project import TargetAssignment
+        def stored(_result: Any) -> None:
+            self._canvas.select_roi(roi.roi_id)
+            self._canvas.roi_selected.emit(roi.roi_id)
+            current_target = self._current_target_provider()
+            if current_target is not None and target_value is not None:
+                from ..project import TargetAssignment
 
-            self.project_state.assign_target_to_roi(
-                TargetAssignment(
-                    roi_id=roi.roi_id,
-                    target_id=current_target.target_id,
-                    value=dlg.target_value,
-                    assigned_at=now_iso(),
+                self.project_state.assign_target_to_roi(
+                    TargetAssignment(
+                        roi_id=roi.roi_id,
+                        target_id=current_target.target_id,
+                        value=target_value,
+                        assigned_at=now_iso(),
+                    )
                 )
-            )
+
+        def failed(message: str) -> None:
+            logger.error("ROI not stored: {}", message)
+            QMessageBox.warning(self.window(), "ROI not stored", message)
+
+        # Seconds on a network drive: written in a job (plan network-speed, P4).
+        self.project_state.write_in_background(
+            window=self.window(), text=f"Storing ROI '{roi.name}' in the project…",
+            write=lambda: self.project_state.add_roi(
+                roi, spectra, dark_ref_spectra=None if refs is None else refs[0],
+                white_ref_spectra=None if refs is None else refs[1]),
+            on_done=stored, on_error=failed)
 
     def _ensure_current_dataset_context(self) -> tuple[DatasetRecord, ReferenceCorrection] | None:
         """Register the attached dataset and its current reference correction (or reuse them).

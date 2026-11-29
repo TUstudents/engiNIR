@@ -556,16 +556,15 @@ def _diagnostics(model: Model, keys: tuple[str, ...]) -> dict[str, Any]:
     ``Model.diagnostics`` reads every array, including per-pixel scores;
     the checks need a few per-ROI ones.
     """
-    from .io import project_store as store
-
-    refs = store.load_model_run_artifact_refs(model.project.path, model.record.model_run_id,
-                                              keys=("cv_outputs",))
-    found = {key: value for key, value in refs.get("cv_outputs", {}).items() if key in keys}
     import h5py
+
+    found = {key: value for key, value in model._stored_cv_outputs().items() if key in keys}
 
     from .io._hdf5_groups import read_mapping
 
-    with h5py.File(model.project.path, "r") as handle:
+    from .io import _file_access
+
+    with _file_access.reading(model.project.path), h5py.File(model.project.path, "r") as handle:
         group = handle.get(f"model_runs/{model.record.model_run_id}/artifact_refs/diagnostics")
         if isinstance(group, h5py.Group):
             # Short vectors (a model of 16 ROIs or fewer) are stored as attributes.

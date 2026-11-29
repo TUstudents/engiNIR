@@ -9,6 +9,8 @@ from PyQt6.QtWidgets import QFileDialog, QMessageBox
 from matplotlib.image import imread
 import numpy as np
 import pytest
+
+from tests._qt import wait_for_writes
 from enginir.project import FitSpec
 from enginir.viewer._app import ensure_app
 from enginir.viewer._ui_helpers import PROJECT_SAVE_FILTER, ask_save_path
@@ -128,6 +130,7 @@ def test_training_roi_selection_persists_absorbance_calibration_context(
     )
 
     view.on_training_roi_selected(0, 1, 0, 1)
+    wait_for_writes(qapp, project)
 
     roi = next(iter(project.rois.values()))
     reference_correction = project.reference_corrections[roi.reference_correction_id]

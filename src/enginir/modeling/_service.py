@@ -10,7 +10,7 @@ Pixel-level metrics are kept as secondary diagnostics.
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -181,6 +181,41 @@ def plan_sample_set(
         value, or the ROIs have different wavelength axes. Messages name the
         target by ``target_name`` when it is given, else by its id.
     """
+    planned = _plan_sample_set(rois=rois, target_assignments=target_assignments,
+                               target_id=target_id,
+                               preprocessing_recipe_id=preprocessing_recipe_id, roi_ids=roi_ids,
+                               sample_set_id=sample_set_id, created_at=created_at,
+                               target_name=target_name)
+    if isinstance(planned, str):
+        log_and_raise("{}", planned)
+    sample_set, unlabelled, switched = planned
+    if switched:  # a stored sample set keeps its ROIs (sample-set contract §1)
+        logger.warning("ROI(s) of the stored selection are now prediction ROIs and are used "
+                       "as stored: {}", switched)
+    if unlabelled:
+        logger.warning("Skipping {} ROI(s) without a value for target '{}': {}",
+                       len(unlabelled), target_id, unlabelled)
+    return sample_set
+
+
+def _plan_sample_set(
+    *,
+    rois: Mapping[str, TrainingROI],
+    target_assignments: Mapping[tuple[str, str], TargetAssignment],
+    target_id: str,
+    preprocessing_recipe_id: str,
+    roi_ids: list[str] | None,
+    sample_set_id: str | None,
+    created_at: str | None,
+    target_name: str | None,
+) -> tuple[SampleSet, list[str], list[str]] | str:
+    """The selection rules of :func:`plan_sample_set`, without logging.
+
+    Returns the sample set with the ids of the ROIs left out for lack of a value
+    and the names of stored-selection ROIs that are prediction ROIs now, or the
+    reason there is no sample set. The caller logs: a fit refuses and logs the
+    reason; a readiness display only shows it (plan network-speed, P6).
+    """
     target_label = target_name or target_id
     explicit = roi_ids is not None
     selected = ([roi_id for roi_id, roi in rois.items() if roi.job != "prediction"]
@@ -188,45 +223,37 @@ def plan_sample_set(
     left_out = 0 if explicit else sum(
         1 for roi_id, roi in rois.items()
         if roi.job == "prediction" and (roi_id, target_id) in target_assignments)
+    no_value = ("No calibration ROI has a value for target '{}' ({} prediction ROI(s) with a "
+                "value left out)".format(target_label, left_out) if left_out else None)
     if not selected:
-        if left_out:
-            log_and_raise("No calibration ROI has a value for target '{}' ({} prediction ROI(s) "
-                          "with a value left out)", target_label, left_out)
+        if no_value:
+            return no_value
         if not explicit and rois:
-            log_and_raise("Every ROI is a prediction ROI; a model needs calibration ROIs")
-        log_and_raise("No ROIs selected for the calibration set")
+            return "Every ROI is a prediction ROI; a model needs calibration ROIs"
+        return "No ROIs selected for the calibration set"
     repeated = sorted(roi_id for roi_id, count in Counter(selected).items() if count > 1)
     if repeated:
-        log_and_raise("ROI(s) selected more than once for the calibration set: {}", repeated)
+        return "ROI(s) selected more than once for the calibration set: {}".format(repeated)
     labelled: list[TrainingROI] = []
     unlabelled: list[str] = []
     for roi_id in selected:
         if roi_id not in rois:
-            log_and_raise("Unknown ROI '{}' selected for the calibration set", roi_id)
+            return "Unknown ROI '{}' selected for the calibration set".format(roi_id)
         if (roi_id, target_id) in target_assignments:
             labelled.append(rois[roi_id])
         else:
             unlabelled.append(roi_id)
     if not labelled:
-        if left_out:
-            log_and_raise("No calibration ROI has a value for target '{}' ({} prediction ROI(s) "
-                          "with a value left out)", target_label, left_out)
-        log_and_raise("No selected ROI has a value for target '{}'", target_label)
-    switched = [roi.name for roi in labelled if roi.job == "prediction"]
-    if explicit and switched:  # a stored sample set keeps its ROIs (sample-set contract §1)
-        logger.warning("ROI(s) of the stored selection are now prediction ROIs and are used "
-                       "as stored: {}", switched)
-    if unlabelled:
-        logger.warning("Skipping {} ROI(s) without a value for target '{}': {}",
-                       len(unlabelled), target_id, unlabelled)
+        return no_value or "No selected ROI has a value for target '{}'".format(target_label)
+    switched = [roi.name for roi in labelled if roi.job == "prediction"] if explicit else []
     wavelengths = labelled[0].wavelengths
     for roi in labelled[1:]:
         if roi.wavelengths.shape != wavelengths.shape or not np.allclose(
             roi.wavelengths, wavelengths, atol=1e-6, rtol=0.0
         ):
-            log_and_raise("ROI '{}' has a different wavelength axis than ROI '{}'", roi.name,
-                          labelled[0].name)
-    return SampleSet(
+            return "ROI '{}' has a different wavelength axis than ROI '{}'".format(
+                roi.name, labelled[0].name)
+    sample_set = SampleSet(
         sample_set_id=sample_set_id or new_id(),
         roi_ids=[roi.roi_id for roi in labelled],
         target_id=target_id,
@@ -235,6 +262,7 @@ def plan_sample_set(
         created_at=created_at or now_iso(),
         **SAMPLE_SET_SEMANTICS,
     )
+    return sample_set, unlabelled, switched
 
 
 def build_sample_set(
@@ -1243,30 +1271,43 @@ def roi_spectrum_summaries(
     signal: dict[str, np.ndarray] = {}
     skipped: dict[str, str] = {}
     by_id = {roi.roi_id: roi for roi in rois}
+    readable: list[tuple[TrainingROI, SignalDomainContract | None]] = []
     for roi_id, roi in by_id.items():
-        if cancelled():
-            break
         dataset, reference_correction = datasets[roi.dataset_id], reference_corrections[roi.reference_correction_id]
-        key = f"/rois/{roi_id}/spectra"
         reason = _signal_unit_unavailable(reference_correction, signal_unit)
         if reason:
             skipped[roi_id] = reason
             continue
         if signal_unit == "DN":  # raw counts as stored; no conversion
-            raw = load_roi_spectra_batch(project_path, [key])[key]
-            signal[roi_id] = np.asarray(raw, dtype=_WORKING_DTYPE)
+            readable.append((roi, None))
             continue
         try:
-            domain = SignalDomainContract.for_training_data(
-                dataset=dataset, reference_correction=reference_correction, required_signal_unit=signal_unit)
-            raw = load_roi_spectra_batch(project_path, [key])[key]
-            # One ROI's reference snapshot at a time: together they can be large.
-            snapshot = next(iter(iter_roi_reference_spectra(project_path, [roi_id])))[1]
-            signal[roi_id] = roi_to_signal_domain(
-                raw, roi=roi, dataset=dataset, reference_correction=reference_correction, snapshot=snapshot,
-                signal_domain=domain)
+            readable.append((roi, SignalDomainContract.for_training_data(
+                dataset=dataset, reference_correction=reference_correction,
+                required_signal_unit=signal_unit)))
         except ValueError as exc:
             skipped[roi_id] = str(exc)
+    # A few ROIs per file open: an edit of the window waits for the read in progress
+    # (enginir.io._file_access), so a batch stays short (plan network-speed, P3).
+    for batch in _read_batches(readable):
+        if cancelled():
+            break
+        keys = {roi.roi_id: f"/rois/{roi.roi_id}/spectra" for roi, _domain in batch}
+        raw = load_roi_spectra_batch(project_path, keys.values())
+        snapshots = (dict(iter_roi_reference_spectra(project_path, keys))
+                     if signal_unit != "DN" else {})
+        for roi, domain in batch:
+            values = raw[keys[roi.roi_id]]
+            if domain is None:
+                signal[roi.roi_id] = np.asarray(values, dtype=_WORKING_DTYPE)
+                continue
+            try:
+                signal[roi.roi_id] = roi_to_signal_domain(
+                    values, roi=roi, dataset=datasets[roi.dataset_id],
+                    reference_correction=reference_corrections[roi.reference_correction_id],
+                    snapshot=snapshots.get(roi.roi_id), signal_domain=domain)
+            except ValueError as exc:
+                skipped[roi.roi_id] = str(exc)
     summaries: dict[str, RoiSpectrumSummary] = {}
     if not signal:
         return summaries, skipped
@@ -1284,6 +1325,27 @@ def roi_spectrum_summaries(
             roi_id, pixels.mean(axis=0), p05.astype(_WORKING_DTYPE),
             median.astype(_WORKING_DTYPE), p95.astype(_WORKING_DTYPE))
     return summaries, skipped
+
+
+#: Bytes of stored ROI spectra (uint16 estimated) read per file open by
+#: :func:`roi_spectrum_summaries`: a 7 MB ROI is read alone, small ROIs together.
+_READ_BATCH_BYTES = 4 << 20
+
+
+def _read_batches(rois: Sequence[tuple[TrainingROI, Any]]) -> Iterator[list[tuple[TrainingROI, Any]]]:
+    """``rois`` in order, in batches of about :data:`_READ_BATCH_BYTES` (at least one ROI)."""
+    batch: list[tuple[TrainingROI, Any]] = []
+    size = 0
+    for item in rois:
+        roi = item[0]
+        roi_bytes = int(roi.n_pixels) * len(roi.wavelengths) * 2
+        if batch and size + roi_bytes > _READ_BATCH_BYTES:
+            yield batch
+            batch, size = [], 0
+        batch.append(item)
+        size += roi_bytes
+    if batch:
+        yield batch
 
 
 def _signal_unit_unavailable(reference_correction: ReferenceCorrection, unit: str) -> str:

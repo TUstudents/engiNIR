@@ -35,7 +35,7 @@ from .modeling import (
     propose_bands,
     stored_hyperparameters,
 )
-from .modeling._service import fold_groups
+from .modeling._service import _plan_sample_set, fold_groups
 from .prediction import (
     PredictionResult,
     build_dataset_ref_from_spectral_data,
@@ -121,6 +121,10 @@ class Project:
         self.path = os.path.abspath(os.fspath(path))
         #: Where each dataset's data file was found this session (None: not found).
         self._found: dict[str, DataFileCandidate | None] = {}
+        #: Per model run: its ``cv_outputs`` (per-ROI vectors), read once for the checks.
+        #: A stored model run never changes (retiring it removes per-pixel diagnostics
+        #: only), so nothing invalidates an entry.
+        self._cv_outputs: dict[str, dict[str, Any]] = {}
         self._reload(store_contents)
 
     @classmethod
@@ -1477,9 +1481,24 @@ class Model:
                            "{} would group the ROIs differently", self.name, spec.group_by,
                            "sample labels" if spec.group_by == "sample" else "target values")
 
+    def _stored_cv_outputs(self) -> dict[str, Any]:
+        """The model's ``cv_outputs`` (ROI ids, measured and cross-validated values per ROI),
+        read once per session.
+
+        The checks ask for them after every change; reading only this group, not the
+        per-pixel diagnostics, keeps that cheap on a network drive (plan network-speed, P2).
+        """
+        run_id = self.record.model_run_id
+        cache = self.project._cv_outputs
+        if run_id not in cache:
+            refs = store.load_model_run_artifact_refs(self.project.path, run_id,
+                                                      keys=("cv_outputs",))
+            cache[run_id] = dict(refs.get("cv_outputs") or {})
+        return cache[run_id]
+
     def _changed_values(self, sample_set: SampleSet) -> list[str]:
         """Ids of ROIs whose current reference value differs from the one the model used."""
-        stored = self.diagnostics
+        stored = self._stored_cv_outputs()
         if "roi_ids" not in stored or "y_true_roi" not in stored:
             return []
         assignments = self.project.workspace.target_assignments
@@ -2209,6 +2228,27 @@ def resolve_sample_set(
                               target_name=target_name)
     stored = _existing(sample_sets.values(), planned, _same_sample_set)
     return stored, stored is planned
+
+
+def preview_sample_set(
+    *,
+    rois: Mapping[str, TrainingROI],
+    target_assignments: Mapping[tuple[str, str], TargetAssignment],
+    target_id: str,
+    target_name: str | None = None,
+) -> SampleSet | str:
+    """The sample set a fit of ``target_id`` would use now, or why there is none, as text.
+
+    The rules of :func:`resolve_sample_set` (every calibration ROI with a value,
+    one wavelength axis), for a display of whether a fit is possible: it logs
+    nothing, because asking is not a failed fit. The viewer asks after every
+    change (plan network-speed, P6); :func:`resolve_sample_set` logs and raises.
+    """
+    planned = _plan_sample_set(rois=dict(rois), target_assignments=dict(target_assignments),
+                               target_id=target_id, preprocessing_recipe_id="recipe_preview",
+                               roi_ids=None, sample_set_id=None, created_at=None,
+                               target_name=target_name)
+    return planned if isinstance(planned, str) else planned[0]
 
 
 def resolve_dataset(
