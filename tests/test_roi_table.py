@@ -246,3 +246,27 @@ def test_the_dataset_column_shows_the_file_name_and_rows_stay_grouped_by_file(tm
     assert "run_1" in model.index(0, 0).data(Qt.ItemDataRole.ToolTipRole)
     model.sort(0, Qt.SortOrder.DescendingOrder)
     assert [model.index(r, 1).data() for r in range(4)] == ["a2", "c2", "b1", "d1"]
+
+
+def test_one_value_edit_reloads_the_table_once_and_labels_its_files_once(qapp, table,
+                                                                          monkeypatch):
+    """A value edit reloaded the table three times and worked out the file labels once
+    per cell (plan network-speed, P5)."""
+    from enginir.viewer import _state
+
+    widget = table
+    state = widget.project_state
+    reloads: list[int] = []  # an unchanged layout reloads as one dataChanged over all cells
+    widget.model.dataChanged.connect(lambda *_a: reloads.append(1))
+    widget.model.modelReset.connect(lambda: reloads.append(1))
+    labelled: list[int] = []
+    real_labels = _state.data_file_labels
+    monkeypatch.setattr(_state, "data_file_labels",
+                        lambda *a, **k: labelled.append(1) or real_labels(*a, **k))
+    target_id = next(iter(state.targets))
+    roi_id = next(iter(state.rois))
+    state.set_roi_values([(roi_id, target_id, 4.25)])
+    qapp.processEvents()
+    assert len(reloads) == 1, reloads
+    assert len(labelled) <= 2, "the short and the full labels, once per mirror"
+    assert "4.25" in [cell for row in _cells(widget) for cell in row]

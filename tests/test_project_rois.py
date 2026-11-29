@@ -429,3 +429,52 @@ def test_the_tab_reads_only_rois_it_has_not_summarized_yet(qapp, trays, monkeypa
         assert set(view._summaries) == set(state.rois)
     finally:
         window.close()
+
+
+def test_the_plots_redraw_only_when_what_they_show_changed(qapp, trays, monkeypatch):
+    """Every value edit redrew the means and pixel plots and built the value color map
+    once per tile (plan network-speed, P5)."""
+    from enginir.viewer import _project_rois
+
+    project, _paths = trays
+    project.add_target("Moisture", unit="%")
+    window = _open(qapp, project)  # the Project ROIs tab shows API
+    try:
+        window.show_step("rois")
+        view = window._project_rois
+        _settle(qapp, view)
+        means: list[int] = []
+        pixels: list[int] = []
+        real_means, real_pixels = view.means.update_data, view.pixels.update_data
+        monkeypatch.setattr(view.means, "update_data",
+                            lambda payload: means.append(1) or real_means(payload))
+        monkeypatch.setattr(view.pixels, "update_data",
+                            lambda payload: pixels.append(1) or real_pixels(payload))
+        colormaps: list[int] = []
+        real_colormap = _project_rois.value_colormap
+        monkeypatch.setattr(_project_rois, "value_colormap",
+                            lambda *a: colormaps.append(1) or real_colormap(*a))
+        state = window.project_state
+        ids = {roi.name: roi.roi_id for roi in state.rois.values()}
+        moisture = next(t for t, ref in state.targets.items() if ref.name == "Moisture")
+        api = next(t for t, ref in state.targets.items() if ref.name == "API")
+
+        state.set_roi_values([(ids["tray_a-A1"], moisture, 9.0)])
+        _settle(qapp, view)
+        assert means == [] and pixels == [], "a value of a target not shown changes no plot"
+        assert len(colormaps) <= 1, "one color map per recoloring, not one per tile"
+
+        state.set_roi_values([(ids["tray_a-A2"], api, 6.5)])
+        _settle(qapp, view)
+        assert means == [1] and pixels == [], "the shown target's value: the means plot"
+
+        window.show_step("model")
+        qapp.processEvents()
+        state.set_roi_values([(ids["tray_a-A1"], api, 3.5)])
+        _settle(qapp, view)
+        assert means == [1], "a hidden tab draws nothing"
+        window.show_step("rois")
+        _settle(qapp, view)
+        assert means == [1, 1], "it draws once when shown"
+    finally:
+        window.close()

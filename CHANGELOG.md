@@ -39,6 +39,13 @@ The viewer on a slow network drive (plan `plans/network-speed.md`).
   ROIs it has not summarized; with MSC or EMSC, which learn from all shown
   ROIs, a new ROI still reads all. Small ROIs are read together, a few per
   file open, for the summaries and the tiles.
+- **Less work per table edit.** A value edit reloaded the ROI table three
+  times, worked out the data file labels once per cell, built the value
+  color map once per tile and redrew the Project ROIs plots even when they
+  showed nothing that changed. Now the table reloads once, the labels are
+  kept with the project's mirror, the color map is built once per
+  recoloring, and the plots redraw only when what they show changed (a
+  hidden tab draws when it is shown).
 - **No false errors in the log.** The Fit page asks after every change
   whether a fit is possible; asking logged `ERROR No selected ROI has a
   value for target ...` and, after every value edit, a warning listing every

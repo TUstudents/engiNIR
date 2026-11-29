@@ -1,6 +1,6 @@
 # The viewer on a network drive (1.8.2)
 
-Status: planned 2026-11-27, not started. From the user's report of 2026-11-26
+Status: planned 2026-11-27; P0-P7 done 2026-11-29 (branch `network-speed`), for 1.8.2. From the user's report of 2026-11-26
 (1.8.1 on Windows, project and scans on the network drive `Z:`): Add Dataset
 takes long before the scan is shown, new ROIs stay gray for about half a
 minute, the Model step is slow at first and later too, and editing values in
@@ -184,17 +184,27 @@ modal progress window.
   window closable; `writing` left set after a failure. Tests that store ROIs
   through the viewer wait for the write (`tests/_qt.wait_for_writes`).
 
-### P5. Less UI work per edit (cause 5)
+### P5. Less UI work per edit (cause 5) - done 2026-11-29
 
-- One ROI table reload per change (coalesce the change signals with a 0 ms
-  timer, as the Project ROIs labels already do).
-- `ProjectState` keeps the full data file labels from `_sync`, so the table asks
-  a dict, not `data_file_labels`, per cell.
-- `value_colormap()` and `heat_colormap()` cached per theme.
-- The Project ROIs means plot is drawn only when it is visible and its values
-  changed.
-- Tests: one value edit reloads the table once; a hidden means plot is not
-  drawn. Fault injection for each.
+- The ROI table's filter setters reload only when the filter changed (every
+  edit refreshes the filter choices, which set the same filters again):
+  one reload per edit instead of three.
+- `ProjectState.data_file_full_labels` is computed in `_sync` with the short
+  labels (`data_file_full_label` asked it per table cell: about 500 times
+  per edit).
+- `_value_color` takes the color map; `_color_outlines` and the print
+  rendering build it once per recoloring instead of once per tile. The public
+  `value_colormap()` still returns a new map (callers may change theirs).
+- The Project ROIs means plot redraws only when its values (of the target
+  shown), summaries (`_summaries_version`), prediction ROIs, signal label,
+  message or names changed; the pixel plot only when the selection, its
+  summary or the signal label changed. A hidden tab draws when it is shown.
+- Tests: `test_roi_table.py::test_one_value_edit_reloads_the_table_once_and_labels_its_files_once`,
+  `test_project_rois.py::test_the_plots_redraw_only_when_what_they_show_changed`.
+  Faults injected, each caught: the filters always reload; the full labels
+  per cell; the color map per tile; the means plot always redrawn; the
+  pixel plot always redrawn; a hidden tab draws; a hidden tab never draws
+  once shown.
 
 ### P6. No false errors in the log (cause 6) - done 2026-11-29
 
@@ -312,6 +322,15 @@ Baseline from the development computer (WSL, the same `Z:` share, the user's
 From this computer the share is fast (80 MB/s copy), so the laptop's log
 (36 s per scan, 5.8 s per ROI) is the laptop's connection. The one-call read
 blocking every other h5py call (P1) shows on any drive.
+
+### P5 (2026-11-29)
+
+Five value edits (profiled, Python only): 3.25 s before, 2.07 s after
+(table reload, labels, color map, plots); per edit about 0.3 s became
+about 0.1 s. The longest UI freeze per edit in the harness barely moved
+(0.19-0.26 s against 0.22-0.29 s): the rest is Qt painting the table and the
+window, and the checks refresh after every change. On the laptop the
+seconds per edit were the file reads, removed by P2, P3 and P7.
 
 ### P3 (2026-11-29)
 

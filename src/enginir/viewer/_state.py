@@ -158,6 +158,8 @@ class ProjectState(QObject):
         self.roi_results: list[RoiPredictionSummary] = []
         #: Display label per dataset id: the file name, with its folder when names repeat.
         self.data_file_labels: dict[str, str] = {}
+        #: :attr:`data_file_labels` with the folders in full (asked per table cell).
+        self.data_file_full_labels: dict[str, str] = {}
         self.model_registry: dict[str, Any] = {}
         self.active_model_name: str | None = None
         # Another window's write to the same project re-reads it once, on the next event loop pass.
@@ -380,7 +382,7 @@ class ProjectState(QObject):
 
     def data_file_full_label(self, dataset_id: str) -> str:
         """:meth:`data_file_label` with the folder in full, for lists with room."""
-        return data_file_labels(self.datasets, shorten=False).get(dataset_id, dataset_id)
+        return self.data_file_full_labels.get(dataset_id, dataset_id)
 
     def active_reference_correction(self, dataset_id: str) -> ReferenceCorrection | None:
         """The active reference correction of a registered dataset, if any."""
@@ -769,6 +771,7 @@ class ProjectState(QObject):
         self.sample_sets = dict(ws.sample_sets)
         self.model_runs = dict(ws.model_runs)
         self.data_file_labels = data_file_labels(self.datasets)
+        self.data_file_full_labels = data_file_labels(self.datasets, shorten=False)
 
     def _emit_workspace_signals(self) -> None:
         self.datasets_changed.emit()
