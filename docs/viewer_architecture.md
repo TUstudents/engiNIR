@@ -20,7 +20,7 @@ Developer reference for the `src/enginir/viewer/` module.
 | `_icons.py` | The line icons (Tabler Icons, MIT, `_resources/icons/`) rendered in a theme colour |
 | `_workflow_strip.py` | `WorkflowStrip`: the steps Data → ROIs → Values → Model → Predict under the menu bar (arrows between them, open checks in a round badge), their state from `Project.checks()`; navigation only |
 | `_bottom_panels.py` | `ChecksPanel` (the library's checks with fix buttons) and `ModelsPanel` (models with figures of merit and the library's verdict), tabs of the bottom panel |
-| `_preferences.py` | `Preferences` (stored per user in `preferences.json`, never in a project), `PreferencesDialog` (Edit > Preferences: Appearance, Data and paths, Fitting defaults, Prediction defaults, Plots and export, Performance, Logging, Keyboard); the interface scale (`QT_SCALE_FACTOR`) and BLAS threads act through the environment |
+| `_preferences.py` | `Preferences` (stored per user in `preferences.json`, never in a project), `PreferencesDialog` (Edit > Preferences: Appearance, Data and paths, Fitting defaults, Prediction defaults, Plots and export, Performance, Logging, Keyboard); the interface scale (`QT_SCALE_FACTOR`) and BLAS threads act through the environment; Performance shows the local cache's size with Clear Cache (`enginir._local_cache`) |
 | `_state.py` | `ViewerState` (UI) + `ProjectState` (Qt adapter over `enginir.Project`) |
 | `_write_progress.py` | `WriteProgress`: while a large write runs (`ProjectState.write_in_background`), input and closing the window are blocked and, after 0.4 s, a progress window says what is written |
 | `_canvas.py` | `FalseColorCanvas` (pyqtgraph image surface, crosshair, ROI draw/selection, layout cells with `show_cells`; public) |
@@ -123,11 +123,13 @@ Runtime collections include:
 - `roi_results`: the per-ROI prediction statistics of this session, one `RoiPredictionSummary` per model (`set_roi_results`, signal `roi_results_changed`); `PredictionView` sets them after every recompute and the ROI table shows them as read-only columns; cleared on a project switch, never stored
 - `model_registry` (in-memory fitted model objects)
 
-**Signals:** `project_loaded()`, `datasets_changed()`, `reference_corrections_changed()`, `rois_changed()`, `targets_changed()`, `target_assignments_changed()`, `recipes_changed()`, `signal_domains_changed()`, `sample_sets_changed()`, `model_runs_changed()`, `predictions_changed()`, `model_fitted(str)`, `active_model_changed(str)`, `prediction_completed(str)`, `write_finished()`
+**Signals:** `project_loaded()`, `datasets_changed()`, `reference_corrections_changed()`, `rois_changed()`, `targets_changed()`, `target_assignments_changed()`, `recipes_changed()`, `signal_domains_changed()`, `sample_sets_changed()`, `model_runs_changed()`, `predictions_changed()`, `model_fitted(str)`, `active_model_changed(str)`, `prediction_completed(str)`, `write_finished()`, `write_failed(str)`
 
 **Key methods:**
 - `new_project(path)`, `open_project(path)` — create/load HDF5 project
-- `reload()` — re-read the project; every write (`_written`) schedules it in the other `ProjectState`s of the process on the same project file, so several windows stay in step
+- `reload()` — re-read the project file. Several windows stay in step without it: every write (`_written`) hands the writer's objects to the other `ProjectState`s of the process on the same project file (`Project.update_from`, no file read), which refresh their views on the next event loop pass; a window in its own large write re-reads the file after it
+- small edits (`set_roi_values`, `set_roi_samples`, `set_roi_jobs`, `assign_target_to_roi`, `set_dataset_label`, `rename_model`) run inside `Project.writing_behind(queue)`: checked and mirrored at once, written by the process's write queue of the project file (`enginir._write_queue`, one per file, shared by the windows); every write to the file and every read of its objects waits for it first (`project_store`); a failed write emits `write_failed` after `reload()`; `wait_for_writes(window)` (closing, with a progress window after 0.4 s) and `pending_writes` (viewer contract, Small edits)
+- a project on a network drive is backed up before the session's first write (`io._backups`, set up in `_set_project`): every writer asks `_require_project(action)`, which makes a due backup on a helper thread behind a progress window, except for small edits (`behind=True`), whose backup the write queue makes (viewer contract, Backups and the local cache)
 - `write_in_background(window=, text=, write=, on_done=, on_error=)` — a large write (storing ROIs, saving a fitted model, compacting) in a background job: `writing` is set, the writers' `_written` and change signals are kept and replayed on the UI thread when it ends (also after a failure), then `write_finished`; the checks and the Project ROIs reads wait for it (viewer contract, Large writes)
 - `locate_data_file(dataset_id, path)` — `Dataset.locate`: accept a moved file only if its pixels equal the stored ROI pixels, then update `source_path` and `relative_path`
 - `find_data_file(dataset_id)`, `data_file(dataset_id)` — `Project.find_data_file`: where a data file is this session (next to the project, stored path, drive mapping), never written; the viewer opens, predicts and marks "(not found)" through it
@@ -417,7 +419,7 @@ lifetime):
   Python's cyclic collector could free would be freed at a random moment,
   possibly while Qt paints another window (the crashes this replaced).
 - `HSIViewer.closeEvent` takes the window out of the project refresh
-  (`ProjectState.close`: it leaves `_OPEN_STATES` and stops its reload
+  (`ProjectState.close`: it leaves `_OPEN_STATES` and stops its refresh
   timer) and removes the log sink. The cube, the references and the caches
   are released when Qt has deleted the window (`ViewerState.release_data`,
   the `on_deleted` callback of `keep_open`), not in `closeEvent`: a refresh

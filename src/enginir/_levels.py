@@ -1,5 +1,7 @@
-"""Detector read-out settings: the default levels and the binning factors (a light
-module: the launcher's Preferences and the typed project objects import it)."""
+"""Shared levels: the detector read-out defaults, the binning factors and the significance
+level of the model limits (a light module, importing nothing: the launcher's Preferences and
+the typed project objects import it, so reading or writing a project loads no scikit-learn,
+SciPy or pandas)."""
 
 #: Black and white detector levels used when a dataset is converted to reflectance or
 #: absorbance without reference spectra: the camera has corrected its counts with its own
@@ -12,3 +14,7 @@ DEFAULT_WHITE_LEVEL = 3100
 #: Spatial binning factors a dataset may use: ``k`` averages ``k x k`` blocks of frames
 #: and rows (``enginir.io.bin_blocks``); 1 is no binning.
 BINNING_FACTORS = (1, 2, 3, 4)
+
+#: Significance level of the DModX and T² limits: SIMCA's default 0.95 (DCrit, T²Crit;
+#: sample-set-model-run contract §7.2, prediction-runtime contract).
+LIMIT_LEVEL = 0.95

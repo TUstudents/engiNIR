@@ -856,14 +856,14 @@ def test_a_scan_is_read_in_blocks_of_whole_chunks_with_its_progress(tmp_path, mo
     (plan network-speed, P1)."""
     import h5py
 
-    from enginir.io import hdf5_io, load_hdf5, load_spectra
+    from enginir.io import _blocks, load_hdf5, load_spectra
 
     cube = np.arange(20 * 4 * 5, dtype=np.uint16).reshape(20, 4, 5)
     path = tmp_path / "stream_hsi.h5"
     with h5py.File(path, "w") as f:  # a KestrelEye layout: 'data', chunks of 3 frames
         f.create_dataset("data", data=cube, chunks=(3, 4, 5))
     frame_bytes = 4 * 5 * 2
-    monkeypatch.setattr(hdf5_io, "_BLOCK_BYTES", 7 * frame_bytes)  # 7 frames: blocks of 6
+    monkeypatch.setattr(_blocks, "BLOCK_BYTES", 7 * frame_bytes)  # 7 frames: blocks of 6
 
     reads: list[int] = []
     real_getitem = h5py.Dataset.__getitem__

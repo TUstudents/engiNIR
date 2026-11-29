@@ -14,14 +14,12 @@ import numpy as np
 from scipy.stats import beta, chi2, f
 
 from enginir._checks import as_float_matrix, check_real, log_and_raise
+from enginir._levels import LIMIT_LEVEL  # defined there for the light project layer
 from enginir._logging import get_logger
 
 logger = get_logger(__name__)
 _EPS = 1e-10
 
-#: Significance level of the DModX and T² limits: SIMCA's default 0.95 (DCrit, T²Crit;
-#: sample-set-model-run contract §7.2, prediction-runtime contract).
-LIMIT_LEVEL = 0.95
 
 
 def _as_float64_matrix(value: Any, name: str) -> np.ndarray:

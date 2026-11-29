@@ -803,9 +803,11 @@ helpers replace the existing group for the same id:
 - `save_dataset_ref()`
 - `save_reference_correction()`
 - `save_training_roi()`
-- `save_roi_job()`, `save_roi_sample()` (labels, in place)
+- `save_roi_job()`, `save_roi_sample()` (labels, in place; `save_roi_jobs()`,
+  `save_roi_samples()` for several ROIs in one open)
 - `save_target_definition()`
-- `save_target_assignment()`
+- `save_target_assignment()` (`save_target_assignments()` for several values
+  and removals in one open)
 - `save_preprocessing_recipe()`
 - `save_signal_domain_contract()`
 - `save_sample_set()`
@@ -951,6 +953,11 @@ enginir dependency.
 
 ## 8. Operational notes and limits
 
+- For a project on a network drive, the ROI pixel readers keep a local copy of
+  each ROI's stored pixels (`~/.enginir/cache/rois/<project id>/`, or
+  `$ENGINIR_CACHE_DIR`; at most 400 MB, least recently used first). Not part of
+  the format: a copy is used only if its shape and dtype match the stored
+  dataset, and stored ROI pixels are never overwritten.
 - `load_project_store()` is the canonical v3 read path.
 - `create_project()` creates a fresh file in write mode.
 - Object-specific save helpers replace existing groups for the same id.

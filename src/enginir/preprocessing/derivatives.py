@@ -16,10 +16,10 @@ from enginir._checks import (
 )
 from enginir._logging import get_logger
 
+from ._options import SG_EDGES
+
 logger = get_logger(__name__)
 
-#: Edge handling of :class:`SavitzkyGolay`.
-SG_EDGES = ("interp", "drop")
 
 
 class SavitzkyGolay(TransformerMixin, EnginirEstimator):

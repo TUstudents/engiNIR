@@ -318,9 +318,55 @@ offers to close a window that has not answered for 5 s.
 - the window keeps painting but takes no input and cannot be closed; after a
   short delay (0.4 s) a progress window says what is written; it has no
   Cancel (a single ROI or model write cannot stop half way)
-- small edits (values, sample labels, ROI jobs, names, retiring) stay on the
-  UI thread
 - a failed write shows its error; the window is usable afterwards
+
+## Small edits
+
+Decided 2026-11-29 (plan `plans/project-io.md`, I5): on a slow network drive
+each small edit opened, wrote and closed the project on the UI thread, about
+0.8 s per edit, so typing a column of values froze the window per value.
+
+- target values, sample labels, ROI jobs, dataset names and model names are
+  checked against the project and shown at once; their file write follows
+  in the background (`Project.writing_behind`), through `Project.save_*` as
+  every write
+- one write queue per project file in the process, shared by its windows:
+  edits reach the file in the order they were made, whichever window made
+  them
+- nothing in the process overtakes or misses a queued edit: every other
+  write to the project file and every read of its objects (opening, reading
+  again, a large write) waits for the queued edits first; ROI pixels and
+  stored model arrays, which edits never change, are read without waiting
+- a failed write stops the queue: the edits queued behind it are not
+  written; every window on the project reads it again (so it shows what the
+  file holds) and says which edits were not stored
+- closing a window waits for the project's queued edits; after a short delay
+  (0.4 s) a progress window says that the last edits are written
+- a batch of edits (a pasted column, several rows) is one write
+- other writes (adding datasets, targets, removals, retiring a model) are
+  written at once, after the queued edits
+
+## Backups and the local cache
+
+Decided 2026-11-29 (plan `plans/project-io.md`, I7 and I8): HDF5 has no
+journal, so a write cut off by a lost network connection can damage the whole
+project file; and every session read the ROI pixels of a network project again.
+
+- a project on a network drive (Windows: a UNC path or a network drive;
+  Linux and macOS: an SMB, NFS, AFP, WebDAV or SSH mount; WSL's `/mnt/*`
+  counts as local) is copied to `~/.enginir/backups/<project id>/` before the
+  viewer's first write of a session; the last 3 backups of a project are
+  kept; a project on a local disk is not backed up
+- the backup is a consistent project (no write of the process meanwhile); a
+  small edit's backup is made by the write queue, a large write's by its job,
+  any other write's on a helper thread behind a progress window ("Backing up
+  the project before the first change…"); a failed backup is logged and the
+  write goes on
+- the ROI pixels of a network project are kept in `~/.enginir/cache` (at most
+  400 MB, least recently used first) and read from there in later sessions; a
+  copy whose shape or dtype differs from the stored ROI is read again; Edit >
+  Preferences > Performance shows the cache's size and clears it; neither the
+  cache nor the backups are part of the project format
 
 ## Identity in the viewer
 

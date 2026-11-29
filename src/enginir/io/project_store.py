@@ -52,8 +52,10 @@ import numpy as np
 
 from enginir._checks import log_and_raise
 from enginir._logging import get_logger
+from enginir._write_queue import wait_for_queued_writes
 
-from . import _file_access
+from . import _backups, _block_cache, _file_access, _roi_cache
+from ._blocks import read_rows
 
 from ._hdf5_groups import (
     MAX_ATTRIBUTE_VECTOR,
@@ -150,6 +152,7 @@ def create_project(path: PathLike, *, project_id: str | None = None) -> None:
     """
     now = _now_iso()
     writer = file_writer_label()
+    wait_for_queued_writes(path)  # the file is replaced
     with _file_access.writing(path):
         _create_project_file(path, project_id, now, writer)
     logger.info("Created project {}", path)
@@ -221,7 +224,7 @@ def load_project_store(
     if not include_artifact_arrays:
         artifact_options = {"metadata_only_groups": ("artifact_refs",)}
 
-    with _open_project(path) as f:
+    with _read_metadata(path) as f:
         def read_all(collection: str, **options: Any) -> dict[str, dict[str, Any]]:
             return {key: read_mapping(group, **options) for key, group in f[collection].items()}
 
@@ -333,15 +336,59 @@ def save_target_assignment(
 ) -> None:
     """Save (or replace) the value of one target for one ROI.
 
-    Written to ``/target_assignments/{target_id}/{roi_id}``.
+    Written to ``/target_assignments/{target_id}/{roi_id}``. Several values:
+    :func:`save_target_assignments`, one open of the file for all.
     """
-    _validate_payload("TargetAssignment", f"/target_assignments/{target_id}/{roi_id}",
-                      assignment_dict, {"target_id": target_id, "roi_id": roi_id})
+    save_target_assignments(path, [(target_id, roi_id, assignment_dict)], compression=compression)
+
+
+def save_target_assignments(
+    path: PathLike,
+    assignments: Iterable[tuple[str, str, dict[str, Any]]],
+    *,
+    removed: Iterable[tuple[str, str]] = (),
+    compression: str = PROJECT_COMPRESSION,
+) -> None:
+    """Save (or replace) several target values and remove others, opening the file once.
+
+    Parameters
+    ----------
+    path:
+        Project file.
+    assignments:
+        ``(target_id, roi_id, assignment_dict)`` per value, written to
+        ``/target_assignments/{target_id}/{roi_id}``.
+    removed:
+        ``(target_id, roi_id)`` per value to delete; a value that does not
+        exist is skipped.
+
+    Every value is validated before anything is written. On a network drive each
+    open of the file costs about 0.8 s, so a pasted column of values is one open,
+    not one per value (plan project-io, I3).
+    """
+    items = [(str(target_id), str(roi_id), payload) for target_id, roi_id, payload in assignments]
+    gone = [(str(target_id), str(roi_id)) for target_id, roi_id in removed]
+    for target_id, roi_id, payload in items:
+        _validate_payload("TargetAssignment", f"/target_assignments/{target_id}/{roi_id}",
+                          payload, {"target_id": target_id, "roi_id": roi_id})
+    if not items and not gone:
+        return
+    removed_now: list[tuple[str, str]] = []
     with _open_project(path, writable=True) as f:
-        target_group = child_group(f["target_assignments"], target_id, create=True)
-        with replacement_group(target_group, roi_id) as group:
-            write_mapping(group, assignment_dict, compression)
-    logger.info("Saved target assignment target='{}' roi='{}' to {}", target_id, roi_id, path)
+        for target_id, roi_id, payload in items:
+            target_group = child_group(f["target_assignments"], target_id, create=True)
+            with replacement_group(target_group, roi_id) as group:
+                write_mapping(group, payload, compression)
+        for target_id, roi_id in gone:
+            stored = f["target_assignments"].get(target_id)
+            if isinstance(stored, h5py.Group) and roi_id in stored:
+                del stored[roi_id]
+                removed_now.append((target_id, roi_id))
+    for target_id, roi_id, _payload in items:
+        logger.info("Saved target assignment target='{}' roi='{}' to {}", target_id, roi_id, path)
+    for target_id, roi_id in removed_now:
+        logger.info("Removed target assignment target='{}' roi='{}' from {}", target_id, roi_id,
+                    path)
 
 
 def save_preprocessing_recipe(
@@ -445,34 +492,65 @@ def save_roi_sample(path: PathLike, roi_id: str, sample: str | None) -> None:
     """Set the sample label of a stored ROI in place; ``None`` clears it (an empty string).
 
     The label is the only field written: the ROI's identity, spectra and
-    other fields are never touched (roi-target contract, ``sample``).
+    other fields are never touched (roi-target contract, ``sample``). Several
+    labels: :func:`save_roi_samples`.
     """
-    if sample is not None and (not isinstance(sample, str) or sample != sample.strip()
-                               or not sample):
-        log_and_raise("A stored sample label must be non-empty text without surrounding "
-                      "spaces, got {!r}", sample)
-    with _open_project(path, writable=True) as f:
-        group = f["rois"].get(roi_id)
-        if not isinstance(group, h5py.Group):
-            log_and_raise("No ROI '{}' in {}", roi_id, path, error=KeyError)
-        group.attrs["sample"] = "" if sample is None else sample
-    logger.info("Set the sample label of ROI '{}' to {!r} in {}", roi_id, sample, path)
+    save_roi_samples(path, [(roi_id, sample)])
+
+
+def save_roi_samples(path: PathLike, changes: Iterable[tuple[str, str | None]]) -> None:
+    """Set the sample labels of several stored ROIs (``(roi_id, label)``), opening the file once.
+
+    ``None`` clears a label. Every label and ROI is checked before anything is
+    written (see :func:`save_roi_sample`).
+    """
+    items = [(str(roi_id), sample) for roi_id, sample in changes]
+    for _roi_id, sample in items:
+        if sample is not None and (not isinstance(sample, str) or sample != sample.strip()
+                                   or not sample):
+            log_and_raise("A stored sample label must be non-empty text without surrounding "
+                          "spaces, got {!r}", sample)
+    _set_roi_attributes(path, "sample", [(roi_id, "" if sample is None else sample)
+                                         for roi_id, sample in items])
+    for roi_id, sample in items:
+        logger.info("Set the sample label of ROI '{}' to {!r} in {}", roi_id, sample, path)
 
 
 def save_roi_job(path: PathLike, roi_id: str, job: str) -> None:
     """Set an ROI's ``job`` (``"calibration"`` or ``"prediction"``) in place.
 
-    The only field written (roi-target contract, ``job``).
+    The only field written (roi-target contract, ``job``). Several ROIs:
+    :func:`save_roi_jobs`.
+    """
+    save_roi_jobs(path, [(roi_id, job)])
+
+
+def save_roi_jobs(path: PathLike, changes: Iterable[tuple[str, str]]) -> None:
+    """Set the jobs of several stored ROIs (``(roi_id, job)``), opening the file once.
+
+    Every job and ROI is checked before anything is written (see :func:`save_roi_job`).
     """
     from enginir.project._models import check_roi_job  # enginir.project imports this module
 
-    job = check_roi_job(job)
+    items = [(str(roi_id), check_roi_job(job)) for roi_id, job in changes]
+    _set_roi_attributes(path, "job", items)
+    for roi_id, job in items:
+        logger.info("Set the job of ROI '{}' to {!r} in {}", roi_id, job, path)
+
+
+def _set_roi_attributes(path: PathLike, name: str, values: list[tuple[str, str]]) -> None:
+    """Write attribute ``name`` of several ROIs in one open; every ROI must exist first."""
+    if not values:
+        return
     with _open_project(path, writable=True) as f:
-        group = f["rois"].get(roi_id)
-        if not isinstance(group, h5py.Group):
-            log_and_raise("No ROI '{}' in {}", roi_id, path, error=KeyError)
-        group.attrs["job"] = job
-    logger.info("Set the job of ROI '{}' to {!r} in {}", roi_id, job, path)
+        groups = []
+        for roi_id, _value in values:
+            group = f["rois"].get(roi_id)
+            if not isinstance(group, h5py.Group):
+                log_and_raise("No ROI '{}' in {}", roi_id, path, error=KeyError, depth=2)
+            groups.append(group)
+        for group, (_roi_id, value) in zip(groups, values):
+            group.attrs[name] = value
 
 
 def save_sample_set(
@@ -649,6 +727,8 @@ def compact_project(path: PathLike) -> tuple[int, int]:
     temporary = source.with_name(source.name + ".compacting")
     before = source.stat().st_size
     try:
+        wait_for_queued_writes(source)
+        _backups.back_up_before_write(source)
         with _file_access.writing(source):
             with _open_project(source) as f, h5py.File(temporary, "w") as copy:
                 copy.attrs.update(dict(f.attrs))
@@ -668,15 +748,10 @@ def compact_project(path: PathLike) -> tuple[int, int]:
 def remove_target_assignment(path: PathLike, target_id: str, roi_id: str) -> None:
     """Delete the value of one target for one ROI; the ROI is then unlabeled for it.
 
-    Removing a value that does not exist is a no-op.
+    Removing a value that does not exist is a no-op. Several values:
+    :func:`save_target_assignments` with ``removed``.
     """
-    with _open_project(path, writable=True) as f:
-        assignments = f["target_assignments"].get(target_id)
-        if not isinstance(assignments, h5py.Group) or roi_id not in assignments:
-            return
-        del assignments[roi_id]
-    logger.info("Removed target assignment target='{}' roi='{}' from {}", target_id, roi_id,
-                path)
+    save_target_assignments(path, [], removed=[(target_id, roi_id)])
 
 
 def remove_dataset(path: PathLike, dataset_id: str) -> None:
@@ -885,13 +960,24 @@ def load_roi_spectra(path: PathLike, hdf5_key: str) -> np.ndarray:
 
 
 def load_roi_spectra_batch(path: PathLike, hdf5_keys: Iterable[str]) -> dict[str, np.ndarray]:
-    """Return ``{hdf5_key: spectra}`` for several ROIs, opening the file once."""
+    """Return ``{hdf5_key: spectra}`` for several ROIs, opening the file once.
+
+    For a project on a network drive, the pixels come from the local cache when it
+    has them, and are kept there after a read (:mod:`enginir.io._roi_cache`).
+    """
     spectra: dict[str, np.ndarray] = {}
     with _read_file(path) as f:
+        cache = _roi_cache.for_project(path, f)
         for key in map(str, hdf5_keys):
-            if key not in f:
+            dataset = f.get(key)
+            if not isinstance(dataset, h5py.Dataset):
                 log_and_raise("HDF5 key '{}' not found in {}", key, path, error=KeyError)
-            spectra[key] = as_roi_storage_array(f[key][()])
+            array = None if cache is None else cache.get(key, dataset)
+            if array is None:
+                array = as_roi_storage_array(read_rows(dataset))
+                if cache is not None:
+                    cache.put(key, array)
+            spectra[key] = array
     return spectra
 
 
@@ -932,9 +1018,19 @@ def load_roi_spectra_matrix(
         matrix = np.empty((sum(d.shape[0] for d in datasets), n_bands), dtype=dtype)
         rows: dict[str, slice] = {}
         start = 0
+        cache = _roi_cache.for_project(path, f)
         for key, dataset in zip(keys, datasets):
             rows[key] = slice(start, start + dataset.shape[0])
-            dataset.read_direct(matrix, dest_sel=np.s_[rows[key], :])
+            target = matrix[rows[key]]
+            cached = None if cache is None else cache.get(key, dataset)
+            if cached is not None:
+                target[...] = cached
+            elif cache is None:
+                read_rows(dataset, out=target)
+            else:
+                stored = as_roi_storage_array(read_rows(dataset))
+                target[...] = stored
+                cache.put(key, stored)
             start = rows[key].stop
     return matrix, rows
 
@@ -966,12 +1062,17 @@ def load_roi_band_images(
     order = sorted(set(bands))  # h5py reads increasing column indices
     images: dict[str, np.ndarray] = {}
     with _open_project(path) as f:
+        cache = _roi_cache.for_project(path, f)
         for roi_id, roi in rois.items():
             f0, f1, r0, r1 = (int(v) for v in roi.spatial_bounds)
-            dataset = f[f"/rois/{roi_id}/spectra"]
+            key = f"/rois/{roi_id}/spectra"
+            dataset = f[key]
             if not isinstance(dataset, h5py.Dataset):
                 log_and_raise("ROI '{}' has no stored spectra", roi_id, error=KeyError)
-            picked = np.asarray(dataset[:, order])[:, [order.index(b) for b in bands]]
+            cached = None if cache is None else cache.get(key, dataset)
+            columns = cached[:, order] if cached is not None else read_rows(dataset,
+                                                                            columns=order)
+            picked = columns[:, [order.index(b) for b in bands]]
             images[roi_id] = picked.reshape(f1 - f0 + 1, r1 - r0 + 1, len(bands))
     return images
 
@@ -1149,6 +1250,9 @@ def _open_project(path: PathLike, *, writable: bool = False) -> Iterator[h5py.Fi
     wait for a write (:mod:`enginir.io._file_access`): HDF5 refuses to open a file for
     writing while the process reads it.
     """
+    if writable and not _file_access.writing_here(path):  # a nested write: done by the outer one
+        wait_for_queued_writes(path)  # nothing overtakes a queued small edit (I5)
+        _backups.back_up_before_write(path)  # a session's first write to a network project (I8)
     access = _file_access.writing(path) if writable else _file_access.reading(path)
     with access, h5py.File(path, "r+" if writable else "r") as f:
         _check_project_file(f, path)
@@ -1156,6 +1260,32 @@ def _open_project(path: PathLike, *, writable: bool = False) -> Iterator[h5py.Fi
         if writable:
             f["project_meta"].attrs["FileWriter"] = file_writer_label()
             f["project_meta"].attrs["updated_at"] = _now_iso()
+
+
+@contextmanager
+def _read_metadata(path: PathLike) -> Iterator[h5py.File]:
+    """Open a project read-only through a cache of 64 KB blocks, for reading its objects.
+
+    About 50 reads instead of about a thousand small ones, which on a network drive
+    each cost a round trip (plan project-io, I2). Not for ROI pixels or other large
+    arrays: they are read with HDF5's own driver (:func:`_read_file`).
+    """
+    if _file_access.writing_here(path):
+        # Inside this thread's own write HDF5 has the file open for writing; it reuses
+        # that file, while a second handle (the block cache's) may not read it on Windows.
+        # The write already waited for the queue (waiting here would deadlock it).
+        with _open_project(path) as f:
+            yield f
+        return
+    wait_for_queued_writes(path)  # the objects include every queued small edit (I5)
+    with _file_access.reading(path):
+        cache = _block_cache.BlockCacheFile(path)
+        try:
+            with h5py.File(cache, "r") as f:
+                _check_project_file(f, path)
+                yield f
+        finally:
+            cache.close()
 
 
 def _check_project_file(f: h5py.File, path: PathLike) -> None:

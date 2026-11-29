@@ -16,6 +16,8 @@ from enginir.project import PredictionRun, ProjectRelationshipError
 from enginir.viewer._state import ProjectState
 
 from tests import _project_payloads as build
+from tests._hdf5_counts import counting_opens
+from tests._qt import wait_until
 from tests._sessions import CoreSession
 
 N_BANDS = 50
@@ -101,6 +103,84 @@ def test_changes_are_written_without_rereading_the_project(state, wl):
         state.register_model_run(build.model_run())
         state.remove_roi("roi_2")
     assert state.model_runs["model_1"].sample_set_id == "sample_set_1"
+
+
+def test_a_pasted_column_of_values_labels_or_jobs_is_one_write(state, wl, monkeypatch):
+    """On a network drive each open of the project costs about 0.8 s, and a pasted column of
+    15 values opened it 15 times (plan project-io, I3)."""
+    for i in range(2, 6):
+        state.add_roi(build.roi(wl, f"roi_{i}", "dataset_a", "cal_a"), _spectra())
+    ids = [f"roi_{i}" for i in range(1, 6)]
+    path = state.project_path
+    for edit in (
+            lambda: state.set_roi_values([(roi_id, "target_1", 10.0 + i)
+                                          for i, roi_id in enumerate(ids)]),
+            lambda: state.set_roi_values([("roi_1", "target_1", None),
+                                          ("roi_2", "target_1", 20.0)]),
+            lambda: state.set_roi_samples([(roi_id, "S-1") for roi_id in ids[:4]]
+                                          + [("roi_5", None)]),
+            lambda: state.set_roi_jobs([(roi_id, "prediction") for roi_id in ids[3:]])):
+        with counting_opens(monkeypatch, path) as opens:
+            edit()
+            state.wait_for_writes()  # written behind (I5)
+        assert opens.modes == ["r+"], opens.modes
+
+    reopened = ProjectState()
+    reopened.open_project(path)
+    values = {roi_id: a.value for (roi_id, _t), a in reopened.target_assignments.items()}
+    assert values == pytest.approx({"roi_2": 20.0, "roi_3": 12.0, "roi_4": 13.0, "roi_5": 14.0})
+    assert [reopened.rois[r].sample for r in ids] == ["S-1"] * 4 + [None]
+    assert [reopened.rois[r].job for r in ids] == ["calibration"] * 3 + ["prediction"] * 2
+
+    with counting_opens(monkeypatch, path) as opens, pytest.raises(KeyError, match="roi_9"):
+        state.set_roi_samples([("roi_1", "S-2"), ("roi_9", "S-2")])
+    assert opens.writes == 0 and state.project.workspace.rois["roi_1"].sample == "S-1"
+    from enginir.io.project_store import save_roi_samples
+    with pytest.raises(KeyError, match="roi_9"):
+        save_roi_samples(path, [("roi_1", "S-2"), ("roi_9", "S-2")])
+    reopened.open_project(path)
+    assert reopened.rois["roi_1"].sample == "S-1", "a batch with a missing ROI writes nothing"
+
+
+def test_a_second_window_takes_a_write_from_memory_without_reading_the_project(
+        state, wl, qapp, monkeypatch):
+    """Every write made the other windows on the project read it again: about 10 s each on a
+    network drive (plan project-io, I4)."""
+    from enginir.io import project_store
+
+    other = ProjectState()
+    other.open_project(state.project_path)
+    loads: list[str] = []
+    real_load = project_store.load_project_store
+    monkeypatch.setattr(project_store, "load_project_store",
+                        lambda path, **kw: loads.append(str(path)) or real_load(path, **kw))
+    signals: list[str] = []
+    other.rois_changed.connect(lambda: signals.append("rois"))
+    other.target_assignments_changed.connect(lambda: signals.append("values"))
+    try:
+        state.add_roi(build.roi(wl, "roi_2", "dataset_a", "cal_a"), _spectra())
+        state.set_roi_values([("roi_2", "target_1", 5.0)])
+        assert "roi_2" in other.rois and ("roi_2", "target_1") in other.target_assignments
+        wait_until(qapp, lambda: {"rois", "values"} <= set(signals))
+        other.set_roi_samples([("roi_2", "S-9")])  # the other window writes on top
+        assert state.rois["roi_2"].sample == "S-9"
+        assert loads == [], "no window read the project file"
+
+        other.writing = True  # in its own large write: it takes nothing, reads afterwards
+        state.set_roi_values([("roi_1", "target_1", 7.0)])
+        assert ("roi_1", "target_1") not in other.target_assignments
+        qapp.processEvents()
+        assert loads == []
+        other.writing = False
+        wait_until(qapp, lambda: loads == [state.project_path])
+        assert other.target_assignments[("roi_1", "target_1")].value == pytest.approx(7.0)
+    finally:
+        other.close()
+
+    reopened = ProjectState()
+    reopened.open_project(state.project_path)
+    assert reopened.rois["roi_2"].sample == "S-9"
+    assert reopened.target_assignments[("roi_2", "target_1")].value == pytest.approx(5.0)
 
 
 def _refused(match: str, write) -> None:

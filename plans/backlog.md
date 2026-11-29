@@ -3,7 +3,8 @@
 Status: open points left after the review of every plan (2026-11-22;
 updated 2026-11-23). Not
 planned; each item gets its decisions before work starts. Pixel binning has
-its own plan (`plans/pixel-binning.md`) and the 2.0 items are in
+its own plan (`plans/pixel-binning.md`), reading and saving projects on a
+slow drive too (`plans/project-io.md`), and the 2.0 items are in
 `plans/v2.0.md`. The plans of finished work were deleted; `git log` has them
 (last commit that contained them: `ab26a81`).
 

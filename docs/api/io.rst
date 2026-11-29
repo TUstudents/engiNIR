@@ -199,6 +199,8 @@ Saving objects
 
 .. autofunction:: enginir.io.project_store.save_target_assignment
 
+.. autofunction:: enginir.io.project_store.save_target_assignments
+
 .. autofunction:: enginir.io.project_store.save_preprocessing_recipe
 
 .. autofunction:: enginir.io.project_store.save_signal_domain_contract
@@ -207,7 +209,11 @@ Saving objects
 
 .. autofunction:: enginir.io.project_store.save_roi_sample
 
+.. autofunction:: enginir.io.project_store.save_roi_samples
+
 .. autofunction:: enginir.io.project_store.save_roi_job
+
+.. autofunction:: enginir.io.project_store.save_roi_jobs
 
 .. autofunction:: enginir.io.project_store.save_sample_set
 

@@ -871,6 +871,88 @@ def test_a_project_of_an_earlier_format_is_refused_as_a_project_not_read_as_data
             read(old)
 
 
+def test_the_projects_objects_are_read_in_few_blocks_and_its_pixels_without_them(
+        example, monkeypatch):
+    """HDF5 reads a project's objects in about a thousand small reads, each a round trip on
+    a network drive (12 s for a 70 MB project); read through 64 KB blocks they are about 50
+    (5 s on the same share; plan project-io, I2)."""
+    from enginir.io import _block_cache
+    from enginir.io._hdf5_groups import values_equal
+
+    caches: list = []
+    calls: list[int] = []
+
+    class Recorded(_block_cache.BlockCacheFile):
+        def __init__(self, path):
+            super().__init__(path)
+            caches.append(self)
+
+        def readinto(self, buffer):
+            calls.append(len(buffer))
+            return super().readinto(buffer)
+
+    monkeypatch.setattr(_block_cache, "BlockCacheFile", Recorded)
+    cached = load_project_store(example)
+    assert len(caches) == 1 and caches[0].closed
+    assert 0 < caches[0].reads <= 40 and len(calls) >= 10 * caches[0].reads, (caches[0].reads,
+                                                                           len(calls))
+
+    class Uncached(_block_cache.BlockCacheFile):  # every read of HDF5 a read of the file
+        def readinto(self, buffer):
+            self._file.seek(self._pos)
+            n = self._file.readinto(buffer) or 0
+            self._pos += n
+            return n
+
+    monkeypatch.setattr(_block_cache, "BlockCacheFile", Uncached)
+    assert values_equal(cached, load_project_store(example))
+
+    monkeypatch.setattr(_block_cache, "BlockCacheFile", Recorded)
+    caches.clear()
+    roi_id = sorted(cached["rois"])[0]
+    load_roi_spectra_batch(example, [f"/rois/{roi_id}/spectra"])
+    assert caches == [], "ROI pixels are read with HDF5's own driver, not through the cache"
+
+
+def test_roi_pixels_are_read_chunk_by_chunk_by_every_reader(tmp_path, monkeypatch):
+    """h5py runs one call at a time per process: a 7 MB ROI read in one call kept every other
+    h5py call of the window waiting about 6 s on a network drive, three times while a dataset
+    was added (plan network-speed, P8)."""
+    from enginir.io import _blocks, save_hdf5
+    from enginir.io.project_store import load_roi_band_images, load_roi_spectra_matrix
+
+    cube = np.random.default_rng(5).integers(1000, 3000, (200, 10, 10)).astype(np.uint16)
+    save_hdf5(str(tmp_path / "s.h5"), cube, np.linspace(1000.0, 1600.0, 10))
+    project = Project.create(tmp_path / "p.h5")
+    roi = project.add_dataset(tmp_path / "s.h5", unit="DN").add_roi(
+        "R", frames=(0, 199), rows=(0, 9))
+    key = f"/rois/{roi.roi_id}/spectra"
+    with h5py.File(project.path, "r") as f:
+        chunk_rows = f[key].chunks[0]
+    assert chunk_rows < roi.n_pixels, "the test needs a ROI of several chunks"
+    monkeypatch.setattr(_blocks, "BLOCK_BYTES", 1)  # one chunk per read
+
+    reads: list[int] = []
+    real_getitem = h5py.Dataset.__getitem__
+
+    def counting(self, selection, *args, **kwargs):
+        block = real_getitem(self, selection, *args, **kwargs)
+        if self.name == key:
+            reads.append(int(np.shape(block)[0]))
+        return block
+
+    monkeypatch.setattr(h5py.Dataset, "__getitem__", counting)
+    pixels = cube.reshape(-1, 10)
+    for read, expected in (
+            (lambda: load_roi_spectra_batch(project.path, [key])[key], pixels),
+            (lambda: load_roi_spectra_matrix(project.path, [key], n_bands=10)[0], pixels),
+            (lambda: load_roi_band_images(project.path, {roi.roi_id: roi}, [7, 2])[roi.roi_id],
+             cube[:, :, [7, 2]])):
+        reads.clear()
+        np.testing.assert_array_equal(read(), expected)
+        assert len(reads) > 1 and max(reads) <= chunk_rows, reads
+
+
 def test_roi_spectra_preserve_float32_for_already_corrected_sources(project_path, wavelengths):
     create_project(project_path)
     _seed_dataset_context(project_path, wavelengths)

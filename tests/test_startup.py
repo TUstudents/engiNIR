@@ -56,7 +56,7 @@ def test_the_welcome_window_shows_without_the_scientific_stack(tmp_path):
     assert loaded == [], f"loaded before the welcome window: {loaded}"
 
 
-@pytest.mark.parametrize("package", ["enginir", "enginir.viewer"])
+@pytest.mark.parametrize("package", ["enginir", "enginir.preprocessing", "enginir.viewer"])
 def test_every_public_name_still_resolves(package):
     """The names load on first use; each one in __all__ still exists."""
     import importlib
@@ -95,6 +95,45 @@ def test_enginir_works_without_pandas(tmp_path):
     work without it; only a metrics DataFrame needs it, and says how to get it."""
     result = _run([sys.executable, "-c", _WITHOUT_PANDAS, str(tmp_path / "s.csv")], timeout=60)
     assert "enginir[pandas]" in result.stdout, result.stderr[-3000:]
+
+
+_PROJECT_FILE_WORK = textwrap.dedent("""
+    import json, sys, uuid
+    from enginir.io import project_store as store
+    from enginir.project import hydrate_project_store
+    path = sys.argv[1]
+    contents = store.load_project_store(path)
+    hydrate_project_store(contents)  # every object checked, the model run's fit spec too
+    roi_id = sorted(contents["rois"])[0]
+    key = f"/rois/{roi_id}/spectra"
+    spectra = store.load_roi_spectra_batch(path, [key])[key]
+    roi = {k: v for k, v in contents["rois"][roi_id].items()
+           if k not in ("spectra", "reference_spectra")}
+    new_id = str(uuid.uuid4())
+    roi.update(roi_id=new_id, name="copy")
+    store.save_training_roi(path, new_id, roi, spectra)
+    store.save_roi_sample(path, new_id, "S")
+    recipe_id, recipe = next(iter(contents["recipes"].items()))
+    store.save_preprocessing_recipe(path, recipe_id, recipe)
+    print(json.dumps(sorted(sys.modules)))
+""")
+
+
+def test_reading_and_writing_a_project_file_loads_no_scientific_stack(tmp_path):
+    """Checking a stored object imported enginir.validation (for one constant) and every
+    preprocessing transformer, so the first write of a session loaded scikit-learn, SciPy
+    and pandas: about 8 s of a 10 s ROI store on a Windows laptop (benchmarks/io_check.py).
+    A tool that only reads or writes project files needs none of them."""
+    from tests._scans import labelled_project
+
+    project, _ = labelled_project(tmp_path)
+    project.fit("API", n_components=2)
+    result = _run([sys.executable, "-c", _PROJECT_FILE_WORK, str(project.path)], timeout=60)
+    modules = set(json.loads(result.stdout.strip().splitlines()[-1]))
+    assert "enginir.project._fit_spec" in modules and "enginir.preprocessing.recipe" in modules
+    loaded = [name for name in ("sklearn", "scipy", "pandas", "matplotlib", "enginir.validation",
+                                "enginir.models", "enginir.modeling") if name in modules]
+    assert loaded == [], f"loaded to read and write a project file: {loaded}"
 
 
 _WARM_THEN_OPEN = textwrap.dedent("""

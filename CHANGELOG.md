@@ -1,5 +1,32 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **Add Dataset waited for the Project ROIs tab on a slow network drive.**
+  A ROI's pixels were read in one h5py call, and h5py runs one call at a
+  time per process: while the tab read a 7 MB ROI (about 6 s at 1-2 MB/s),
+  every other read of the window waited, three times while a dataset was
+  added. ROI pixels are now read in blocks of about 2 MB, as scans are since
+  1.8.2 (`load_roi_spectra_batch`, `load_roi_spectra_matrix`,
+  `load_roi_band_images`).
+- **The first project write of a session loaded scikit-learn, SciPy and
+  pandas.** Checking a stored object imported `enginir.validation` for one
+  constant and every preprocessing transformer for one recipe, about 8 s of a
+  10 s ROI store on a Windows laptop. Reading, checking and writing project
+  files (`enginir.io`, `enginir.project`) now load none of them; they load
+  when a model is fitted or a recipe is applied. `enginir.preprocessing`
+  loads its names on first use, as `enginir` does.
+
+### Changed
+
+- `benchmarks/io_check.py`: a scan, a project or both; `--other-project`
+  reads a second project's objects through a 64 KB block cache against the
+  first's read the 1.8.2 way, and counts HDF5's reads; it times sample-label
+  edits and flushes the copy before the writes; `--make-paged` keeps a copy
+  of the project in HDF5's paged layout for a later run.
+
 ## 1.8.2 (2026-11-29)
 
 The viewer on a slow network drive (1-2 MB/s): datasets show without

@@ -53,6 +53,7 @@ bands)`).
 | `viewer/` | PyQt6 + pyqtgraph viewer; see `docs/viewer_architecture.md` |
 | `_guidance.py` | `Project.checks()`, `Model.checks()`, `Model.verdict()`: what a project needs next, as data (checks with fixes, verdict levels); the viewer shows them and judges nothing itself |
 | `_checks.py`, `_logging.py` | validators with `log_and_raise`; Loguru setup |
+| `_write_queue.py`, `_local_cache.py` | small edits written behind, one queue per project file (writes and object reads wait for it); the local cache of network projects' ROI pixels (with `io/_roi_cache.py`, `io/_drives.py`, `io/_backups.py`) |
 
 Boundaries:
 

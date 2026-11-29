@@ -1877,6 +1877,7 @@ class HSIViewer(QMainWindow):
         status_bar.addPermanentWidget(self._status_label, 1)
         status_bar.addPermanentWidget(self._saved_label)
         self.project_state.saved.connect(self._show_saved_message)
+        self.project_state.write_failed.connect(self._show_write_failed)
         self._update_status_strip()
 
     # ------------------------------------------------------------------
@@ -2443,6 +2444,13 @@ class HSIViewer(QMainWindow):
             self._prediction_view._btn_predict_rois.click()
         else:
             logger.warning("Unknown fix action '{}'", action)
+
+    def _show_write_failed(self, message: str) -> None:
+        """A small edit written behind was not stored; the project was read again."""
+        self._saved_label.clear()
+        QMessageBox.warning(self, "Edit not stored",
+                            f"{message}\n\nThe project was read again: the window shows what "
+                            "it holds.")
 
     def _show_saved_message(self, message: str) -> None:
         """Confirm a project write in the status bar for a few seconds."""
@@ -3488,6 +3496,7 @@ class HSIViewer(QMainWindow):
         The data are released when Qt deletes the window (:func:`keep_open`), not
         here: a refresh already queued may still draw before the deletion.
         """
+        self.project_state.wait_for_writes(self)  # the last small edits reach the file
         self.project_state.close()
         self._teardown_log_sink()
         super().closeEvent(a0)

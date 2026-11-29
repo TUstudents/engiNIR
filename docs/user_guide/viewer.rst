@@ -602,7 +602,24 @@ Storing ROIs, saving a fitted model and **File > Compact Project** write
 megabytes into the project; on a network drive that takes seconds per ROI or
 model. Meanwhile the window takes no input and, after a moment, a progress
 window says what is written ("Storing 5 ROIs in the project…"); nothing can be
-edited until it has ended. A project and its scans on a slow network drive
+edited until it has ended. Small edits (a value, a sample label, the set of an
+ROI, a name) show at once and are written in the background, in the order you
+made them; if one cannot be written (the drive went away), a message says which
+edits were not stored and the window shows the project as it is on disk.
+Closing the window waits until the last edits are written.
+
+For a project on a network drive, engiNIR keeps a copy of the ROI pixels it
+reads on this computer (in ``~/.enginir/cache``, at most 400 MB, the oldest
+copies removed first). Stored ROI pixels never change, so from the second
+session on the Project ROIs tab and the fits read them from the local disk.
+**Edit > Preferences > Performance** shows the cache's size and clears it;
+clearing loses nothing.
+
+Before the first change of a session to a project on a network drive, engiNIR
+copies the project to ``~/.enginir/backups`` and keeps the last three copies of
+each project (on a slow drive this takes about half a minute; a progress window
+says so). If a lost connection ever damages the project, open the newest
+backup and save it under the project's name. A project and its scans on a slow network drive
 (1-2 MB/s) are much faster on a local disk: copy them there (engiNIR finds
 moved data files next to the project) and copy the project back when done.
 
