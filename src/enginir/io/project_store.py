@@ -1250,7 +1250,7 @@ def _open_project(path: PathLike, *, writable: bool = False) -> Iterator[h5py.Fi
     wait for a write (:mod:`enginir.io._file_access`): HDF5 refuses to open a file for
     writing while the process reads it.
     """
-    if writable:
+    if writable and not _file_access.writing_here(path):  # a nested write: done by the outer one
         wait_for_queued_writes(path)  # nothing overtakes a queued small edit (I5)
         _backups.back_up_before_write(path)  # a session's first write to a network project (I8)
     access = _file_access.writing(path) if writable else _file_access.reading(path)
@@ -1270,6 +1270,13 @@ def _read_metadata(path: PathLike) -> Iterator[h5py.File]:
     each cost a round trip (plan project-io, I2). Not for ROI pixels or other large
     arrays: they are read with HDF5's own driver (:func:`_read_file`).
     """
+    if _file_access.writing_here(path):
+        # Inside this thread's own write HDF5 has the file open for writing; it reuses
+        # that file, while a second handle (the block cache's) may not read it on Windows.
+        # The write already waited for the queue (waiting here would deadlock it).
+        with _open_project(path) as f:
+            yield f
+        return
     wait_for_queued_writes(path)  # the objects include every queued small edit (I5)
     with _file_access.reading(path):
         cache = _block_cache.BlockCacheFile(path)

@@ -136,4 +136,11 @@ def writing(path: str | os.PathLike[str]) -> Iterator[None]:
         yield
 
 
-__all__ = ["reading", "writing"]
+def writing_here(path: str | os.PathLike[str]) -> bool:
+    """Whether the calling thread holds the write of ``path`` (it is inside its own write)."""
+    lock, _key = _lock(path)
+    with lock._changed:
+        return lock._writer == threading.get_ident()
+
+
+__all__ = ["reading", "writing", "writing_here"]

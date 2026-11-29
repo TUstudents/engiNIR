@@ -106,3 +106,26 @@ def test_a_thread_that_reads_cannot_write_and_says_so(tmp_path):
         project.set_value(roi, "API", 1.0)
     with store._open_project(project.path, writable=True):  # its own write: reads nest
         assert "rois" in store.load_project_store(project.path)
+
+
+def test_a_read_inside_the_threads_own_write_uses_hdf5s_open_file(tmp_path, monkeypatch):
+    """On Windows a second handle may not read a file HDF5 holds open for writing
+    (PermissionError in CI): inside its own write a thread reads the project's objects
+    through HDF5's open file, not the block cache's own handle (plan project-io, I2)."""
+    from enginir.io import _block_cache
+
+    project, _roi = _project(tmp_path)
+    opened: list[str] = []
+    real = _block_cache.BlockCacheFile
+
+    class Recorded(real):
+        def __init__(self, path):
+            opened.append(str(path))
+            super().__init__(path)
+
+    monkeypatch.setattr(_block_cache, "BlockCacheFile", Recorded)
+    with store._open_project(project.path, writable=True):
+        assert "rois" in store.load_project_store(project.path)
+    assert opened == []
+    store.load_project_store(project.path)
+    assert opened == [project.path], "outside a write: the block cache"
