@@ -354,6 +354,19 @@ class PreferencesDialog(QDialog):
         form.addRow("Threads of the fit:", self.blas_threads)
         self._note(form, f"The numerical library's threads for fits and band proposals. "
                          f"${BLAS_THREADS_ENV}, when set, wins.")
+        cache_row = QHBoxLayout()
+        self.cache_size = QLabel()
+        self.clear_cache = QPushButton("Clear Cache")
+        self.clear_cache.clicked.connect(self._clear_cache)
+        cache_row.addWidget(self.cache_size)
+        cache_row.addWidget(self.clear_cache)
+        cache_row.addStretch(1)
+        form.addRow("Local cache:", cache_row)
+        self._note(form, "For a project on a network drive, engiNIR keeps a copy of its ROI "
+                         "pixels on this computer, so later sessions read them from the local "
+                         "disk. At most 400 MB; the oldest copies go first. Clearing it loses "
+                         "nothing.")
+        self._show_cache_size()
 
         form = self._page("Logging")
         self.log_level = QComboBox()
@@ -368,6 +381,20 @@ class PreferencesDialog(QDialog):
         form = self._page("Keyboard")
         form.addRow(shortcut_table(shortcuts))
         self.set_values(p)
+
+    def _show_cache_size(self) -> None:
+        from .._local_cache import cache_size
+
+        size = cache_size()
+        self.cache_size.setText(f"{size / 1e6:.0f} MB" if size >= 1e6 else
+                                ("empty" if not size else "under 1 MB"))
+        self.clear_cache.setEnabled(size > 0)
+
+    def _clear_cache(self) -> None:
+        from .._local_cache import clear_cache
+
+        clear_cache()
+        self._show_cache_size()
 
     def _open_log(self) -> None:
         from .._logging import log_file_path

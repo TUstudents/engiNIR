@@ -54,7 +54,7 @@ from enginir._checks import log_and_raise
 from enginir._logging import get_logger
 from enginir._write_queue import wait_for_queued_writes
 
-from . import _block_cache, _file_access
+from . import _block_cache, _file_access, _roi_cache
 from ._blocks import read_rows
 
 from ._hdf5_groups import (
@@ -959,14 +959,24 @@ def load_roi_spectra(path: PathLike, hdf5_key: str) -> np.ndarray:
 
 
 def load_roi_spectra_batch(path: PathLike, hdf5_keys: Iterable[str]) -> dict[str, np.ndarray]:
-    """Return ``{hdf5_key: spectra}`` for several ROIs, opening the file once."""
+    """Return ``{hdf5_key: spectra}`` for several ROIs, opening the file once.
+
+    For a project on a network drive, the pixels come from the local cache when it
+    has them, and are kept there after a read (:mod:`enginir.io._roi_cache`).
+    """
     spectra: dict[str, np.ndarray] = {}
     with _read_file(path) as f:
+        cache = _roi_cache.for_project(path, f)
         for key in map(str, hdf5_keys):
             dataset = f.get(key)
             if not isinstance(dataset, h5py.Dataset):
                 log_and_raise("HDF5 key '{}' not found in {}", key, path, error=KeyError)
-            spectra[key] = as_roi_storage_array(read_rows(dataset))
+            array = None if cache is None else cache.get(key, dataset)
+            if array is None:
+                array = as_roi_storage_array(read_rows(dataset))
+                if cache is not None:
+                    cache.put(key, array)
+            spectra[key] = array
     return spectra
 
 
@@ -1007,9 +1017,19 @@ def load_roi_spectra_matrix(
         matrix = np.empty((sum(d.shape[0] for d in datasets), n_bands), dtype=dtype)
         rows: dict[str, slice] = {}
         start = 0
+        cache = _roi_cache.for_project(path, f)
         for key, dataset in zip(keys, datasets):
             rows[key] = slice(start, start + dataset.shape[0])
-            read_rows(dataset, out=matrix[rows[key]])
+            target = matrix[rows[key]]
+            cached = None if cache is None else cache.get(key, dataset)
+            if cached is not None:
+                target[...] = cached
+            elif cache is None:
+                read_rows(dataset, out=target)
+            else:
+                stored = as_roi_storage_array(read_rows(dataset))
+                target[...] = stored
+                cache.put(key, stored)
             start = rows[key].stop
     return matrix, rows
 
@@ -1041,12 +1061,17 @@ def load_roi_band_images(
     order = sorted(set(bands))  # h5py reads increasing column indices
     images: dict[str, np.ndarray] = {}
     with _open_project(path) as f:
+        cache = _roi_cache.for_project(path, f)
         for roi_id, roi in rois.items():
             f0, f1, r0, r1 = (int(v) for v in roi.spatial_bounds)
-            dataset = f[f"/rois/{roi_id}/spectra"]
+            key = f"/rois/{roi_id}/spectra"
+            dataset = f[key]
             if not isinstance(dataset, h5py.Dataset):
                 log_and_raise("ROI '{}' has no stored spectra", roi_id, error=KeyError)
-            picked = read_rows(dataset, columns=order)[:, [order.index(b) for b in bands]]
+            cached = None if cache is None else cache.get(key, dataset)
+            columns = cached[:, order] if cached is not None else read_rows(dataset,
+                                                                            columns=order)
+            picked = columns[:, [order.index(b) for b in bands]]
             images[roi_id] = picked.reshape(f1 - f0 + 1, r1 - r0 + 1, len(bands))
     return images
 
