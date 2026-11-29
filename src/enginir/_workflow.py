@@ -12,7 +12,8 @@ import hashlib
 import json
 import os
 import re
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, fields, replace
 from typing import Any
 
@@ -21,6 +22,7 @@ import numpy as np
 from ._checks import log_and_raise
 from ._guidance import Check, Verdict, model_checks, model_verdict, project_checks
 from ._logging import get_logger
+from ._write_queue import WriteQueue
 from .io import bin_rows, file_format, load_spectra
 from .io._binning import check_binning
 from .io import project_store as store
@@ -126,7 +128,34 @@ class Project:
         #: A stored model run never changes (retiring it removes per-pixel diagnostics
         #: only), so nothing invalidates an entry.
         self._cv_outputs: dict[str, dict[str, Any]] = {}
+        #: While :meth:`writing_behind` runs: the queue that writes small edits to the file.
+        self._write_behind: WriteQueue | None = None
         self._reload(store_contents)
+
+    @contextmanager
+    def writing_behind(self, queue: WriteQueue) -> Iterator[Project]:
+        """Within the block, small edits are validated and kept at once and written by
+        ``queue`` (:func:`enginir._write_queue.write_queue` of this file) afterwards.
+
+        For a window, whose edits must not wait for a slow drive: target values
+        (:meth:`save_assignments`), sample labels, ROI jobs, dataset labels and model
+        names. Other writes are written at once, as outside the block. A failed write
+        is reported to the queue's listeners, which read the project again
+        (viewer-workspace-ui contract, Writes).
+        """
+        previous, self._write_behind = self._write_behind, queue
+        try:
+            yield self
+        finally:
+            self._write_behind = previous
+
+    def _write(self, description: str, write: Callable[..., Any], *args: Any,
+               **kwargs: Any) -> None:
+        """Run a small edit's file write now, or hand it to the write-behind queue."""
+        if self._write_behind is None:
+            write(*args, **kwargs)
+        else:
+            self._write_behind.submit(description, lambda: write(*args, **kwargs))
 
     @classmethod
     def create(cls, path: str | os.PathLike[str]) -> Project:
@@ -577,9 +606,12 @@ class Project:
         removed = [(str(roi_id), str(target_id)) for roi_id, target_id in remove]
         if assignments:
             self._validate(target_assignments=assignments)
-        store.save_target_assignments(
-            self.path, [(a.target_id, a.roi_id, a.to_dict()) for a in assignments],
-            removed=[(target_id, roi_id) for roi_id, target_id in removed])
+        self._write(_edits(len(assignments), "target value") if not removed else
+                    f"{_edits(len(assignments), 'target value')} and "
+                    f"{_edits(len(removed), 'removal')}",
+                    store.save_target_assignments, self.path,
+                    [(a.target_id, a.roi_id, a.to_dict()) for a in assignments],
+                    removed=[(target_id, roi_id) for roi_id, target_id in removed])
         for assignment in assignments:
             self.workspace.target_assignments[(assignment.roi_id, assignment.target_id)] = \
                 assignment
@@ -614,7 +646,8 @@ class Project:
         checked before any is written."""
         updated = {roi_id: replace(_with_id(self.workspace.rois, roi_id, "ROI"),
                                    job=check_roi_job(job)) for roi_id, job in changes}
-        store.save_roi_jobs(self.path, [(roi_id, roi.job) for roi_id, roi in updated.items()])
+        self._write(_edits(len(updated), "ROI job"), store.save_roi_jobs, self.path,
+                    [(roi_id, roi.job) for roi_id, roi in updated.items()])
         self.workspace.rois.update(updated)
 
     def save_roi_sample(self, roi_id: str, sample: str | None) -> None:
@@ -626,7 +659,8 @@ class Project:
         one write; all are checked before any is written."""
         updated = {roi_id: replace(_with_id(self.workspace.rois, roi_id, "ROI"),
                                    sample=sample_label(sample)) for roi_id, sample in changes}
-        store.save_roi_samples(self.path, [(roi_id, roi.sample) for roi_id, roi in updated.items()])
+        self._write(_edits(len(updated), "sample label"), store.save_roi_samples, self.path,
+                    [(roi_id, roi.sample) for roi_id, roi in updated.items()])
         self.workspace.rois.update(updated)
 
     def save_rois(self, rois: Sequence[tuple[TrainingROI, np.ndarray, tuple[np.ndarray,
@@ -1168,7 +1202,9 @@ class Dataset:
         """
         project, ws = self.project, self.project.workspace
         label = str(label).strip()
-        store.save_dataset_label(project.path, self.record.dataset_id, label)
+        project._write(f"The dataset name '{label}'" if label else "A dataset name's removal",
+                       store.save_dataset_label,
+                       project.path, self.record.dataset_id, label)
         self.record = replace(self.record, label=label)
         ws.datasets[self.record.dataset_id] = self.record
         return self
@@ -1289,7 +1325,8 @@ class Model:
         others = [run for run in ws.model_runs.values()
                   if run.model_run_id != self.record.model_run_id]
         project._require_new_name(others, name, "model", key=project._model_name)
-        store.save_model_run_name(project.path, self.record.model_run_id, name)
+        project._write(f"The model name '{name}'", store.save_model_run_name, project.path,
+                       self.record.model_run_id, name)
         self.record = replace(self.record, name=name)
         ws.model_runs[self.record.model_run_id] = self.record
         return self
@@ -2618,6 +2655,11 @@ def _by_id_or_name(name: object, object_id: str | None, kind: str) -> bool:
         log_and_raise("Give the {}'s name or its id, not both or neither", kind,
                       error=TypeError, depth=3)
     return object_id is not None
+
+
+def _edits(count: int, what: str) -> str:
+    """``"A target value"`` or ``"3 target values"``: a queued edit's name in a message."""
+    return f"A {what}" if count == 1 else f"{count} {what}s"
 
 
 def _with_id(objects: Mapping[str, Any], object_id: str | None, kind: str):

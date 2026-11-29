@@ -52,6 +52,7 @@ import numpy as np
 
 from enginir._checks import log_and_raise
 from enginir._logging import get_logger
+from enginir._write_queue import wait_for_queued_writes
 
 from . import _block_cache, _file_access
 from ._blocks import read_rows
@@ -151,6 +152,7 @@ def create_project(path: PathLike, *, project_id: str | None = None) -> None:
     """
     now = _now_iso()
     writer = file_writer_label()
+    wait_for_queued_writes(path)  # the file is replaced
     with _file_access.writing(path):
         _create_project_file(path, project_id, now, writer)
     logger.info("Created project {}", path)
@@ -725,6 +727,7 @@ def compact_project(path: PathLike) -> tuple[int, int]:
     temporary = source.with_name(source.name + ".compacting")
     before = source.stat().st_size
     try:
+        wait_for_queued_writes(source)
         with _file_access.writing(source):
             with _open_project(source) as f, h5py.File(temporary, "w") as copy:
                 copy.attrs.update(dict(f.attrs))
@@ -1221,6 +1224,8 @@ def _open_project(path: PathLike, *, writable: bool = False) -> Iterator[h5py.Fi
     wait for a write (:mod:`enginir.io._file_access`): HDF5 refuses to open a file for
     writing while the process reads it.
     """
+    if writable:
+        wait_for_queued_writes(path)  # nothing overtakes a queued small edit (I5)
     access = _file_access.writing(path) if writable else _file_access.reading(path)
     with access, h5py.File(path, "r+" if writable else "r") as f:
         _check_project_file(f, path)
@@ -1238,6 +1243,7 @@ def _read_metadata(path: PathLike) -> Iterator[h5py.File]:
     each cost a round trip (plan project-io, I2). Not for ROI pixels or other large
     arrays: they are read with HDF5's own driver (:func:`_read_file`).
     """
+    wait_for_queued_writes(path)  # the objects include every queued small edit (I5)
     with _file_access.reading(path):
         cache = _block_cache.BlockCacheFile(path)
         try:

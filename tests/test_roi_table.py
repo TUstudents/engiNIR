@@ -210,6 +210,7 @@ def test_the_set_column_switches_an_roi_between_calibration_and_prediction(qapp,
     delegate.setModelData(editor, model, index)
     roi_id = model.roi_id(0)
     assert state.rois[roi_id].job == "prediction"
+    state.wait_for_writes()  # written behind (I5)
     assert Project.open(project.path).workspace.rois[roi_id].job == "prediction", "stored"
     assert model.data(model.index(0, 3)) == "Prediction"
     failed: list[str] = []

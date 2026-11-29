@@ -318,9 +318,33 @@ offers to close a window that has not answered for 5 s.
 - the window keeps painting but takes no input and cannot be closed; after a
   short delay (0.4 s) a progress window says what is written; it has no
   Cancel (a single ROI or model write cannot stop half way)
-- small edits (values, sample labels, ROI jobs, names, retiring) stay on the
-  UI thread
 - a failed write shows its error; the window is usable afterwards
+
+## Small edits
+
+Decided 2026-11-29 (plan `plans/project-io.md`, I5): on a slow network drive
+each small edit opened, wrote and closed the project on the UI thread, about
+0.8 s per edit, so typing a column of values froze the window per value.
+
+- target values, sample labels, ROI jobs, dataset names and model names are
+  checked against the project and shown at once; their file write follows
+  in the background (`Project.writing_behind`), through `Project.save_*` as
+  every write
+- one write queue per project file in the process, shared by its windows:
+  edits reach the file in the order they were made, whichever window made
+  them
+- nothing in the process overtakes or misses a queued edit: every other
+  write to the project file and every read of its objects (opening, reading
+  again, a large write) waits for the queued edits first; ROI pixels and
+  stored model arrays, which edits never change, are read without waiting
+- a failed write stops the queue: the edits queued behind it are not
+  written; every window on the project reads it again (so it shows what the
+  file holds) and says which edits were not stored
+- closing a window waits for the project's queued edits; after a short delay
+  (0.4 s) a progress window says that the last edits are written
+- a batch of edits (a pasted column, several rows) is one write
+- other writes (adding datasets, targets, removals, retiring a model) are
+  written at once, after the queued edits
 
 ## Identity in the viewer
 

@@ -122,6 +122,7 @@ def test_a_pasted_column_of_values_labels_or_jobs_is_one_write(state, wl, monkey
             lambda: state.set_roi_jobs([(roi_id, "prediction") for roi_id in ids[3:]])):
         with counting_opens(monkeypatch, path) as opens:
             edit()
+            state.wait_for_writes()  # written behind (I5)
         assert opens.modes == ["r+"], opens.modes
 
     reopened = ProjectState()

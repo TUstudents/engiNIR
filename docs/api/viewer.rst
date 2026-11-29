@@ -161,15 +161,19 @@ It mirrors the project's collections, keyed by stable id (``datasets``,
 ``model_runs``), stores every change through the project and emits a signal
 for it. ``predictions`` holds the predictions of the session in memory (the
 last three; they are never written to the project). It holds no workflow rule of its own. When one
-window writes, every other window of the process on the same project
-re-reads it (``reload``) on the next event-loop pass. Large writes (storing
+window writes, every other window of the process on the same project takes
+the written objects from memory (no file read) and refreshes on the next
+event-loop pass. Small edits (target values, sample labels, ROI jobs, dataset
+and model names) are shown at once and written behind, in order, by the
+project's write queue (``wait_for_writes``, ``pending_writes``); a failed one
+emits ``write_failed`` after the project was read again. Large writes (storing
 ROIs, saving a fitted model, compacting) run in a background job behind a
 progress window (``write_in_background``); while ``writing`` is set the window
 reads nothing from the project, and ``write_finished`` is emitted when it ends.
 
 .. autoclass:: enginir.viewer.ProjectState
-   :members: new_project, open_project, reload, write_in_background, locate_data_file, set_dataset_wavelengths, register_dataset, set_active_reference_correction, define_target, assign_target_to_roi, add_roi, register_recipe, register_signal_domain, create_sample_set, register_model_run, add_prediction, remove_roi
-   :exclude-members: staticMetaObject, project_loaded, datasets_changed, reference_corrections_changed, rois_changed, targets_changed, target_assignments_changed, recipes_changed, signal_domains_changed, sample_sets_changed, model_runs_changed, predictions_changed, model_fitted, active_model_changed, prediction_completed, write_finished
+   :members: new_project, open_project, reload, write_in_background, wait_for_writes, pending_writes, locate_data_file, set_dataset_wavelengths, register_dataset, set_active_reference_correction, define_target, assign_target_to_roi, add_roi, register_recipe, register_signal_domain, create_sample_set, register_model_run, add_prediction, remove_roi
+   :exclude-members: staticMetaObject, project_loaded, datasets_changed, reference_corrections_changed, rois_changed, targets_changed, target_assignments_changed, recipes_changed, signal_domains_changed, sample_sets_changed, model_runs_changed, predictions_changed, model_fitted, active_model_changed, prediction_completed, write_finished, write_failed
 
 EDA view
 --------

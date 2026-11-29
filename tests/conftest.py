@@ -204,6 +204,18 @@ def edited_window(qapp, tmp_path):
 
 
 @pytest.fixture(autouse=True)
+def _queued_writes_end_with_the_test():
+    """Small edits are written behind (plan project-io, I5): each test's edits reach its
+    files before the next test, and before pytest removes its temporary folder."""
+    yield
+    if "enginir._write_queue" in sys.modules:
+        from enginir import _write_queue
+
+        for queue in list(_write_queue._QUEUES.values()):
+            assert queue.wait(60), f"queued writes of {queue.path} did not end"
+
+
+@pytest.fixture(autouse=True)
 def _windows_are_destroyed_after_the_test():
     """Destroy the windows a test opened, at a quiet point right after it.
 

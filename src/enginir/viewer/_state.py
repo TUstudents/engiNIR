@@ -39,6 +39,7 @@ from ..preprocessing.recipe import SG_FILTERS
 from ..prediction import (PredictionResult, RoiPredictionSummary, spectral_axis_in_nm)
 from .._checks import log_and_raise
 from .._logging import get_logger
+from .._write_queue import WriteQueue, write_queue
 from ..io.project_store import as_roi_storage_array
 from ..project._data_paths import DataFileCandidate, moved_path
 from ..project._ids import now_iso
@@ -133,10 +134,20 @@ class ProjectState(QObject):
     #: signals of the write came just before. Readers held back while :attr:`writing`
     #: run now.
     write_finished = pyqtSignal()
+    #: A small edit written behind (:meth:`set_roi_values` and the like) was not stored:
+    #: the message names it and the edits dropped after it. The project was read again
+    #: just before, so the window shows what the file holds (viewer-workspace-ui
+    #: contract, Writes).
+    write_failed = pyqtSignal(str)
+    #: From the write queue's thread to the UI thread.
+    _queue_failed = pyqtSignal(str)
 
     def __init__(self) -> None:
         super().__init__()
         self.project: Project | None = None
+        #: The process's write queue of the open project file (shared by its windows).
+        self._queue: WriteQueue | None = None
+        self._queue_failed.connect(self._on_queued_write_failed)
         #: Datasets whose data file was looked up this session (found or not).
         self._looked_up: set[str] = set()
         self.project_path: str | None = None
@@ -188,6 +199,52 @@ class ProjectState(QObject):
         _OPEN_STATES.discard(self)
         self._refresh_timer.stop()
         self._closed = True
+        self.wait_for_writes()
+        if self._queue is not None:
+            self._queue.unlisten(self)
+
+    # -- small edits written behind ----------------------------------------------------
+
+    @property
+    def pending_writes(self) -> int:
+        """Small edits of this project not written to the file yet (by any window)."""
+        return 0 if self._queue is None else self._queue.pending
+
+    def wait_for_writes(self, window: Any = None) -> None:
+        """Wait until the small edits of this project are written.
+
+        With ``window``, the window keeps painting and takes no input, and after a
+        moment a progress window says that the last edits are written (closing a
+        window on a slow drive); without, the calling thread just waits.
+        """
+        if self._queue is None or not self._queue.pending:
+            return
+        if window is None:
+            self._queue.wait()
+            return
+        from PyQt6.QtWidgets import QApplication
+
+        from ._write_progress import WriteProgress
+
+        progress = WriteProgress(window, "Writing the last edits to the project…")
+        try:
+            while not self._queue.wait(0.02):
+                QApplication.processEvents()
+        finally:
+            progress.close()
+
+    def _behind(self, project: Project) -> Any:
+        """Write the small edits of the block behind (plan project-io, I5)."""
+        if self._queue is None:
+            log_and_raise("No write queue for {}", project.path, error=RuntimeError, depth=2)
+        return project.writing_behind(self._queue)
+
+    def _on_queued_write_failed(self, message: str) -> None:
+        if self.project is None or self._closed:
+            return
+        logger.error("{}; reading the project again", message)
+        self.reload()
+        self.write_failed.emit(message)
 
     # -- stale sample sets ---------------------------------------------------------
 
@@ -222,19 +279,28 @@ class ProjectState(QObject):
 
     def new_project(self, path: str) -> None:
         """Create a new empty project file and set it as active."""
+        self.wait_for_writes()
+        write_queue(path).wait()  # the file is replaced
         self._set_project(Project.create(path))
         logger.info("New project: {}", path)
 
     def open_project(self, path: str, *, store: dict[str, Any] | None = None) -> None:
         """Open a project file; ``store`` is its already read contents, if any."""
+        self.wait_for_writes()
+        write_queue(path).wait()  # edits of another window on it reach the file first
         self._set_project(Project(path, store_contents=store))
         logger.info("Opened project: {} ({} ROIs)", path, len(self.rois))
 
     def _set_project(self, project: Project) -> None:
         if self.project_path is not None and self.project_path != project.path:
             self._reset_session_model_state()
+        if self._queue is not None:
+            self._queue.unlisten(self)
         self.project = project
         self.project_path = project.path
+        self._queue = write_queue(project.path)
+        self._queue.listen(self, lambda message, dropped: self._queue_failed.emit(
+            message + (f". Not written either: {'; '.join(dropped)}" if dropped else "")))
         self._looked_up = set()
         self._sync()
         self.project_loaded.emit()
@@ -299,7 +365,8 @@ class ProjectState(QObject):
         ref = self.datasets.get(dataset_id)
         if ref is None:
             log_and_raise("Unknown dataset '{}'", dataset_id, error=KeyError)
-        Dataset(project, ref).set_label(label)
+        with self._behind(project):
+            Dataset(project, ref).set_label(label)
         self._written()
         self.datasets_changed.emit()
         self.saved.emit(f"Dataset named '{label}'" if label else "Dataset name removed")
@@ -405,7 +472,9 @@ class ProjectState(QObject):
 
     def assign_target_to_roi(self, assignment: TargetAssignment) -> None:
         """Persist one ROI/target assignment."""
-        self._require_project("assign_target_to_roi").save_assignment(assignment)
+        project = self._require_project("assign_target_to_roi")
+        with self._behind(project):
+            project.save_assignment(assignment)
         self._written()
         self.target_assignments_changed.emit()
         target = self.targets.get(assignment.target_id)
@@ -427,8 +496,10 @@ class ProjectState(QObject):
         assignments = [TargetAssignment(roi_id=roi_id, target_id=target_id, value=value,
                                         assigned_at=now)
                        for roi_id, target_id, value in changes if value is not None]
-        project.save_assignments(assignments, remove=[(roi_id, target_id) for roi_id, target_id,
-                                                      value in changes if value is None])
+        with self._behind(project):
+            project.save_assignments(assignments, remove=[(roi_id, target_id) for roi_id,
+                                                          target_id, value in changes
+                                                          if value is None])
         self._written()
         self.target_assignments_changed.emit()
         if len(changes) == 1:
@@ -449,7 +520,8 @@ class ProjectState(QObject):
         the ROIs themselves are not changed.
         """
         project = self._require_project("set_roi_samples")
-        project.save_roi_samples(changes)
+        with self._behind(project):
+            project.save_roi_samples(changes)
         self._written()
         self.rois_changed.emit()
         if len(changes) == 1:
@@ -465,7 +537,8 @@ class ProjectState(QObject):
     def set_roi_jobs(self, changes: list[tuple[str, str]]) -> None:
         """Mark ROIs for ``"calibration"`` or ``"prediction"`` (``job``, roi-target contract)."""
         project = self._require_project("set_roi_jobs")
-        project.save_roi_jobs(changes)
+        with self._behind(project):
+            project.save_roi_jobs(changes)
         self._written()
         self.rois_changed.emit()
         if len(changes) == 1:
@@ -555,7 +628,8 @@ class ProjectState(QObject):
         from .._workflow import Model
 
         project = self._require_project("rename_model")
-        Model(project, project.workspace.model_runs[model_run_id]).rename(name)
+        with self._behind(project):
+            Model(project, project.workspace.model_runs[model_run_id]).rename(name)
         self._written()
         self.model_runs_changed.emit()
         self.saved.emit(f"Model renamed to '{name.strip()}'")
@@ -663,9 +737,10 @@ class ProjectState(QObject):
     # -- mirroring -------------------------------------------------------------------
 
     def reload(self) -> None:
-        """Read the project file again and refresh every view."""
+        """Read the project file again (after its small edits are written) and refresh every view."""
         if self.project is None:
             return
+        self.wait_for_writes()
         self.project.reload()
         self._sync()
         logger.info("Reloaded project {}", self.project_path)
@@ -702,6 +777,7 @@ class ProjectState(QObject):
         outcome: dict[str, Any] = {}
 
         def run() -> Any:
+            self.wait_for_writes()  # the small edits before it reach the file first
             self._deferring_thread = threading.get_ident()
             try:
                 return write()
