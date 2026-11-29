@@ -2,8 +2,8 @@
 
 Status: planned 2026-11-29 from the review of reading and saving project data
 and the user's io_check runs on `Z:` (Windows laptop, 2026-11-29). I1-I5, I7, I8
-done 2026-11-29 (branch `roi-block-reads`), for 1.8.3; I6 dropped; I9 waits for the
-paged copy's cold run; I10 not planned. Follows
+done 2026-11-29 (branch `roi-block-reads`), released in 1.8.3; I6 dropped; I9
+dropped after the paged copy's cold run (no gain over I2); I10 not planned. Follows
 `plans/network-speed.md` (1.8.2: P1-P7, and P8 of I1).
 
 ## Architecture today
@@ -247,6 +247,26 @@ user's rule. Kept as the design if two writers ever damage a project:
 - Waits for the cold run of `Teflon_demo_v1.paged.h5`. If it opens well below
   the block cache's 5 s, use both (the cache for files in the old layout);
   otherwise drop this phase.
+- **Dropped 2026-11-29.** The cold run on `Z:` (engiNIR 1.8.3): 8.57 s for the
+  paged copy's objects. io_check 1.8.2 did not see 1.8.3's block cache (a file
+  object, not a path), so that run read the paged file through the library's
+  64 KB block cache without the page buffer, then stopped at its counts
+  (fixed in `io_check.py`: it now replaces the library's cache too, gives
+  1.8.3 an empty ROI cache of its own, and no longer has `--make-paged`). The reads,
+  counted on the 68 MB sample and its paged copy:
+
+  | Read of the objects | Reads | MB | Model at 45 ms, 2 MB/s |
+  |---|---|---|---|
+  | Old layout, block cache (1.8.3) | 54 | 3.48 | 4.2 s (5.2 s measured) |
+  | Paged, block cache | 59 | 3.87 | 4.6 s (8.57 s measured) |
+  | Paged, block cache and page buffer | 45 | 2.95 | 3.5 s |
+  | Paged, HDF5's driver and page buffer | 48 | 2.95 | 3.6 s |
+
+  Both ways already come down to about 50 round trips; the paged layout saves
+  at most 10-15 % more (about 0.7 s), against a layout change of new and
+  compacted files and +3 % file size. Not "well below 5 s": dropped. What is
+  left of an open is the round trips; only fewer objects or one record of all
+  metadata (I10) would cut them.
 
 ### I10. All metadata in one read - only if I2 and I7 are not enough
 
@@ -258,8 +278,8 @@ the share: not planned.
 ## Order and release
 
 - **1.8.3** (decided by the user 2026-11-29: all phases): I1 (done), I2, I3, I4,
-  I5 (with its contract change), I7, I8; I9 if the paged copy's cold run comes
-  before the release and shows a gain.
+  I5 (with its contract change), I7, I8. Released 2026-11-29. I9 dropped after
+  the release (no gain).
 - Viewer docs where behavior shows: the queue and a failed write (I5), the
   cache and its Preferences entry (I7), the backups (I8); the "Projects on a network drive" note in the user guide gains the
   cache and the backups. `docs/viewer_architecture.md` and `docs/api/viewer.rst`
@@ -285,12 +305,12 @@ Taken by the user 2026-11-29:
 5. All phases in 1.8.3; the cache limit is 400 MB; the cache, like the
    backups, only for projects on a network drive.
 
-Open: I9, after the paged copy's cold run.
+I9 dropped by the rule set for it (no open well below the block cache's 5 s).
 
 ## Open
 
-- The paged copy `Teflon_demo_v1.paged.h5` (72 MB) on `Z:` waits for its cold
-  run (`io_check.py Teflon_demo_v1.paged.h5`), then is to be deleted.
+- The paged copy `Teflon_demo_v1.paged.h5` (72 MB) on `Z:` is measured and can
+  be deleted.
 - Whether HDF5's file locking works on the Windows share (two processes
   opening one project for writing).
 - A real-viewer run on `Z:` with I1: Add Dataset while the Project ROIs tab

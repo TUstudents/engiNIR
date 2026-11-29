@@ -99,5 +99,5 @@ addopts = "--disable-plugin-autoload -p timeout"
 # stack of every thread and ends the run.
 timeout = 60
 timeout_method = "thread"
-# Also dump every thread's stack (faulthandler) when a test runs this long.
-faulthandler_timeout = 90
+# A test stuck in a Qt call that holds the GIL stops the thread method too: then
+# tests/_watchdog.py ends the run 30 s later with the stack of every thread.

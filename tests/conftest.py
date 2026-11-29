@@ -7,6 +7,9 @@ import tempfile
 import pytest
 from loguru import logger
 
+# Ends a run that hangs with the GIL held, which pytest-timeout cannot.
+pytest_plugins = ["tests._watchdog"]
+
 # Use offscreen Qt platform so tests pass in headless CI environments.
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 # Viewer tests enable file logging; keep it out of the user's home directory.
@@ -155,11 +158,9 @@ def example(tmp_path_factory):
 
 def _settle(qapp) -> None:
     """Let the window's background jobs end (the prediction-ROI checks), so none lands mid-test."""
-    from enginir.viewer._jobs import _RUNNING_JOBS
-    from tests._qt import wait_until
+    from tests._qt import wait_for_jobs
 
-    wait_until(qapp, lambda: not _RUNNING_JOBS, timeout=60)
-    qapp.processEvents()
+    wait_for_jobs(qapp)
 
 
 @pytest.fixture()

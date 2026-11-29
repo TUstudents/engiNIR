@@ -347,7 +347,8 @@ fault it guards.
 
 The block cache halves a project's open; an edit is its writes and the open,
 not its reads (for the edit queue of the I/O review). The paged copy (72 MB,
-+3 %) is still to be read cold.
++3 %) was read cold after 1.8.3 and gave no gain over the block cache
+(`plans/project-io.md`, I9, dropped).
 
 
 ### P0 (2026-11-27): `benchmarks/io_check.py`

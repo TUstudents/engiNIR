@@ -18,6 +18,9 @@ uv run python -m sphinx -W -E -b html docs /tmp/docs   # docs; warnings are erro
 ```
 
 Viewer tests need `QT_QPA_PLATFORM=offscreen` on machines without a display.
+A test stuck in a Qt call that keeps the GIL escapes pytest-timeout; then
+`tests/_watchdog.py` ends the whole run 30 s later and prints every thread's
+stack: read that stack, it shows where the hang is.
 
 A change is done only when all four gates are clean: pytest, ruff, pyright
 and Sphinx. Build Sphinx with `-E` into a fresh directory; a cached build can

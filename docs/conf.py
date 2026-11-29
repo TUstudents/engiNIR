@@ -1,5 +1,6 @@
 """Sphinx configuration for the engiNIR documentation set."""
 
+import logging
 from pathlib import Path
 import sys
 import tomllib
@@ -47,13 +48,43 @@ napoleon_use_param = False
 napoleon_use_rtype = False
 napoleon_use_ivar = True  # Attributes sections must not clash with documented dataclass fields
 
+# Another project's docs site that does not answer is no fault of these docs, but
+# under -W it failed the build (docs.scipy.org timed out in CI, 2026-11-23). Each
+# inventory is tried twice, 30 s each; one still unreachable leaves its links out
+# and is reported as info (see setup). Every other warning still fails the build.
+intersphinx_timeout = 30
+
+
+def _twice(url: str) -> tuple[str, tuple[None, None]]:
+    return (url, (None, None))
+
+
 intersphinx_mapping = {
-    "python": ("https://docs.python.org/3", None),
-    "numpy": ("https://numpy.org/doc/stable", None),
-    "scipy": ("https://docs.scipy.org/doc/scipy", None),
-    "sklearn": ("https://scikit-learn.org/stable", None),
-    "pandas": ("https://pandas.pydata.org/docs", None),
+    "python": _twice("https://docs.python.org/3"),
+    "numpy": _twice("https://numpy.org/doc/stable"),
+    "scipy": _twice("https://docs.scipy.org/doc/scipy"),
+    "sklearn": _twice("https://scikit-learn.org/stable"),
+    "pandas": _twice("https://pandas.pydata.org/docs"),
 }
+
+_UNREACHABLE = "failed to reach any of the inventories"
+
+
+class _UnreachableInventoryIsInfo(logging.Filter):
+    """Report an inventory that stayed unreachable as info, not as a warning."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if record.levelno == logging.WARNING and str(record.msg).startswith(_UNREACHABLE):
+            record.levelno, record.levelname = logging.INFO, "INFO"
+            record.msg = "built without these links: " + str(record.msg)
+        return True
+
+
+def setup(app):
+    # Sphinx has no warning type for this message, so suppress_warnings cannot name it.
+    from sphinx.ext.intersphinx._shared import LOGGER
+
+    LOGGER.logger.addFilter(_UnreachableInventoryIsInfo())
 
 # ---------------------------------------------------------------------------
 # HTML output
