@@ -1,6 +1,7 @@
 # The viewer on a network drive (1.8.2)
 
-Status: planned 2026-11-27; P0-P7 done 2026-11-29 (branch `network-speed`), for 1.8.2. From the user's report of 2026-11-26
+Status: planned 2026-11-27; P0-P7 done 2026-11-29 (branch `network-speed`), released in 1.8.2;
+P8 done 2026-11-29 (branch `roi-block-reads`), from the user's 1.8.2 log. Follow-up: `plans/project-io.md`. From the user's report of 2026-11-26
 (1.8.1 on Windows, project and scans on the network drive `Z:`): Add Dataset
 takes long before the scan is shown, new ROIs stay gray for about half a
 minute, the Model step is slow at first and later too, and editing values in
@@ -262,6 +263,32 @@ open for about 30 s after each ROI change. Not seen in the user's log of
   no error for read-then-write (hangs until the timeout); the writer not
   allowed to read inside its write (hangs until the timeout).
 
+### P8. Read ROI pixels in blocks (found 2026-11-29 in the 1.8.2 log) - done 2026-11-29
+
+The user's 1.8.2 log on `Z:`: after the project opened, the Project ROIs tab
+read its 15 ROIs in the background (65 s, 7 MB each). While it did, Add
+Dataset made three small reads of the new scan (its header, 5 reference
+frames, the header again), and each took about 6 s: h5py runs one call at a
+time per process, and each ROI was read in one call (`f[key][()]`), so each
+small read waited for a whole ROI. The cause of P1, in the ROI readers.
+
+- `enginir/io/_blocks.py`: `read_rows(dataset, rows, progress, columns=,
+  out=)` and `block_rows`, moved from `hdf5_io` (P1) so the project store can
+  use them too (`hdf5_io` imports `project_store`). About 2 MB uncompressed
+  per call, in whole chunks along axis 0 (a 7 MB ROI with h5py's chunks of
+  1238 rows: 4 reads of 4952 rows).
+- `load_roi_spectra_batch`, `load_roi_spectra_matrix` (filling the stacked
+  matrix in place instead of `read_direct`) and `load_roi_band_images` read
+  through it.
+- Not changed: the file lock (P7) is still held for a whole batch of ROIs,
+  so a write waits for the ROI being read (2.9 s in the log, a reference
+  correction stored during Add Dataset). Releasing it between blocks would
+  close and reopen the file per block.
+- Test: `test_project_file.py::test_roi_pixels_are_read_chunk_by_chunk_by_every_reader`
+  (each reader, one chunk per read, same pixels). Faults injected, each
+  caught: the batch read in one call, the matrix with `read_direct`, the band
+  images in one call.
+
 ## Order and release
 
 P1, P2 and P6 first (small, the largest effect on the user's log), then P7
@@ -285,17 +312,43 @@ fault it guards.
 
 ## Open
 
-- Reading the project's objects cold took 11 s on the laptop (many small
-  metadata reads at about 70 ms each); it happens when a project opens and
-  when another window wrote to it. Count the reads and look at HDF5's page
-  buffering before deciding anything.
-- The first ROI store into the fresh copy took 36.6 s, the second 3.8 s; not
-  explained (the copy's write-behind or a virus scan of the new file?).
+- Reading the project's objects cold took 11 s on the laptop (9.7 s in the
+  1.8.2 viewer's log): counted and measured 2026-11-29 (about 950 reads on
+  220 pages; 5.2 s through a 64 KB block cache); continued in
+  `plans/project-io.md` (I2, I9).
+- ~~The first ROI store into the fresh copy took 36.6 s, the second 3.8 s.~~
+  Explained 2026-11-29: not the network or the write cache (the copy flushed
+  in 0.5 s, still 10.2 s against 2.6 s), but the imports. Checking the stored
+  ROI imported `enginir.project`, whose `_fit_spec` took `LIMIT_LEVEL` from
+  `enginir.validation` (scikit-learn, SciPy, pandas: 1,242 modules) and whose
+  hydration imported every preprocessing transformer. Fixed: `LIMIT_LEVEL`
+  in `enginir._levels`, the recipe loads the transformers in `build_steps`,
+  `enginir.preprocessing` loads its names on first use; guarded by
+  `test_startup.py::test_reading_and_writing_a_project_file_loads_no_scientific_stack`
+  (faults injected, each caught: the fit spec from `validation`, the recipe
+  or the package importing a transformer). The viewer's warm-up loads these
+  modules anyway; `from enginir import Project` still loads them.
 - A cold read in blocks against a cold read in one call, and one open against
   one open per ROI, cold on both sides: the second laptop run, with the fixed
   script (`--other-scan`).
 
 ## Results
+
+### After 1.8.2 (Windows, `Z:`, 2026-11-29): block cache, edits
+
+`benchmarks/io_check.py` with `--other-project`, both projects 70 MB, 15 ROIs,
+4 models:
+
+| | 1.8.2 | 64 KB block cache |
+|---|---|---|
+| Read the project's objects, cold | 12.1 s (v1), 9.2 s (v2); 922-947 reads on 217-221 pages of 4 KB | 5.2 s (v2); 44 reads, 2.9 MB |
+| Edit a sample label (median of 5) | 0.81-0.83 s; 24 reads on 10 pages, 7 writes | 0.89-0.92 s |
+| First / second ROI store (7 MB) | 10.6 / 3.8 s and 10.2 / 2.6 s (the imports, see Open) | |
+
+The block cache halves a project's open; an edit is its writes and the open,
+not its reads (for the edit queue of the I/O review). The paged copy (72 MB,
++3 %) is still to be read cold.
+
 
 ### P0 (2026-11-27): `benchmarks/io_check.py`
 
