@@ -1,8 +1,29 @@
 # Changelog
 
-## 1.8.2 (unreleased)
+## 1.8.2 (2026-11-29)
 
-The viewer on a slow network drive (plan `plans/network-speed.md`).
+The viewer on a slow network drive (1-2 MB/s): datasets show without
+freezing the window, new ROIs no longer stay gray for half a minute, the
+Model step and table edits no longer wait for file reads, large writes run
+behind a progress window, and an edit during a background read is no longer
+lost. No change of the file format (`enginir-1.7`); plan
+`plans/network-speed.md`.
+
+### Added
+
+- `load_spectra(..., progress=)` and `load_hdf5(..., progress=)`: called as
+  `progress(frames_read, total)` per block.
+- `enginir._workflow.preview_sample_set`: the sample set a fit would use, or
+  why there is none, without logging.
+- `benchmarks/io_check.py`: times what the viewer does with a scan and a
+  project on a drive (reads cold on both sides of each comparison, writes
+  to a copy), for comparing computers and drives.
+
+### Changed
+
+- Install docs: on Linux and macOS, `uv tool install --python 3.13 enginir`
+  (as on Windows). uv takes the newest Python it finds, and h5py has no
+  wheels for Python 3.15 yet, so the install tried to build h5py and failed.
 
 ### Fixed
 
