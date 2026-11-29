@@ -77,6 +77,7 @@ from .project_store import (
     save_sample_set,
     save_signal_domain_contract,
     save_target_assignment,
+    save_target_assignments,
     save_target_definition,
     save_training_roi,
 )
@@ -231,6 +232,7 @@ __all__ = [
     "save_sample_set",
     "save_signal_domain_contract",
     "save_target_assignment",
+    "save_target_assignments",
     "save_target_definition",
     "save_training_roi",
 ]

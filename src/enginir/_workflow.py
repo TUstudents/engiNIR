@@ -568,23 +568,30 @@ class Project:
         store.save_target_definition(self.path, target.target_id, target.to_dict())
         self.workspace.targets[target.target_id] = target
 
-    def save_assignments(self, assignments: Sequence[TargetAssignment]) -> None:
-        """Store several reference values; all are validated before any is written."""
-        self._validate(target_assignments=list(assignments))
+    def save_assignments(self, assignments: Sequence[TargetAssignment], *,
+                         remove: Sequence[tuple[str, str]] = ()) -> None:
+        """Store several reference values and delete others (``remove``: ``(roi_id,
+        target_id)`` pairs) in one write; all are validated before any is written."""
+        assignments = list(assignments)
+        removed = [(str(roi_id), str(target_id)) for roi_id, target_id in remove]
+        if assignments:
+            self._validate(target_assignments=assignments)
+        store.save_target_assignments(
+            self.path, [(a.target_id, a.roi_id, a.to_dict()) for a in assignments],
+            removed=[(target_id, roi_id) for roi_id, target_id in removed])
         for assignment in assignments:
-            self.save_assignment(assignment)
+            self.workspace.target_assignments[(assignment.roi_id, assignment.target_id)] = \
+                assignment
+        for key in removed:
+            self.workspace.target_assignments.pop(key, None)
 
     def remove_assignment(self, roi_id: str, target_id: str) -> None:
         """Delete the reference value of ``target_id`` for ``roi_id`` (it becomes missing)."""
-        store.remove_target_assignment(self.path, target_id, roi_id)
-        self.workspace.target_assignments.pop((roi_id, target_id), None)
+        self.save_assignments([], remove=[(roi_id, target_id)])
 
     def save_assignment(self, assignment: TargetAssignment) -> None:
         """Store (or replace) the reference value of one target for one ROI."""
-        self._validate(target_assignments=[assignment])
-        store.save_target_assignment(self.path, assignment.target_id, assignment.roi_id,
-                                     assignment.to_dict())
-        self.workspace.target_assignments[(assignment.roi_id, assignment.target_id)] = assignment
+        self.save_assignments([assignment])
 
     def save_roi(self, roi: TrainingROI, spectra: np.ndarray, *,
                  dark_ref_spectra: np.ndarray | None = None,
@@ -599,17 +606,27 @@ class Project:
     def save_roi_job(self, roi_id: str, job: str) -> None:
         """Set a stored ROI's job: ``"calibration"`` or ``"prediction"`` (never in a calibration
         set)."""
-        roi = _with_id(self.workspace.rois, roi_id, "ROI")
-        job = check_roi_job(job)
-        store.save_roi_job(self.path, roi_id, job)
-        self.workspace.rois[roi_id] = replace(roi, job=job)
+        self.save_roi_jobs([(roi_id, job)])
+
+    def save_roi_jobs(self, changes: Sequence[tuple[str, str]]) -> None:
+        """Set the jobs of several stored ROIs (``(roi_id, job)``) in one write; all are
+        checked before any is written."""
+        updated = {roi_id: replace(_with_id(self.workspace.rois, roi_id, "ROI"),
+                                   job=check_roi_job(job)) for roi_id, job in changes}
+        store.save_roi_jobs(self.path, [(roi_id, roi.job) for roi_id, roi in updated.items()])
+        self.workspace.rois.update(updated)
 
     def save_roi_sample(self, roi_id: str, sample: str | None) -> None:
         """Set (or, with ``None`` or blank text, remove) the sample label of a stored ROI."""
-        roi = _with_id(self.workspace.rois, roi_id, "ROI")
-        label = sample_label(sample)
-        store.save_roi_sample(self.path, roi_id, label)
-        self.workspace.rois[roi_id] = replace(roi, sample=label)
+        self.save_roi_samples([(roi_id, sample)])
+
+    def save_roi_samples(self, changes: Sequence[tuple[str, str | None]]) -> None:
+        """Set (or remove) the sample labels of several stored ROIs (``(roi_id, label)``) in
+        one write; all are checked before any is written."""
+        updated = {roi_id: replace(_with_id(self.workspace.rois, roi_id, "ROI"),
+                                   sample=sample_label(sample)) for roi_id, sample in changes}
+        store.save_roi_samples(self.path, [(roi_id, roi.sample) for roi_id, roi in updated.items()])
+        self.workspace.rois.update(updated)
 
     def save_rois(self, rois: Sequence[tuple[TrainingROI, np.ndarray, tuple[np.ndarray,
                                                                         np.ndarray] | None]],

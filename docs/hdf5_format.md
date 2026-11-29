@@ -803,9 +803,11 @@ helpers replace the existing group for the same id:
 - `save_dataset_ref()`
 - `save_reference_correction()`
 - `save_training_roi()`
-- `save_roi_job()`, `save_roi_sample()` (labels, in place)
+- `save_roi_job()`, `save_roi_sample()` (labels, in place; `save_roi_jobs()`,
+  `save_roi_samples()` for several ROIs in one open)
 - `save_target_definition()`
-- `save_target_assignment()`
+- `save_target_assignment()` (`save_target_assignments()` for several values
+  and removals in one open)
 - `save_preprocessing_recipe()`
 - `save_signal_domain_contract()`
 - `save_sample_set()`

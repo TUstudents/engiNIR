@@ -16,6 +16,7 @@ from enginir.project import PredictionRun, ProjectRelationshipError
 from enginir.viewer._state import ProjectState
 
 from tests import _project_payloads as build
+from tests._hdf5_counts import counting_opens
 from tests._sessions import CoreSession
 
 N_BANDS = 50
@@ -101,6 +102,42 @@ def test_changes_are_written_without_rereading_the_project(state, wl):
         state.register_model_run(build.model_run())
         state.remove_roi("roi_2")
     assert state.model_runs["model_1"].sample_set_id == "sample_set_1"
+
+
+def test_a_pasted_column_of_values_labels_or_jobs_is_one_write(state, wl, monkeypatch):
+    """On a network drive each open of the project costs about 0.8 s, and a pasted column of
+    15 values opened it 15 times (plan project-io, I3)."""
+    for i in range(2, 6):
+        state.add_roi(build.roi(wl, f"roi_{i}", "dataset_a", "cal_a"), _spectra())
+    ids = [f"roi_{i}" for i in range(1, 6)]
+    path = state.project_path
+    for edit in (
+            lambda: state.set_roi_values([(roi_id, "target_1", 10.0 + i)
+                                          for i, roi_id in enumerate(ids)]),
+            lambda: state.set_roi_values([("roi_1", "target_1", None),
+                                          ("roi_2", "target_1", 20.0)]),
+            lambda: state.set_roi_samples([(roi_id, "S-1") for roi_id in ids[:4]]
+                                          + [("roi_5", None)]),
+            lambda: state.set_roi_jobs([(roi_id, "prediction") for roi_id in ids[3:]])):
+        with counting_opens(monkeypatch, path) as opens:
+            edit()
+        assert opens.modes == ["r+"], opens.modes
+
+    reopened = ProjectState()
+    reopened.open_project(path)
+    values = {roi_id: a.value for (roi_id, _t), a in reopened.target_assignments.items()}
+    assert values == pytest.approx({"roi_2": 20.0, "roi_3": 12.0, "roi_4": 13.0, "roi_5": 14.0})
+    assert [reopened.rois[r].sample for r in ids] == ["S-1"] * 4 + [None]
+    assert [reopened.rois[r].job for r in ids] == ["calibration"] * 3 + ["prediction"] * 2
+
+    with counting_opens(monkeypatch, path) as opens, pytest.raises(KeyError, match="roi_9"):
+        state.set_roi_samples([("roi_1", "S-2"), ("roi_9", "S-2")])
+    assert opens.writes == 0 and state.project.workspace.rois["roi_1"].sample == "S-1"
+    from enginir.io.project_store import save_roi_samples
+    with pytest.raises(KeyError, match="roi_9"):
+        save_roi_samples(path, [("roi_1", "S-2"), ("roi_9", "S-2")])
+    reopened.open_project(path)
+    assert reopened.rois["roi_1"].sample == "S-1", "a batch with a missing ROI writes nothing"
 
 
 def _refused(match: str, write) -> None:

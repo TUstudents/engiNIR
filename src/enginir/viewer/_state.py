@@ -425,10 +425,8 @@ class ProjectState(QObject):
         assignments = [TargetAssignment(roi_id=roi_id, target_id=target_id, value=value,
                                         assigned_at=now)
                        for roi_id, target_id, value in changes if value is not None]
-        project.save_assignments(assignments)
-        for roi_id, target_id, value in changes:
-            if value is None:
-                project.remove_assignment(roi_id, target_id)
+        project.save_assignments(assignments, remove=[(roi_id, target_id) for roi_id, target_id,
+                                                      value in changes if value is None])
         self._written()
         self.target_assignments_changed.emit()
         if len(changes) == 1:
@@ -449,8 +447,7 @@ class ProjectState(QObject):
         the ROIs themselves are not changed.
         """
         project = self._require_project("set_roi_samples")
-        for roi_id, label in changes:
-            project.save_roi_sample(roi_id, label)
+        project.save_roi_samples(changes)
         self._written()
         self.rois_changed.emit()
         if len(changes) == 1:
@@ -466,8 +463,7 @@ class ProjectState(QObject):
     def set_roi_jobs(self, changes: list[tuple[str, str]]) -> None:
         """Mark ROIs for ``"calibration"`` or ``"prediction"`` (``job``, roi-target contract)."""
         project = self._require_project("set_roi_jobs")
-        for roi_id, job in changes:
-            project.save_roi_job(roi_id, job)
+        project.save_roi_jobs(changes)
         self._written()
         self.rois_changed.emit()
         if len(changes) == 1:

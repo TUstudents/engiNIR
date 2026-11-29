@@ -334,15 +334,59 @@ def save_target_assignment(
 ) -> None:
     """Save (or replace) the value of one target for one ROI.
 
-    Written to ``/target_assignments/{target_id}/{roi_id}``.
+    Written to ``/target_assignments/{target_id}/{roi_id}``. Several values:
+    :func:`save_target_assignments`, one open of the file for all.
     """
-    _validate_payload("TargetAssignment", f"/target_assignments/{target_id}/{roi_id}",
-                      assignment_dict, {"target_id": target_id, "roi_id": roi_id})
+    save_target_assignments(path, [(target_id, roi_id, assignment_dict)], compression=compression)
+
+
+def save_target_assignments(
+    path: PathLike,
+    assignments: Iterable[tuple[str, str, dict[str, Any]]],
+    *,
+    removed: Iterable[tuple[str, str]] = (),
+    compression: str = PROJECT_COMPRESSION,
+) -> None:
+    """Save (or replace) several target values and remove others, opening the file once.
+
+    Parameters
+    ----------
+    path:
+        Project file.
+    assignments:
+        ``(target_id, roi_id, assignment_dict)`` per value, written to
+        ``/target_assignments/{target_id}/{roi_id}``.
+    removed:
+        ``(target_id, roi_id)`` per value to delete; a value that does not
+        exist is skipped.
+
+    Every value is validated before anything is written. On a network drive each
+    open of the file costs about 0.8 s, so a pasted column of values is one open,
+    not one per value (plan project-io, I3).
+    """
+    items = [(str(target_id), str(roi_id), payload) for target_id, roi_id, payload in assignments]
+    gone = [(str(target_id), str(roi_id)) for target_id, roi_id in removed]
+    for target_id, roi_id, payload in items:
+        _validate_payload("TargetAssignment", f"/target_assignments/{target_id}/{roi_id}",
+                          payload, {"target_id": target_id, "roi_id": roi_id})
+    if not items and not gone:
+        return
+    removed_now: list[tuple[str, str]] = []
     with _open_project(path, writable=True) as f:
-        target_group = child_group(f["target_assignments"], target_id, create=True)
-        with replacement_group(target_group, roi_id) as group:
-            write_mapping(group, assignment_dict, compression)
-    logger.info("Saved target assignment target='{}' roi='{}' to {}", target_id, roi_id, path)
+        for target_id, roi_id, payload in items:
+            target_group = child_group(f["target_assignments"], target_id, create=True)
+            with replacement_group(target_group, roi_id) as group:
+                write_mapping(group, payload, compression)
+        for target_id, roi_id in gone:
+            stored = f["target_assignments"].get(target_id)
+            if isinstance(stored, h5py.Group) and roi_id in stored:
+                del stored[roi_id]
+                removed_now.append((target_id, roi_id))
+    for target_id, roi_id, _payload in items:
+        logger.info("Saved target assignment target='{}' roi='{}' to {}", target_id, roi_id, path)
+    for target_id, roi_id in removed_now:
+        logger.info("Removed target assignment target='{}' roi='{}' from {}", target_id, roi_id,
+                    path)
 
 
 def save_preprocessing_recipe(
@@ -446,34 +490,65 @@ def save_roi_sample(path: PathLike, roi_id: str, sample: str | None) -> None:
     """Set the sample label of a stored ROI in place; ``None`` clears it (an empty string).
 
     The label is the only field written: the ROI's identity, spectra and
-    other fields are never touched (roi-target contract, ``sample``).
+    other fields are never touched (roi-target contract, ``sample``). Several
+    labels: :func:`save_roi_samples`.
     """
-    if sample is not None and (not isinstance(sample, str) or sample != sample.strip()
-                               or not sample):
-        log_and_raise("A stored sample label must be non-empty text without surrounding "
-                      "spaces, got {!r}", sample)
-    with _open_project(path, writable=True) as f:
-        group = f["rois"].get(roi_id)
-        if not isinstance(group, h5py.Group):
-            log_and_raise("No ROI '{}' in {}", roi_id, path, error=KeyError)
-        group.attrs["sample"] = "" if sample is None else sample
-    logger.info("Set the sample label of ROI '{}' to {!r} in {}", roi_id, sample, path)
+    save_roi_samples(path, [(roi_id, sample)])
+
+
+def save_roi_samples(path: PathLike, changes: Iterable[tuple[str, str | None]]) -> None:
+    """Set the sample labels of several stored ROIs (``(roi_id, label)``), opening the file once.
+
+    ``None`` clears a label. Every label and ROI is checked before anything is
+    written (see :func:`save_roi_sample`).
+    """
+    items = [(str(roi_id), sample) for roi_id, sample in changes]
+    for _roi_id, sample in items:
+        if sample is not None and (not isinstance(sample, str) or sample != sample.strip()
+                                   or not sample):
+            log_and_raise("A stored sample label must be non-empty text without surrounding "
+                          "spaces, got {!r}", sample)
+    _set_roi_attributes(path, "sample", [(roi_id, "" if sample is None else sample)
+                                         for roi_id, sample in items])
+    for roi_id, sample in items:
+        logger.info("Set the sample label of ROI '{}' to {!r} in {}", roi_id, sample, path)
 
 
 def save_roi_job(path: PathLike, roi_id: str, job: str) -> None:
     """Set an ROI's ``job`` (``"calibration"`` or ``"prediction"``) in place.
 
-    The only field written (roi-target contract, ``job``).
+    The only field written (roi-target contract, ``job``). Several ROIs:
+    :func:`save_roi_jobs`.
+    """
+    save_roi_jobs(path, [(roi_id, job)])
+
+
+def save_roi_jobs(path: PathLike, changes: Iterable[tuple[str, str]]) -> None:
+    """Set the jobs of several stored ROIs (``(roi_id, job)``), opening the file once.
+
+    Every job and ROI is checked before anything is written (see :func:`save_roi_job`).
     """
     from enginir.project._models import check_roi_job  # enginir.project imports this module
 
-    job = check_roi_job(job)
+    items = [(str(roi_id), check_roi_job(job)) for roi_id, job in changes]
+    _set_roi_attributes(path, "job", items)
+    for roi_id, job in items:
+        logger.info("Set the job of ROI '{}' to {!r} in {}", roi_id, job, path)
+
+
+def _set_roi_attributes(path: PathLike, name: str, values: list[tuple[str, str]]) -> None:
+    """Write attribute ``name`` of several ROIs in one open; every ROI must exist first."""
+    if not values:
+        return
     with _open_project(path, writable=True) as f:
-        group = f["rois"].get(roi_id)
-        if not isinstance(group, h5py.Group):
-            log_and_raise("No ROI '{}' in {}", roi_id, path, error=KeyError)
-        group.attrs["job"] = job
-    logger.info("Set the job of ROI '{}' to {!r} in {}", roi_id, job, path)
+        groups = []
+        for roi_id, _value in values:
+            group = f["rois"].get(roi_id)
+            if not isinstance(group, h5py.Group):
+                log_and_raise("No ROI '{}' in {}", roi_id, path, error=KeyError, depth=2)
+            groups.append(group)
+        for group, (_roi_id, value) in zip(groups, values):
+            group.attrs[name] = value
 
 
 def save_sample_set(
@@ -669,15 +744,10 @@ def compact_project(path: PathLike) -> tuple[int, int]:
 def remove_target_assignment(path: PathLike, target_id: str, roi_id: str) -> None:
     """Delete the value of one target for one ROI; the ROI is then unlabeled for it.
 
-    Removing a value that does not exist is a no-op.
+    Removing a value that does not exist is a no-op. Several values:
+    :func:`save_target_assignments` with ``removed``.
     """
-    with _open_project(path, writable=True) as f:
-        assignments = f["target_assignments"].get(target_id)
-        if not isinstance(assignments, h5py.Group) or roi_id not in assignments:
-            return
-        del assignments[roi_id]
-    logger.info("Removed target assignment target='{}' roi='{}' from {}", target_id, roi_id,
-                path)
+    save_target_assignments(path, [], removed=[(target_id, roi_id)])
 
 
 def remove_dataset(path: PathLike, dataset_id: str) -> None:
