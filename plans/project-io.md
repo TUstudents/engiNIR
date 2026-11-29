@@ -1,10 +1,9 @@
 # Reading and saving the project on a slow drive (1.8.3 and 1.9)
 
 Status: planned 2026-11-29 from the review of reading and saving project data
-and the user's io_check runs on `Z:` (Windows laptop, 2026-11-29). I1 done
-(commit `883ac04`, branch `roi-block-reads`); I2-I10 open; the user's decisions of
-2026-11-29 are in each phase (I5 in 1.8.3, no lock file, a cache of ROI data, backups
-for network drives). Follows
+and the user's io_check runs on `Z:` (Windows laptop, 2026-11-29). I1-I5, I7, I8
+done 2026-11-29 (branch `roi-block-reads`), for 1.8.3; I6 dropped; I9 waits for the
+paged copy's cold run; I10 not planned. Follows
 `plans/network-speed.md` (1.8.2: P1-P7, and P8 of I1).
 
 ## Architecture today
@@ -105,7 +104,7 @@ Commit `883ac04` on branch `roi-block-reads`, unreleased (CHANGELOG "Unreleased"
 - `benchmarks/io_check.py`: block cache, read counts, label edits, the
   copy flushed before the writes, `--make-paged`.
 
-### I2. Read the project's objects through a block cache (weakness 1) - 1.8.3
+### I2. Read the project's objects through a block cache (weakness 1) - done 2026-11-29
 
 - `io/_block_cache.py`: a read-only file object for h5py (`h5py.File(fileobj)`)
   that reads aligned 64 KB blocks and keeps them while the file is open
@@ -124,7 +123,7 @@ Commit `883ac04` on branch `roi-block-reads`, unreleased (CHANGELOG "Unreleased"
   the contents equal a read without it. Faults: the cache off; pixels read
   through it.
 
-### I3. A batch of small edits in one open (weakness 2) - 1.8.3
+### I3. A batch of small edits in one open (weakness 2) - done 2026-11-29
 
 - `project_store`: `save_target_assignments(path, items)`,
   `remove_target_assignments`, `save_roi_samples(path, changes)`,
@@ -140,7 +139,7 @@ Commit `883ac04` on branch `roi-block-reads`, unreleased (CHANGELOG "Unreleased"
   with an invalid item writes nothing. Faults: one open per item; a partial
   batch stored.
 
-### I4. Windows of one process take a write from memory (weakness 4) - 1.8.3
+### I4. Windows of one process take a write from memory (weakness 4) - done 2026-11-29
 
 - After a write, the other `ProjectState`s on the same file copy the writer's
   workspace (new dicts of the same objects; objects are replaced, not
@@ -152,7 +151,7 @@ Commit `883ac04` on branch `roi-block-reads`, unreleased (CHANGELOG "Unreleased"
   `load_project_store` calls); B's later write goes into the same file.
   Fault: B re-reads.
 
-### I5. Small edits written in a background queue (weakness 2) - 1.8.3, decided 2026-11-29
+### I5. Small edits written in a background queue (weakness 2) - done 2026-11-29
 
 - A single writer thread per project in the process takes every write in
   order, small and large (P4's job becomes one kind of queue item). A small
@@ -192,7 +191,7 @@ user's rule. Kept as the design if two writers ever damage a project:
   (unchecked), and tools turn it off (engiNIR-PRINT sets
   `HDF5_USE_FILE_LOCKING=FALSE`, backlog 15).
 
-### I7. A local cache of ROI data (weakness 3) - 1.8.3, decided 2026-11-29
+### I7. A local cache of ROI pixels (weakness 3) - done 2026-11-29
 
 - `~/.enginir/cache` (or `$ENGINIR_CACHE_DIR`), not part of the format:
   - ROI pixels and reference snapshots as `.npy` under the project id and ROI
@@ -217,7 +216,7 @@ user's rule. Kept as the design if two writers ever damage a project:
   mismatching entry is ignored and replaced; the limit evicts the oldest.
   Faults: a stale entry used; the limit ignored.
 
-### I8. A backup before a session's first write (weakness 6) - 1.8.3, decided 2026-11-29
+### I8. A backup before a session's first write (weakness 6) - done 2026-11-29
 
 - Decided: only for projects on a network drive, at the first write.
 - Before the first write of a viewer session, the project is copied to
@@ -299,4 +298,45 @@ Open: I9, after the paged copy's cold run.
 
 ## Results
 
-(per phase, as measured)
+Measured locally (the network numbers are the expected ones from the
+measurements above, to be checked on `Z:` with 1.8.3).
+
+- **I2** (`6ef7c79`): `io/_block_cache.BlockCacheFile` for `load_project_store`
+  only (`project_store._read_metadata`); the example project's objects: 0 < reads
+  <= 40 with at least 10 HDF5 reads per file read, the same contents as without
+  it, ROI pixels never through it
+  (`test_project_file.py::test_the_projects_objects_are_read_in_few_blocks_and_its_pixels_without_them`;
+  faults: no cache (caught after the test also required reads through it), blocks
+  not kept, pixels through it).
+- **I3** (`45becb8`): `save_target_assignments` (with `removed`),
+  `save_roi_samples`, `save_roi_jobs`; the singles call them; `Project` and
+  `ProjectState` use the batches; one `r+` open per batch, a batch with a
+  missing ROI writes nothing (`test_project_state.py::test_a_pasted_column_of_values_labels_or_jobs_is_one_write`;
+  faults: one write per label in the viewer, one open per label in the store,
+  written before every ROI is checked, removals dropped). Shared helper
+  `tests/_hdf5_counts.py`.
+- **I4** (`b9c3a45`): `Project.update_from`; `ProjectState._take_objects_of`
+  (mirror at once, signals on the next event-loop pass; a window in its own large
+  write reads the file afterwards) (`test_project_state.py::test_a_second_window_takes_a_write_from_memory_without_reading_the_project`;
+  faults: re-read as before, mirror not synced, taken during its own write).
+- **I5** (`a437c02`): `enginir/_write_queue.py` (one queue per file, a daemon
+  thread, idle after 30 s; `wait_for_queued_writes` in `_open_project` for writes
+  and `_read_metadata`, also `create_project` and `compact_project`; waited for at
+  exit); `Project.writing_behind`/`_write`; `ProjectState._behind`,
+  `wait_for_writes(window)`, `write_failed`; the window waits at close and shows a
+  failure. Every other writer stays synchronous (removals, retiring, targets,
+  datasets). `test_write_queue.py`, 7 tests; faults (each caught): written on the
+  UI thread, a queue per window (needed a pause before the release to fail every
+  time), no re-read after a failure, close not waiting, a large write not
+  waiting, a direct write overtaking, a read without the queued edits. The test
+  suite waits for the queues after each test (`conftest.py`).
+- **I7** (`4984923`): `enginir/_local_cache.py` (light: root, size, clear,
+  evict), `io/_drives.py`, `io/_roi_cache.py`; the three pixel readers; Preferences
+  > Performance. Pixels only: the summaries of 15 ROIs from local pixels take
+  1.9 s, so they are not stored. `test_local_cache.py`, 6 tests; faults: a copy
+  used unchecked, no limit, cached on a local disk, the matrix not from the cache.
+- **I8** (`5ccc688`): `io/_backups.py`; `back_up_before_write` in
+  `_open_project` (writes) and `compact_project`; the viewer's writers make a due
+  backup on a helper thread behind a progress window, small edits in the queue.
+  `test_backups.py`, 5 tests; faults: a backup per write, local projects backed
+  up, every backup kept, backed up after the write, copied on the UI thread.
