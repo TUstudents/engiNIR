@@ -90,6 +90,8 @@ in the viewer follow the same rules.
 
 .. autofunction:: enginir._workflow.resolve_sample_set
 
+.. autofunction:: enginir._workflow.preview_sample_set
+
 .. autofunction:: enginir._workflow.resolve_signal_domain
 
 .. autofunction:: enginir._workflow.recipe_id_for

@@ -24,6 +24,11 @@ The viewer on a slow network drive (plan `plans/network-speed.md`).
   stream_hsi.h5 (40 %)"). `load_spectra(..., progress=)` and
   `load_hdf5(..., progress=)` report `(frames_read, total)`; formats that do
   not read in blocks do not call it.
+- **No false errors in the log.** The Fit page asks after every change
+  whether a fit is possible; asking logged `ERROR No selected ROI has a
+  value for target ...` and, after every value edit, a warning listing every
+  ROI without a value. The new shared rule `preview_sample_set` answers with
+  the sample set or the reason and logs nothing; a fit still logs both.
 - **Edits and step switches no longer read every model's results.** The
   checks, the verdicts and the Models panel read each model's whole
   diagnostics (per-pixel scores, T², DModX) after every value, ROI or model

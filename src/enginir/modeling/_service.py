@@ -181,6 +181,41 @@ def plan_sample_set(
         value, or the ROIs have different wavelength axes. Messages name the
         target by ``target_name`` when it is given, else by its id.
     """
+    planned = _plan_sample_set(rois=rois, target_assignments=target_assignments,
+                               target_id=target_id,
+                               preprocessing_recipe_id=preprocessing_recipe_id, roi_ids=roi_ids,
+                               sample_set_id=sample_set_id, created_at=created_at,
+                               target_name=target_name)
+    if isinstance(planned, str):
+        log_and_raise("{}", planned)
+    sample_set, unlabelled, switched = planned
+    if switched:  # a stored sample set keeps its ROIs (sample-set contract §1)
+        logger.warning("ROI(s) of the stored selection are now prediction ROIs and are used "
+                       "as stored: {}", switched)
+    if unlabelled:
+        logger.warning("Skipping {} ROI(s) without a value for target '{}': {}",
+                       len(unlabelled), target_id, unlabelled)
+    return sample_set
+
+
+def _plan_sample_set(
+    *,
+    rois: Mapping[str, TrainingROI],
+    target_assignments: Mapping[tuple[str, str], TargetAssignment],
+    target_id: str,
+    preprocessing_recipe_id: str,
+    roi_ids: list[str] | None,
+    sample_set_id: str | None,
+    created_at: str | None,
+    target_name: str | None,
+) -> tuple[SampleSet, list[str], list[str]] | str:
+    """The selection rules of :func:`plan_sample_set`, without logging.
+
+    Returns the sample set with the ids of the ROIs left out for lack of a value
+    and the names of stored-selection ROIs that are prediction ROIs now, or the
+    reason there is no sample set. The caller logs: a fit refuses and logs the
+    reason; a readiness display only shows it (plan network-speed, P6).
+    """
     target_label = target_name or target_id
     explicit = roi_ids is not None
     selected = ([roi_id for roi_id, roi in rois.items() if roi.job != "prediction"]
@@ -188,45 +223,37 @@ def plan_sample_set(
     left_out = 0 if explicit else sum(
         1 for roi_id, roi in rois.items()
         if roi.job == "prediction" and (roi_id, target_id) in target_assignments)
+    no_value = ("No calibration ROI has a value for target '{}' ({} prediction ROI(s) with a "
+                "value left out)".format(target_label, left_out) if left_out else None)
     if not selected:
-        if left_out:
-            log_and_raise("No calibration ROI has a value for target '{}' ({} prediction ROI(s) "
-                          "with a value left out)", target_label, left_out)
+        if no_value:
+            return no_value
         if not explicit and rois:
-            log_and_raise("Every ROI is a prediction ROI; a model needs calibration ROIs")
-        log_and_raise("No ROIs selected for the calibration set")
+            return "Every ROI is a prediction ROI; a model needs calibration ROIs"
+        return "No ROIs selected for the calibration set"
     repeated = sorted(roi_id for roi_id, count in Counter(selected).items() if count > 1)
     if repeated:
-        log_and_raise("ROI(s) selected more than once for the calibration set: {}", repeated)
+        return "ROI(s) selected more than once for the calibration set: {}".format(repeated)
     labelled: list[TrainingROI] = []
     unlabelled: list[str] = []
     for roi_id in selected:
         if roi_id not in rois:
-            log_and_raise("Unknown ROI '{}' selected for the calibration set", roi_id)
+            return "Unknown ROI '{}' selected for the calibration set".format(roi_id)
         if (roi_id, target_id) in target_assignments:
             labelled.append(rois[roi_id])
         else:
             unlabelled.append(roi_id)
     if not labelled:
-        if left_out:
-            log_and_raise("No calibration ROI has a value for target '{}' ({} prediction ROI(s) "
-                          "with a value left out)", target_label, left_out)
-        log_and_raise("No selected ROI has a value for target '{}'", target_label)
-    switched = [roi.name for roi in labelled if roi.job == "prediction"]
-    if explicit and switched:  # a stored sample set keeps its ROIs (sample-set contract §1)
-        logger.warning("ROI(s) of the stored selection are now prediction ROIs and are used "
-                       "as stored: {}", switched)
-    if unlabelled:
-        logger.warning("Skipping {} ROI(s) without a value for target '{}': {}",
-                       len(unlabelled), target_id, unlabelled)
+        return no_value or "No selected ROI has a value for target '{}'".format(target_label)
+    switched = [roi.name for roi in labelled if roi.job == "prediction"] if explicit else []
     wavelengths = labelled[0].wavelengths
     for roi in labelled[1:]:
         if roi.wavelengths.shape != wavelengths.shape or not np.allclose(
             roi.wavelengths, wavelengths, atol=1e-6, rtol=0.0
         ):
-            log_and_raise("ROI '{}' has a different wavelength axis than ROI '{}'", roi.name,
-                          labelled[0].name)
-    return SampleSet(
+            return "ROI '{}' has a different wavelength axis than ROI '{}'".format(
+                roi.name, labelled[0].name)
+    sample_set = SampleSet(
         sample_set_id=sample_set_id or new_id(),
         roi_ids=[roi.roi_id for roi in labelled],
         target_id=target_id,
@@ -235,6 +262,7 @@ def plan_sample_set(
         created_at=created_at or now_iso(),
         **SAMPLE_SET_SEMANTICS,
     )
+    return sample_set, unlabelled, switched
 
 
 def build_sample_set(

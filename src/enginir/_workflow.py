@@ -35,7 +35,7 @@ from .modeling import (
     propose_bands,
     stored_hyperparameters,
 )
-from .modeling._service import fold_groups
+from .modeling._service import _plan_sample_set, fold_groups
 from .prediction import (
     PredictionResult,
     build_dataset_ref_from_spectral_data,
@@ -2228,6 +2228,27 @@ def resolve_sample_set(
                               target_name=target_name)
     stored = _existing(sample_sets.values(), planned, _same_sample_set)
     return stored, stored is planned
+
+
+def preview_sample_set(
+    *,
+    rois: Mapping[str, TrainingROI],
+    target_assignments: Mapping[tuple[str, str], TargetAssignment],
+    target_id: str,
+    target_name: str | None = None,
+) -> SampleSet | str:
+    """The sample set a fit of ``target_id`` would use now, or why there is none, as text.
+
+    The rules of :func:`resolve_sample_set` (every calibration ROI with a value,
+    one wavelength axis), for a display of whether a fit is possible: it logs
+    nothing, because asking is not a failed fit. The viewer asks after every
+    change (plan network-speed, P6); :func:`resolve_sample_set` logs and raises.
+    """
+    planned = _plan_sample_set(rois=dict(rois), target_assignments=dict(target_assignments),
+                               target_id=target_id, preprocessing_recipe_id="recipe_preview",
+                               roi_ids=None, sample_set_id=None, created_at=None,
+                               target_name=target_name)
+    return planned if isinstance(planned, str) else planned[0]
 
 
 def resolve_dataset(

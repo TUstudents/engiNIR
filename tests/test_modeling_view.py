@@ -758,3 +758,28 @@ def test_an_roi_edit_does_not_read_the_shown_models_results_again(qapp, edited_w
     qapp.processEvents()
     assert view.workspace_diagnostics_payload() is not None
     assert run_id in reads, "a model change reads the results again"
+
+
+def test_asking_whether_a_fit_is_possible_logs_nothing(qapp, edited_window):
+    """The Fit readiness is computed after every edit; it logged "ERROR No selected ROI
+    has a value" and a warning naming every ROI without a value (plan network-speed, P6)."""
+    from tests._scans import warnings_during
+
+    window = edited_window(lambda project: project.add_target("Coating", unit="%"))
+    state = window.project_state
+    target_id = next(t.target_id for t in state.targets.values() if t.name == "Coating")
+    view = window._modeling_view
+    (text, ready), messages = warnings_during(lambda: view.fit_readiness(target_id))
+    assert not ready and "Cannot fit: No selected ROI has a value for target 'Coating'" in text
+    assert messages == []
+
+    def edit():
+        roi_id = next(r.roi_id for r in state.rois.values() if r.job == "calibration")
+        state.set_roi_values([(roi_id, target_id, 2.5)])
+        for _ in range(20):
+            qapp.processEvents()
+        return view.fit_readiness(target_id)
+
+    (text, ready), messages = warnings_during(edit)
+    assert "The model uses 1 ROIs" in text
+    assert not [m for m in messages if "plan_sample_set" in m or "Skipping" in m], messages

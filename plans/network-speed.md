@@ -190,13 +190,22 @@ waits for them. The chunk change is dropped.
 - Tests: one value edit reloads the table once; a hidden means plot is not
   drawn. Fault injection for each.
 
-### P6. No false errors in the log (cause 6)
+### P6. No false errors in the log (cause 6) - done 2026-11-29
 
-- The readiness probe asks without logging: `plan_sample_set(..., log=False)`
-  (or a `sample_set_readiness` that returns the reason). The error and the
-  warning stay for a real fit.
-- Test: a value edit and a new target log no ERROR or WARNING (caplog); a fit
-  without values still logs the error. Fault injection: logging probe.
+- The selection rules of `plan_sample_set` moved into `_plan_sample_set`,
+  which returns the sample set (with the ROIs left out for lack of a value)
+  or the reason there is none, and logs nothing. `plan_sample_set` (and so
+  `resolve_sample_set` and `build_sample_set`) logs and raises as before.
+- New shared rule `enginir._workflow.preview_sample_set(rois=,
+  target_assignments=, target_id=, target_name=)`: the sample set a fit would
+  use, or the reason as text, logging nothing. The Fit page's readiness
+  (`ModelingView.fit_readiness`) uses it. Not a raise without logging: the
+  log-before-raising rule stays for every raise.
+- Tests: `test_workflow.py::test_previewing_the_sample_set_logs_nothing_and_says_what_a_fit_would_refuse`
+  (same words as the refusal of a fit; a fit still logs the skipped ROIs) and
+  `test_modeling_view.py::test_asking_whether_a_fit_is_possible_logs_nothing`.
+  Faults injected, each caught: the preview logs; the viewer asks
+  `resolve_sample_set` again; a fit no longer logs the skipped ROIs.
 
 ### P7. A write while a background job reads fails (found 2026-11-29) - done 2026-11-29
 

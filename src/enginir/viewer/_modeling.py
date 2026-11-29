@@ -35,7 +35,7 @@ from PyQt6.QtWidgets import (
 from .._checks import log_and_raise
 from .._logging import get_logger
 from ..io.project_store import load_model_run_artifact_refs
-from .._workflow import recipe_id_for, resolve_sample_set, resolve_signal_domain
+from .._workflow import preview_sample_set, recipe_id_for, resolve_sample_set, resolve_signal_domain
 from ..modeling import fold_warning_text, stored_hyperparameters
 from ..preprocessing import PreprocessingRecipe
 from ..preprocessing.recipe import format_ranges, parse_ranges
@@ -1782,13 +1782,11 @@ class ModelingView(QWidget):
             if predicted:
                 text += f" ({predicted} prediction ROI(s) not used)"
             lines.append(text)
-        try:
-            sample_set, _new = resolve_sample_set(
-                rois=state.rois, target_assignments=state.target_assignments,
-                target_id=target_id, recipe_id="recipe_preview", sample_sets={},
-                target_name=self._target_name(target_id))
-        except ValueError as exc:
-            lines.append(f"Cannot fit: {exc}")
+        sample_set = preview_sample_set(  # logs nothing: asking is not a failed fit
+            rois=state.rois, target_assignments=state.target_assignments,
+            target_id=target_id, target_name=self._target_name(target_id))
+        if isinstance(sample_set, str):
+            lines.append(f"Cannot fit: {sample_set}")
             return "\n".join(lines), False
         lines.append(f"The model uses {len(sample_set.roi_ids)} ROIs from "
                      f"{len(sample_set.dataset_ids)} dataset(s).")
