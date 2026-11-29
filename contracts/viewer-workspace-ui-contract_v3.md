@@ -346,6 +346,28 @@ each small edit opened, wrote and closed the project on the UI thread, about
 - other writes (adding datasets, targets, removals, retiring a model) are
   written at once, after the queued edits
 
+## Backups and the local cache
+
+Decided 2026-11-29 (plan `plans/project-io.md`, I7 and I8): HDF5 has no
+journal, so a write cut off by a lost network connection can damage the whole
+project file; and every session read the ROI pixels of a network project again.
+
+- a project on a network drive (Windows: a UNC path or a network drive;
+  Linux and macOS: an SMB, NFS, AFP, WebDAV or SSH mount; WSL's `/mnt/*`
+  counts as local) is copied to `~/.enginir/backups/<project id>/` before the
+  viewer's first write of a session; the last 3 backups of a project are
+  kept; a project on a local disk is not backed up
+- the backup is a consistent project (no write of the process meanwhile); a
+  small edit's backup is made by the write queue, a large write's by its job,
+  any other write's on a helper thread behind a progress window ("Backing up
+  the project before the first change…"); a failed backup is logged and the
+  write goes on
+- the ROI pixels of a network project are kept in `~/.enginir/cache` (at most
+  400 MB, least recently used first) and read from there in later sessions; a
+  copy whose shape or dtype differs from the stored ROI is read again; Edit >
+  Preferences > Performance shows the cache's size and clears it; neither the
+  cache nor the backups are part of the project format
+
 ## Identity in the viewer
 
 Stable ids are the only identity of project objects

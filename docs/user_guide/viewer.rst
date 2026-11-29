@@ -613,7 +613,13 @@ reads on this computer (in ``~/.enginir/cache``, at most 400 MB, the oldest
 copies removed first). Stored ROI pixels never change, so from the second
 session on the Project ROIs tab and the fits read them from the local disk.
 **Edit > Preferences > Performance** shows the cache's size and clears it;
-clearing loses nothing. A project and its scans on a slow network drive
+clearing loses nothing.
+
+Before the first change of a session to a project on a network drive, engiNIR
+copies the project to ``~/.enginir/backups`` and keeps the last three copies of
+each project (on a slow drive this takes about half a minute; a progress window
+says so). If a lost connection ever damages the project, open the newest
+backup and save it under the project's name. A project and its scans on a slow network drive
 (1-2 MB/s) are much faster on a local disk: copy them there (engiNIR finds
 moved data files next to the project) and copy the project back when done.
 

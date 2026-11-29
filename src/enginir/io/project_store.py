@@ -54,7 +54,7 @@ from enginir._checks import log_and_raise
 from enginir._logging import get_logger
 from enginir._write_queue import wait_for_queued_writes
 
-from . import _block_cache, _file_access, _roi_cache
+from . import _backups, _block_cache, _file_access, _roi_cache
 from ._blocks import read_rows
 
 from ._hdf5_groups import (
@@ -728,6 +728,7 @@ def compact_project(path: PathLike) -> tuple[int, int]:
     before = source.stat().st_size
     try:
         wait_for_queued_writes(source)
+        _backups.back_up_before_write(source)
         with _file_access.writing(source):
             with _open_project(source) as f, h5py.File(temporary, "w") as copy:
                 copy.attrs.update(dict(f.attrs))
@@ -1251,6 +1252,7 @@ def _open_project(path: PathLike, *, writable: bool = False) -> Iterator[h5py.Fi
     """
     if writable:
         wait_for_queued_writes(path)  # nothing overtakes a queued small edit (I5)
+        _backups.back_up_before_write(path)  # a session's first write to a network project (I8)
     access = _file_access.writing(path) if writable else _file_access.reading(path)
     with access, h5py.File(path, "r+" if writable else "r") as f:
         _check_project_file(f, path)

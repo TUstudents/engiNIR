@@ -40,6 +40,7 @@ from ..prediction import (PredictionResult, RoiPredictionSummary, spectral_axis_
 from .._checks import log_and_raise
 from .._logging import get_logger
 from .._write_queue import WriteQueue, write_queue
+from ..io._backups import back_up_before_write, keep_backups, needs_backup
 from ..io.project_store import as_roi_storage_array
 from ..project._data_paths import DataFileCandidate, moved_path
 from ..project._ids import now_iso
@@ -299,6 +300,9 @@ class ProjectState(QObject):
         self.project = project
         self.project_path = project.path
         self._queue = write_queue(project.path)
+        if keep_backups(project.path):  # a network project: backed up before the first write
+            logger.info("Project {} is on a network drive: it is backed up before this "
+                        "session's first write", project.path)
         self._queue.listen(self, lambda message, dropped: self._queue_failed.emit(
             message + (f". Not written either: {'; '.join(dropped)}" if dropped else "")))
         self._looked_up = set()
@@ -361,7 +365,7 @@ class ProjectState(QObject):
 
     def set_dataset_label(self, dataset_id: str, label: str) -> None:
         """Give a dataset a short display name (``""``: its file name)."""
-        project = self._require_project("set_dataset_label")
+        project = self._require_project("set_dataset_label", behind=True)
         ref = self.datasets.get(dataset_id)
         if ref is None:
             log_and_raise("Unknown dataset '{}'", dataset_id, error=KeyError)
@@ -472,7 +476,7 @@ class ProjectState(QObject):
 
     def assign_target_to_roi(self, assignment: TargetAssignment) -> None:
         """Persist one ROI/target assignment."""
-        project = self._require_project("assign_target_to_roi")
+        project = self._require_project("assign_target_to_roi", behind=True)
         with self._behind(project):
             project.save_assignment(assignment)
         self._written()
@@ -491,7 +495,7 @@ class ProjectState(QObject):
         Every value is checked before any is written, so an invalid one leaves
         the project unchanged.
         """
-        project = self._require_project("set_roi_values")
+        project = self._require_project("set_roi_values", behind=True)
         now = now_iso()
         assignments = [TargetAssignment(roi_id=roi_id, target_id=target_id, value=value,
                                         assigned_at=now)
@@ -519,7 +523,7 @@ class ProjectState(QObject):
         Labels only change which ROIs are one physical sample (fold groups);
         the ROIs themselves are not changed.
         """
-        project = self._require_project("set_roi_samples")
+        project = self._require_project("set_roi_samples", behind=True)
         with self._behind(project):
             project.save_roi_samples(changes)
         self._written()
@@ -536,7 +540,7 @@ class ProjectState(QObject):
 
     def set_roi_jobs(self, changes: list[tuple[str, str]]) -> None:
         """Mark ROIs for ``"calibration"`` or ``"prediction"`` (``job``, roi-target contract)."""
-        project = self._require_project("set_roi_jobs")
+        project = self._require_project("set_roi_jobs", behind=True)
         with self._behind(project):
             project.save_roi_jobs(changes)
         self._written()
@@ -627,7 +631,7 @@ class ProjectState(QObject):
         """Give a model another name (see :meth:`enginir._workflow.Model.rename`)."""
         from .._workflow import Model
 
-        project = self._require_project("rename_model")
+        project = self._require_project("rename_model", behind=True)
         with self._behind(project):
             Model(project, project.workspace.model_runs[model_run_id]).rename(name)
         self._written()
@@ -726,10 +730,40 @@ class ProjectState(QObject):
             if self.model_runs_for_sample_sets(affected_sample_set_ids):
                 self.model_runs_changed.emit()
 
-    def _require_project(self, action: str) -> Project:
+    def _require_project(self, action: str, *, behind: bool = False) -> Project:
+        """The project, for a write (``action``); a due backup is made first.
+
+        ``behind``: the write goes to the write queue, whose thread makes the backup.
+        """
         if self.project is None:
             log_and_raise("{} called with no active project", action, error=RuntimeError, depth=2)
+        if not behind:
+            self._back_up_first(self.project.path)
         return self.project
+
+    def _back_up_first(self, path: str) -> None:
+        """Make a due backup (plan project-io, I8) on a helper thread, behind a progress window.
+
+        Only on the UI thread: a write in a job's or the write queue's thread makes the
+        backup itself (``project_store``), and the window keeps painting meanwhile.
+        """
+        if not needs_backup(path) or threading.current_thread() is not threading.main_thread():
+            return
+        from PyQt6.QtWidgets import QApplication
+
+        from ._write_progress import WriteProgress
+
+        thread = threading.Thread(target=back_up_before_write, args=(path,), daemon=True,
+                                  name="enginir-backup")
+        thread.start()
+        progress = WriteProgress(QApplication.activeWindow(),
+                                 "Backing up the project before the first change…")
+        try:
+            while thread.is_alive():
+                QApplication.processEvents()
+                thread.join(0.02)
+        finally:
+            progress.close()
 
     def _require_project_path(self, action: str) -> str:
         return self._require_project(action).path
