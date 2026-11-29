@@ -2,7 +2,9 @@
 
 Status: planned 2026-11-29 from the review of reading and saving project data
 and the user's io_check runs on `Z:` (Windows laptop, 2026-11-29). I1 done
-(commit `883ac04`, branch `roi-block-reads`); I2-I10 open. Follows
+(commit `883ac04`, branch `roi-block-reads`); I2-I10 open; the user's decisions of
+2026-11-29 are in each phase (I5 in 1.8.3, no lock file, a cache of ROI data, backups
+for network drives). Follows
 `plans/network-speed.md` (1.8.2: P1-P7, and P8 of I1).
 
 ## Architecture today
@@ -71,7 +73,7 @@ the counts from a 68 MB project built like them, `/tmp`).
 5. **No coordination between processes:** `_file_access` locks threads of one
    process; two viewers (or two computers) writing one file on a share are not
    stopped by engiNIR. Whether HDF5's own file locking works on a Windows share
-   is not checked.
+   is not checked. Accepted (I6 dropped): one viewer at a time per project.
 6. **No protection against a dropped connection:** HDF5 has no journal; a
    write cut off can damage the whole file, not one object, and there is no
    backup.
@@ -150,7 +152,7 @@ Commit `883ac04` on branch `roi-block-reads`, unreleased (CHANGELOG "Unreleased"
   `load_project_store` calls); B's later write goes into the same file.
   Fault: B re-reads.
 
-### I5. Small edits written in a background queue (weakness 2) - 1.8.3 or 1.9
+### I5. Small edits written in a background queue (weakness 2) - 1.8.3, decided 2026-11-29
 
 - A single writer thread per project in the process takes every write in
   order, small and large (P4's job becomes one kind of queue item). A small
@@ -175,7 +177,11 @@ Commit `883ac04` on branch `roi-block-reads`, unreleased (CHANGELOG "Unreleased"
   waits for the queue. Faults: writes on the UI thread; out of order; a failure
   leaving the memory changed; close not waiting.
 
-### I6. A lock file against a second writer (weakness 5) - decision, 1.8.3
+### I6. A lock file against a second writer (weakness 5) - dropped 2026-11-29
+
+Decided by the user: no lock file; one viewer at a time on a project stays the
+user's rule. Kept as the design if two writers ever damage a project:
+
 
 - `<project>.h5.lock` next to the project (JSON: user, computer, process id,
   since), written when a viewer opens a project and removed when it closes
@@ -185,20 +191,15 @@ Commit `883ac04` on branch `roi-block-reads`, unreleased (CHANGELOG "Unreleased"
 - engiNIR cannot rely on HDF5's own file locking: it may not work on the share
   (unchecked), and tools turn it off (engiNIR-PRINT sets
   `HDF5_USE_FILE_LOCKING=FALSE`, backlog 15).
-- To decide: also for headless `Project.open` (a warning only?); a read-only
-  viewer mode instead of "Open anyway" (larger: every writer must refuse).
-- Tests: a second open sees the first's lock; a stale lock is replaced; close
-  removes it; the dialog's choices.
 
-### I7. A local cache of immutable data (weakness 3) - decision, 1.9
+### I7. A local cache of ROI data (weakness 3) - 1.9, decided 2026-11-29
 
 - `~/.enginir/cache` (or `$ENGINIR_CACHE_DIR`), not part of the format:
   - ROI pixels and reference snapshots as `.npy` under the project id and ROI
     id, written while they are read the first time;
   - ROI summaries under P3's key (ROI id, signal unit, recipe, reference
     correction id, wavelength axis);
-  - optionally scans, under their normalized path, size and modification
-    time.
+  - not scans (decided: ROI data only; a scan's 57 s on `Z:` stays).
 - Valid by the contract: a stored object is never overwritten with
   different content and ids are UUIDs, so an entry never goes stale; Compact
   keeps the content. Each read checks shape and dtype against the file's
@@ -208,24 +209,30 @@ Commit `883ac04` on branch `roi-block-reads`, unreleased (CHANGELOG "Unreleased"
   Preferences.
 - Expected on `Z:`: from the second session on, the Project ROIs tab about
   65 s -> about 1 s and a fit's pixel read about 50 s -> about 1 s; the first
-  session unchanged. Scans: 57 s -> under 1 s from the second show.
-- To decide: scans too (115 MB each) or ROI data only; the size limit
-  (default 10 GB?); on for every drive or only when the project is not on a
-  local disk.
+  session unchanged.
+- Left for the implementation, proposed: only for projects on a network drive
+  (as I8; on a local disk the cache would copy local data), and a limit of
+  5 GB (about 50 projects like the user's).
 - Tests: a second session reads no ROI pixels from the project file; a
   mismatching entry is ignored and replaced; the limit evicts the oldest.
   Faults: a stale entry used; the limit ignored.
 
-### I8. A backup before a session's first write (weakness 6) - decision, 1.9
+### I8. A backup before a session's first write (weakness 6) - 1.9, decided 2026-11-29
 
+- Decided: only for projects on a network drive, at the first write.
 - Before the first write of a viewer session, the project is copied to
   `~/.enginir/backups/<name> <date>.h5` (the last 3 per project kept), in the
   background; the write waits for the copy (a copy taken during a write is
   not a consistent file).
-- Cost on `Z:`: about 35 s of reading 70 MB per session, at the first write.
-  With I7 the backup could be taken at open instead, while the cache fills.
-- To decide: on for every project or only on network drives; when (open or
-  first write); how many kept; headless too.
+- Cost on `Z:`: about 35 s of reading 70 MB per session, at the first write;
+  none on a local disk.
+- A network drive, shared with I7 (`io/_drives.is_network_path`): on Windows a
+  UNC path or a drive of type `DRIVE_REMOTE` (`GetDriveTypeW`); on macOS a
+  `smbfs`, `nfs`, `afpfs` or `webdav` file system; on Linux a `cifs`, `smb3`,
+  `nfs`/`nfs4` or `fuse.sshfs` mount. WSL's `/mnt/*` (drvfs) cannot tell a
+  share from the local disk and counts as local.
+- Left for the implementation: headless `Project` keeps no backups (the
+  viewer's rule); 3 kept per project.
 - Tests: the first write makes one backup and later writes none; the backup
   opens as the project before the write; old backups beyond 3 are removed.
 
@@ -251,12 +258,10 @@ the share: not planned.
 
 ## Order and release
 
-- **1.8.3:** I1 (done), I2, I3, I4, and I6 if decided. I5 as well if its
-  contract change is decided in time, else 1.9.
-- **1.9:** I5, I7 and I8 (decisions), I9 (after the measurement).
-- Viewer docs where behavior shows: the lock file dialog (I6), the queue and a
-  failed write (I5), the cache and its Preferences entry (I7), the backups
-  (I8); the "Projects on a network drive" note in the user guide gains the
+- **1.8.3:** I1 (done), I2, I3, I4, I5 (with its contract change).
+- **1.9:** I7 and I8, I9 (after the measurement).
+- Viewer docs where behavior shows: the queue and a failed write (I5), the
+  cache and its Preferences entry (I7), the backups (I8); the "Projects on a network drive" note in the user guide gains the
   cache and the backups. `docs/viewer_architecture.md` and `docs/api/viewer.rst`
   for I4 and I5.
 
@@ -267,13 +272,18 @@ A counting file object (as in `io_check.py`) in a shared test helper
 batch (I3), project reads per write in a second window (I4), project pixel
 reads in a second session (I7). Bounds, not times.
 
-## Decisions for the user
+## Decisions
 
-1. I5: small edits in a background queue (a contract change).
-2. I6: the lock file; headless too; read-only mode or "Open anyway".
-3. I7: the local cache; scans too; size limit; for every drive.
-4. I8: backups; when; how many; for every drive.
-5. I9: after the paged copy's cold run.
+Taken by the user 2026-11-29:
+
+1. I5: small edits in a background queue, in 1.8.3 (contract change).
+2. I6: no lock file.
+3. I7: a local cache of ROI data only (pixels, reference snapshots,
+   summaries), not scans.
+4. I8: backups only for projects on a network drive, at the first write.
+
+Open: I9, after the paged copy's cold run; I7's drive rule and limit, as
+proposed unless the user says otherwise.
 
 ## Open
 
