@@ -95,6 +95,15 @@ class Verdict:
     evidence: tuple[Check, ...]
 
 
+def _active_models(project: Project) -> list[Model]:
+    """The active models by id: ``project.models`` is by name and refuses repeated names,
+    which two handles of a project can each give (a name is only a label)."""
+    from ._workflow import Model
+
+    return [Model(project, run) for run in project.workspace.model_runs.values()
+            if not run.retired_at]
+
+
 def project_checks(project: Project, *, files: bool = True, predict: bool = True) -> list[Check]:
     """The checks of every step of ``project``, in workflow order.
 
@@ -105,7 +114,7 @@ def project_checks(project: Project, *, files: bool = True, predict: bool = True
     """
     checks = [*_data_checks(project, files=files), *_roi_checks(project),
               *_value_checks(project)]
-    models = list(project.models.values())
+    models = _active_models(project)
     if not models:
         ready = _targets_ready_to_fit(project)
         if ready:
@@ -307,7 +316,7 @@ def _sample_value_checks(project: Project, target_id: str) -> list[Check]:
 
 
 def _predict_checks(project: Project, *, predict: bool) -> list[Check]:
-    models = list(project.models.values())
+    models = _active_models(project)
     if not models:
         return []
     prediction = tuple(roi.roi_id for roi in project.workspace.rois.values()
@@ -331,7 +340,7 @@ def prediction_roi_checks(project: Project) -> list[Check]:
     """
     prediction = tuple(roi.roi_id for roi in project.workspace.rois.values()
                        if roi.job == "prediction")
-    models = list(project.models.values())
+    models = _active_models(project)
     if not models or not prediction:
         return _predict_checks(project, predict=False)
     newest = max(models, key=lambda model: model.record.created_at)
@@ -353,7 +362,7 @@ def prediction_roi_checks(project: Project) -> list[Check]:
 
 
 def _rois_ready(project: Project, prediction: tuple[str, ...]) -> Check:
-    newest = max(project.models.values(), key=lambda model: model.record.created_at)
+    newest = max(_active_models(project), key=lambda model: model.record.created_at)
     return Check("predict.rois_ready", "predict", "info",
                  f"{len(prediction)} prediction ROIs can be predicted.", roi_ids=prediction,
                  model_run_id=newest.record.model_run_id,

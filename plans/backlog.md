@@ -81,6 +81,17 @@ slow drive too (`plans/project-io.md`), and the 2.0 items are in
     common to the `dialog.close()` case). The CI failures of the docs (an
     unreachable intersphinx inventory) and of the band-range test (closing
     the dialog while its load ended) are handled in the same change.
+    **First stack from the watchdog (2026-11-29, local full run, Linux,
+    offscreen):** the main thread in `QApplication.setStyle("Fusion")`
+    (`_theme.apply_qt_theme`, from
+    `test_theme.py::test_icons_and_properties_take_the_colours_of_a_new_theme`);
+    the other threads were about 15 idle write-queue threads (waiting in
+    `_write_queue._run`) and one thread without a Python frame (Qt's own or a
+    job's QThread ending). No Python worker held anything, so the wait is
+    inside Qt. The run ended after 90 s; the rerun passed (804) and the file
+    passed alone three times. Next lead: what `setStyle` waits for while a
+    thread without Python frames runs (a QThread finishing, the offscreen
+    platform's font database).
 
 14. **Python 3.15:** h5py 3.16.0 has no cp315 wheels (2026-11-24), so
     `uv tool install enginir` on a machine whose newest Python is 3.15 tried to

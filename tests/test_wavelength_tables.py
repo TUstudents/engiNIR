@@ -141,6 +141,33 @@ def test_set_wavelengths_is_refused_for_wavelengths_and_other_band_counts(tmp_pa
         other.set_wavelengths(KESTRELEYE)
 
 
+@pytest.mark.parametrize("values", [[1000.0, np.nan, 1010.0], [1000.0, 1000.0, 1010.0],
+                                    [0.0, 5.0, 10.0], [1000.0]])
+def test_a_table_made_in_code_is_checked_like_a_file(values):
+    from enginir.io import WavelengthTable
+
+    with pytest.raises(ValueError, match="strictly increasing"):
+        WavelengthTable(name="t", wavelengths=np.array(values))
+
+
+def test_set_wavelengths_writes_nothing_its_new_records_would_refuse(tmp_path):
+    """A table that got past its own check (built without it here) is refused by the new
+    dataset record before anything is written; the project then still opens."""
+    from enginir.io import WavelengthTable
+
+    project = Project.create(tmp_path / "p.h5")
+    dataset = labelled(project, stream_file(tmp_path / "s.h5"))
+    bad = object.__new__(WavelengthTable)
+    for key, value in (("name", "bad"), ("camera", ""), ("path", ""),
+                       ("wavelengths", np.r_[np.linspace(1000, 1600, N_BANDS - 1), np.nan]
+                        .astype(np.float32))):
+        object.__setattr__(bad, key, value)
+    with pytest.raises(ValueError, match="finite"):
+        dataset.set_wavelengths(bad)
+    reopened = Project.open(project.path)
+    assert reopened.dataset(dataset_id=dataset.record.dataset_id).record.wavelength_table == ""
+
+
 def test_a_model_fitted_on_band_numbers_predicts_the_same_after_set_wavelengths(tmp_path):
     """Prediction builds its steps from the model's own axis."""
     path = stream_file(tmp_path / "stream_hsi.h5")

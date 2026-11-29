@@ -49,6 +49,30 @@ def test_a_missed_rename_is_caught_by_the_reader_and_leaves_nothing(tmp_path, mo
     assert not target.with_name(target.name + ".partial").exists()
 
 
+def _limits(path: Path) -> list[tuple[float, float]]:
+    with h5py.File(path, "r") as f:
+        return [(float(run["artifact_refs/prediction_model"].attrs["dcrit_095"]),
+                 float(run["artifact_refs/prediction_model"].attrs["t2_crit_095"]))
+                for run in f["model_runs"].values()]
+
+
+def test_a_model_of_many_bands_gets_its_limits_too(tmp_path):
+    """A model of more than 16 bands (every real NIR model) stores its mean spectrum as a
+    dataset, not an attribute; the conversion added no 0.95 limits to it and refused it."""
+    source = copy_old_project(tmp_path)
+    reference = migrate_project(source, source.with_name("as_attribute.h5"))
+    with h5py.File(source, "r+") as f:
+        for run in f["model_runs"].values():
+            model = run["artifact_refs/prediction_model"]
+            x_mean = model.attrs["x_mean"]
+            del model.attrs["x_mean"]
+            model.create_dataset("x_mean", data=x_mean)
+    converted = migrate_project(source, source.with_name("as_dataset.h5"))
+    assert _limits(converted) == _limits(reference)
+    assert all(dcrit > 0 for dcrit, _t2 in _limits(converted))
+    Project.open(converted)
+
+
 def test_the_command_converts_and_reports_errors(tmp_path, capsys):
     source = copy_old_project(tmp_path)
     target = source.with_name("converted.h5")

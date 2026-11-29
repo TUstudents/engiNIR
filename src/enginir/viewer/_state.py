@@ -1065,6 +1065,8 @@ class ViewerState(QObject):
         self.white_ref = None
         #: Frames of this file that show the references, ``(first, last)`` included.
         self.reference_frames: tuple[tuple[int, int], ...] = ()
+        #: The signal an already corrected (floating-point) file holds.
+        self.corrected_unit = "Reflectance"
         self.preprocess_filter = "none"
         self.sg_window = 11
         self.sg_polyorder = 2
@@ -1184,12 +1186,19 @@ class ViewerState(QObject):
     def set_reference_correction(self, *, black_level: float, white_level: float,
                         dark_ref: np.ndarray | None = None,
                         white_ref: np.ndarray | None = None,
-                        reference_frames: tuple[tuple[int, int], ...] = ()) -> None:
+                        reference_frames: tuple[tuple[int, int], ...] = (),
+                        corrected_unit: str = "Reflectance") -> None:
         """Convert with these detector levels and references (one units_changed signal).
 
         ``reference_frames`` are the frames of this file the references were taken
-        from; they are not counted as sample values above white.
+        from; they are not counted as sample values above white. ``corrected_unit``
+        is the signal an already corrected (floating-point) file holds, as its
+        ``already_corrected`` reference correction states it.
         """
+        if corrected_unit not in ("Reflectance", "Absorbance"):
+            log_and_raise("An already corrected file holds Reflectance or Absorbance, not {!r}",
+                          corrected_unit)
+        self.corrected_unit = corrected_unit
         if not np.isfinite(float(black_level)) or not np.isfinite(float(white_level)):
             log_and_raise("black_level and white_level must be finite")
         self.black_level = float(black_level)
@@ -1474,6 +1483,11 @@ class ViewerState(QObject):
         # 1. Signal unit
         if self.y_unit == "DN":
             img = raw
+        elif self.calibrated and self.corrected_unit == "Absorbance":
+            # Converted as transform_spectra_to_signal_domain converts it for a fit, not as
+            # if the file held reflectance (it showed -log10(A), review 2026-11-29).
+            img = raw if self.y_unit == "Absorbance" else np.power(
+                _WORKING_DTYPE(10.0), -raw).astype(_WORKING_DTYPE, copy=False)
         else:
             R = self._to_reflectance(raw)
             if self.y_unit == "Reflectance":

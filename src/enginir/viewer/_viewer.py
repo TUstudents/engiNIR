@@ -137,6 +137,8 @@ def _reference_correction_view(reference_correction: ReferenceCorrection | None,
     elif reference_correction.black_level is not None and reference_correction.white_level is not None:
         levels["black_level"] = float(reference_correction.black_level)
         levels["white_level"] = float(reference_correction.white_level)
+    if reference_correction.mode == "already_corrected":
+        levels["corrected_unit"] = reference_correction.output_signal_unit
     return levels, reference_correction.output_signal_unit
 
 

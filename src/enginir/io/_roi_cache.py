@@ -48,7 +48,7 @@ class RoiCache:
             return None
         try:
             array = np.load(path, allow_pickle=False)
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, EOFError) as exc:  # EOFError: an empty or cut-off file
             logger.warning("Local copy {} is unreadable ({}); reading the project", path, exc)
             path.unlink(missing_ok=True)
             return None

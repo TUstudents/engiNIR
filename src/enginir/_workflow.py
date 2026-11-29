@@ -884,6 +884,22 @@ class Project:
         return next((ref for ref in self.workspace.datasets.values()
                      if is_data_file_of(self.path, ref, abs_path)), None)
 
+    def _registered_file_mismatch(self, ref: DatasetRecord, abs_path: str) -> str | None:
+        """Why the file at ``abs_path``, one of ``ref``'s candidate paths, is not its data file.
+
+        At the stored ``source_path`` the header is compared; at any other candidate path
+        (next to the project, the mapped drive) also the pixels of the dataset's smallest
+        ROI, as :meth:`find_data_file` accepts a moved file (attachment contract, Missing
+        and moved files): another scan of the same name and shape is not the dataset.
+        """
+        found = self._found.get(ref.dataset_id)
+        if _same_path(ref.source_path, abs_path) or (
+                found is not None and _same_path(found.path, abs_path)):
+            return _header_mismatch(ref, abs_path)
+        rois = [roi for roi in self.workspace.rois.values() if roi.dataset_id == ref.dataset_id]
+        smallest = [min(rois, key=lambda roi: (roi.n_pixels, roi.roi_id))] if rois else []
+        return _data_file_mismatch(self.path, ref, smallest, abs_path)
+
     def find_data_file(self, dataset_id: str) -> DataFileCandidate | None:
         """Where the data file of a dataset is this session, and how it was found; or ``None``.
 
@@ -1088,6 +1104,7 @@ class Project:
     def _require_new_name(objects, name: str, kind: str, key=lambda obj: obj.name) -> None:
         if not isinstance(name, str) or not name.strip():
             log_and_raise("A {} name must be a non-empty string, got {!r}", kind, name, depth=2)
+        name = name.strip()  # as the objects store it (" API " is "API")
         if any(key(obj) == name for obj in objects):
             log_and_raise("A {} called '{}' already exists", kind, name, depth=2)
 
@@ -1241,16 +1258,19 @@ class Dataset:
         if other:
             log_and_raise("ROI(s) {} of dataset '{}' do not have band numbers; nothing is "
                           "changed", other, ref.dataset_id)
+        # The new records first: what they refuse is never written.
+        axis = np.array(table.wavelengths, dtype=np.float32)
+        record = replace(ref, wavelengths=axis.copy(), wavelength_table=table.name,
+                         wavelength_table_id=table.table_id)
+        new_rois = [replace(roi, wavelengths=axis.copy()) for roi in rois]
         store.set_dataset_wavelengths(project.path, ref.dataset_id, table.wavelengths,
                                       table=table.name, table_id=table.table_id,
                                       roi_ids=[roi.roi_id for roi in rois])
-        axis = np.array(table.wavelengths, dtype=np.float32)
-        self.record = replace(ref, wavelengths=axis.copy(), wavelength_table=table.name,
-                           wavelength_table_id=table.table_id)
+        self.record = record
         hdf5_io.note_wavelength_table(self.path)
         ws.datasets[ref.dataset_id] = self.record
-        for roi in rois:
-            ws.rois[roi.roi_id] = replace(roi, wavelengths=axis.copy())
+        for roi in new_rois:
+            ws.rois[roi.roi_id] = roi
         return self
 
     def add_rois(self, cells: Sequence[GridCell]) -> list[TrainingROI]:
@@ -1696,7 +1716,9 @@ class Model:
 
         The same resolution and compatibility check as :meth:`predict`, with
         the same parameters, but nothing is predicted: the file's header (and
-        reference frames, if named) is read, not its pixels. For checking a
+        reference frames, if named) is read, not its pixels; only a registered
+        dataset's file found at another than its stored path is also compared by
+        the pixels of its smallest ROI. For checking a
         setup before scans arrive, e.g. a production line's job template.
         A retired model refuses every file.
 
@@ -1731,7 +1753,7 @@ class Model:
         if registered is not None:
             # A file at a registered path must still be that dataset (attachment contract,
             # Mismatch validation: a non-interactive flow raises).
-            mismatch = _header_mismatch(registered, _native_path(path))
+            mismatch = project._registered_file_mismatch(registered, _native_path(path))
             if mismatch is not None:
                 log_and_raise("Not predicted: {}; add the file again under another path, or "
                               "locate the dataset's own file", mismatch)
