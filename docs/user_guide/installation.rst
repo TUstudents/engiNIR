@@ -57,8 +57,11 @@ first project window was shown. A long time before the launcher ran comes
 from outside engiNIR, usually an antivirus program scanning the files of a
 new install or a busy computer.
 
-On Linux and macOS, ``uv tool install enginir`` installs the viewer the same
-way (``enginir-viewer`` on the ``PATH``).
+On Linux and macOS, ``uv tool install --python 3.13 enginir`` installs the
+viewer the same way (``enginir-viewer`` on the ``PATH``). Name the Python
+version: without it uv takes the newest Python it finds, and on a Python
+that a dependency has no wheels for yet (h5py on Python 3.15), uv tries to
+build it and fails for want of the HDF5 library.
 
 Requirements
 ------------
