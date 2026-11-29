@@ -13,16 +13,20 @@ project or both may be given (told apart by their content).
 The operating system caches what was read, so a method timed right after
 another on the same data reads from memory. Each comparison therefore reads
 different data with each method, both cold: the two scans (pass two not opened
-for a while), the two projects' objects (the second through a block cache, a
-candidate for the next release), the two halves of the project's ROIs, and a
-model's CV outputs before its whole diagnostics. The warm runs come after.
-After each read of a project's objects the script counts, warm, how many reads
-HDF5 made and on how many 4 KB pages.
+for a while), the two projects' objects (the first through HDF5's own driver as
+in 1.8.2, the second through a 64 KB block cache as in 1.8.3), the two halves
+of the project's ROIs, and a model's CV outputs before its whole diagnostics.
+The warm runs come after. After each read of a project's objects the script
+counts, warm, how many reads HDF5 made and on how many 4 KB pages.
+
+engiNIR 1.8.3 keeps local copies of a network project's ROI pixels. The script
+gives it an empty temporary cache: the ROI reads go to the drive, the read
+after them shows the cache, and the user's own cache is neither used nor
+filled.
 
 The project is not changed: it is only read, then copied next to itself
 (same drive) for the writes (sample-label edits, ROIs); the copy is deleted
-at the end. ``--make-paged`` also writes ``<project>.paged.h5``, the project in
-HDF5's paged layout, and keeps it: a later run reads it cold.
+at the end.
 """
 
 from __future__ import annotations
@@ -134,7 +138,7 @@ def _chunked(shape: tuple[int, ...], itemsize: int) -> tuple[int, ...]:
     return (rows, *shape[1:])
 
 
-# -- File objects for HDF5: counting reads, and a block cache (a candidate of the project I/O review) --
+# -- File objects for HDF5: counting reads, and a block cache (as engiNIR 1.8.3 reads a project) --
 
 #: Bytes per block of the block cache: the best of 4 KB-1 MB for a 70 MB project at 44 ms per
 #: round trip and 2 MB/s (54 reads of 64 KB instead of 996 small ones).
@@ -268,65 +272,76 @@ class _BlockCache(io.RawIOBase):
         return f"{self.reads} reads ({self.bytes_read / 1e6:.2f} MB), {self.writes} writes"
 
 
-def _is_paged(path: str) -> bool:
-    with h5py.File(path, "r") as f:
-        return f.id.get_create_plist().get_file_space_strategy()[0] == h5py.h5f.FSPACE_STRATEGY_PAGE
+class _ByName:
+    """Stands in for engiNIR's own block cache (1.8.3 and newer) while a measurement chooses
+    how HDF5 reads the file: opens nothing, gives its path to ``h5py.File``."""
+
+    def __init__(self, path: str | os.PathLike[str]) -> None:
+        self.path = os.fspath(path)
+
+    def close(self) -> None:
+        pass
 
 
 @contextmanager
-def _files_opened_as(factory: Callable[[str, str], Any] | None,
-                     page_buffer: bool = False) -> Iterator[list[Any]]:
+def _files_opened_as(factory: Callable[[str, str], Any] | None) -> Iterator[list[Any]]:
     """Every ``h5py.File(path, "r" | "r+")`` meanwhile opens ``factory(path, mode)`` instead.
 
-    Yields the file objects opened, closed at the end. ``page_buffer``: HDF5's
-    page buffer (4 MB) for files in the paged layout.
+    ``factory=None`` is HDF5's own driver (as in 1.8.2). engiNIR 1.8.3 opens a
+    project's objects through its own block cache, a file object: that is
+    replaced too, so each version is measured the same way. Yields the file
+    objects opened, closed at the end.
     """
     real = h5py.File
     opened: list[Any] = []
+    try:
+        from enginir.io import _block_cache  # 1.8.3 and newer
+    except ImportError:
+        _block_cache = None
+    library_cache = getattr(_block_cache, "BlockCacheFile", None)
 
     def opener(name: Any, mode: str = "r", *args: Any, **kwargs: Any) -> h5py.File:
-        if isinstance(name, (str, os.PathLike)) and mode in ("r", "r+"):
-            if page_buffer:
-                kwargs.setdefault("page_buf_size", 4 << 20)
-            if factory is not None:
-                handle = factory(os.fspath(name), "rb" if mode == "r" else "r+b")
-                opened.append(handle)
-                return real(handle, mode, *args, **kwargs)
+        if isinstance(name, _ByName):
+            name = name.path
+        if factory is not None and isinstance(name, (str, os.PathLike)) and mode in ("r", "r+"):
+            handle = factory(os.fspath(name), "rb" if mode == "r" else "r+b")
+            opened.append(handle)
+            return real(handle, mode, *args, **kwargs)
         return real(name, mode, *args, **kwargs)
 
     h5py.File = opener  # type: ignore[misc]
+    if library_cache is not None:
+        _block_cache.BlockCacheFile = _ByName  # type: ignore[union-attr]
     try:
         yield opened
     finally:
         h5py.File = real  # type: ignore[misc]
+        if library_cache is not None:
+            _block_cache.BlockCacheFile = library_cache  # type: ignore[union-attr]
         for handle in opened:
             handle.close()
 
 
 def _project_objects(path: str, label: str, *, cached: bool) -> dict[str, Any]:
     """Time reading a project's objects (cold), the 1.8.2 way or through the block cache."""
-    paged = _is_paged(path)
-    note = ", paged file, page buffer" if paged else ""
-    with _files_opened_as(_BlockCache if cached else None, page_buffer=paged) as opened:
+    with _files_opened_as(_BlockCache if cached else None) as opened:
         seconds, contents = _timed(lambda: store.load_project_store(path))
     reads = f"; {opened[-1].summary()}" if opened else ""
-    _row(f"{label}{note}, cold", seconds,
+    _row(f"{label}, cold", seconds,
          f"{len(contents['rois'])} ROIs, {len(contents['model_runs'])} models{reads}")
-    with _files_opened_as(_Counting, page_buffer=paged) as counted:  # warm: counting only
+    with _files_opened_as(_Counting) as counted:  # warm: counting only
         store.load_project_store(path)
     print(f"  {'':<66}            HDF5 makes {counted[-1].summary()}", flush=True)
     return contents
 
 
-def _make_paged_copy(source: Path) -> Path:
-    """Copy the project into HDF5's paged layout (64 KB pages) next to it; kept for a later run."""
-    target = source.with_name(f"{source.stem}.paged.h5")
-    with h5py.File(source, "r") as f, h5py.File(target, "w", fs_strategy="page",
-                                                 fs_page_size=CACHE_BLOCK, fs_persist=True) as g:
-        g.attrs.update(dict(f.attrs))
-        for name in f:
-            f.copy(f[name], g, name=name)
-    return target
+def _rois_cached(path: str) -> bool:
+    """Whether engiNIR keeps local copies of this project's ROI pixels (1.8.3, network drives)."""
+    try:
+        from enginir.io import _drives
+    except ImportError:
+        return False
+    return _drives.is_network_path(path)
 
 
 def _edit_labels(path: str, roi_id: str, label: str, factory: Callable[[str, str], Any] | None
@@ -335,7 +350,7 @@ def _edit_labels(path: str, roi_id: str, label: str, factory: Callable[[str, str
     times = []
     summary = ""
     for i in range(5):
-        with _files_opened_as(factory, page_buffer=_is_paged(path)) as opened:
+        with _files_opened_as(factory) as opened:
             seconds, _ = _timed(lambda i=i: store.save_roi_sample(path, roi_id,
                                                                   f"io-check {label} {i}"))
         times.append(seconds)
@@ -344,7 +359,7 @@ def _edit_labels(path: str, roi_id: str, label: str, factory: Callable[[str, str
     return statistics.median(times), summary
 
 
-def check_project(project: str, other: str | None, make_paged: bool) -> None:
+def check_project(project: str, other: str | None) -> None:
     source = Path(project)
     copy = source.with_name(f"{source.stem}.io_check_{uuid.uuid4().hex[:6]}.h5")
     scratch = source.with_name(f"{source.stem}.io_check_{uuid.uuid4().hex[:6]}_chunks.h5")
@@ -357,9 +372,10 @@ def check_project(project: str, other: str | None, make_paged: bool) -> None:
         for _ in range(20):
             opens.append(_timed(lambda: h5py.File(path, "r").close())[0])
         _row("open and close the file (median of 20)", statistics.median(opens))
-        contents = _project_objects(path, "read the project's objects (1.8.2)", cached=False)
+        contents = _project_objects(path, "read the project's objects (HDF5's driver, 1.8.2)",
+                                    cached=False)
         if other:
-            _project_objects(other, "read the other project's objects (64 KB block cache)",
+            _project_objects(other, "read the other project's objects (block cache, 1.8.3)",
                              cached=True)
 
         roi_ids = sorted(contents["rois"])
@@ -375,8 +391,9 @@ def check_project(project: str, other: str | None, make_paged: bool) -> None:
             mb = sum(a.nbytes for a in batch.values()) / 1e6
             _row(f"read {len(keys) - half} ROIs' spectra, one open (P3), cold", seconds,
                  f"{mb:.0f} MB")
+            again = "from the local cache (1.8.3)" if _rois_cached(path) else "warm"
             seconds, _ = _timed(lambda: store.load_roi_spectra_batch(path, keys))
-            _row(f"read all {len(keys)} ROIs' spectra again, warm", seconds)
+            _row(f"read all {len(keys)} ROIs' spectra again, {again}", seconds)
 
         for model_id in sorted(contents["model_runs"])[:3]:  # the small read first: cold
             seconds, _ = _timed(lambda m=model_id: store.load_model_run_artifact_refs(
@@ -400,7 +417,7 @@ def check_project(project: str, other: str | None, make_paged: bool) -> None:
         if roi_ids:
             roi_id = roi_ids[0]
             path = str(copy)
-            for label, factory in (("1.8.2", None), ("64 KB block cache", _BlockCache)):
+            for label, factory in (("HDF5's driver", None), ("64 KB block cache", _BlockCache)):
                 seconds, summary = _edit_labels(path, roi_id, label, factory)
                 _row(f"edit a ROI's sample label ({label}), median of 5", seconds, summary)
             _, summary = _edit_labels(path, roi_id, "counted", _Counting)
@@ -431,12 +448,6 @@ def check_project(project: str, other: str | None, make_paged: bool) -> None:
         for leftover in (copy, scratch):
             if leftover.exists():
                 leftover.unlink()
-    if make_paged:
-        seconds, paged = _timed(lambda: _make_paged_copy(source))
-        _row("copy the project into the paged layout (kept)", seconds,
-             f"{paged.stat().st_size / 1e6:.0f} MB: {paged.name}")
-        print(f"  Run again later with {paged.name} as the project (or --other-project) to read "
-              "it cold; delete it afterwards.", flush=True)
 
 
 def _is_project(path: str) -> bool:
@@ -452,11 +463,8 @@ def main() -> None:
     parser.add_argument("--other-scan", help="a second scan, read cold in blocks against the "
                                              "first read cold in one call")
     parser.add_argument("--other-project", help="a second project, its objects read cold through "
-                                                "the block cache against the first's read cold "
-                                                "the 1.8.2 way")
-    parser.add_argument("--make-paged", action="store_true",
-                        help="also copy the project into HDF5's paged layout next to it, kept "
-                             "for a later run")
+                                                "the block cache (1.8.3) against the first's read "
+                                                "cold through HDF5's driver (1.8.2)")
     args = parser.parse_args()
     scans = [path for path in args.files if not _is_project(path)]
     projects = [path for path in args.files if _is_project(path)]
@@ -471,7 +479,10 @@ def main() -> None:
                 f["x"] = np.arange(10)
             check_scans(scans[0], args.other_scan, probe)
     if projects:
-        check_project(projects[0], args.other_project, args.make_paged)
+        # engiNIR 1.8.3 caches a network project's ROI pixels: an empty cache of the run's own
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as cache:
+            os.environ["ENGINIR_CACHE_DIR"] = cache
+            check_project(projects[0], args.other_project)
 
 
 if __name__ == "__main__":

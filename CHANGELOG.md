@@ -1,5 +1,30 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- **A hung test run ends after 90 s** with the stack of every thread, instead
+  of waiting for CI's job limit (30 minutes on Windows and macOS). When the
+  main thread is stuck in a Qt call that keeps the GIL, pytest-timeout's
+  timer thread cannot run, and so can't fail the test (Windows CI, 2026-11-23:
+  `dialog.close()` in a band test); a local run hung 24 minutes the same way.
+  `tests/_watchdog.py` arms faulthandler's timer, a C thread, 30 s after each
+  test's timeout, and for 120 s at interpreter exit; it replaces
+  `faulthandler_timeout`, which only printed the stacks.
+- **The docs build no longer fails when another project's docs site is down**
+  (`docs.scipy.org` timed out in CI, 2026-11-23): each intersphinx inventory is
+  tried twice with a 30 s timeout, and one that stays unreachable is reported
+  as info and its links left out. Every other warning still fails the build.
+- The band-range test lets the dialog's spectrum load end before it closes
+  the dialog (the hang above); shared helper `tests/_qt.wait_for_jobs`.
+- `benchmarks/io_check.py` measures engiNIR 1.8.3 correctly: it replaces the
+  library's block cache when it compares reading methods (it crashed on 1.8.3
+  after the first read), gives the run an empty ROI cache of its own (the
+  user's cache is neither used nor filled), and no longer has `--make-paged`
+  (HDF5's paged layout gave no gain over the block cache; plan project-io, I9,
+  dropped).
+
 ## 1.8.3 (2026-11-29)
 
 Reading and saving a project on a slow network drive: a project opens about

@@ -12,6 +12,7 @@ from enginir.modeling._components import band_importance
 from enginir.models import PCR, PLSRegression
 from enginir.preprocessing import BandSelection
 from enginir.preprocessing.recipe import parse_ranges
+from tests._qt import wait_for_jobs
 from tests._scans import N_BANDS, labelled_project, predicts_its_training_scan
 
 
@@ -187,6 +188,10 @@ def test_the_range_dialog_turns_regions_into_ranges(qapp):
     dialog = BandRangeDialog(BandSource(load=lambda: (axis, np.sin(axis / 100)),
                                         guide=(axis, np.abs(np.cos(axis / 100)) + 0.5, "VIP")),
                              keep=((1100.0, 1300.0),), exclude=((1200.0, 1210.0),))
+    # The spectrum loads on a worker thread. Closing the dialog while that thread was
+    # ending hung the main thread on Windows (CI, 2026-11-23, holding the GIL), so the
+    # test lets the load end first: it is about the ranges, not about closing mid-load.
+    wait_for_jobs(qapp)
     dialog.add_region("exclude", (1900.0, 1950.0))
     assert dialog.ranges("keep") == ((1100.0, 1300.0),)
     assert dialog.ranges("exclude") == ((1200.0, 1210.0), (1900.0, 1950.0))

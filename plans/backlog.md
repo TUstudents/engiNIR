@@ -70,6 +70,17 @@ slow drive too (`plans/project-io.md`), and the 2.0 items are in
     Next: find out whether raising a tabified dock can block outside
     offscreen too (the real window on Windows), and why the 60 s
     `pytest-timeout` (method `thread`, already set) did not end the local run.
+    **Answered 2026-11-29 (1.8.4):** the main thread was stuck in a Qt call that
+    keeps the GIL, so pytest-timeout's Python timer thread never ran (the
+    Windows log of 2026-11-23: its `Timer.wait` still waiting at 90 s, when
+    faulthandler printed the stacks). `tests/_watchdog.py` now ends such a run
+    30 s after the test's timeout with faulthandler's C timer (checked with a
+    regex that holds the GIL: without it the run was not ended). The cause of
+    the blocking Qt calls is still unknown; each new stack the watchdog prints
+    is a lead (a worker thread ending while the main thread is in Qt is
+    common to the `dialog.close()` case). The CI failures of the docs (an
+    unreachable intersphinx inventory) and of the band-range test (closing
+    the dialog while its load ended) are handled in the same change.
 
 14. **Python 3.15:** h5py 3.16.0 has no cp315 wheels (2026-11-24), so
     `uv tool install enginir` on a machine whose newest Python is 3.15 tried to
