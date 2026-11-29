@@ -13,7 +13,7 @@ import json
 import os
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, fields, replace
 from typing import Any
 
 import numpy as np
@@ -50,6 +50,7 @@ from .project import (
     FitSpec,
     ModelRun,
     PredictionRun,
+    ProjectWorkspace,
     SampleSet,
     SignalDomainContract,
     TargetAssignment,
@@ -818,8 +819,24 @@ class Project:
     # -- internals -------------------------------------------------------------
 
     def reload(self) -> None:
-        """Read the project file again, e.g. after another window wrote to it."""
+        """Read the project file again, e.g. after another program wrote to it."""
         self._reload()
+
+    def update_from(self, other: Project) -> None:
+        """Take the objects of ``other``, a :class:`Project` of this process on the same file,
+        after it wrote, without reading the file.
+
+        Stored objects never change in place (a save replaces them), so the
+        objects are shared and only the collections are copied. On a network drive
+        this saves a whole read of the project (about 10 s for 70 MB; plan
+        project-io, I4).
+        """
+        if os.path.normcase(os.path.abspath(other.path)) != \
+                os.path.normcase(os.path.abspath(self.path)):
+            log_and_raise("Cannot take the objects of {} into {}", other.path, self.path)
+        source = other.workspace
+        self.workspace = ProjectWorkspace(**{
+            field.name: dict(getattr(source, field.name)) for field in fields(ProjectWorkspace)})
 
     def _reload(self, store_contents: dict[str, Any] | None = None) -> None:
         if store_contents is None:

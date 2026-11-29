@@ -162,11 +162,13 @@ class ProjectState(QObject):
         self.data_file_full_labels: dict[str, str] = {}
         self.model_registry: dict[str, Any] = {}
         self.active_model_name: str | None = None
-        # Another window's write to the same project re-reads it once, on the next event loop pass.
-        self._reload_timer = QTimer(self)
-        self._reload_timer.setSingleShot(True)
-        self._reload_timer.setInterval(0)
-        self._reload_timer.timeout.connect(self.reload)
+        # Another window's write to the same project: its objects are taken at once and the
+        # views refreshed on the next event loop pass (plan project-io, I4).
+        self._refresh_timer = QTimer(self)
+        self._refresh_timer.setSingleShot(True)
+        self._refresh_timer.setInterval(0)
+        self._refresh_timer.timeout.connect(self._refresh_after_other_write)
+        self._reread_needed = False
         #: A large write runs in a background job: the window reads nothing from the project
         #: until :attr:`write_finished` (viewer-workspace-ui contract, Large writes).
         self.writing = False
@@ -184,7 +186,7 @@ class ProjectState(QObject):
         Idempotent.
         """
         _OPEN_STATES.discard(self)
-        self._reload_timer.stop()
+        self._refresh_timer.stop()
         self._closed = True
 
     # -- stale sample sets ---------------------------------------------------------
@@ -661,12 +663,12 @@ class ProjectState(QObject):
     # -- mirroring -------------------------------------------------------------------
 
     def reload(self) -> None:
-        """Read the project file again and refresh every view (several windows on one project)."""
+        """Read the project file again and refresh every view."""
         if self.project is None:
             return
         self.project.reload()
         self._sync()
-        logger.info("Reloaded project {} after a write from another window", self.project_path)
+        logger.info("Reloaded project {}", self.project_path)
         self._emit_workspace_signals()
 
     def _emit(self, signal: Any, *args: Any) -> None:
@@ -748,7 +750,36 @@ class ProjectState(QObject):
             if other is not self and other.project_path is not None \
                     and os.path.normcase(os.path.abspath(other.project_path)) \
                     == os.path.normcase(os.path.abspath(path)):
-                other._reload_timer.start()
+                other._take_objects_of(self)
+
+    def _take_objects_of(self, writer: ProjectState) -> None:
+        """Another window of this process wrote to this project: take its objects, no read.
+
+        A window in its own large write takes nothing meanwhile (its thread uses its
+        project) and reads the file again afterwards.
+        """
+        if self.project is None or writer.project is None:
+            return
+        if self.writing:
+            self._reread_needed = True
+        else:
+            self.project.update_from(writer.project)
+            self._sync()
+        self._refresh_timer.start()
+
+    def _refresh_after_other_write(self) -> None:
+        if self.project is None:
+            return
+        if self.writing:
+            self._refresh_timer.start(100)  # after this window's own write
+            return
+        if self._reread_needed:
+            self._reread_needed = False
+            self.reload()
+            return
+        logger.info("Took the objects of project {} from another window's write",
+                    self.project_path)
+        self._emit_workspace_signals()
 
     def _sync(self) -> None:
         """Mirror the collections of the open project."""

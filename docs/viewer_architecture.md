@@ -127,7 +127,7 @@ Runtime collections include:
 
 **Key methods:**
 - `new_project(path)`, `open_project(path)` — create/load HDF5 project
-- `reload()` — re-read the project; every write (`_written`) schedules it in the other `ProjectState`s of the process on the same project file, so several windows stay in step
+- `reload()` — re-read the project file. Several windows stay in step without it: every write (`_written`) hands the writer's objects to the other `ProjectState`s of the process on the same project file (`Project.update_from`, no file read), which refresh their views on the next event loop pass; a window in its own large write re-reads the file after it
 - `write_in_background(window=, text=, write=, on_done=, on_error=)` — a large write (storing ROIs, saving a fitted model, compacting) in a background job: `writing` is set, the writers' `_written` and change signals are kept and replayed on the UI thread when it ends (also after a failure), then `write_finished`; the checks and the Project ROIs reads wait for it (viewer contract, Large writes)
 - `locate_data_file(dataset_id, path)` — `Dataset.locate`: accept a moved file only if its pixels equal the stored ROI pixels, then update `source_path` and `relative_path`
 - `find_data_file(dataset_id)`, `data_file(dataset_id)` — `Project.find_data_file`: where a data file is this session (next to the project, stored path, drive mapping), never written; the viewer opens, predicts and marks "(not found)" through it
@@ -417,7 +417,7 @@ lifetime):
   Python's cyclic collector could free would be freed at a random moment,
   possibly while Qt paints another window (the crashes this replaced).
 - `HSIViewer.closeEvent` takes the window out of the project refresh
-  (`ProjectState.close`: it leaves `_OPEN_STATES` and stops its reload
+  (`ProjectState.close`: it leaves `_OPEN_STATES` and stops its refresh
   timer) and removes the log sink. The cube, the references and the caches
   are released when Qt has deleted the window (`ViewerState.release_data`,
   the `on_deleted` callback of `keep_open`), not in `closeEvent`: a refresh
