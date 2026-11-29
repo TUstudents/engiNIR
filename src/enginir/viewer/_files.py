@@ -25,6 +25,8 @@ def _is_project_file(path: str | Path | None) -> bool:
     try:
         import h5py  # h5py alone: enginir.io (pandas and every reader) is not needed here
 
+        # Not through enginir.io._file_access (that would import enginir.io): a write of
+        # this project at this moment only makes it look like no project, once (P7).
         with h5py.File(candidate, "r") as handle:
             # as enginir.io.project_store.has_project_meta: every project has /project_meta
             return isinstance(handle.get("project_meta"), h5py.Group)

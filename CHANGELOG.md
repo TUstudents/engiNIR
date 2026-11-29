@@ -1,5 +1,38 @@
 # Changelog
 
+## 1.8.2 (unreleased)
+
+The viewer on a slow network drive (plan `plans/network-speed.md`).
+
+### Fixed
+
+- **An edit made while the viewer read the project in the background was
+  lost.** HDF5 refuses to open a file for writing while the same process
+  reads it; the Project ROIs tiles and spectra and the prediction-ROI checks
+  read in background jobs, so a value, sample label or ROI job edited at that
+  moment failed with "file is already open for read-only". Every open of a
+  project file in the library now goes through one readers-writer lock per
+  file: a write waits for the reads open at that moment (a wait over half a
+  second is logged), and reads wait for a write.
+- **Reading a scan no longer freezes the window.** An HDF5 scan was read in
+  one h5py call, and h5py runs one call at a time per process: until the
+  whole scan was read, every other file access of the window waited, a value
+  edit or a save included (98 s for a 230 MB scan on a 1 MB/s network
+  drive). Scans are now read in blocks of about 2 MB (whole chunks), so other
+  access waits for one block; the read itself takes as long as before.
+- **The status bar shows how far a dataset is read** ("Loading dataset:
+  stream_hsi.h5 (40 %)"). `load_spectra(..., progress=)` and
+  `load_hdf5(..., progress=)` report `(frames_read, total)`; formats that do
+  not read in blocks do not call it.
+- **Edits and step switches no longer read every model's results.** The
+  checks, the verdicts and the Models panel read each model's whole
+  diagnostics (per-pixel scores, T², DModX) after every value, ROI or model
+  change and several times per step switch, on the UI thread: 1-2 s per
+  model and read on a network drive. They now read each model's
+  cross-validation outputs once per session. The Model page keeps the
+  results it read across ROI and sample-set changes (a model change still
+  reads them again).
+
 ## 1.8.1 (2026-11-24)
 
 The viewer's widgets for other applications: a status window on a production

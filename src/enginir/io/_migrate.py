@@ -35,6 +35,7 @@ import h5py
 import numpy as np
 
 from .._checks import log_and_raise
+from . import _file_access
 from .._logging import get_logger
 from ._hdf5_groups import decode
 from .project_store import (
@@ -126,7 +127,7 @@ def migrate_project(source: str | os.PathLike[str], target: str | os.PathLike[st
 
 def _file_format(path: Path) -> str:
     try:
-        with h5py.File(path, "r") as f:
+        with _file_access.reading(path), h5py.File(path, "r") as f:
             meta = f.get("project_meta")
             if not isinstance(meta, h5py.Group):
                 return "none (not an engiNIR project)"
@@ -139,7 +140,7 @@ def _file_format(path: Path) -> str:
 def _rename(path: Path) -> Counter[str]:
     """Rename groups, attributes and values in place in ``path`` (the copy)."""
     counts: Counter[str] = Counter()
-    with h5py.File(path, "r+") as f:
+    with _file_access.writing(path), h5py.File(path, "r+") as f:
         names: list[str] = []
         f.visit(names.append)
         # Deepest first, so a renamed group never changes a path still to visit.

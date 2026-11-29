@@ -723,3 +723,38 @@ def test_the_fit_form_takes_only_what_changed_in_the_explore_preview(qapp, edite
     window.state.set_preprocess_filter("none")
 
 
+
+
+def test_an_roi_edit_does_not_read_the_shown_models_results_again(qapp, edited_window,
+                                                                    monkeypatch):
+    """A stored model's results do not change with an ROI edit; reading them again cost
+    1-2 s per edit on a network drive (plan network-speed, P2). A model change still
+    reads them (retiring a model deletes its per-pixel diagnostics)."""
+    from enginir.viewer import _modeling
+
+    window = edited_window(lambda project: None)
+    window.show_step("model")
+    qapp.processEvents()
+    view = window._modeling_view
+    assert view.workspace_diagnostics_payload() is not None
+    reads: list[str] = []
+    real = _modeling.load_model_run_artifact_refs
+
+    def counting(path, model_run_id, keys=None):
+        reads.append(model_run_id)
+        return real(path, model_run_id, keys)
+
+    monkeypatch.setattr(_modeling, "load_model_run_artifact_refs", counting)
+    state = window.project_state
+    state.set_roi_samples([(sorted(state.rois)[0], "S1")])
+    for step in ("values", "model"):
+        window.show_step(step)
+        qapp.processEvents()
+    assert view.workspace_diagnostics_payload() is not None
+    assert reads == [], "an ROI edit read the model's stored results again"
+
+    run_id = next(iter(state.model_runs))
+    state.rename_model(run_id, "Renamed model")  # while the edit's reads run (P7)
+    qapp.processEvents()
+    assert view.workspace_diagnostics_payload() is not None
+    assert run_id in reads, "a model change reads the results again"

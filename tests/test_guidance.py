@@ -174,6 +174,38 @@ def test_a_model_reports_what_changed_in_its_calibration_set(tmp_path):
     assert found["model.values_changed"][0].fix is None, "a refit is refused after a deletion"
 
 
+def test_the_checks_read_each_models_values_once_and_never_its_pixel_diagnostics(tmp_path,
+                                                                                 monkeypatch):
+    """The viewer asks for the checks and verdicts after every change; each used to read
+    a model's whole diagnostics (1-2 s per model on a network drive; plan network-speed,
+    P2)."""
+    from enginir import _workflow
+
+    project, _scan = _project(tmp_path)
+    first = project.fit("API", n_components=1)
+    second = project.fit("API", n_components=2)
+    reads: list[tuple[str, tuple[str, ...]]] = []
+    real = _workflow.store.load_model_run_artifact_refs
+
+    def counting(path, model_run_id, keys=None):
+        reads.append((model_run_id, tuple(keys or ())))
+        return real(path, model_run_id, keys)
+
+    monkeypatch.setattr(_workflow.store, "load_model_run_artifact_refs", counting)
+    for _ in range(3):
+        project.checks(predict=False)
+        for model in (first, second):
+            model.checks()
+            model.verdict()
+            project.model(model.name).verdict()  # a new Model object of the same run
+    assert len(reads) == len(set(reads)), "each stored result is read once"
+    assert all(keys and "diagnostics" not in keys for _run, keys in reads), reads
+    assert {(run, keys) for run, keys in reads if keys == ("cv_outputs",)} == {
+        (first.record.model_run_id, ("cv_outputs",)), (second.record.model_run_id, ("cv_outputs",))}
+    project.set_value("s2", "API", 9.0)
+    assert "model.values_changed" in _by_id(first.checks()), "the cache keeps the used values"
+
+
 def _with_metrics(model, **metrics):
     return Model(model.project, replace(model.record, metrics={**model.record.metrics, **metrics}))
 

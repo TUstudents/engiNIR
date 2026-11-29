@@ -1172,10 +1172,10 @@ class ModelingView(QWidget):
         self.project_state.datasets_changed.connect(self._update_readiness_status)
         self.project_state.reference_corrections_changed.connect(self._update_readiness_status)
         self.project_state.targets_changed.connect(self._sync_selected_target)
-        self.project_state.rois_changed.connect(self._invalidate_diagnostics_cache)
+        self.project_state.rois_changed.connect(self._invalidate_diagnostics_payload)
         self.project_state.rois_changed.connect(self._update_readiness_status)
         self.project_state.target_assignments_changed.connect(self._update_readiness_status)
-        self.project_state.sample_sets_changed.connect(self._invalidate_diagnostics_cache)
+        self.project_state.sample_sets_changed.connect(self._invalidate_diagnostics_payload)
         self.project_state.sample_sets_changed.connect(self._update_model_status)
         self.project_state.model_runs_changed.connect(self._invalidate_diagnostics_cache)
         self.project_state.model_runs_changed.connect(self._update_model_status)
@@ -2278,10 +2278,18 @@ class ModelingView(QWidget):
         self._show_selected_model_settings()
 
     def _invalidate_diagnostics_cache(self) -> None:
+        """Forget the model results read from the file (a model was added, renamed or retired:
+        retiring deletes its per-pixel diagnostics) and the payload built from them."""
         self._cached_diagnostics_model_key = None
         self._cached_diagnostics_model_artifact = None
         self._cached_cv_outputs_key = None
         self._cached_cv_outputs = None
+        self._invalidate_diagnostics_payload()
+
+    def _invalidate_diagnostics_payload(self) -> None:
+        """Build the payload again (ROI names, sample labels) from the results already read:
+        an ROI or sample-set change leaves a stored model's results as they are, and reading
+        them again costs seconds on a network drive (plan network-speed, P2)."""
         self._cached_workspace_diagnostics_token = None
         self._cached_workspace_diagnostics_payload = None
 

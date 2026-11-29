@@ -68,7 +68,7 @@ from . import _preferences as preferences_store
 from ._preferences import Preferences, PreferencesDialog
 from .._guidance import Check, Fix, prediction_roi_checks
 from ._jobs import start_background_job, start_background_job_soon
-from ._loading import ViewerBusyContext
+from ._loading import LoadingProgressRelay, ViewerBusyContext
 from ._model_diagnostics import ModelDiagnosticsWidget
 from . import _layout_settings as layout_settings
 from ._project_settings import load_last_data_file, save_last_data_file
@@ -2659,17 +2659,31 @@ class HSIViewer(QMainWindow):
             return
         if self._data_file_job is not None:
             return
-        busy = self._viewer_busy_context(f"Loading dataset: {os.path.basename(path)}")
+        text = f"Loading dataset: {os.path.basename(path)}"
+        busy = self._viewer_busy_context(text)
         busy.begin()
+        # The share of frames read, in the status bar: a scan on a slow network drive
+        # takes minutes (plan network-speed, P1). Reported from the job's thread.
+        relay = LoadingProgressRelay(self)
+        status_bar = _require_qt_object(self.statusBar(), "main status bar")
+        relay.progressed.connect(lambda event: status_bar.showMessage(event.message))
+        shown = [-1]
+
+        def progress(done: int, total: int) -> None:
+            percent = 100 * done // max(total, 1)
+            if percent != shown[0]:
+                shown[0] = percent
+                relay.report(f"{text} ({percent} %)", completed=done, total=total)
 
         def finished() -> None:
             busy.end()
+            relay.deleteLater()
             self._data_file_job = None
 
         record = self.project_state.datasets.get(dataset_id)
         binning = 1 if record is None else record.binning
         self._data_file_job = start_background_job(
-            owner=self, fn=lambda: load_spectra(path, binning=binning),
+            owner=self, fn=lambda: load_spectra(path, binning=binning, progress=progress),
             on_success=lambda data: self._apply_data_file(dataset_id, data),
             on_error=self._data_file_failed,
             on_finished=finished)

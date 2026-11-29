@@ -121,6 +121,10 @@ class Project:
         self.path = os.path.abspath(os.fspath(path))
         #: Where each dataset's data file was found this session (None: not found).
         self._found: dict[str, DataFileCandidate | None] = {}
+        #: Per model run: its ``cv_outputs`` (per-ROI vectors), read once for the checks.
+        #: A stored model run never changes (retiring it removes per-pixel diagnostics
+        #: only), so nothing invalidates an entry.
+        self._cv_outputs: dict[str, dict[str, Any]] = {}
         self._reload(store_contents)
 
     @classmethod
@@ -1477,9 +1481,24 @@ class Model:
                            "{} would group the ROIs differently", self.name, spec.group_by,
                            "sample labels" if spec.group_by == "sample" else "target values")
 
+    def _stored_cv_outputs(self) -> dict[str, Any]:
+        """The model's ``cv_outputs`` (ROI ids, measured and cross-validated values per ROI),
+        read once per session.
+
+        The checks ask for them after every change; reading only this group, not the
+        per-pixel diagnostics, keeps that cheap on a network drive (plan network-speed, P2).
+        """
+        run_id = self.record.model_run_id
+        cache = self.project._cv_outputs
+        if run_id not in cache:
+            refs = store.load_model_run_artifact_refs(self.project.path, run_id,
+                                                      keys=("cv_outputs",))
+            cache[run_id] = dict(refs.get("cv_outputs") or {})
+        return cache[run_id]
+
     def _changed_values(self, sample_set: SampleSet) -> list[str]:
         """Ids of ROIs whose current reference value differs from the one the model used."""
-        stored = self.diagnostics
+        stored = self._stored_cv_outputs()
         if "roi_ids" not in stored or "y_true_roi" not in stored:
             return []
         assignments = self.project.workspace.target_assignments

@@ -180,7 +180,7 @@ def test_the_fit_dialog_reads_keeps_and_suggests_band_ranges():
     dialog.close()
 
 
-def test_the_range_dialog_turns_regions_into_ranges(qtbot=None):
+def test_the_range_dialog_turns_regions_into_ranges(qapp):
     from enginir.viewer._band_ranges import BandRangeDialog, BandSource
 
     axis = np.linspace(1000, 2000, 50)
