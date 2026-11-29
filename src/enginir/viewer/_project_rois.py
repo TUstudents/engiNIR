@@ -18,6 +18,7 @@ background jobs; nothing needs a data file.
 
 from __future__ import annotations
 
+import json
 import math
 import os
 from collections.abc import Callable, Mapping
@@ -278,6 +279,38 @@ def _short_names(names: Mapping[str, str], file_names: Mapping[str, str]) -> dic
 
 #: Pixels sampled for the shared stretch; enough for stable 2/98 % percentiles.
 _STRETCH_SAMPLE = 200_000
+
+
+#: Bytes of stored ROI spectra (uint16 estimated) behind one file open of the tile
+#: loader; an edit waits for the read in progress (plan network-speed, P3 and P7).
+_TILE_BATCH_BYTES = 4 << 20
+
+
+def _tile_batches(rois: Mapping[str, TrainingROI]
+                  ) -> list[tuple[tuple[int, ...], dict[str, TrainingROI]]]:
+    """``rois`` by their RGB bands, in batches of about :data:`_TILE_BATCH_BYTES`."""
+    batches: list[tuple[tuple[int, ...], dict[str, TrainingROI]]] = []
+    open_batch: dict[tuple[int, ...], tuple[dict[str, TrainingROI], int]] = {}
+    for roi_id, roi in rois.items():
+        bands = tuple(int(b) for b in rgb_band_indices(roi.wavelengths))
+        roi_bytes = int(roi.n_pixels) * len(roi.wavelengths) * 2
+        batch, size = open_batch.get(bands, ({}, 0))
+        if batch and size + roi_bytes > _TILE_BATCH_BYTES:
+            batches.append((bands, batch))
+            batch, size = {}, 0
+        batch[roi_id] = roi
+        open_batch[bands] = (batch, size + roi_bytes)
+    batches.extend((bands, batch) for bands, (batch, _size) in open_batch.items())
+    return batches
+
+
+def _summary_keys(rois: list[TrainingROI], unit: str, recipe: Any) -> dict[str, tuple[Any, ...]]:
+    """What a summary depends on, per ROI: id, signal unit, recipe, reference correction and
+    wavelength axis (Set Wavelengths changes it; band steps follow it)."""
+    recipe_key = json.dumps(recipe.to_dict(), sort_keys=True, default=str)
+    return {roi.roi_id: (roi.roi_id, unit, recipe_key, roi.reference_correction_id,
+                         np.asarray(roi.wavelengths, dtype=np.float64).tobytes())
+            for roi in rois}
 
 
 def stretch_limits(patches: Mapping[str, np.ndarray]) -> tuple[np.ndarray, np.ndarray]:
@@ -906,6 +939,8 @@ class ProjectRoisView(QWidget):
         layout.addWidget(self.page, 1)
 
         self._summaries: dict[str, Any] = {}
+        #: ROI summaries (or why there is none) by :func:`_summary_keys`, kept for the session.
+        self._summary_cache: dict[tuple[Any, ...], tuple[Any, str]] = {}
         #: The recipe the summaries were computed with (their band axis).
         self._summaries_recipe: Any = None
         self._skipped: dict[str, str] = {}
@@ -1040,9 +1075,8 @@ class ProjectRoisView(QWidget):
 
         def load() -> dict[str, np.ndarray]:
             patches: dict[str, np.ndarray] = {}
-            for roi_id, roi in rois.items():  # bands can differ between data files
-                bands = rgb_band_indices(roi.wavelengths)
-                patches.update(load_roi_band_images(path, {roi_id: roi}, bands))
+            for bands, batch in _tile_batches(rois):  # bands can differ between data files
+                patches.update(load_roi_band_images(path, batch, bands))
             return patches
 
         def done() -> None:
@@ -1073,9 +1107,18 @@ class ProjectRoisView(QWidget):
         path, unit, recipe = str(project.project_path), str(state.y_unit), state.recipe
         datasets, reference_corrections = dict(project.datasets), dict(project.reference_corrections)
         self._spectra_stale = False
+        keys = _summary_keys(rois, unit, recipe)
+        # A stored ROI's spectra never change: only ROIs not summarized yet are read. MSC and
+        # EMSC learn their reference from all shown ROIs, so with them all are read again
+        # and nothing is kept (plan network-speed, P3).
+        missing = list(rois) if recipe.requires_fitting else [
+            roi for roi in rois if keys[roi.roi_id] not in self._summary_cache]
+        if not missing:
+            self._show_summaries(keys, recipe, unit)
+            return
 
         def compute() -> Any:
-            return roi_spectrum_summaries(path, rois, datasets=datasets,
+            return roi_spectrum_summaries(path, missing, datasets=datasets,
                                           reference_corrections=reference_corrections, signal_unit=unit,
                                           recipe=recipe)
 
@@ -1085,17 +1128,37 @@ class ProjectRoisView(QWidget):
                 self._compute_spectra()
 
         def computed(result: Any) -> None:
-            self._summaries, self._skipped = result
-            self._summaries_recipe = recipe
-            described = recipe.describe()
-            shown = signal_label(unit)
-            self._signal_label = shown if described == "none" else f"{shown}, {described}"
-            self._update_means_plot()
+            summaries, skipped = result
+            if recipe.requires_fitting:
+                self._summaries, self._skipped = summaries, skipped
+                self._show_summaries(None, recipe, unit)
+                return
+            for roi in missing:
+                found = summaries.get(roi.roi_id)
+                if found is not None or roi.roi_id in skipped:
+                    self._summary_cache[keys[roi.roi_id]] = (found, skipped.get(roi.roi_id, ""))
+            self._show_summaries(keys, recipe, unit)
 
         self._signal_label = signal_label(unit)
         self._spectra_job = start_background_job(owner=self, fn=compute, on_success=computed,
                                                  on_error=self._job_failed, on_finished=done)
         self._update_status()
+
+    def _show_summaries(self, keys: dict[str, tuple[Any, ...]] | None, recipe: Any,
+                        unit: str) -> None:
+        """Show the summaries of the shown ROIs (``keys``: from the cache; ``None``: as set)."""
+        if keys is not None:
+            cached = {roi_id: self._summary_cache[key] for roi_id, key in keys.items()
+                      if key in self._summary_cache}
+            self._summaries = {roi_id: summary for roi_id, (summary, _why) in cached.items()
+                               if summary is not None}
+            self._skipped = {roi_id: why for roi_id, (summary, why) in cached.items()
+                             if summary is None}
+        self._summaries_recipe = recipe
+        described = recipe.describe()
+        shown = signal_label(unit)
+        self._signal_label = shown if described == "none" else f"{shown}, {described}"
+        self._update_means_plot()
 
     def _job_failed(self, message: str) -> None:
         logger.error("Project ROIs could not be loaded: {}", message)

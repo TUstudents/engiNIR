@@ -10,7 +10,7 @@ Pixel-level metrics are kept as secondary diagnostics.
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -1271,30 +1271,43 @@ def roi_spectrum_summaries(
     signal: dict[str, np.ndarray] = {}
     skipped: dict[str, str] = {}
     by_id = {roi.roi_id: roi for roi in rois}
+    readable: list[tuple[TrainingROI, SignalDomainContract | None]] = []
     for roi_id, roi in by_id.items():
-        if cancelled():
-            break
         dataset, reference_correction = datasets[roi.dataset_id], reference_corrections[roi.reference_correction_id]
-        key = f"/rois/{roi_id}/spectra"
         reason = _signal_unit_unavailable(reference_correction, signal_unit)
         if reason:
             skipped[roi_id] = reason
             continue
         if signal_unit == "DN":  # raw counts as stored; no conversion
-            raw = load_roi_spectra_batch(project_path, [key])[key]
-            signal[roi_id] = np.asarray(raw, dtype=_WORKING_DTYPE)
+            readable.append((roi, None))
             continue
         try:
-            domain = SignalDomainContract.for_training_data(
-                dataset=dataset, reference_correction=reference_correction, required_signal_unit=signal_unit)
-            raw = load_roi_spectra_batch(project_path, [key])[key]
-            # One ROI's reference snapshot at a time: together they can be large.
-            snapshot = next(iter(iter_roi_reference_spectra(project_path, [roi_id])))[1]
-            signal[roi_id] = roi_to_signal_domain(
-                raw, roi=roi, dataset=dataset, reference_correction=reference_correction, snapshot=snapshot,
-                signal_domain=domain)
+            readable.append((roi, SignalDomainContract.for_training_data(
+                dataset=dataset, reference_correction=reference_correction,
+                required_signal_unit=signal_unit)))
         except ValueError as exc:
             skipped[roi_id] = str(exc)
+    # A few ROIs per file open: an edit of the window waits for the read in progress
+    # (enginir.io._file_access), so a batch stays short (plan network-speed, P3).
+    for batch in _read_batches(readable):
+        if cancelled():
+            break
+        keys = {roi.roi_id: f"/rois/{roi.roi_id}/spectra" for roi, _domain in batch}
+        raw = load_roi_spectra_batch(project_path, keys.values())
+        snapshots = (dict(iter_roi_reference_spectra(project_path, keys))
+                     if signal_unit != "DN" else {})
+        for roi, domain in batch:
+            values = raw[keys[roi.roi_id]]
+            if domain is None:
+                signal[roi.roi_id] = np.asarray(values, dtype=_WORKING_DTYPE)
+                continue
+            try:
+                signal[roi.roi_id] = roi_to_signal_domain(
+                    values, roi=roi, dataset=datasets[roi.dataset_id],
+                    reference_correction=reference_corrections[roi.reference_correction_id],
+                    snapshot=snapshots.get(roi.roi_id), signal_domain=domain)
+            except ValueError as exc:
+                skipped[roi.roi_id] = str(exc)
     summaries: dict[str, RoiSpectrumSummary] = {}
     if not signal:
         return summaries, skipped
@@ -1312,6 +1325,27 @@ def roi_spectrum_summaries(
             roi_id, pixels.mean(axis=0), p05.astype(_WORKING_DTYPE),
             median.astype(_WORKING_DTYPE), p95.astype(_WORKING_DTYPE))
     return summaries, skipped
+
+
+#: Bytes of stored ROI spectra (uint16 estimated) read per file open by
+#: :func:`roi_spectrum_summaries`: a 7 MB ROI is read alone, small ROIs together.
+_READ_BATCH_BYTES = 4 << 20
+
+
+def _read_batches(rois: Sequence[tuple[TrainingROI, Any]]) -> Iterator[list[tuple[TrainingROI, Any]]]:
+    """``rois`` in order, in batches of about :data:`_READ_BATCH_BYTES` (at least one ROI)."""
+    batch: list[tuple[TrainingROI, Any]] = []
+    size = 0
+    for item in rois:
+        roi = item[0]
+        roi_bytes = int(roi.n_pixels) * len(roi.wavelengths) * 2
+        if batch and size + roi_bytes > _READ_BATCH_BYTES:
+            yield batch
+            batch, size = [], 0
+        batch.append(item)
+        size += roi_bytes
+    if batch:
+        yield batch
 
 
 def _signal_unit_unavailable(reference_correction: ReferenceCorrection, unit: str) -> str:

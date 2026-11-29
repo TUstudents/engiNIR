@@ -119,20 +119,24 @@ laptop with the installed Python before P1 and after P4.
   `_guidance` reading `cv_outputs` itself; an ROI change dropping the Model
   page's results; a model change keeping them.
 
-### P3. Summaries and tiles only for new ROIs (cause 3)
+### P3. Summaries and tiles only for new ROIs (cause 3) - done 2026-11-29
 
-- `ProjectRoisView` keeps each ROI's summary under (ROI id, signal unit, recipe,
-  reference correction id) and computes only the missing ones. A recipe with
-  MSC or EMSC learns its reference from all ROI means, so with such a recipe
-  a new ROI still recomputes all (as now); sample label and job changes never
-  do.
-- `roi_spectrum_summaries` and the tile loader read the ROIs of a call with few
-  file opens (`load_roi_band_images` with a batch, grouped by bands); batches
-  bounded so one open stays short, because an edit waits for the read in
-  progress (P7).
-- Tests: a sample label edit and Add Dataset read no ROI spectra; a new grid
-  reads only its own ROIs; a batch of tiles opens the file once. Fault
-  injection: recompute all; one open per ROI.
+- `ProjectRoisView` keeps each ROI's summary (or why it has none) for the
+  session under (ROI id, signal unit, recipe, reference correction id,
+  wavelength axis) and computes only the missing ones; a sample label, job or
+  dataset change reads nothing. With MSC or EMSC (`recipe.requires_fitting`)
+  all shown ROIs are read and nothing is kept, as before.
+- `roi_spectrum_summaries` reads in batches of about 4 MB of stored spectra
+  (`_READ_BATCH_BYTES`), one open for the spectra and one for the reference
+  snapshots per batch (1.8.1: two per ROI). The tile loader reads per band
+  triple in batches of the same size (`_TILE_BATCH_BYTES`), one open each.
+  A 7 MB ROI of the laptop's project is read alone, so an edit waits for one
+  ROI read at most (P7); small ROIs are read together.
+- Tests: `test_project_rois.py::test_the_summaries_read_small_rois_together_and_give_the_same_spectra`
+  and `::test_the_tab_reads_only_rois_it_has_not_summarized_yet` (opening:
+  one summary call and one tile read; a label or job change: none; a new ROI:
+  only it; MSC: all, and all again for a new ROI). Faults injected, each
+  caught: no cache; MSC ignored; tiles one per ROI; summaries one per ROI.
 
 ### P4. Writes off the UI thread, one open per grid (cause 4)
 
@@ -306,6 +310,23 @@ Baseline from the development computer (WSL, the same `Z:` share, the user's
 From this computer the share is fast (80 MB/s copy), so the laptop's log
 (36 s per scan, 5.8 s per ROI) is the laptop's connection. The one-call read
 blocking every other h5py call (P1) shows on any drive.
+
+### P3 (2026-11-29)
+
+Harness (local disk, 3 scans, 128 ROIs of 40 x 40 or 30 x 30, one model),
+background file opens:
+
+| Action | Before P3 | P3 |
+|---|---|---|
+| Open the project | 288 | 43 |
+| Store a 32-ROI grid | 288 | 9 |
+| Sample label edit | 256 | 0 |
+| ROI job edit | 260 | 4 (the prediction-ROI checks) |
+| Add Dataset | 513 | 1 |
+
+What counts on the laptop is the bytes: a label or job edit read every
+ROI's pixels again (about 64 MB here, about 30 s for the laptop's 15 ROIs);
+now nothing.
 
 ### P2 (2026-11-29)
 

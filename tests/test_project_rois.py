@@ -332,3 +332,100 @@ def test_the_mosaic_puts_blocks_side_by_side_in_a_wide_view_and_widens_label_col
         == pitch(mosaic_layout(rois, names, GRID, label_chars=14)), "long labels are cut"
 
 
+
+
+def test_the_summaries_read_small_rois_together_and_give_the_same_spectra(trays, monkeypatch):
+    """One file open per short batch instead of two per ROI (plan network-speed, P3)."""
+    from enginir.modeling import _service, roi_spectrum_summaries
+
+    project, _paths = trays
+    ws = project.workspace
+    rois = list(ws.rois.values())
+    calls = {"spectra": 0, "snapshots": 0}
+    real_spectra, real_snapshots = _service.load_roi_spectra_batch, _service.iter_roi_reference_spectra
+
+    def spectra(*args):
+        calls["spectra"] += 1
+        return real_spectra(*args)
+
+    def snapshots(*args):
+        calls["snapshots"] += 1
+        return real_snapshots(*args)
+
+    monkeypatch.setattr(_service, "load_roi_spectra_batch", spectra)
+    monkeypatch.setattr(_service, "iter_roi_reference_spectra", snapshots)
+
+    def summarize():
+        return roi_spectrum_summaries(project.path, rois, datasets=ws.datasets,
+                                      reference_corrections=ws.reference_corrections,
+                                      signal_unit="Absorbance")
+
+    together, skipped = summarize()
+    assert calls == {"spectra": 1, "snapshots": 1} and not skipped
+    monkeypatch.setattr(_service, "_READ_BATCH_BYTES", 1)  # each ROI alone
+    calls.update(spectra=0, snapshots=0)
+    alone, _skipped = summarize()
+    assert calls == {"spectra": len(rois), "snapshots": len(rois)}
+    for roi in rois:
+        np.testing.assert_array_equal(together[roi.roi_id].mean, alone[roi.roi_id].mean)
+        np.testing.assert_array_equal(together[roi.roi_id].p95, alone[roi.roi_id].p95)
+
+
+def test_the_tab_reads_only_rois_it_has_not_summarized_yet(qapp, trays, monkeypatch):
+    """A stored ROI's spectra never change: 1.8.1 read every ROI again after each sample
+    label, job or dataset change, about 30 s on a network drive (plan network-speed, P3)."""
+    from enginir.viewer import _project_rois
+
+    project, _paths = trays
+    summarized: list[list[str]] = []
+    tiles: list[list[str]] = []
+    real_summaries, real_tiles = _project_rois.roi_spectrum_summaries, _project_rois.load_roi_band_images
+
+    def summaries(path, rois, **kwargs):
+        summarized.append(sorted(roi.name for roi in rois))
+        return real_summaries(path, rois, **kwargs)
+
+    def band_images(path, rois, bands):
+        tiles.append(sorted(roi.name for roi in rois.values()))
+        return real_tiles(path, rois, bands)
+
+    monkeypatch.setattr(_project_rois, "roi_spectrum_summaries", summaries)
+    monkeypatch.setattr(_project_rois, "load_roi_band_images", band_images)
+    names = sorted(project.workspace.rois[roi_id].name for roi_id in project.workspace.rois)
+    window = _open(qapp, project)
+    try:
+        window.show_step("rois")
+        view = window._project_rois
+        _settle(qapp, view)
+        assert summarized == [names] and tiles == [names], "one call for all, one tile read"
+
+        state = window.project_state
+        a1 = next(roi for roi in state.rois.values() if roi.name == "tray_a-A1")
+        summarized.clear(), tiles.clear()
+        state.set_roi_samples([(a1.roi_id, "S1")])
+        _settle(qapp, view)
+        state.set_roi_jobs([(a1.roi_id, "prediction")])
+        _settle(qapp, view)
+        assert summarized == [] and tiles == [], "a label or job change reads no spectra"
+        assert set(view._summaries) == set(state.rois)
+
+        state.project.dataset(dataset_id=a1.dataset_id).add_roi("tray_a-A3", frames=(14, 17),
+                                                                 rows=(1, 3))
+        state._written()
+        state.rois_changed.emit()
+        _settle(qapp, view)
+        assert summarized == [["tray_a-A3"]] and tiles == [["tray_a-A3"]]
+
+        window.state.set_preprocess_msc(True)  # MSC learns from all shown ROIs
+        _settle(qapp, view)
+        assert summarized[-1] == sorted(roi.name for roi in state.rois.values())
+        state.project.dataset(dataset_id=a1.dataset_id).add_roi("tray_a-A4", frames=(18, 20),
+                                                                 rows=(5, 8))
+        state._written()
+        state.rois_changed.emit()
+        _settle(qapp, view)
+        assert summarized[-1] == sorted(roi.name for roi in state.rois.values()), \
+            "with MSC a new ROI changes every summary"
+        assert set(view._summaries) == set(state.rois)
+    finally:
+        window.close()

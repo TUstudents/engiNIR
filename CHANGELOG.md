@@ -24,6 +24,13 @@ The viewer on a slow network drive (plan `plans/network-speed.md`).
   stream_hsi.h5 (40 %)"). `load_spectra(..., progress=)` and
   `load_hdf5(..., progress=)` report `(frames_read, total)`; formats that do
   not read in blocks do not call it.
+- **The Project ROIs tab reads only new ROIs.** It read the pixels of every
+  ROI again after any ROI or dataset change, a sample label or an ROI's job
+  included (about 30 s on a network drive, twice after Add Dataset), though
+  stored spectra never change. It now keeps each ROI's summary and reads only
+  ROIs it has not summarized; with MSC or EMSC, which learn from all shown
+  ROIs, a new ROI still reads all. Small ROIs are read together, a few per
+  file open, for the summaries and the tiles.
 - **No false errors in the log.** The Fit page asks after every change
   whether a fit is possible; asking logged `ERROR No selected ROI has a
   value for target ...` and, after every value edit, a warning listing every
