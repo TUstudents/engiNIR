@@ -189,7 +189,15 @@ def _add_limits_095(run: h5py.Group) -> int:
         return 0  # not executable; the reader refuses it as before
     n = int(np.asarray(model.attrs.get("n_train", -1)))
     a = int(np.asarray(model.attrs.get("n_components", -1)))
-    k = int(np.asarray(model.attrs["x_mean"]).size) if "x_mean" in model.attrs else -1
+    # The mean spectrum is an attribute up to MAX_ATTRIBUTE_VECTOR bands, a dataset above:
+    # a real NIR model's is a dataset.
+    x_mean = model.get("x_mean")
+    if "x_mean" in model.attrs:
+        k = int(np.asarray(model.attrs["x_mean"]).size)
+    elif isinstance(x_mean, h5py.Dataset):
+        k = int(np.prod(x_mean.shape, dtype=np.int64))
+    else:
+        k = -1
     if min(n, a, k) < 1:
         return 0
     dcrit = dmodx_limit(n, k, a, 0.95) if k - a >= 1 and n - a - 1 >= 1 else float("nan")

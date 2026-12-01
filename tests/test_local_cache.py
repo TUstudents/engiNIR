@@ -80,6 +80,9 @@ def test_a_copy_that_does_not_fit_the_stored_roi_is_read_again_and_replaced(netw
     assert np.load(copy).shape == stored.shape, "and the copy replaced"
     copy.write_bytes(b"not an array")
     np.testing.assert_array_equal(load_roi_spectra_batch(project.path, [key])[key], stored)
+    for damaged in (b"", copy.read_bytes()[:20]):  # empty, or cut off in its header
+        copy.write_bytes(damaged)
+        np.testing.assert_array_equal(load_roi_spectra_batch(project.path, [key])[key], stored)
 
 
 def test_the_cache_keeps_at_most_its_limit_the_oldest_copies_going_first(network_project,

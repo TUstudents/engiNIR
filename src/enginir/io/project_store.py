@@ -375,6 +375,14 @@ def save_target_assignments(
         return
     removed_now: list[tuple[str, str]] = []
     with _open_project(path, writable=True) as f:
+        # Under the write lock: another handle may have removed the ROI or the target since
+        # this one read the project, and a value of neither makes the project unreadable.
+        for target_id, roi_id, _payload in items:
+            if roi_id not in f["rois"] or target_id not in f["targets"]:
+                log_and_raise("Not saved: the value of target '{}' for ROI '{}': {} no longer "
+                              "has that {} (removed in another window or program); reload the "
+                              "project", target_id, roi_id, path,
+                              "ROI" if roi_id not in f["rois"] else "target", error=KeyError)
         for target_id, roi_id, payload in items:
             target_group = child_group(f["target_assignments"], target_id, create=True)
             with replacement_group(target_group, roi_id) as group:
@@ -764,6 +772,19 @@ def remove_dataset(path: PathLike, dataset_id: str) -> None:
         if dataset_id not in datasets:
             log_and_raise("Dataset '{}' not found in project {}", dataset_id, path,
                           error=KeyError)
+        # Checked again in the file: another handle may have added an ROI meanwhile.
+        users = [f"{collection} '{object_id}'" for collection in ("rois", "predictions")
+                 for object_id, group in f[collection].items()
+                 if isinstance(group, h5py.Group)
+                 and decode(group.attrs.get("dataset_id", "")) == dataset_id]
+        users += [f"sample_sets '{object_id}'" for object_id, group in f["sample_sets"].items()
+                  if isinstance(group, h5py.Group)
+                  and dataset_id in _referenced_ids(read_mapping(group, keys={"dataset_ids"})
+                                                    .get("dataset_ids"))]
+        if users:
+            log_and_raise("Dataset '{}' is not removed: {} in {} refer to it (added in "
+                          "another window or program); reload the project", dataset_id,
+                          ", ".join(users), path)
         del datasets[dataset_id]
     logger.info("Removed dataset '{}' and its reference corrections from {}", dataset_id, path)
 
@@ -1224,6 +1245,64 @@ _ID_FIELDS = {
     "model_runs": "model_run_id", "predictions": "prediction_run_id",
 }
 
+#: The stored objects each kind refers to (field, collection), checked in the file when a
+#: new object is written, under the write lock: another handle of the project (a second
+#: window, another program) may have deleted one since this handle read the project, and
+#: the reader refuses a project with a dangling reference.
+_REFERENCES: dict[str, tuple[tuple[str, str], ...]] = {
+    "rois": (("dataset_id", "datasets"),),
+    "sample_sets": (("target_id", "targets"), ("preprocessing_recipe_id", "recipes"),
+                    ("dataset_ids", "datasets"), ("roi_ids", "rois")),
+    "model_runs": (("sample_set_id", "sample_sets"), ("signal_domain_id", "signal_domains")),
+    "predictions": (("dataset_id", "datasets"), ("model_run_id", "model_runs"),
+                    ("signal_domain_id", "signal_domains"),
+                    ("preprocessing_recipe_id", "recipes")),
+}
+#: Kinds whose names are unique in the file, checked under the write lock (two handles
+#: can each pass the workflow's check against what they read).
+_UNIQUE_NAMES = frozenset({"targets"})
+
+
+def _referenced_ids(value: Any) -> list[str]:
+    if value is None:
+        return []
+    if isinstance(value, (str, bytes)):
+        return [decode(value)]
+    return [decode(item) if isinstance(item, bytes) else str(item)
+            for item in np.asarray(value, dtype=object).reshape(-1)]
+
+
+def _require_stored_references(f: h5py.File, collection: str, object_id: str,
+                               payload: dict[str, Any]) -> None:
+    """Refuse an object that refers to an object the file does not have (see _REFERENCES)."""
+    for field_name, target in _REFERENCES.get(collection, ()):
+        missing = [ref for ref in _referenced_ids(payload.get(field_name)) if ref not in f[target]]
+        if missing:
+            log_and_raise("Not saved: {} '{}' refers to {} {} that {} no longer has (removed in "
+                          "another window or program); reload the project", collection,
+                          object_id, field_name, missing, f.filename, depth=3)
+    dataset_id, correction_id = payload.get("dataset_id"), payload.get("reference_correction_id")
+    if collection in ("rois", "predictions") and dataset_id and correction_id:
+        dataset = f["datasets"].get(str(dataset_id))
+        corrections = dataset.get("reference_corrections") if isinstance(dataset, h5py.Group) \
+            else None
+        if not isinstance(corrections, h5py.Group) or str(correction_id) not in corrections:
+            log_and_raise("Not saved: {} '{}' refers to reference correction '{}' that dataset "
+                          "'{}' in {} does not have; reload the project", collection, object_id,
+                          correction_id, dataset_id, f.filename, depth=3)
+
+
+def _require_unique_stored_name(f: h5py.File, collection: str, object_id: str,
+                                payload: dict[str, Any]) -> None:
+    name = payload.get("name")
+    if collection not in _UNIQUE_NAMES or not isinstance(name, str) or not name:
+        return
+    for other_id, other in f[collection].items():
+        if other_id != object_id and isinstance(other, h5py.Group) \
+                and decode(other.attrs.get("name", "")) == name:
+            log_and_raise("Not saved: {} already has a {} called '{}' ('{}'); reload the "
+                          "project", f.filename, collection.rstrip("s"), name, other_id, depth=3)
+
 
 def _validate_payload(label: str, location: str, payload: dict[str, Any],
                       ids: dict[str, str]) -> None:
@@ -1354,7 +1433,9 @@ def _save_object(
     with _open_project(path, writable=True) as f:
         parent = f[collection]
         existing = parent.get(object_id)
+        _require_unique_stored_name(f, collection, object_id, payload)
         if existing is None:
+            _require_stored_references(f, collection, object_id, payload)
             with replacement_group(parent, object_id) as group:
                 write_mapping(group, payload, compression)
         else:

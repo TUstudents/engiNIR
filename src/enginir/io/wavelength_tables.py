@@ -43,7 +43,8 @@ class WavelengthTable:
         The table's name, e.g. ``"Kestreleye 176 bands"``; shown and stored.
     wavelengths:
         Wavelength of each band in nm, float32 as a project stores it,
-        strictly increasing.
+        strictly increasing (checked when the table is made: at least two
+        finite, positive values, else ``ValueError``).
     camera:
         The camera and setting it belongs to (shown; may be ``""``).
     path:
@@ -54,6 +55,19 @@ class WavelengthTable:
     wavelengths: np.ndarray = field(repr=False)
     camera: str = ""
     path: str = ""
+
+    def __post_init__(self) -> None:
+        # Checked here, not only when a CSV file is read: a table made in code reaches the
+        # project file as it is (a NaN in it made the project unreadable, 2026-11-29).
+        axis = np.asarray(self.wavelengths, dtype=np.float64)
+        if axis.ndim != 1 or axis.size < 2 or not np.all(np.isfinite(axis)) \
+                or axis.min() <= 0 or np.any(np.diff(axis.astype(np.float32)) <= 0):
+            log_and_raise("Wavelength table '{}': the wavelengths must be at least two "
+                          "finite, positive and strictly increasing values (in float32)",
+                          self.name)
+        stored = axis.astype(np.float32)
+        stored.setflags(write=False)
+        object.__setattr__(self, "wavelengths", stored)
 
     @property
     def n_bands(self) -> int:

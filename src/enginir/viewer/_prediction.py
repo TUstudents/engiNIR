@@ -1161,6 +1161,8 @@ class PredictionView(QWidget):
             if cancel_event.is_set():
                 self._service_status.set_idle("Service: ROI prediction canceled")
                 return
+            if self._result_of_another_project(project_path, "ROI prediction"):
+                return
             self._set_roi_predictions(predictions, scope=scope)
             refused = sum(len(prediction.refused) for prediction in predictions)
             self._service_status.set_idle(
@@ -1760,15 +1762,21 @@ class PredictionView(QWidget):
         self._prediction_status.setText(f"Prediction: {name or prediction_run_id}")
         self._readiness_status.setText("Ready: run another prediction or inspect results.")
 
+    def _result_of_another_project(self, job_project: str | None, what: str) -> bool:
+        """Whether a job of ``job_project`` ended after another project was opened here; then
+        its result is dropped with a message (it would show one project's results in another)."""
+        current = self.project_state.project_path
+        if str(job_project) == str(current):
+            return False
+        msg = ("{} finished for project '{}', but project '{}' is now open. The result is not "
+               "shown; predict again in this project.")
+        logger.warning(msg, what, job_project, current)
+        self._service_status.set_idle("Service: idle")
+        QMessageBox.information(self, "Prediction discarded", msg.format(what, job_project, current))
+        return True
+
     def _on_prediction_success(self, result: PredictionResult) -> None:
-        if self.project_state.project_path != self._job_project_path:
-            msg = ("Prediction finished for project '{}', but project '{}' is now open. "
-                   "The result is not shown; predict again in this project.")
-            logger.warning(msg, self._job_project_path, self.project_state.project_path)
-            self._service_status.set_idle("Service: idle")
-            QMessageBox.information(
-                self, "Prediction discarded",
-                msg.format(self._job_project_path, self.project_state.project_path))
+        if self._result_of_another_project(self._job_project_path, "Prediction"):
             return
         self.project_state.add_prediction(result)
         self._service_status.set_idle(

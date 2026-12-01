@@ -2,6 +2,42 @@
 
 ## Unreleased
 
+### Fixed
+
+Found by an external review of 2026-11-29; each fix has a test that fails without it.
+
+- **Old projects with real NIR models can be converted again.** `enginir-migrate`
+  read a model's mean spectrum only from an attribute; above 16 bands (every
+  real NIR model) it is a dataset, so the model got no 0.95 limits and the
+  conversion refused it.
+- **A second window or program can no longer make a project unreadable.** A
+  handle works on what it read: a target value for an ROI another handle had
+  removed was written, and the project then failed to open. Every writer now
+  checks in the file, under the write lock, that what a new object refers to
+  still exists (ROI, target, dataset, reference correction, calibration set,
+  model, input contract, recipe); removing a dataset checks its users in the
+  file too; target names stay unique in the file.
+- **Target names:** `add_target(" API ")` next to `API` made a second `API`.
+- **Checks with two models of one name** (two handles can each give the default
+  name) raised `KeyError`; guidance now takes the models by id.
+- **Set Wavelengths writes nothing it would refuse:** a `WavelengthTable` made in
+  code with a NaN was written before the new dataset record refused it, and the
+  project failed to open. A table now checks its wavelengths when it is made
+  (finite, positive, strictly increasing), and the records are built first.
+- **Predicting the wrong scan with a dataset's correction:** a different scan of
+  the same name and shape at a registered dataset's relative path (a copied
+  project) was predicted as that dataset. At any path but the stored one,
+  `predict` and `check_file` now compare the pixels of its smallest ROI, as
+  finding a moved file does (contract: prediction-runtime).
+- **ROI predictions of another project:** results of an ROI prediction that
+  ended after another project was opened in the window were shown in it; they
+  are dropped with a message, as map predictions already were.
+- **Explore showed an already corrected absorbance file as reflectance:** 0.5 A
+  appeared as 0.30103 A. Explore converts it as a fit does (A as stored,
+  R = 10^-A). Fits were not affected.
+- **A damaged local cache copy** (empty or cut off) stopped the ROI read with
+  `EOFError` instead of reading the project.
+
 ### Changed
 
 - **A hung test run ends after 90 s** with the stack of every thread, instead

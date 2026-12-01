@@ -177,6 +177,32 @@ def test_a_replaced_registered_file_is_not_predicted(tmp_path, monkeypatch):
     assert model.predict(scan.path).map.shape == (frames, height)
 
 
+def test_another_scan_at_a_moved_projects_relative_path_is_not_predicted(tmp_path):
+    """A copied project finds its dataset next to it only if the pixels match (attachment
+    contract, Missing and moved files); predicting a file there checks them too, so another
+    scan of the same name and shape is not predicted with the dataset's correction."""
+    import shutil
+
+    from tests._scans import scan_file
+
+    first, copy = tmp_path / "first", tmp_path / "copy"
+    first.mkdir()
+    copy.mkdir()
+    project, _dataset = labelled_project(first)
+    model_name = project.fit("API", n_components=2).name
+    shutil.copy(project.path, copy / "project.h5")
+    scan_file(copy / "scan.h5", offset=300.0)  # same name and header, other pixels
+    moved = Project.open(copy / "project.h5")
+    model = moved.model(model_name)
+    assert "pixels of ROI" in model.check_file(copy / "scan.h5")
+    with pytest.raises(ValueError, match="Not predicted: .*pixels of ROI"):
+        model.predict(copy / "scan.h5")
+
+    shutil.copy(first / "scan.h5", copy / "scan.h5")  # the dataset's own file, moved
+    assert model.check_file(copy / "scan.h5") is None
+    assert model.predict(copy / "scan.h5").map.shape[0] > 0
+
+
 # -- Prediction intervals by the leverage formula (prediction-runtime contract, Prediction intervals) ----
 
 

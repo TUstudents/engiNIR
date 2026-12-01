@@ -296,7 +296,13 @@ Required behavior:
 - non-zero clipping counts must be logged and surfaced in prediction run
   metadata or user-visible run summary
 - a file at a registered path is first compared with its registration
-  (format, shape, modality, wavelength axis; header only); a mismatch is
+  (format, shape, modality, wavelength axis; header only at the stored
+  `source_path`); at any other of the dataset's candidate paths (next to the
+  project, the mapped drive) the pixels of its smallest ROI must also equal
+  the stored ones, as when a moved file is found
+  (`project-dataset-attachment-contract_v3.md`, Missing and moved files;
+  decided 2026-11-29: another scan of the same name and shape next to a copied
+  project was predicted with the dataset's reference correction); a mismatch is
   refused (`project-dataset-attachment-contract_v3.md`, Mismatch validation),
   and the runtime refuses a file whose blocks or spectrum count do not fit
   the dataset's `cube_shape`, so a map is never filled in the wrong shape
@@ -575,7 +581,9 @@ A cell outside the scan or a repeated name is refused.
 takes the parameters of `Model.predict` and returns the refusal `predict`
 would raise (its message), or `None`. It resolves the file and its reference
 correction and runs the same preflight, reading the header and named
-reference frames, never the pixels, and writes nothing; a retired model
+reference frames, never the pixels (except the smallest ROI's pixels of a
+registered dataset whose file is at another than its stored path, see above),
+and writes nothing; a retired model
 refuses every file. The public reading surface of a model and a scan is
 `Model.id` (the model run id), `Model.input_contract` (a copy of the input
 contract: band count, axis, unit, correction mode, binning),

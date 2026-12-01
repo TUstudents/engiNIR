@@ -719,3 +719,31 @@ def test_the_add_roi_fix_starts_drawing_and_without_datasets_adds_one(qapp, tmp_
         assert window.has_attached_dataset() and window._eda_view._btn_roi_training.isChecked()
     finally:
         window.close()
+
+
+def test_explore_shows_an_already_corrected_absorbance_file_in_its_own_unit(qapp, tmp_path):
+    """Explore converts an absorbance file as a fit does (A as it is, R = 10^-A), not as if
+    it held reflectance: 0.5 A was shown as 0.30103 A (review, 2026-11-29)."""
+    from enginir import Project
+    from enginir.io import save_hdf5
+    from enginir.viewer import open_project
+
+    absorbance, reflectance = tmp_path / "absorbance.h5", tmp_path / "reflectance.h5"
+    save_hdf5(str(absorbance), np.full((4, 8, 12), 0.5), np.linspace(1000.0, 1700.0, 12))
+    save_hdf5(str(reflectance), np.full((4, 8, 12), 0.5), np.linspace(1000.0, 1700.0, 12))
+    project = Project.create(tmp_path / "p.h5")
+    as_absorbance = project.add_dataset(absorbance, unit="Absorbance")
+    as_reflectance = project.add_dataset(reflectance, unit="Reflectance")
+    window = open_project(str(project.path))
+    try:
+        expected = {as_absorbance: {"Absorbance": 0.5, "Reflectance": 10 ** -0.5},
+                    as_reflectance: {"Absorbance": -np.log10(0.5), "Reflectance": 0.5}}
+        for dataset, values in expected.items():
+            window.show_data_file(dataset.record.dataset_id)
+            window.wait_for_data_file()
+            for unit, value in values.items():
+                window.state.set_y_unit(unit)
+                np.testing.assert_allclose(window.state.current_frame_image(), value,
+                                           rtol=1e-6, err_msg=f"{dataset.record.label} {unit}")
+    finally:
+        window.close()

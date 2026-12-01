@@ -415,6 +415,39 @@ def test_predict_rois_compares_models_and_the_exclusion_needs_no_new_prediction(
     assert sum(values.size for _name, values in every) > sum(v.size for v in series.values())
 
 
+def test_an_roi_prediction_of_a_project_left_meanwhile_is_not_shown(
+        qapp, fitted_tray, monkeypatch, tmp_path):
+    """One project's ROI results never appear in another project opened while they ran."""
+    import threading
+
+    from enginir.viewer import _prediction
+    from enginir.viewer._predict_dialogs import PredictRoisDialog
+    from enginir.viewer._prediction import PredictionView
+
+    project, _model, state, _path = fitted_tray
+    state.open_project(str(project.path))
+    monkeypatch.setattr(PredictRoisDialog, "exec", lambda self: self.DialogCode.Accepted)
+    release = threading.Event()
+    real = _prediction.predict_rois
+
+    def held(**kw):
+        release.wait(30)
+        return real(**kw)
+
+    monkeypatch.setattr(_prediction, "predict_rois", held)
+    shown: list[str] = []
+    monkeypatch.setattr(_prediction.QMessageBox, "information",
+                        lambda _parent, title, text: shown.append(text))
+    view = PredictionView(state)
+    view.predict_rois_clicked()
+    other = Project.create(tmp_path / "other.h5")
+    state.open_project(str(other.path))
+    release.set()
+    wait_until(qapp, lambda: view._job_cancel_event is None, timeout=30)
+    assert view._roi_predictions == []
+    assert len(shown) == 1 and "ROI prediction finished for project" in shown[0]
+
+
 def test_a_map_of_a_file_without_prediction_rois_drops_the_old_roi_results(
         qapp, fitted_tray, monkeypatch, tmp_path):
     """Map and ROI results always describe the same data file."""

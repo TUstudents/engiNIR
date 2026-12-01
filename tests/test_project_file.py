@@ -527,6 +527,11 @@ def test_stored_objects_never_change_except_their_labels(project_path, wavelengt
            "metrics": {"rmsecv": np.nan}, "artifact_refs": {},
            "fit_spec": FitSpec().to_dict(), "software": software_versions(),
            "created_at": "2026-01-01T00:00:00+00:00"}
+    with pytest.raises(ValueError, match="refers to sample_set_id"):
+        save_model_run(project_path, "run_1", run)  # its sample set is not stored
+    with h5py.File(project_path, "r+") as f:  # stand-ins: only their ids are looked up
+        f["sample_sets"].create_group("s")
+        f["signal_domains"].create_group("d")
     save_model_run(project_path, "run_1", run)
     save_model_run(project_path, "run_1", run)
     with pytest.raises(ValueError, match="Refusing to overwrite"):
@@ -558,7 +563,7 @@ def test_failed_object_serialization_preserves_previous_group(tmp_path, monkeypa
     with monkeypatch.context() as patch:
         patch.setattr(store, "write_mapping", write_then_fail)
         with pytest.raises(TypeError):
-            save_target_definition(path, "target_2", original)
+            save_target_definition(path, "target_2", {**original, "name": "water"})
     with h5py.File(path, "r") as handle:
         assert "target_2" not in handle["targets"]
         assert not any(name.startswith("__enginir_write_") for name in handle)
@@ -999,3 +1004,67 @@ def test_roi_spectra_preserve_float32_for_already_corrected_sources(project_path
         n_bands=len(wavelengths),
     )
     assert raw_only.dtype == np.uint16
+
+
+# -- Two handles of one project: the writers check the file, not the handle's copy -----
+# A handle (a window, a script) works on what it read; another handle may have removed
+# an object since. A write that refers to it is refused in the file, under the write
+# lock, so the project still opens (the reader refuses a dangling reference).
+
+
+def test_a_value_for_an_roi_another_handle_removed_is_refused(tmp_path):
+    project, _dataset = labelled_project(tmp_path)
+    other = Project.open(project.path)
+    project.remove_roi(project.roi("s0").roi_id)
+    with pytest.raises(KeyError, match="no longer has that ROI"):
+        other.set_value("s0", "API", 9.9)
+    assert "s0" not in {roi.name for roi in Project.open(project.path).rois.values()}
+
+
+def test_an_roi_of_a_dataset_another_handle_removed_is_refused(tmp_path):
+    from tests._scans import scan_file
+
+    project = Project.create(tmp_path / "project.h5")
+    dataset = project.add_dataset(scan_file(tmp_path / "scan.h5"))
+    other = Project.open(project.path)
+    other.remove_dataset(dataset.record.dataset_id)
+    with pytest.raises(ValueError, match="no longer has"):
+        dataset.add_roi("s0", frames=(0, 2), rows=(0, 3))
+    assert not Project.open(project.path).rois
+
+
+def test_a_dataset_another_handle_gave_an_roi_is_not_removed(tmp_path):
+    from tests._scans import scan_file
+
+    project = Project.create(tmp_path / "project.h5")
+    dataset = project.add_dataset(scan_file(tmp_path / "scan.h5"))
+    other = Project.open(project.path)
+    dataset.add_roi("s0", frames=(0, 2), rows=(0, 3))
+    with pytest.raises(ValueError, match="is not removed: rois"):
+        other.remove_dataset(dataset.record.dataset_id)
+    reopened = Project.open(project.path)
+    assert len(reopened.datasets) == 1 and len(reopened.rois) == 1
+
+
+def test_target_names_stay_unique_across_handles_and_spaces(tmp_path):
+    project, _dataset = labelled_project(tmp_path)
+    with pytest.raises(ValueError, match="already exists"):
+        project.add_target(" API ", unit="%")
+    other = Project.open(project.path)
+    project.add_target("Water", unit="%")
+    with pytest.raises(ValueError, match="already has a target called 'Water'"):
+        other.add_target("Water", unit="%")
+    assert sorted(t.name for t in Project.open(project.path).workspace.targets.values()) \
+        == ["API", "Water"]
+
+
+def test_checks_work_when_two_handles_gave_two_models_one_name(tmp_path):
+    project, _dataset = labelled_project(tmp_path)
+    other = Project.open(project.path)
+    project.fit("API", model="PLS", n_components=1)
+    other.fit("API", model="PLS", n_components=1)  # the same default name, from its own copy
+    reopened = Project.open(project.path)
+    assert len({run.name for run in reopened.workspace.model_runs.values()}) == 1
+    model_checks = [check for check in reopened.checks(files=False, predict=False)
+                    if check.step == "model"]
+    assert model_checks  # both models checked (it raised KeyError on the repeated name)
