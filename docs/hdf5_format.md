@@ -698,6 +698,8 @@ Every PLS and PCR model (§7.4). One entry per number of components
 ```text
 n_components             int, 1 .. Amax
 rmsecv                   ROI-level RMSECV
+press                    PRESS = R · RMSECV², the F-test's guard (engiNIR 1.8.5;
+                         display data: older models have none)
 rmsecv_se                its standard error
 q2                       Q² per component
 q2_cum                   Q²(cum)

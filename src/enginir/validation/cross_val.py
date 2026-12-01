@@ -109,7 +109,8 @@ def cross_validate(
         * ``"logo"``: leave-one-group-out (requires ``groups``).
         * ``"loo"``: leave-one-sample-out (ignores ``groups`` with a warning).
         * a splitter object with ``split`` and ``get_n_splits``, e.g.
-          :class:`RoundRobinGroups`.
+          :class:`RoundRobinGroups`, whose test parts hold every sample
+          exactly once (refused otherwise, e.g. ``ShuffleSplit``).
     groups:
         Group label of every sample, shape ``(n_samples,)``. Samples of one
         group (e.g. pixels of one ROI or replicate spectra of one physical
@@ -141,8 +142,9 @@ def cross_validate(
     Raises
     ------
     ValueError
-        If the inputs are inconsistent or the splitting strategy cannot be
-        applied to the data.
+        If the inputs are inconsistent, the splitting strategy cannot be
+        applied to the data, or its test parts do not hold every sample
+        exactly once.
     """
     X = as_float_matrix(X, "X")
     is_regression = not is_classifier(estimator)
@@ -170,7 +172,12 @@ def cross_validate(
     # the DModX pixel exclusion, which caps the exclusion per ROI) declares
     # ``uses_sample_index``; it gets the indices of the training part only.
     pass_index = bool(getattr(estimator, "uses_sample_index", False))
-    for train_idx, test_idx in splitter.split(X, y, split_groups):
+    # The splits first (index arrays only): a splitter that is no partition is refused
+    # before any fold is fitted.
+    splits = list(splitter.split(X, y, split_groups))
+    _require_partition(np.concatenate([test for _train, test in splits]) if splits
+                       else np.empty(0, np.int64), X.shape[0], type(splitter).__name__)
+    for train_idx, test_idx in splits:
         model: Any = clone(estimator)
         if pass_index:
             model.fit(X[train_idx], y[train_idx], sample_index=train_idx)
@@ -203,6 +210,19 @@ def cross_validate(
     if return_train_score and is_regression:
         result["fold_results"] = fold_results
     return result
+
+
+def _require_partition(tested: np.ndarray, n_samples: int, splitter: str) -> None:
+    """Refuse test parts that do not hold every sample exactly once (ShuffleSplit and other
+    repeated or partial splitters): out-of-fold predictions need one per sample."""
+    counts = np.bincount(tested.astype(np.int64, copy=False), minlength=n_samples)
+    missing = np.flatnonzero(counts == 0)
+    repeated = np.flatnonzero(counts > 1)
+    if missing.size or repeated.size or counts.size != n_samples:
+        log_and_raise("{}'s test parts must hold every sample exactly once (a cross-validation "
+                      "partition); {} sample(s) were never tested (e.g. {}), {} tested more than "
+                      "once (e.g. {})", splitter, missing.size, missing[:5].tolist(),
+                      repeated.size, repeated[:5].tolist(), depth=2)
 
 
 def _validated_targets(y: Any, *, n_samples: int, is_regression: bool) -> np.ndarray:
@@ -449,6 +469,10 @@ def _farthest_pair(points: np.ndarray) -> tuple[int, int]:
     best_distance, best_pair = -1.0, (0, 0)
     for start in range(0, points.shape[0], block_rows):
         block = cdist(points[start:start + block_rows], points)
+        # A point is no pair with itself: with all distances 0 (identical spectra) the
+        # first maximum would be the diagonal (0, 0) and select one sample twice.
+        rows = np.arange(block.shape[0])
+        block[rows, start + rows] = -1.0
         row, column = np.unravel_index(int(np.argmax(block)), block.shape)
         if block[row, column] > best_distance:  # strict: keeps the first maximum
             best_distance, best_pair = float(block[row, column]), (start + int(row), int(column))

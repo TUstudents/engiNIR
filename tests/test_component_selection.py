@@ -43,6 +43,21 @@ def _three_sources(seed=5, n_rois=30, pixels=6, bands=40):
     return X, y, roi_index
 
 
+def test_the_f_test_guard_is_on_press_as_the_contract_says():
+    """PRESS = R · RMSECV²: with 20 ROIs and RMSECV 7.1e-6 / 7.0e-6, PRESS(a*) is 9.8e-10,
+    not below 1e-10, so the F-test decides (1 component); RMSECV² alone (4.9e-11) would have
+    taken a* = 2 by the guard."""
+    rmsecv = np.array([7.1e-6, 7.0e-6])
+    curve = {"rmsecv": rmsecv, "press": 20 * rmsecv ** 2}
+    assert choose_components(curve, "f_test", n_samples=20) == 1
+    assert choose_components({"rmsecv": rmsecv}, "f_test", n_samples=20) == 1, \
+        "a curve stored without PRESS: the fold groups for R"
+    tiny = {"rmsecv": rmsecv * 1e-3, "press": 20 * (rmsecv * 1e-3) ** 2}
+    assert choose_components(tiny, "f_test", n_samples=20) == 2, "the guard still holds"
+    with pytest.raises(ValueError, match="press"):
+        choose_components({"rmsecv": rmsecv, "press": [1.0]}, "f_test", n_samples=20)
+
+
 def test_auto_chooses_by_the_rule_and_a_refit_keeps_the_number(tmp_path):
     project = uneven_project(tmp_path)
     model = project.fit("API", n_components="auto")

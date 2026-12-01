@@ -22,7 +22,7 @@ _CV_KEYS = {"rmsecv", "r2", "rpd", "rpiq", "pixel_rmsecv", "pixel_r2", "pixel_rp
 
 
 #: Curve values from pixel predictions: the pipeline computes those in float32.
-_CV_CURVE = {"rmsecv", "rmsecv_se", "q2", "q2_cum", "r2y_cum", "r2y_cum_roi", "rmsee_roi"}
+_CV_CURVE = {"rmsecv", "press", "rmsecv_se", "q2", "q2_cum", "r2y_cum", "r2y_cum_roi", "rmsee_roi"}
 
 
 def _both(project, *, model="PLS", recipe=None, n_components=3, fit_spec=None, reference=None):

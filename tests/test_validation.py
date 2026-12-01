@@ -105,6 +105,35 @@ def test_cross_validate_rejects_impossible_or_ambiguous_requests():
         cross_validate(PLSRegression(n_components=1), X, y, scoring="r2")
 
 
+def test_cross_validate_refuses_test_parts_that_are_no_partition_before_fitting():
+    """ShuffleSplit tests some samples twice and others never: out-of-fold predictions would
+    be paired with the wrong samples, so it is refused, and nothing is fitted first."""
+    from sklearn.model_selection import ShuffleSplit
+
+    fitted: list[int] = []
+
+    class Counting(PLSRegression):
+        def fit(self, X, y, **kwargs):
+            fitted.append(len(X))
+            return super().fit(X, y, **kwargs)
+
+    with pytest.raises(ValueError, match=r"exactly once .* never tested .* more than once"):
+        cross_validate(Counting(n_components=1), X_DUMMY, Y_DUMMY,
+                       cv=ShuffleSplit(n_splits=5, test_size=0.3, random_state=0))
+    assert fitted == [], "refused before any fold is fitted"
+
+    class Partial:  # every sample once except sample 0, never tested
+        def split(self, X, y=None, groups=None):
+            yield np.arange(1, N), np.arange(1, N // 2)
+            yield np.arange(0, N // 2), np.arange(N // 2, N)
+
+        def get_n_splits(self, *args):
+            return 2
+
+    with pytest.raises(ValueError, match=r"1 sample\(s\) were never tested \(e.g. \[0\]\)"):
+        cross_validate(PLSRegression(n_components=1), X_DUMMY, Y_DUMMY, cv=Partial())
+
+
 def test_cross_validate_reports_per_target_and_per_fold_errors():
     y = np.column_stack([Y_DUMMY, 100 * Y_DUMMY + RNG.random(N)])
     result = cross_validate(PLSRegression(n_components=2), X_DUMMY, y, cv=4,
@@ -156,6 +185,18 @@ def test_kennard_stone_blockwise_search_matches_the_full_distance_matrix(monkeyp
 
     monkeypatch.setattr(cross_val, "_KS_BLOCK_ELEMENTS", 1000)  # forces ~100 row blocks
     np.testing.assert_array_equal(kennard_stone(X, n_select=30)[0], selected)
+
+
+def test_kennard_stone_never_selects_a_sample_twice(monkeypatch):
+    """Identical spectra have all distances 0; the farthest pair is not a point with itself."""
+    calibration, test = kennard_stone(np.ones((5, 3)), 3)
+    assert calibration.tolist() == [0, 1, 2] and test.tolist() == [3, 4]
+    monkeypatch.setattr(cross_val, "_KS_BLOCK_ELEMENTS", 2)  # one row per block
+    X = np.vstack([np.ones((2, 3)), RNG.random((3, 3)) + 5])
+    for n_select in range(2, 5):
+        chosen, rest = kennard_stone(X, n_select)
+        assert len(set(chosen.tolist())) == n_select
+        assert sorted(chosen.tolist() + rest.tolist()) == list(range(5))
 
 
 def test_kennard_stone_mahalanobis_matches_scipy_and_rejects_degenerate_input():

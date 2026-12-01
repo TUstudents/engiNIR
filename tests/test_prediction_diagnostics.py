@@ -124,7 +124,9 @@ def test_diagnostics_without_a_usable_s0_are_nan_and_not_counted():
     assert np.isnan(distance).all() and np.isfinite(t2).all()
     summary = _diagnostics.DiagnosticsSummary(t2_crit=1.0, dcrit=None)
     summary.add(np.zeros(7), t2, distance)
-    assert summary.as_dict()["n_pixels"] == 0
+    values = summary.as_dict()
+    assert values["n_pixels_dcrit"] == 0, "DModX is not counted"
+    assert values["n_pixels"] == 7, "T² is defined and counted on its own"
 
 
 def test_envi_provenance_records_the_files_the_reader_uses(tmp_path):
@@ -335,3 +337,27 @@ def test_the_fit_reports_how_often_held_out_predictions_fall_inside_their_interv
 AXIS = np.linspace(1000, 1600, N_BANDS)
 
 
+
+
+def test_pixels_above_t2crit_are_counted_when_dmodx_is_not_defined():
+    """K - A < 1 (two bands, two components): DModX is NaN everywhere; the 72 pixels above
+    T²Crit are still counted, over the pixels with a T², and DModX is "not defined"."""
+    from enginir.prediction._diagnostics import DiagnosticsSummary
+
+    summary = DiagnosticsSummary(t2_crit=1.0, dcrit=float("nan"))
+    y = np.linspace(0.0, 1.0, 72)
+    summary.add(y, t2=np.full(72, 5.0), distance=np.full(72, np.nan))
+    values = summary.as_dict()
+    assert (values["n_pixels"], values["n_above_t2crit"], values["share_above_t2crit"]) \
+        == (72, 72, 1.0)
+    assert values["n_pixels_dcrit"] == 0 and np.isnan(values["share_above_dcrit"])
+    assert np.isnan(values["mean_prediction_within_limits"])
+    assert values["mean_prediction_outside_limits"] == pytest.approx(y.mean())
+
+    both = DiagnosticsSummary(t2_crit=1.0, dcrit=1.0)
+    both.add(np.arange(4.0), t2=np.array([0.5, 2.0, 0.5, np.nan]),
+             distance=np.array([0.5, 0.5, 2.0, 0.5]))
+    values = both.as_dict()
+    assert (values["n_pixels"], values["n_above_t2crit"]) == (3, 1)
+    assert (values["n_pixels_dcrit"], values["n_above_dcrit"]) == (4, 1)
+    assert values["mean_prediction_within_limits"] == pytest.approx((0.0 + 3.0) / 2)

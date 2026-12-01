@@ -4,7 +4,7 @@
 
 ### Fixed
 
-Found by the external review of 2026-11-29 (phases A and B of `plans/review-1.8.5.md`);
+Found by the external review of 2026-11-29 (phases A, B and C of `plans/review-1.8.5.md`);
 each fix has a test that fails without it. The new checks read names, attributes
 and shapes, never array data; the only added read of the project is a window's,
 after another window wrote to it during the window's own large write.
@@ -72,8 +72,30 @@ Phase B (viewer):
   the prediction progress bar fills when the totals are known; a grid name
   pattern such as `{row.x}` is shown as not valid instead of raising.
 
+Phase C (numerical APIs):
+
+- **Kennard–Stone with identical spectra** selected one sample twice (`[0, 0]`):
+  the farthest pair could be a sample with itself.
+- **Pixels above T²Crit were reported as none** when DModX is not defined (a
+  model with as many components as bands): each statistic now counts over the
+  pixels where it is defined (`n_pixels`, new `n_pixels_dcrit`), and an
+  undefined share is "not defined", not 0 %.
+- **The F-test's guard** compared RMSECV² with 10⁻¹⁰ where the contract says
+  PRESS (= R · RMSECV²), so near that value it could take the minimum instead of
+  the F-test's choice. The component curve stores `press`; a curve stored
+  before uses the fold groups for R.
+- **Band ranges written as text** kept 6 significant digits, so 1000.12123 lost
+  its band when read again, and `1e-08-5e-08` could not be read. Endpoints are
+  written exactly (`1100-1350` stays as it is), and exponents parse.
+
 ### Changed
 
+- **`cross_validate` refuses a splitter whose test parts do not hold every
+  sample exactly once** (`ShuffleSplit` and other repeated or partial
+  splitters), before any fold is fitted: out-of-fold predictions were paired
+  with the wrong samples and the metrics were wrong without a warning. KFold,
+  GroupKFold, leave-one-group-out, leave-one-out, `RoundRobinGroups` and the
+  stratified splitters are unchanged (decided 2026-12-01; G35).
 - A lock test compared timestamps taken after its threads returned, which can
   come in either order under load; it checks that the late read sees the edit.
 

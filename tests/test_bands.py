@@ -32,6 +32,26 @@ def _informative(seed=0, n=120, k=30, band=11):
     return X, y
 
 
+def test_range_text_reads_back_the_same_endpoints():
+    """Ranges written as text select the same bands when read again: 1000.12123 is kept,
+    1100-1350 stays as it is, and exponents with a minus sign parse."""
+    from enginir.preprocessing.recipe import format_ranges
+
+    assert format_ranges(((1100.0, 1350.0), (1500.0, 2300.0))) == "1100-1350, 1500-2300"
+    exact = ((1000.12123, 1200.5), (1300.000001, 1400.0))
+    assert parse_ranges(format_ranges(exact)) == exact
+    rng = np.random.default_rng(3)
+    for _ in range(50):
+        low = float(rng.uniform(400, 2400))
+        ranges = ((low, low + float(rng.uniform(0.001, 50))),)
+        assert parse_ranges(format_ranges(ranges)) == ranges
+    assert parse_ranges("1e-08-5e-08") == ((1e-08, 5e-08),)
+    assert parse_ranges("1100 – 1350; 1500-2.3e3") == ((1100.0, 1350.0), (1500.0, 2300.0))
+    for text in ("1100", "1100-", "-1350", "1100-1350-1400", "a-b"):
+        with pytest.raises(ValueError, match="is not a range"):
+            parse_ranges(text)
+
+
 def _dense_selectivity_ratio(model, X):
     """Rajalahti's target projection, written out on the full matrix."""
     Z = (X - X.mean(axis=0)) / np.asarray(model.x_std_)

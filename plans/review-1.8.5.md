@@ -1,7 +1,7 @@
 # 1.8.5: the rest of the review of 2026-11-29
 
-Status: planned 2026-12-01. Phases A and B done 2026-12-01 (branch `review-1.8.5`);
-C open. 1.8.4 fixed the top seven findings. This plan covers
+Status: planned 2026-12-01. Phases A, B and C done 2026-12-01 (branch
+`review-1.8.5`); C1 decided by the user: refuse (a). 1.8.4 fixed the top seven findings. This plan covers
 the remaining findings that are real. Each fix gets a test that fails when its
 fault is injected (AGENTS.md). One branch, `review-1.8.5`; one PR per phase if
 the diff grows past what one review can read.
@@ -202,22 +202,92 @@ each.
 
 ## Phase C: numerical APIs
 
-1. **`cross_validate` with a splitter whose test sets do not cover every
-   sample exactly once** (`ShuffleSplit`): refuse with a message that names the
-   rule, or collect predictions per test index. Recommended: refuse. The
-   contract's metrics assume a partition; this is a public API change, so
-   note it in the CHANGELOG.
-2. **Kennard–Stone with identical spectra** returns `[0, 0]`. Fix: exclude the
-   diagonal from the first pair and never select an index twice. With all
-   distances zero, take the first `n` indices in order.
-3. **T² counts** require T² and DModX to be finite together. Fix: give each
-   statistic its own denominator.
-4. **The F-test guard uses RMSECV²** where the contract says PRESS. Fix: use
-   PRESS. The result changes only when RMSECV is around 1e-5. Test with the
-   review's numbers.
-5. **Band-range text** rounds endpoints to 6 significant digits and does not
-   parse negative exponents. Fix: write with `repr` precision (shortest
-   round-trip) and accept `1e-08-5e-08`.
+Checked in the code 2026-12-01. Every fix is in memory (no file access), at most linear in
+the samples (the Kennard–Stone search stays as it is), and changes nothing for valid
+inputs: the same results, bit for bit, on every existing test.
+
+1. **`cross_validate` with a splitter whose test parts are not a partition**
+   (`validation/cross_val.py`). Predictions are put in input order by
+   `argsort(concatenate(test_indices))`. With `ShuffleSplit` (test indices
+   `[2, 2, 0]`) one sample is missing and one appears twice, so the result
+   pairs the predictions with the wrong `y_true`, and the metrics are wrong
+   with no warning.
+   - **Decision needed.** G35 (review of 1.6.0) recorded the user's decision
+     that "`cross_validate` keeps accepting any splitter in function mode".
+     That was about which splitters are allowed, not about mispairing, but
+     either fix below touches it:
+     - **(a) Refuse (recommended).** After the loop, refuse unless every sample
+       is in exactly one test part (`np.bincount(test, minlength=n)` all 1;
+       O(n), no extra pass over X). The message names the rule and the
+       samples missing or repeated. KFold, GroupKFold, LOGO, LOO,
+       `RoundRobinGroups` and the stratified ones still pass, so "any
+       splitter" still holds for the splitters that do cross-validation.
+       ShuffleSplit and other repeated or partial splitters are refused.
+       Contract: G35 gets the rule "the test parts must cover every sample
+       exactly once".
+     - **(b) Accept and report honestly.** Keep any splitter. Return
+       `y_pred` only for the samples predicted, averaged over repeats, with
+       `test_index` and `n_predictions`, and compute the metrics over those
+       samples. This changes the return value ("in input order") for those
+       splitters only and needs more code and docs.
+   - Test (either): ShuffleSplit with a repeat and a miss. (a) raises naming
+     both; (b) gives the metrics of the predicted samples, checked against a
+     hand computation. Every existing splitter gives the same result as
+     before. Fault-injected: the old pairing.
+2. **Kennard–Stone selects one sample twice with identical spectra.**
+   `_farthest_pair` keeps the first maximum of each distance block. With all
+   distances 0 that is `(0, 0)`, the diagonal, so the result is `[0, 0]`. The
+   later steps cannot repeat a sample (selected ones are set to −∞).
+   - Fix: exclude the diagonal in each block (fill the block's diagonal
+     entries with −1: a view, O(block rows)). With all distances 0 the pair is
+     `(0, 1)`, and the selection continues in index order.
+   - Test: 5 identical spectra, `n_select=3` gives `[0, 1, 2]` with no
+     repeat; 2 identical and 3 distinct spectra select no index twice;
+     results on the existing data unchanged. Fault-injected: no diagonal
+     mask.
+3. **T² counts drop to zero when DModX is undefined.**
+   `DiagnosticsSummary.add` counts a pixel only when both T² and DModX are
+   finite. With K − A < 1 (a 2-band, 2-component model) DModX is NaN
+   everywhere, so 72 of 72 pixels above T²Crit are reported as 0.
+   - Fix: one denominator per statistic: `n_pixels` (T² finite) and
+     `n_pixels_dcrit` (DModX finite, a new key). The shares use their own
+     counts. "Within limits" means not above any limit that is defined.
+   - Cost: two boolean masks per chunk instead of one.
+   - Test: the review's 2-band, 2-component PCR on 72 pixels reports 72
+     above T²Crit, share 1.0, and DModX "not defined". A model with both
+     statistics gives the same counts as before. Fault-injected: the joint
+     mask.
+4. **The F-test guard uses RMSECV² where the contract says PRESS**
+   (`validation/components.py`; sample-set-model-run contract §7.4: "when
+   PRESS(a*) < 10⁻¹⁰"). PRESS = R · RMSECV², so with 20 ROIs and RMSECV
+   7.1e-6 / 7.0e-6 the guard fires in the code (choice 2) but not under the
+   contract (choice 1).
+   - Fix: the component curve also stores `press` (already computed in
+     `_components.py`, one float per component), and `choose_components` uses
+     `curve["press"]`. A curve stored before has no `press`, so it falls back
+     to `n_samples · RMSECV²` (the fold groups; equal to R when ROIs are the
+     groups) with no log line; a refit stores `press`.
+   - Test: the review's numbers choose 1; a curve without `press` gives the
+     fallback; every existing component test unchanged. Fault-injected: the
+     old guard.
+5. **Band-range text.** `format_ranges` writes `{:g}` (6 significant digits),
+   so 1000.12123 becomes 1000.12 and a round trip loses the band. And
+   `parse_ranges` splits at the first "-" after the first character, so
+   `1e-08-5e-08` is split inside the exponent.
+   - Fix: write each endpoint with `{:g}` when that reads back exactly,
+     otherwise with `repr` (shortest round-trip text), so the usual
+     `1100-1350` stays as it is. Parse each part with one regular expression
+     (number, dash, number, exponents allowed).
+   - Test: `format_ranges`/`parse_ranges` round-trip random endpoints
+     exactly; `1e-08-5e-08` parses; every existing range text (docs, stored
+     recipe summaries) formats as before. Fault-injected: `{:g}`, the old
+     split.
+
+Docs and contracts: `cross_validate`'s docstring and G35 (1), the
+`DiagnosticsSummary` keys in the prediction-runtime contract and
+`docs/hdf5_format.md` if the summary is stored (3), §7.4 unchanged (the code
+follows it, 4), and the docstrings of `format_ranges`/`parse_ranges` (5);
+coverage rows and CHANGELOG.
 
 ## Not planned (intended, irrelevant in practice, or for 1.9)
 

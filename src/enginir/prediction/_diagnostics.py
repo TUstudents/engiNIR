@@ -107,7 +107,8 @@ class DiagnosticsSummary:
 
     t2_crit: float | None
     dcrit: float | None
-    n_pixels: int = 0
+    n_pixels: int = 0  # pixels with a finite T²
+    n_pixels_dcrit: int = 0  # pixels with a finite DModX (none when K - A < 1)
     above_t2: int = 0
     above_dcrit: int = 0
     _sum_inside: float = 0.0
@@ -118,15 +119,22 @@ class DiagnosticsSummary:
 
     def add(self, y: np.ndarray, t2: np.ndarray, distance: np.ndarray) -> None:
         """Count one chunk of pixels: predictions ``y``, T² and distance per pixel."""
-        finite = np.isfinite(t2) & np.isfinite(distance)
-        over_t2 = (t2 > self.t2_crit) if self.t2_crit is not None else np.zeros_like(finite)
-        over_d = (distance > self.dcrit) if self.dcrit is not None else np.zeros_like(finite)
-        self.n_pixels += int(finite.sum())
-        self.above_t2 += int((over_t2 & finite).sum())
-        self.above_dcrit += int((over_d & finite).sum())
+        # Each statistic counts over its own defined pixels: DModX is undefined everywhere
+        # when K - A < 1, which must not hide the pixels above T²Crit.
+        finite_t2, finite_d = np.isfinite(t2), np.isfinite(distance)
+        over_t2 = finite_t2 & (t2 > self.t2_crit) if self.t2_crit is not None \
+            else np.zeros_like(finite_t2)
+        over_d = finite_d & (distance > self.dcrit) if self.dcrit is not None \
+            else np.zeros_like(finite_d)
+        self.n_pixels += int(finite_t2.sum())
+        self.n_pixels_dcrit += int(finite_d.sum())
+        self.above_t2 += int(over_t2.sum())
+        self.above_dcrit += int(over_d.sum())
         if y.ndim == 1:
-            inside = finite & ~over_t2 & ~over_d & np.isfinite(y)
-            outside = finite & (over_t2 | over_d) & np.isfinite(y)
+            # Within the limits: below every limit that is defined for the pixel.
+            judged = (finite_t2 | finite_d) & np.isfinite(y)
+            inside = judged & ~over_t2 & ~over_d
+            outside = judged & (over_t2 | over_d)
             self._sum_inside += float(y[inside].sum())
             self._n_inside += int(inside.sum())
             self._sum_outside += float(y[outside].sum())
@@ -135,12 +143,14 @@ class DiagnosticsSummary:
 
     def as_dict(self) -> dict[str, Any]:
         """The summary values (limits, counts, shares, mean predictions)."""
-        n = max(self.n_pixels, 1)
+        n_t2, n_d = self.n_pixels, self.n_pixels_dcrit
         return {
             "t2_crit_095": self.t2_crit, "dcrit_095": self.dcrit,
-            "n_pixels": self.n_pixels,
-            "n_above_t2crit": self.above_t2, "share_above_t2crit": self.above_t2 / n,
-            "n_above_dcrit": self.above_dcrit, "share_above_dcrit": self.above_dcrit / n,
+            "n_pixels": n_t2, "n_pixels_dcrit": n_d,
+            "n_above_t2crit": self.above_t2,
+            "share_above_t2crit": self.above_t2 / n_t2 if n_t2 else float("nan"),
+            "n_above_dcrit": self.above_dcrit,
+            "share_above_dcrit": self.above_dcrit / n_d if n_d else float("nan"),
             "mean_prediction_within_limits": (self._sum_inside / self._n_inside
                                               if self._n_inside else float("nan")),
             "mean_prediction_outside_limits": (self._sum_outside / self._n_outside

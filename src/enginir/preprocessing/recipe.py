@@ -8,6 +8,7 @@ preprocessing.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass, fields
 from typing import TYPE_CHECKING, Any
@@ -440,9 +441,22 @@ def _normalize_ranges(value: Any, name: str) -> tuple[tuple[float, float], ...]:
     return tuple((low, high) for low, high in merged)
 
 
+def _number_text(value: float) -> str:
+    """``{:g}`` when it reads back as the same number (``1100``), else the shortest exact
+    text (``1000.12123``): a range written and read again selects the same bands."""
+    short = f"{value:g}"
+    return short if float(short) == float(value) else repr(float(value))
+
+
 def format_ranges(ranges: Any) -> str:
-    """Ranges as text, ``"1100-1350, 1500-2300"`` (the viewer's input format)."""
-    return ", ".join(f"{low:g}-{high:g}" for low, high in ranges)
+    """Ranges as text, ``"1100-1350, 1500-2300"`` (the viewer's input format); exact, so
+    :func:`parse_ranges` gives the same endpoints back."""
+    return ", ".join(f"{_number_text(low)}-{_number_text(high)}" for low, high in ranges)
+
+
+#: One range: a number, a dash, a number (signs and exponents allowed, ``1e-08-5e-08``).
+_NUMBER = r"[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?"
+_RANGE = re.compile(rf"\s*({_NUMBER})\s*-\s*({_NUMBER})\s*")
 
 
 def parse_ranges(text: str, name: str = "ranges") -> tuple[tuple[float, float], ...]:
@@ -455,15 +469,10 @@ def parse_ranges(text: str, name: str = "ranges") -> tuple[tuple[float, float], 
         part = part.strip()
         if not part:
             continue
-        bounds = part.replace("–", "-").replace("—", "-")
-        # A minus sign may start a number (band axes are not negative, but be exact).
-        split = bounds.find("-", 1)
-        if split <= 0:
+        match = _RANGE.fullmatch(part.replace("–", "-").replace("—", "-"))
+        if match is None:
             log_and_raise("{}: '{}' is not a range like 1100-1350", name, part, depth=2)
-        try:
-            ranges.append((float(bounds[:split]), float(bounds[split + 1:])))
-        except ValueError:
-            log_and_raise("{}: '{}' is not a range like 1100-1350", name, part, depth=2)
+        ranges.append((float(match.group(1)), float(match.group(2))))
     return _normalize_ranges(ranges, name)
 
 
