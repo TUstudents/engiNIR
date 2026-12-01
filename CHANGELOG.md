@@ -1,10 +1,14 @@
 # Changelog
 
-## Unreleased
+## 1.8.4 (2026-12-01)
+
+Fixes from an external review of 2026-11-29 (each has a test that fails
+without it), chiefly for two windows or programs working on one project, and
+a test run that can no longer hang CI. No change of the file format
+(`enginir-1.7`); one change of the prediction-runtime contract (a registered
+file found at another path is checked by its pixels).
 
 ### Fixed
-
-Found by an external review of 2026-11-29; each fix has a test that fails without it.
 
 - **Old projects with real NIR models can be converted again.** `enginir-migrate`
   read a model's mean spectrum only from an attribute; above 16 bands (every
