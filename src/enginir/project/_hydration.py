@@ -216,10 +216,15 @@ def _check_executable_models(model_runs: dict[str, ModelRun], sample_sets: dict[
             log_and_raise("{} is missing required field(s): {}", location, missing)
         sample_set = sample_sets.get(run.sample_set_id)
         recipe = None if sample_set is None else recipes.get(sample_set.preprocessing_recipe_id)
-        if recipe and (recipe.get("msc") or recipe.get("emsc")) \
-                and not isinstance(model.get("preprocessing_state"), dict):
+        steps = [step for step in ("msc", "emsc") if recipe and recipe.get(step)]
+        state = model.get("preprocessing_state")
+        if steps and not isinstance(state, dict):
             log_and_raise("{} has no preprocessing_state, which its MSC/EMSC recipe needs",
                           location)
+        for step in steps:
+            if not isinstance(state, dict) or not isinstance(state.get(step), dict):
+                log_and_raise("{} has no fitted {} state in its preprocessing_state, which its "
+                              "recipe needs", location, step.upper())
 
 
 def _dataset_ref(location: str, payload: dict[str, Any], dataset_id: str) -> DatasetRecord:

@@ -208,6 +208,31 @@ def replacement_group(parent: h5py.Group, name: str) -> Iterator[h5py.Group]:
     file.move(f"/{temporary_name}", f"{(parent.name or '').rstrip('/')}/{name}")
 
 
+def vector_member(group: h5py.Group, key: str) -> h5py.Dataset | np.ndarray | None:
+    """The vector ``key`` of ``group`` however :func:`write_mapping` stored it.
+
+    Up to :data:`MAX_ATTRIBUTE_VECTOR` values it is an attribute (returned as an
+    array), above a dataset (returned unread: its ``shape`` costs no data read).
+    ``None`` if neither is there.
+    """
+    member = group.get(key)
+    if isinstance(member, h5py.Dataset):
+        return member
+    if key in group.attrs:
+        return np.asarray(group.attrs[key])
+    return None
+
+
+def replace_vector(group: h5py.Group, key: str, values: np.ndarray) -> None:
+    """Overwrite the stored vector ``key`` in place, in its stored dtype, either way stored."""
+    member = group.get(key)
+    if isinstance(member, h5py.Dataset):
+        member[...] = np.asarray(values).astype(member.dtype, copy=False)
+    else:
+        stored = np.asarray(group.attrs[key])
+        group.attrs[key] = np.asarray(values).astype(stored.dtype, copy=False)
+
+
 def child_group(parent: h5py.Group, name: str, *, create: bool = False) -> h5py.Group:
     """Return ``parent[name]`` as a group, creating it if ``create`` is set."""
     item = parent.get(name)
@@ -226,8 +251,10 @@ __all__ = [
     "decode",
     "is_scalar_like",
     "read_mapping",
+    "replace_vector",
     "replacement_group",
     "values_equal",
+    "vector_member",
     "write_mapping",
     "write_strings",
 ]

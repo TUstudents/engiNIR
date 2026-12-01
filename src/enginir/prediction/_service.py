@@ -328,7 +328,8 @@ def preflight_prediction(
                           model_run.model_run_id)
         _check_recipe_aware(predictor, steps, model_run.model_run_id)
     else:
-        model_blob = load_model_run_prediction_artifact(project_path, model_run.model_run_id)
+        model_blob = load_model_run_prediction_artifact(project_path, model_run.model_run_id,
+                                                        active=True)
         _check_model_blob(model_blob, model_bands, model_run.model_run_id)
         if recipe.requires_fitting:
             steps = restore_fitted_preprocessing_steps(

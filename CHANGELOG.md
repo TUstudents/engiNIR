@@ -1,5 +1,49 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+Found by the external review of 2026-11-29 (phase A of `plans/review-1.8.5.md`);
+each fix has a test that fails without it. The new checks read names, attributes
+and shapes, never array data, and no fix adds a read of the project.
+
+- **Datasets of 16 bands or fewer:** Set Wavelengths refused them (their axis is
+  stored as an attribute, not a dataset), and a saved prediction of 16 pixels or
+  fewer had no map. Readers and in-place updates take both forms.
+- **A damaged or incomplete project is refused when it opens**, naming the object,
+  instead of failing later when the object is used: an ROI without the reference
+  spectra its correction needs, ROI bounds that do not hold its pixel count, a
+  model missing the MSC or EMSC state of a recipe step or with arrays of
+  different band or component counts (it passed `check_file` and failed in
+  `predict`), a stored prediction without its values.
+- **Malformed interval inputs** (text as `pixel_rmsee`) left out the prediction
+  intervals with a warning instead of failing the prediction.
+- **`make_roi` with one reference spectrum for every pixel** (`(bands,)`) sliced
+  the bands and could not make the ROI.
+- **`reload()` kept a data file path found before** another handle used Locate;
+  it now keeps only the paths of datasets whose stored location is unchanged.
+- **Refit after Set Wavelengths:** a model fitted on band numbers could not be
+  refitted once its datasets had wavelengths. It is fitted on its own band
+  numbers again (the pixels are the same) and reproduces its metrics.
+- **A model another handle retired** still passed `check_file` and predicted;
+  the preflight reads the retirement with the model's arrays and refuses.
+- **`iter_roi_reference_spectra` held the project's read lock while suspended**,
+  so a queued edit and a read of the loop's thread could wait for each other. It
+  reads in batches of up to 64 MB (one open for a usual project) and yields with
+  the file closed.
+- **Finalizing a staged prediction with rows missing** stored it as complete
+  (the rows read as zeros); the writer counts its rows and finalizing refuses.
+- **Mount points with non-ASCII names** (`/mnt/Größe`) were garbled, so a
+  network drive there could be taken for a local disk (no backup, no cache).
+- **`enginir-migrate` renamed a sample called `precalibrated_import`**; it renames
+  that value only in the two attributes that held it.
+
+### Changed
+
+- A lock test compared timestamps taken after its threads returned, which can
+  come in either order under load; it checks that the late read sees the edit.
+
 ## 1.8.4 (2026-12-01)
 
 Fixes from an external review of 2026-11-29 (each has a test that fails

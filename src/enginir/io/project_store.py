@@ -65,8 +65,10 @@ from ._hdf5_groups import (
     decode,
     is_scalar_like,
     read_mapping,
+    replace_vector,
     replacement_group,
     values_equal,
+    vector_member,
     write_mapping,
 )
 
@@ -228,10 +230,14 @@ def load_project_store(
         def read_all(collection: str, **options: Any) -> dict[str, dict[str, Any]]:
             return {key: read_mapping(group, **options) for key, group in f[collection].items()}
 
+        # Every check below reads names, attributes and shapes only, no array data.
         for roi_group in f["rois"].values():
             _check_roi_arrays(roi_group)
+            _check_roi_references(f, roi_group)
         for model_group in f["model_runs"].values():
             _check_executable_model(model_group)
+        for prediction_group in f["predictions"].values():
+            _check_prediction_values(prediction_group)
         predictions = read_all("predictions", **artifact_options)
         if not include_artifact_arrays:
             predictions = {
@@ -645,13 +651,12 @@ def set_dataset_wavelengths(path: PathLike, dataset_id: str, wavelengths: np.nda
                               path, error=KeyError)
             targets.append(roi)
         for target in targets:
-            stored = target.get("wavelengths")
-            if not isinstance(stored, h5py.Dataset) or stored.shape != axis.shape:
+            # Up to MAX_ATTRIBUTE_VECTOR bands the axis is an attribute, above a dataset.
+            stored = vector_member(target, "wavelengths")
+            if stored is None or stored.shape != axis.shape:
                 log_and_raise("{} has no wavelength axis of {} bands", target.name, axis.size)
         for target in targets:
-            stored = target["wavelengths"]
-            if isinstance(stored, h5py.Dataset):
-                stored[...] = axis.astype(stored.dtype)
+            replace_vector(target, "wavelengths", axis)
         group.attrs["wavelength_table"] = str(table)
         group.attrs["wavelength_table_id"] = str(table_id)
     logger.info("Dataset '{}' and {} ROI(s) have the wavelengths of table '{}' ({}) in {}",
@@ -868,6 +873,13 @@ class PredictionArtifactWriter:
         """Store predictions for rows ``row_start:``."""
         y_chunk = np.asarray(y_pred_chunk, dtype=np.float32)
         self.y_dataset[row_start : row_start + y_chunk.shape[0], ...] = y_chunk
+        # Counted for finalize: a written chunk of HDF5 cannot tell a row that was never written.
+        written = int(self.y_dataset.attrs.get(_ROWS_WRITTEN, 0)) + int(y_chunk.shape[0])
+        self.y_dataset.attrs[_ROWS_WRITTEN] = written
+
+
+#: Rows a staged prediction's writer stored (an attribute of the staged ``y_pred``).
+_ROWS_WRITTEN = "rows_written"
 
 
 @contextmanager
@@ -901,6 +913,14 @@ def finalize_prediction_run_artifacts(
     with _open_project(path, writable=True) as f:
         group = _staged_group(f, prediction_run_id)
         artifact_group = child_group(group, "artifact_refs")
+        y_dataset = artifact_group.get("y_pred")
+        if isinstance(y_dataset, h5py.Dataset):
+            written = int(y_dataset.attrs.get(_ROWS_WRITTEN, 0))
+            if written != y_dataset.shape[0]:
+                log_and_raise("Prediction '{}' has {} of its {} rows written; it stays staged and "
+                              "is not stored as complete", prediction_run_id, written,
+                              y_dataset.shape[0])
+            del y_dataset.attrs[_ROWS_WRITTEN]
         for key, value in artifact_metadata.items():
             if key in _PREDICTION_ARRAYS or value is None:
                 continue
@@ -1101,18 +1121,37 @@ def load_roi_band_images(
 def iter_roi_reference_spectra(
     path: PathLike, roi_ids: Iterable[str]
 ) -> Iterator[tuple[str, tuple[np.ndarray, np.ndarray] | None]]:
-    """Yield ``(roi_id, (dark, white))`` per ROI, or ``(roi_id, None)`` without references."""
-    with _open_project(path) as f:
-        for roi_id in map(str, roi_ids):
-            refs = _object_group(f, "rois", roi_id).get("reference_spectra")
-            if refs is None:
-                yield roi_id, None
-                continue
-            if not isinstance(refs, h5py.Group) or "dark" not in refs or "white" not in refs:
-                log_and_raise("ROI '{}' reference_spectra needs dark and white datasets", roi_id,
-                              error=KeyError)
-            yield roi_id, (np.asarray(refs["dark"][()], np.float32),
-                           np.asarray(refs["white"][()], np.float32))
+    """Yield ``(roi_id, (dark, white))`` per ROI, or ``(roi_id, None)`` without references.
+
+    The file is read in batches of up to :data:`_REFERENCE_BATCH_BYTES` (one open for a
+    usual project) and closed before a batch is yielded: the caller's loop holds no read,
+    so a queued edit and a read of the caller's thread cannot wait for each other.
+    """
+    ids = [str(roi_id) for roi_id in roi_ids]
+    position = 0
+    while position < len(ids):
+        batch: list[tuple[str, tuple[np.ndarray, np.ndarray] | None]] = []
+        size = 0
+        with _open_project(path) as f:
+            while position < len(ids) and (not batch or size < _REFERENCE_BATCH_BYTES):
+                roi_id = ids[position]
+                position += 1
+                refs = _object_group(f, "rois", roi_id).get("reference_spectra")
+                if refs is None:
+                    batch.append((roi_id, None))
+                    continue
+                if not isinstance(refs, h5py.Group) or "dark" not in refs or "white" not in refs:
+                    log_and_raise("ROI '{}' reference_spectra needs dark and white datasets",
+                                  roi_id, error=KeyError)
+                pair = (np.asarray(refs["dark"][()], np.float32),
+                        np.asarray(refs["white"][()], np.float32))
+                size += pair[0].nbytes + pair[1].nbytes
+                batch.append((roi_id, pair))
+        yield from batch
+
+
+#: Reference pixels read per open of the project by :func:`iter_roi_reference_spectra`.
+_REFERENCE_BATCH_BYTES = 64 * 1024 * 1024
 
 
 def load_model_run_artifact_refs(
@@ -1126,15 +1165,29 @@ def load_model_run_artifact_refs(
         return read_mapping(artifact_group, keys=None if keys is None else set(map(str, keys)))
 
 
-def load_model_run_prediction_artifact(path: PathLike, model_run_id: str) -> dict[str, Any]:
+def load_model_run_prediction_artifact(path: PathLike, model_run_id: str, *,
+                                       active: bool = False) -> dict[str, Any]:
     """Return the ``prediction_model`` artifact needed to apply a saved model run.
+
+    ``active``: refuse a model the file records as retired, also when the caller's
+    project handle has not seen the retirement yet (the same read, one attribute).
 
     Raises
     ------
     KeyError
         If the model run has no ``prediction_model`` artifact.
+    ValueError
+        If ``active`` and the model is retired in the file.
     """
-    artifact = load_model_run_artifact_refs(path, model_run_id, keys=("prediction_model",))
+    with _open_project(path) as f:
+        group = _object_group(f, "model_runs", model_run_id)
+        if active and "retired_at" in group.attrs:
+            log_and_raise("Model '{}' was retired ({}) by another window or program; it does "
+                          "not predict. Reload the project", model_run_id,
+                          decode(group.attrs["retired_at"]))
+        artifact_group = group.get("artifact_refs")
+        artifact = {} if not isinstance(artifact_group, h5py.Group) else read_mapping(
+            artifact_group, keys={"prediction_model"})
     prediction_model = artifact.get("prediction_model")
     if not isinstance(prediction_model, dict):
         log_and_raise("ModelRun '{}' has no prediction_model artifact", model_run_id,
@@ -1163,10 +1216,10 @@ def load_prediction_run_artifact_refs(
         if isinstance(artifact_group, h5py.Group):
             refs.update(read_mapping(artifact_group, keys=wanted))
             wants_map = wanted is None or "spatial_map" in wanted
-            y_dataset = artifact_group.get("y_pred")
+            y_dataset = vector_member(artifact_group, "y_pred")  # 16 pixels or fewer: an attribute
             shape = _spatial_map_shape(artifact_group)
             if (wants_map and "spatial_map" not in refs and shape is not None
-                    and isinstance(y_dataset, h5py.Dataset)
+                    and y_dataset is not None
                     and int(np.prod(shape)) == int(np.prod(y_dataset.shape))):
                 y_pred = refs["y_pred"] if "y_pred" in refs else y_dataset[()]
                 refs["spatial_map"] = np.asarray(y_pred).reshape(shape)
@@ -1192,9 +1245,9 @@ def load_prediction_spatial_map_preview(
             step = _preview_step(shape, max_pixels)
             return np.asarray(spatial[::step, ::step, ...], dtype=np.float32)
 
-        y_dataset = artifact_group.get("y_pred")
+        y_dataset = vector_member(artifact_group, "y_pred")
         shape = _spatial_map_shape(artifact_group)
-        if not isinstance(y_dataset, h5py.Dataset) or shape is None:
+        if y_dataset is None or shape is None:
             log_and_raise("PredictionRun '{}' has no spatial prediction artifact",
                           prediction_run_id, error=KeyError)
         if int(np.prod(shape)) != int(np.prod(y_dataset.shape)):
@@ -1482,6 +1535,23 @@ def _check_executable_model(group: h5py.Group) -> None:
     if missing:
         log_and_raise("{} is missing required field(s) {}: the model cannot be used; refit it",
                       model.name, missing)
+    # The model's band count, from the shapes alone: the per-band vectors and the first
+    # axis of the coefficients and the projection agree (the model's wavelengths can be
+    # more, a recipe's band ranges select from them).
+    shapes = {name: tuple(member.shape) for name in ("coef_", "x_mean", "x_std", "rotations",
+                                                     "loadings", "score_variances")
+              if (member := vector_member(model, name)) is not None}
+    bands = {name: shape[0] for name, shape in shapes.items()
+             if name != "score_variances" and shape}
+    components = {name: shape[1] for name, shape in shapes.items()
+                  if name in ("rotations", "loadings") and len(shape) == 2}
+    if "score_variances" in shapes and shapes["score_variances"]:
+        components["score_variances"] = shapes["score_variances"][0]
+    for what, sizes in (("bands", bands), ("components", components)):
+        if len(set(sizes.values())) > 1:
+            log_and_raise("{} has arrays of different {}: {}; the model cannot be used; refit it",
+                          model.name, what, ", ".join(f"{name} {size}"
+                                                      for name, size in sizes.items()))
 
 
 def _check_roi_arrays(group: h5py.Group) -> None:
@@ -1506,6 +1576,30 @@ def _check_roi_arrays(group: h5py.Group) -> None:
                     "ROI group '{}' reference_spectra/{} shape {} does not match spectra shape {}",
                     group.name, key, getattr(ref, "shape", None), spectra.shape,
                 )
+
+
+def _check_roi_references(f: h5py.File, group: h5py.Group) -> None:
+    """Refuse an ROI whose reference correction has reference spectra but that stores
+    none of its own (its pixels could not be converted), from names alone."""
+    if "reference_spectra" in group:
+        return
+    dataset_id = decode(group.attrs.get("dataset_id"))
+    correction_id = decode(group.attrs.get("reference_correction_id"))
+    correction = f.get(f"datasets/{dataset_id}/reference_corrections/{correction_id}") \
+        if isinstance(dataset_id, str) and isinstance(correction_id, str) else None
+    if not isinstance(correction, h5py.Group):
+        return  # reported by the relationship check, which names it
+    if vector_member(correction, "dark_ref_data") is not None:
+        log_and_raise("ROI group '{}' has no reference_spectra, which its reference correction "
+                      "'{}' needs: its pixels cannot be converted", group.name, correction_id)
+
+
+def _check_prediction_values(group: h5py.Group) -> None:
+    """Refuse a stored prediction without its values, from names alone."""
+    artifacts = group.get("artifact_refs")
+    if not isinstance(artifacts, h5py.Group) or vector_member(artifacts, "y_pred") is None:
+        log_and_raise("Prediction group '{}' has no artifact_refs/y_pred: its values are missing",
+                      group.name)
 
 
 def _spatial_map_shape(artifact_group: h5py.Group) -> tuple[int, ...] | None:

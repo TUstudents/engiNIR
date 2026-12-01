@@ -130,6 +130,22 @@ def test_set_wavelengths_changes_the_dataset_and_its_rois_and_keeps_the_pixels(t
     assert (tmp_path / "p.h5").stat().st_mtime_ns == stamp
 
 
+@pytest.mark.parametrize("n_bands", [12, 24])
+def test_set_wavelengths_works_for_axes_stored_as_attribute_or_dataset(tmp_path, n_bands):
+    """Up to 16 bands the stored axis is an attribute, above a dataset; both are replaced."""
+    from enginir.io import WavelengthTable
+
+    project = Project.create(tmp_path / "p.h5")
+    dataset = labelled(project, stream_file(tmp_path / "s.h5", n_bands=n_bands))
+    table = WavelengthTable(name="short", wavelengths=np.linspace(900.0, 1700.0, n_bands))
+    dataset.set_wavelengths(table)
+    reopened = Project.open(project.path)
+    ref = reopened.workspace.datasets[dataset.record.dataset_id]
+    np.testing.assert_array_equal(ref.wavelengths, table.wavelengths)
+    for roi in reopened.workspace.rois.values():
+        np.testing.assert_array_equal(roi.wavelengths, table.wavelengths)
+
+
 def test_set_wavelengths_is_refused_for_wavelengths_and_other_band_counts(tmp_path):
     project = Project.create(tmp_path / "p.h5")
     own = tmp_path / "own.h5"
@@ -166,6 +182,23 @@ def test_set_wavelengths_writes_nothing_its_new_records_would_refuse(tmp_path):
         dataset.set_wavelengths(bad)
     reopened = Project.open(project.path)
     assert reopened.dataset(dataset_id=dataset.record.dataset_id).record.wavelength_table == ""
+
+
+def test_a_model_fitted_on_band_numbers_refits_the_same_after_set_wavelengths(tmp_path):
+    """Set Wavelengths relabels the axis, not the pixels: the refit reproduces the model
+    on its own band numbers, band range included."""
+    from enginir import PreprocessingRecipe
+    from enginir.io import WavelengthTable
+
+    project = Project.create(tmp_path / "p.h5")
+    dataset = labelled(project, stream_file(tmp_path / "s.h5", n_bands=24))
+    model = project.fit("API", recipe=PreprocessingRecipe(snv=True, bands_keep=((3, 20),)),
+                        n_components=2)
+    dataset.set_wavelengths(WavelengthTable(name="t", wavelengths=np.linspace(900, 1700, 24)))
+    refitted = Project.open(project.path).models[model.name].refit()
+    assert refitted.metrics["rmsecv"] == pytest.approx(model.metrics["rmsecv"])
+    np.testing.assert_array_equal(refitted.input_contract.wavelengths,
+                                  model.input_contract.wavelengths)
 
 
 def test_a_model_fitted_on_band_numbers_predicts_the_same_after_set_wavelengths(tmp_path):

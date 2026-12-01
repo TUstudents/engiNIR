@@ -403,8 +403,16 @@ def _training_data(
     if signal_domain.wavelengths.shape != data.wavelengths.shape or not np.allclose(
         signal_domain.wavelengths, data.wavelengths, atol=1e-6, rtol=0.0
     ):
-        log_and_raise("Input contract '{}' has a different wavelength axis than calibration set '{}'",
-                      signal_domain_id, sample_set.sample_set_id)
+        if not _relabelled_by_a_table(signal_domain, data.wavelengths, sample_set, datasets):
+            log_and_raise("Input contract '{}' has a different wavelength axis than calibration "
+                          "set '{}'", signal_domain_id, sample_set.sample_set_id)
+        # Set Wavelengths gave the datasets nm after the fit; the pixels are the same, so the
+        # model is fitted on its own band-number axis again (and its band ranges keep holding).
+        logger.warning("The datasets of calibration set '{}' got wavelengths from a table after "
+                       "input contract '{}' was made; fitting on its band numbers",
+                       sample_set.sample_set_id, signal_domain_id)
+        data = replace(data, wavelengths=np.asarray(signal_domain.wavelengths,
+                                                    dtype=data.wavelengths.dtype))
     data, checksum = _pixel_sample(data, spec, project_path, rois)
     spec = spec.with_checksum(checksum)
     preprocess = None
@@ -431,6 +439,18 @@ def _training_data(
                          data=data, X_signal=X_signal, n_fold_groups=n_fold_groups,
                          roi_ids_present=roi_ids_present, roi_index=roi_index,
                          cv_groups=cv_groups, splitter=splitter)
+
+
+def _relabelled_by_a_table(signal_domain: SignalDomainContract, wavelengths: np.ndarray,
+                           sample_set: SampleSet, datasets: Mapping[str, DatasetRecord]) -> bool:
+    """Whether ``wavelengths`` differ from the contract's axis only by Set Wavelengths: the
+    contract has band numbers of the same count and every dataset of the set has a table."""
+    from ..io.wavelength_tables import is_band_numbers
+
+    return (signal_domain.wavelengths.shape == wavelengths.shape
+            and is_band_numbers(signal_domain.wavelengths)
+            and all(dataset_id in datasets and bool(datasets[dataset_id].wavelength_table)
+                    for dataset_id in sample_set.dataset_ids))
 
 
 def fit_model_run(

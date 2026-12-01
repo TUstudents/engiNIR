@@ -112,8 +112,13 @@ def test_network_drives_are_told_by_their_file_system():
         "/dev/sda1 / ext4 rw 0 0\n"
         "//server/share /mnt/lab\\040data cifs rw 0 0\n"
         "C:\\134 /mnt/c 9p rw 0 0\n"
-        "server:/export /home/u/nfs nfs4 rw 0 0\n")
+        "server:/export /home/u/nfs nfs4 rw 0 0\n"
+        "//server/gr /mnt/Gr\u00f6\u00dfe cifs rw 0 0\n"
+        "//server/x /mnt/back\\134slash cifs rw 0 0\n")
     assert ("/mnt/lab data", "cifs") in mounts
+    assert ("/mnt/Gr\u00f6\u00dfe", "cifs") in mounts, "a non-ASCII mount point as it is"
+    assert ("/mnt/back\\slash", "cifs") in mounts
+    assert _drives._mount_is_network("/mnt/Gr\u00f6\u00dfe/p.h5", tuple(mounts))
     assert _drives._mount_is_network("/mnt/lab data/project.h5", tuple(mounts))
     assert _drives._mount_is_network("/home/u/nfs/p.h5", tuple(mounts))
     assert not _drives._mount_is_network("/home/u/p.h5", tuple(mounts))

@@ -136,7 +136,10 @@ Consequences for readers:
 
 - contract field names are stable, but a small vector may be an attribute while
   a larger vector is a dataset
-- readers must handle both HDF5 attrs and datasets for array-like metadata
+- readers must handle both HDF5 attrs and datasets for array-like metadata,
+  and so must a writer that updates a vector in place (Set Wavelengths on a
+  dataset of 16 bands or fewer, the `y_pred` of a prediction of 16 pixels or
+  fewer)
 - object ids are represented by their group names, not duplicated as required
   child fields
 - no Python pickle state is part of the v3 project schema
@@ -775,6 +778,9 @@ loss does not stop the project from opening: the reader logs one warning,
 and only `discard_staged_predictions()` deletes it (a write, which never
 touches `/predictions`). Staging refuses an id that already exists in
 `/predictions` or `/staging`; one writer at a time works on a project file.
+While it writes, the staged `y_pred` carries `@rows_written`; finalizing
+refuses a run with rows missing (the run stays staged) and removes the
+attribute.
 
 Core attributes decide whether the run is read (a missing one refuses the
 project); the others are telemetry: written by the writers, tolerated when
