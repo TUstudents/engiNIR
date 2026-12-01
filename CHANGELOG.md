@@ -4,9 +4,12 @@
 
 ### Fixed
 
-Found by the external review of 2026-11-29 (phase A of `plans/review-1.8.5.md`);
+Found by the external review of 2026-11-29 (phases A and B of `plans/review-1.8.5.md`);
 each fix has a test that fails without it. The new checks read names, attributes
-and shapes, never array data, and no fix adds a read of the project.
+and shapes, never array data; the only added read of the project is a window's,
+after another window wrote to it during the window's own large write.
+
+Phase A (library):
 
 - **Datasets of 16 bands or fewer:** Set Wavelengths refused them (their axis is
   stored as an attribute, not a dataset), and a saved prediction of 16 pixels or
@@ -38,6 +41,36 @@ and shapes, never array data, and no fix adds a read of the project.
   network drive there could be taken for a local disk (no backup, no cache).
 - **`enginir-migrate` renamed a sample called `precalibrated_import`**; it renames
   that value only in the two attributes that held it.
+
+Phase B (viewer):
+
+- **Two windows on one project:** a value edited in one window while the other
+  stored ROIs, saved a model or compacted the project was overwritten in the
+  first window by the second's older copy when its write ended. The writing
+  window reads the project again before it hands its objects on (only then).
+- **A large write blocked every window**, not only its own; other windows now
+  take input while one writes.
+- **Add Dataset** raised on a reference file of another band count; it says
+  "has N bands, the file has M" and keeps OK disabled. A reference file is
+  refused from its header before its pixels are read, and a reference already
+  read is not read again when the choice changes.
+- **The Checks panel counted prediction ROIs the model refuses** (another source
+  format, a reference correction it cannot use) as ready; a new check,
+  `predict.rois_refused`, names them with the reason.
+- **`open_viewer(path, project)` with a binned dataset** read the file unbinned
+  and reported a mismatch; it reads the project first, the file with its
+  binning, and the project once.
+- **The map's colour range followed edited target values**; it is the range the
+  model was fitted on (`Model.calibration_range`).
+- **Pickers with repeated labels** (two datasets named alike, two models of one
+  name) acted on the first of the label; repeated labels are told apart by file
+  or fit date, and the chosen one is acted on (Remove dataset could remove the
+  wrong one).
+- **ENVI files without wavelengths** get band numbers, as HDF5 files do; before,
+  the unchanged registered file was refused by prediction.
+- Theme settings that are valid JSON but not an object fall back to the default;
+  the prediction progress bar fills when the totals are known; a grid name
+  pattern such as `{row.x}` is shown as not valid instead of raising.
 
 ### Changed
 

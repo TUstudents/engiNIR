@@ -50,8 +50,8 @@ from PyQt6.QtWidgets import (
 )
 
 from .._logging import get_logger
-from .._workflow import data_file_labels, read_frames
-from ..io import BINNING_FACTORS, load_spectra
+from .._workflow import _HEADER_FORMATS, data_file_labels, read_frames, read_header
+from ..io import BINNING_FACTORS, file_format, load_spectra
 from ..io import is_band_numbers, user_table_folder, wavelength_tables
 from ..project import ReferenceCorrection, DatasetRecord
 from ._preferences import load as load_preferences
@@ -198,6 +198,9 @@ class AddDataFileDialog(QDialog):
         self._data_mean: np.ndarray | None = None  # read on the first check
         #: Mean dark and white spectra of each data file that has references, by path.
         self._shared_means: dict[str, tuple[np.ndarray, np.ndarray]] = {}
+        #: Mean spectrum and saturated share of each reference read, by where it comes from
+        #: (a file by its path, modification time and size): a choice made again reads nothing.
+        self._summaries: dict[tuple[Any, ...], tuple[np.ndarray, float]] = {}
         # Created first: choosing the default option below already schedules a check.
         self._check_timer = QTimer(self)
         self._check_timer.setSingleShot(True)
@@ -271,8 +274,13 @@ class AddDataFileDialog(QDialog):
             labels = data_file_labels(datasets)
             for dataset_id, dataset in datasets.items():
                 active = active_reference_corrections.get(dataset_id)
+                # Only references of this sensor can be shared: (bands,) or (height, bands).
                 if active is not None and active.dark_ref_data is not None \
-                        and active.white_ref_data is not None:
+                        and active.white_ref_data is not None \
+                        and np.shape(active.dark_ref_data)[-1] == n_bands \
+                        and np.ndim(active.dark_ref_data) in (1, 2) \
+                        and (np.ndim(active.dark_ref_data) == 1
+                             or np.shape(active.dark_ref_data)[0] == height):
                     self._shared.addItem(labels[dataset_id], dataset.source_path)
                     self._shared_means[dataset.source_path] = (
                         np.asarray(active.dark_ref_data, dtype=np.float64).mean(axis=0),
@@ -397,6 +405,33 @@ class AddDataFileDialog(QDialog):
         X = np.asarray(load_spectra(file).X)
         return X[:, np.newaxis, :] if X.ndim == 2 else X
 
+    def _reference_summary(self, source: _ReferenceSource) -> tuple[np.ndarray, float]:
+        """The mean and saturated share of a reference, read once per source.
+
+        A reference file of another band count is refused from its header, before its
+        pixels are read.
+        """
+        file, frames = source.source()
+        if file is not None:
+            stat = os.stat(file)
+            key: tuple[Any, ...] = (os.path.abspath(file), stat.st_mtime_ns, stat.st_size)
+        else:
+            key = ("frames", frames)
+        if key not in self._summaries:
+            expected = int(self._header.cube_shape[-1])
+
+            def check(bands: int) -> None:
+                if file is not None and bands != expected:
+                    raise ValueError(f"{os.path.basename(file)} has {bands} bands, the file "
+                                     f"has {expected}")
+
+            if file is not None and file_format(file) in _HEADER_FORMATS:
+                check(int(read_header(file).cube_shape[-1]))  # before its pixels are read
+            raw = self._raw_reference(source)
+            check(int(raw.shape[-1]))  # the other formats are read whole anyway
+            self._summaries[key] = reference_summary(raw, self._saturation)
+        return self._summaries[key]
+
     def data_mean(self) -> np.ndarray | None:
         """Mean spectrum of up to five middle frames of the file, as recorded."""
         if self._data_mean is None:
@@ -431,12 +466,11 @@ class AddDataFileDialog(QDialog):
         if choice == REFERENCES:
             for source, color in ((self._dark, GUIDE_COLOR), (self._white, colors["accent"])):
                 try:
-                    raw = self._raw_reference(source)
+                    mean, saturated = self._reference_summary(source)
                 except (OSError, ValueError, KeyError) as exc:
                     lines.append(f"{source.label}: {exc}")
                     ok = False
                     continue
-                mean, saturated = reference_summary(raw, self._saturation)
                 ax.plot(wavelengths, mean, color=color, label=source.label)
                 lines.append(f"{source.label}: mean {float(mean.mean()):.4g} counts, "
                              f"{saturated:.2f} % saturated")

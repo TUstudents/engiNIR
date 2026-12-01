@@ -308,3 +308,22 @@ def test_prediction_rois_within_the_model_are_said_to_be(tmp_path):
     assert ready.message.endswith(f"; all lie within '{model.name}'.")
     (fast,) = _by_id(project.checks(predict=False))["predict.rois_ready"]
     assert "all lie within" not in fast.message, "not claimed without predicting"
+
+
+def test_a_prediction_roi_the_model_refuses_is_named_not_counted_as_ready(tmp_path):
+    """An ROI of an already corrected dataset, for a model of reflectance from references:
+    the run refuses it, so the checks name it with the reason and count only the other."""
+    from tests._scans import every_stored_object_project
+
+    project = Project.open(every_stored_object_project(tmp_path))
+    scan = next(d for d in project.datasets.values()
+                if d.reference_correction.mode == "dark_white_reference")
+    scan.add_roi("p1", frames=(0, 2), rows=(0, 3), job="prediction")
+    checks = _by_id(project.checks())
+    (ready,) = checks["predict.rois_ready"]
+    assert ready.message.startswith("1 prediction ROIs can be predicted")
+    assert ready.roi_ids == (project.roi("p1").roi_id,)
+    (refused,) = checks["predict.rois_refused"]
+    assert refused.severity == "attention" and refused.roi_ids == (project.roi("p0").roi_id,)
+    assert "p0: " in refused.message and "already_corrected" in refused.message
+    assert refused.fix is not None and refused.fix.arguments == {"roi_id": project.roi("p0").roi_id}

@@ -317,8 +317,22 @@ offers to close a window that has not answered for 5 s.
   failure, so the window shows what was stored
 - the window keeps painting but takes no input and cannot be closed; after a
   short delay (0.4 s) a progress window says what is written; it has no
-  Cancel (a single ROI or model write cannot stop half way)
+  Cancel (a single ROI or model write cannot stop half way). Only the
+  writing window (with its dialogs and menus) is blocked: other windows take
+  input as usual (decided 2026-12-01, review)
+- another window that writes to the same project meanwhile (a small edit) is
+  not undone: when the large write ends, the writing window reads the project
+  again before it hands its objects to the other windows (decided 2026-12-01,
+  review)
 - a failed write shows its error; the window is usable afterwards
+
+## Choosing an object by its label
+
+A dialog that asks for a dataset or a model by its label acts on the object
+chosen, never on the first of a label: repeated labels are told apart in the
+list, a dataset's by its file name, a model's by when it was fitted, then by a
+number (decided 2026-12-01, review: two datasets named alike by hand, two
+models given the same default name by two windows).
 
 ## Small edits
 

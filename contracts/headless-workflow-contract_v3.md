@@ -367,7 +367,8 @@ Checks (id, severity when not `ok`):
 | `model.distance` | share of calibration pixels above the DModX limit (0.95 level), weighted by pixels; attention above three times the expected share (15 % at 0.95; decided 2026-11-19), naming the datasets above the overall share | attention | `show_page` Distance |
 | `model.components` | components beyond the structure ceiling: attention; otherwise ok when the chosen number is the most suggested one of the selection rules, else info | attention or info | `show_page` Components |
 | `model.calibration_set` | ROIs and pixels of the fit | | |
-| `predict.no_rois` / `predict.rois_ready` | models exist; no prediction ROI / their number; when predicted with the newest model and none is outside, "all lie within" it | info | `predict_rois` with the newest model |
+| `predict.no_rois` / `predict.rois_ready` | models exist; no prediction ROI / the number the newest model can predict (none when it refuses them all); when predicted with the newest model and none is outside, "all lie within" it | info | `predict_rois` with the newest model |
+| `predict.rois_refused` | prediction ROIs the newest model refuses (another source format, a reference correction it cannot use), with the first one's reason; from the same cached prediction (decided 2026-12-01, review) | attention | `select_roi` (the first one named) |
 | `predict.rois_outside` | prediction ROIs outside the newest model by `enginir.prediction.unusual_rois` (prediction-runtime contract, Prediction ROIs); none for a model without calibration shares at 0.95 | attention | `select_roi` (the first one named) |
 
 Not a check: reflectance clipped by the reference correction. Values above

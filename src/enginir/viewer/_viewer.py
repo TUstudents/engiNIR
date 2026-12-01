@@ -93,7 +93,7 @@ from ._panels import (
     SpectrumPanel,
 )
 from ._theme import apply_qt_theme, is_dark, panel_colors, secondary_text_style
-from ._ui_helpers import reveal_in_file_manager, wrap_tooltip
+from ._ui_helpers import reveal_in_file_manager, unique_labels, wrap_tooltip
 
 logger = get_logger(__name__)
 _QtObject = TypeVar("_QtObject")
@@ -2643,10 +2643,7 @@ class HSIViewer(QMainWindow):
         if not state.datasets:
             return None
         ids = sorted(state.datasets, key=lambda d: state.data_file_label(d).casefold())
-        labels = [state.data_file_label(d) for d in ids]
-        choice, ok = QInputDialog.getItem(self, "Add ROIs", "Dataset to draw ROIs on:",
-                                          labels, 0, False)
-        return ids[labels.index(choice)] if ok and choice in labels else None
+        return self._choose_dataset("Add ROIs", "Dataset to draw ROIs on:", ids, ids[0])
 
     def show_data_file(self, dataset_id: str) -> None:
         """Load a registered data file in the background and show it with its reference correction."""
@@ -2972,6 +2969,25 @@ class HSIViewer(QMainWindow):
         self.use_registered_axis()
         return True
 
+    def _choose_dataset(self, title: str, prompt: str, ids: list[str],
+                        current: str | None) -> str | None:
+        """Ask for one of the datasets ``ids``; two of one label are told apart by file."""
+        state = self.project_state
+        labels = [state.data_file_label(d) for d in ids]
+        extras = [os.path.basename(state.datasets[d].source_path) for d in ids]
+        return self._choose_id(title, prompt, ids, labels, extras,
+                               ids.index(current) if current in ids else 0)
+
+    def _choose_id(self, title: str, prompt: str, ids: list[str], labels: list[str],
+                   extras: list[str], current: int) -> str | None:
+        """Ask for one of ``ids`` by its label and return its id, never the first of a label
+        that repeats: repeated labels get their ``extras`` (then a number) added."""
+        from PyQt6.QtWidgets import QInputDialog
+
+        shown = unique_labels(labels, extras)
+        choice, ok = QInputDialog.getItem(self, title, prompt, shown, current, False)
+        return ids[shown.index(choice)] if ok and choice in shown else None
+
     def _choose_model(self, title: str) -> str | None:
         """The model to act on: the one selected on the Model page, else asked for."""
         state = self.project_state
@@ -2979,14 +2995,15 @@ class HSIViewer(QMainWindow):
         if not runs:
             QMessageBox.information(self, title, "The project has no model.")
             return None
-        from PyQt6.QtWidgets import QInputDialog
 
         labels = [run.name or run.model_run_id for run in runs]
         ids = [run.model_run_id for run in runs]
         selected = self._modeling_view.selected_model_run_id
         current = ids.index(selected) if selected in ids else 0
-        label, ok = QInputDialog.getItem(self, title, "Model:", labels, current, False)
-        return ids[labels.index(label)] if ok else None
+        # Two models of one name (two windows can each give the default name) are told
+        # apart by when they were fitted.
+        extras = [f"fitted {run.created_at[:16].replace('T', ' ')}" for run in runs]
+        return self._choose_id(title, "Model:", ids, labels, extras, current)
 
     def rename_model(self, model_run_id: str | None = None) -> bool:
         """Model > Rename Model: give a model another name (the model is its id)."""
@@ -3056,22 +3073,17 @@ class HSIViewer(QMainWindow):
 
     def remove_dataset(self, dataset_id: str | None = None) -> bool:
         """Project > Remove Dataset: remove a dataset without ROIs; the file stays on disk."""
-        from PyQt6.QtWidgets import QInputDialog
 
         state = self.project_state
         if not state.datasets:
             QMessageBox.information(self, "Remove dataset", "The project has no dataset.")
             return False
         if dataset_id is None:
-            choices = list(state.datasets)
-            labels = [state.data_file_label(d) for d in choices]
-            shown = self._eda_view.shown_dataset_id()
-            current = choices.index(shown) if shown in choices else 0
-            label, ok = QInputDialog.getItem(self, "Remove dataset", "Dataset:", labels,
-                                             current, False)
-            if not ok:
+            dataset_id = self._choose_dataset("Remove dataset", "Dataset:",
+                                              list(state.datasets),
+                                              self._eda_view.shown_dataset_id())
+            if dataset_id is None:
                 return False
-            dataset_id = choices[labels.index(label)]
         path = state.datasets[dataset_id].source_path
         answer = QMessageBox.question(
             self, "Remove dataset",
@@ -3096,15 +3108,10 @@ class HSIViewer(QMainWindow):
             QMessageBox.information(self, "Name dataset", "The project has no dataset.")
             return False
         if dataset_id is None:
-            shown = self._eda_view.shown_dataset_id()
-            choices = list(state.datasets)
-            labels = [state.data_file_label(d) for d in choices]
-            current = choices.index(shown) if shown in choices else 0
-            label, ok = QInputDialog.getItem(self, "Name dataset", "Dataset:", labels,
-                                             current, False)
-            if not ok:
+            dataset_id = self._choose_dataset("Name dataset", "Dataset:", list(state.datasets),
+                                              self._eda_view.shown_dataset_id())
+            if dataset_id is None:
                 return False
-            dataset_id = choices[labels.index(label)]
         ref = state.datasets[dataset_id]
         name, ok = QInputDialog.getText(
             self, "Name dataset",

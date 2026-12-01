@@ -309,6 +309,31 @@ def test_add_dataset_bins_the_file_and_the_viewer_shows_the_binned_image(qapp, t
         window.close()
 
 
+def test_open_viewer_with_a_project_reads_a_binned_dataset_binned(qapp, tmp_path, monkeypatch):
+    """``open_viewer(path, project)`` reads the project first and the file with the binning
+    it is registered with: no mismatch question, and the project is read once."""
+    from enginir import Project
+    from enginir.viewer import _attachment, _open, open_viewer
+
+    raw, _ = _tray(tmp_path)
+    project = Project.create(tmp_path / "p.h5")
+    project.add_dataset(raw, binning=2)
+    asked: list[str] = []
+    monkeypatch.setattr(_attachment.QMessageBox, "warning",
+                        lambda *args, **kwargs: asked.append("mismatch"))
+    reads: list[str] = []
+    real_read = _open.load_project_store
+    monkeypatch.setattr(_open, "load_project_store",
+                        lambda path, **kw: reads.append(path) or real_read(path, **kw))
+    window = open_viewer(str(raw), project=project.path)
+    try:
+        assert asked == [], "the registered binning is used, no mismatch"
+        assert window.state.cube.shape == (12, 4, 6)
+        assert len(reads) == 1, "the project is read once"
+    finally:
+        window.close()
+
+
 def test_a_layout_for_a_binned_model_is_drawn_on_the_scan_read_with_its_binning(tmp_path):
     """A production line draws its tablet layout over a new scan read through the public API
     with the model's binning: the image has the prediction map's pixels, so a cell drawn

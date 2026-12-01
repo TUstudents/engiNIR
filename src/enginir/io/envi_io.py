@@ -331,8 +331,10 @@ def _wavelengths_in_nm(header: dict[str, str], bands: int,
     except ValueError as exc:
         log_and_raise("ENVI wavelength list in {} is not numeric", path, error=ENVIError,
                       cause=exc, depth=2)
-    if values.size == 0:
-        return values, "unknown"
+    if values.size == 0:  # band numbers, as the HDF5 reader gives a file without wavelengths
+        logger.warning("{} lists no wavelengths; its bands are numbered 0 to {}", path,
+                       bands - 1)
+        return np.arange(bands, dtype=np.float64), "band_index"
     if values.size != bands:
         log_and_raise("{} lists {} wavelengths for {} bands", path, values.size, bands,
                       error=ENVIError, depth=2)

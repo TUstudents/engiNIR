@@ -48,6 +48,7 @@ from ..prediction import unusual_rois
 from ..validation.outliers import LIMIT_LEVEL
 from ._predict_dialogs import ModelChoice, PredictMapDialog, PredictRoisDialog
 from ._jobs import BackgroundWorker, BusyStatusWidget, start_background_job
+from ._loading import LoadingProgressEvent
 from ._state import ProjectState
 from ._theme import (GUIDE_COLOR, SERIES, heat_colormap, panel_colors, secondary_text_style,
                      value_colormap)
@@ -1665,13 +1666,18 @@ class PredictionView(QWidget):
         state = self.project_state
         extras: dict[str, Any] = {}
         run = state.model_runs.get(model_run_id)
-        sample_set = None if run is None else state.sample_sets.get(run.sample_set_id)
-        if sample_set is not None:
-            values = [state.target_assignments[(roi_id, sample_set.target_id)].value
-                      for roi_id in sample_set.roi_ids
-                      if (roi_id, sample_set.target_id) in state.target_assignments]
-            if values:
-                extras["colour_range"] = (float(min(values)), float(max(values)))
+        if run is not None and state.project is not None:
+            from .._workflow import Model
+
+            # The values the model was fitted on, not today's: an edited value does not
+            # change a fitted model's range (read once per model and session).
+            try:
+                fitted = Model(state.project, run).calibration_range
+            except (KeyError, OSError) as exc:  # a model not (or no longer) in the file
+                logger.warning("No calibration range for model '{}': {}", model_run_id, exc)
+                fitted = None
+            if fitted is not None:
+                extras["colour_range"] = fitted
         means: dict[str, float] = {}
         for prediction, summary in zip(self._roi_predictions, self._roi_summaries, strict=True):
             if prediction.model_run_id == model_run_id:
@@ -1795,7 +1801,10 @@ class PredictionView(QWidget):
             text = f"Service: {phase}"
         if event.message:
             text = f"{text} | {event.message}"
-        self._service_status.set_busy(text)
+        # A bar that fills when the totals are known, busy otherwise.
+        self._service_status.set_progress(LoadingProgressEvent(
+            text, completed=event.completed, total=event.total,
+            indeterminate=event.indeterminate or event.total <= 0))
 
     def _on_prediction_error(self, title: str, message: str) -> None:
         logger.error(

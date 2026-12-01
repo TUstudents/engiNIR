@@ -276,6 +276,8 @@ def test_the_glossary_has_an_entry_for_every_term_of_the_contract():
 MODEL_CALIBRATION_NAMES = {
     "enginir.validation.hotelling_t2(calibration_scores)":
         "the scores of the calibration samples, against which new scores are judged",
+    "enginir.Model.calibration_range":
+        "the range of the reference values the model was calibrated (fitted) on",
 }
 #: Stored values that contain "calibrat": the ROI set (roi-target contract, `job`).
 MODEL_CALIBRATION_VALUES = {"job": {"calibration"}}

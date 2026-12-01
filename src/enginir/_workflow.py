@@ -1404,6 +1404,21 @@ class Model:
                           else "", action, depth=2)
 
     @property
+    def calibration_range(self) -> tuple[float, float] | None:
+        """The lowest and highest reference value the model was fitted on (per ROI), or
+        ``None`` without them.
+
+        From the values stored with the fit, not the current target values: editing a
+        value later does not change the range of a fitted model. Read once per session.
+        """
+        in_memory = (self.record.artifact_refs.get("cv_outputs") or {}).get("y_true_roi")
+        outputs = {"y_true_roi": in_memory} if in_memory is not None \
+            else self._stored_cv_outputs()  # a model fitted this session has them: no read
+        values = np.asarray(outputs.get("y_true_roi", []), dtype=np.float64)
+        values = values[np.isfinite(values)]
+        return None if values.size == 0 else (float(values.min()), float(values.max()))
+
+    @property
     def metrics(self) -> dict[str, Any]:
         """Figures of merit: ROI-level ``rmsecv``, ``r2``, ``bias``, ``rpd``, ``rpiq``,
         and their pixel-level ``pixel_*`` variants."""
@@ -2268,7 +2283,8 @@ def _plan_roi_grid(
             cell_name = name_pattern.format(row=_row_letters(r), column=c + 1,
                                             n=len(cells) + 1, file=file,
                                             name=name or file, folder=folder)
-        except (KeyError, IndexError, ValueError) as exc:
+        except (KeyError, IndexError, ValueError, AttributeError, TypeError) as exc:
+            # {row.x} raises AttributeError, {n[0]} TypeError, {n!z} ValueError
             return [], f"Name pattern {name_pattern!r} is not valid: {exc}"
         cell = GridCell(row=r, column=c, frames=(f0, f0 + width - 1),
                         rows=(r0, r0 + height - 1), name=cell_name, grid=grid)

@@ -200,9 +200,11 @@ def test_open_viewer_logs_project_attach_failure_before_reraise(tmp_path, qapp, 
     viewer = DummyViewer()
     logs: list[tuple[str, tuple[object, ...]]] = []
     monkeypatch.setattr(viewer_mod, "_open_dataset_viewer", lambda *args, **kwargs: viewer)
+    monkeypatch.setattr(viewer_mod, "load_project_store", lambda path: {})
+    monkeypatch.setattr(viewer_mod, "_registered_binning", lambda *args: 1)
     monkeypatch.setattr(
         viewer_mod,
-        "_load_project_into_viewer",
+        "_load_project_store_into_viewer",
         lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("project load boom")),
     )
     monkeypatch.setattr(

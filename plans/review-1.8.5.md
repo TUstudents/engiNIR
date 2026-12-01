@@ -1,7 +1,7 @@
 # 1.8.5: the rest of the review of 2026-11-29
 
-Status: planned 2026-12-01. Phase A done 2026-12-01 (branch `review-1.8.5`); B and C
-open. 1.8.4 fixed the top seven findings. This plan covers
+Status: planned 2026-12-01. Phases A and B done 2026-12-01 (branch `review-1.8.5`);
+C open. 1.8.4 fixed the top seven findings. This plan covers
 the remaining findings that are real. Each fix gets a test that fails when its
 fault is injected (AGENTS.md). One branch, `review-1.8.5`; one PR per phase if
 the diff grows past what one review can read.
@@ -72,45 +72,133 @@ All four findings that were not re-checked before 1.8.4 turned out to be real
 
 ## Phase B: viewer
 
+Checked in the code 2026-12-01. The rule from phase A holds here too: no fix adds a read of
+the project or of a data file where an id, a shape, a header or a cached value settles it,
+and every cache is keyed by what cannot change under it (an id, or a path with its
+modification time and size).
+
 1. **Two windows on one project after a large write** (compaction, ROI or
-   model save). Window B's small edit arrives while A is writing. When A's
-   write ends, A mirrors its stale project and pushes it to B
-   (`ProjectState._written` → `_take_objects_of`). The reread A needed comes
-   only later, by timer, and B now shows the stale value. Fix: in
-   `write_in_background.finished`, when `_reread_needed`, reload A's project
-   before `_written()` pushes it. Test: two `ProjectState`s, an edit in B
-   during A's write, both show the new value at the end.
-2. **The write-progress window blocks every window**
-   (`_write_progress.py`, an application-wide event filter). Fix: block input
-   only for widgets whose `window()` is the writing window (or one of its
-   dialogs). Test: a click in a second window is delivered while the first
-   window writes.
-3. **The Add Dataset preview** plots a reference file of another band count
-   and raises `ValueError` (`_data_files.py`, `check_references`). Fix: compare
-   the band counts and show "has N bands, the file has M" as an invalid
-   reference (OK disabled); likewise for shared references.
+   model save). Window A writes in the background. Meanwhile B makes a small
+   edit, and B's `_written` calls `A._take_objects_of(B)`, which only sets
+   `_reread_needed` because A is writing. When A's write ends,
+   `write_in_background.finished` calls `A._written()`. That mirrors A's
+   project, which lacks B's edit, and pushes it to B through
+   `B._take_objects_of(A)` → `B.project.update_from(A.project)`. B then shows
+   the old value. A reads the file again only later, by timer.
+   - Fix: in `finished`, when `_reread_needed`, call `self.project.reload()`
+     (then clear the flag) before `_written()`. A then holds both writes, and
+     what it pushes to B is the file's state.
+   - Cost: one read of the project's objects (block cache, about 50 reads),
+     only when another window wrote during a large write; otherwise nothing
+     changes. Merging the two workspaces instead would need a three-way
+     merge (deleted objects), which is not worth it for a rare case.
+   - Test: two `ProjectState`s on one file. B sets a value while A's large
+     write is held on an event. Release it; A, B and `Project.open` all show
+     the new value. Fault-injected: without the reload, B shows the old value.
+2. **The write-progress window blocks every window.** The filter in
+   `_write_progress.py` is application-wide and swallows input for every
+   widget that is not part of its dialog.
+   - Fix: swallow an input event only when its widget's `window()` is the
+     writing window or a dialog whose parent chain leads to it; Close stays
+     ignored for the writing window only.
+   - Cost: one parent walk per input event while a write runs, as now.
+   - Test (offscreen): a click on a button of a second window reaches it
+     while the first window writes; a click in the writing window does not.
+     Fault-injected: the old filter.
+3. **The Add Dataset preview raises on a reference with a different band
+   count.** `check_references` plots the reference's mean against the file's
+   wavelengths outside its `try`, so a reference file of another band count
+   raises `ValueError` from matplotlib. The same applies to shared references.
+   - Fix: compare the reference's band count with `self._header.n_bands`
+     before plotting, and show "dark.h5 has 100 bands, the file has 176" as an
+     invalid reference (OK disabled).
+   - Cost: for a reference file, read its header first (no pixels) and
+     refuse before loading it. Also cache the loaded reference and its mean
+     per `(path, mtime_ns, size)`, so switching the choice back and forth
+     does not read the file again (today every `check_references` reloads
+     it).
+   - Test: a reference file of another band count shows the message, OK is
+     disabled and nothing raises; fault-injected: no band check.
 4. **Model checks overstate the ROIs that can be predicted.**
-   `predict.rois_ready` counts every prediction ROI, but `roi_prediction`
-   refuses some (another source format, a missing correction). Fix: keep
-   `prediction.refused` in the `_OUTSIDE` cache, count only the ROIs that can
-   be predicted, and add an attention check `predict.rois_refused` that names
-   the refused ROIs and their reasons.
+   `predict.rois_ready` counts every prediction ROI, although `roi_prediction`
+   refuses some (another source format, a missing correction) and lists them
+   in `RoiPrediction.refused` with reasons.
+   - Fix: keep the refused ROIs and their reasons in the `_OUTSIDE` cache
+     entry next to the outside ones (the prediction is already run there).
+     `predict.rois_ready` counts only the others. A new attention check,
+     `predict.rois_refused`, names the refused ROIs, gives the first reason
+     and offers "Go to ROI".
+   - Cost: none extra. The cache is filled by the same prediction, and its
+     key (project file, model id, ROI id) stays valid: pixels and models never
+     change under their ids.
+   - Test: a project with one prediction ROI of a format the model refuses;
+     the ready check names one ROI fewer and the refused check names it.
+     Fault-injected: the old count.
 5. **`open_viewer(path, project)` with a binned dataset** loads the file
-   unbinned, then reports a shape mismatch and can attach that cube. Fix: read
-   the project first, look up the registered dataset of `path`, and load the
-   file with its binning, as the window's Open does.
-6. **The calibration range follows live target edits.** Fix: take the range
-   from the run's stored calibration values, not from current assignments.
-7. **Duplicate labels in the dataset and model pickers.** Fix: the dialogs
-   return ids. Two equal labels get the file name (dataset) or the fit date
-   (model) added.
+   unbinned, reports a shape mismatch and can attach that cube.
+   - Fix: read the project's metadata first (`load_project_store`, which the
+     attach step reads anyway), find the registered dataset of `path`
+     (`is_data_file_of`), load the file with that dataset's binning, and pass
+     the same store to the attach step, which does not read it again.
+   - Cost: less than now: one project read instead of two, and the cube is
+     read binned. Unbinned it is k² times larger in memory, and it was read
+     only to be refused.
+   - Test: `open_viewer(scan, project)` for a dataset registered with binning
+     2 shows the binned cube with no mismatch dialog. Fault-injected: the old
+     order.
+6. **The calibration range follows live target edits.**
+   `PredictionView._map_extras` takes the colour range from the current
+   target values of the model's calibration set, so editing a value to 75
+   changes the range of a model fitted on 1–6.
+   - Fix: take the range from the model's stored `cv_outputs/y_true_roi`
+     (the values it was fitted on).
+   - Cost: up to 16 ROIs it is an attribute already in memory; above, one
+     small dataset read (a float per ROI), cached per model run id for the
+     process, as `_guidance._OUTSIDE` is (a model never changes under its
+     id). A model fitted in this session has it in memory.
+   - Test: fit on 1–6, then set one value to 75; the map's range stays 1–6.
+     Fault-injected: the live values.
+7. **Duplicate labels in the pickers.** Four `QInputDialog.getItem` pickers
+   (Add ROIs dataset, model choice, Remove dataset, Name dataset) return the
+   chosen text and take the first id with that label. Two datasets labelled
+   alike by hand, or two models of one name (from two handles), make the
+   second unreachable, and Remove dataset can then remove the wrong one.
+   - Fix: one helper, `_choose_id(title, prompt, ids, labels, current)`. It
+     makes repeated labels unique: datasets get their file name, models
+     their fit date, then " (2)", " (3)" if still equal. It returns the id at
+     the chosen index. The four pickers use it.
+   - Cost: none (labels come from the mirror).
+   - Test: two datasets with one label; choosing the second removes the
+     second. Fault-injected: `labels.index`.
 8. **Small items:**
-   - ENVI files without wavelengths get band numbers, as in the headless
-     import, and prediction preflight accepts the unchanged file;
-   - `[]` or `null` in the theme settings falls back to the defaults;
-   - the prediction progress bar is determinate when totals are known;
-   - a grid name pattern such as `{row.x}` is an input error, not an
-     `AttributeError`.
+   - **ENVI files without wavelengths.** The reader returns an empty axis
+     (`_wavelengths_in_nm`), while registration stores band numbers, so the
+     preflight refuses the unchanged file and the viewer and false colour
+     fail on the empty axis. Fix: return `np.arange(bands)` with
+     `x_units="band_index"` and a warning, as the HDF5 reader does. Test: an
+     ENVI file without `wavelength` registers, opens in the viewer, and
+     `check_file` accepts it unchanged. No extra read: the header is read
+     anyway.
+   - **Theme settings that are valid JSON but not an object** (`[]`,
+     `null`) crash `_theme._load_preference` on `.get`. Fix: anything but a
+     dict means the default. Test: both values.
+   - **The prediction progress bar is busy even when totals are known.**
+     `_on_prediction_progress` calls `set_busy`. Fix: call
+     `BusyStatusWidget.set_progress` with the event's completed and total
+     (it already handles both modes). Test: an event 3/10 gives a bar at
+     3 of 10.
+   - **A grid name pattern such as `{row.x}`** raises `AttributeError`
+     (`{column:x}` with a string gives `ValueError`, already caught). Fix:
+     catch `AttributeError` and `TypeError` with the others in the pattern
+     check, so the dialog shows "not valid". Test: `{row.x}` and
+     `{column!z}`.
+
+Docs: `docs/user_guide/viewer.rst`, `docs/api/viewer.rst` and
+`docs/viewer_architecture.md` for items 2, 4 and 7, which users see (keep
+the three in sync, AGENTS.md); the guidance check `predict.rois_refused` in
+the guidance docs. The viewer-workspace-ui contract gets the narrower
+progress-window rule (2) and the unique picker labels (7); coverage rows for
+each.
 
 ## Phase C: numerical APIs
 

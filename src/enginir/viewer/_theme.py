@@ -236,7 +236,7 @@ def load_preference() -> bool:
     except (OSError, ValueError, TypeError) as exc:
         logger.debug("Could not load theme preference from {}: {}", path, exc)
         return True
-    dark = data.get("dark")
+    dark = data.get("dark") if isinstance(data, dict) else None  # `[]`, `null`: the default
     return True if not isinstance(dark, bool) else dark
 
 

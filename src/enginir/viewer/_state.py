@@ -823,6 +823,11 @@ class ProjectState(QObject):
             self.writing = False
             progress.close()
             if self.project is not None:
+                if self._reread_needed:
+                    # Another window wrote meanwhile: this project lacks its edits, so read
+                    # the file before this window's copy is mirrored and given to the others.
+                    self._reread_needed = False
+                    self.project.reload()
                 self._written()
             for signal, args in deferred:
                 if signal is not _MIRRORED:
