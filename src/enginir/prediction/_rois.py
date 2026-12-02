@@ -24,6 +24,7 @@ from .._logging import get_logger
 from ..io.project_store import (
     iter_roi_reference_spectra,
     load_model_run_artifact_refs,
+    load_model_run_diagnostics,
     load_roi_spectra_batch,
 )
 from ..preprocessing import PreprocessingRecipe
@@ -301,9 +302,10 @@ def layout_roi_prediction(
 
 
 def _training_diagnostics(project_path: str, model_run: ModelRun) -> dict[str, Any]:
-    """The model's stored training diagnostics (empty when it has none)."""
-    return (load_model_run_artifact_refs(project_path, model_run.model_run_id,
-                                         keys=("diagnostics",)).get("diagnostics") or {})
+    """The per-ROI training diagnostics an ROI prediction uses (empty when the model has
+    none); not the per-pixel arrays of the group, which grow with the calibration pixels."""
+    return load_model_run_diagnostics(project_path, model_run.model_run_id,
+                                      ("roi_share_above_dcrit", "roi_scores"))
 
 
 def _empty_prediction(model_run: ModelRun, model_name: str, target_id: str,

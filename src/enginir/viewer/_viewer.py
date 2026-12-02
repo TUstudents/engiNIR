@@ -2691,11 +2691,21 @@ class HSIViewer(QMainWindow):
 
         record = self.project_state.datasets.get(dataset_id)
         binning = 1 if record is None else record.binning
+        project = self.project_state.project
+
+        def loaded(data: Any) -> None:
+            # File > Open Project can run while a scan loads (minutes on a network drive):
+            # the file of the project left meanwhile is not shown in the new one.
+            if self.project_state.project is not project \
+                    or dataset_id not in self.project_state.datasets:
+                logger.info("The file {} was loaded after another project was opened; not shown",
+                            path)
+                return
+            self._apply_data_file(dataset_id, data)
+
         self._data_file_job = start_background_job(
             owner=self, fn=lambda: load_spectra(path, binning=binning, progress=progress),
-            on_success=lambda data: self._apply_data_file(dataset_id, data),
-            on_error=self._data_file_failed,
-            on_finished=finished)
+            on_success=loaded, on_error=self._data_file_failed, on_finished=finished)
 
     def locate_data_file(self, dataset_id: str, path: str | None = None) -> bool:
         """Point a moved data file at its new location, then show it.

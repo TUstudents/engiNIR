@@ -822,3 +822,37 @@ def test_the_second_of_two_datasets_named_alike_is_the_one_removed(qapp, tmp_pat
     finally:
         window.close()
     assert unique_labels(["x", "x", "y"], ["a", "a", "b"]) == ["x (a) #1", "x (a) #2", "y"]
+
+
+def test_a_data_file_loaded_after_another_project_was_opened_is_not_shown(
+        qapp, two_file_project, tmp_path, monkeypatch):
+    """A scan takes minutes on a network drive and File > Open Project can run meanwhile:
+    the scan of the project left is dropped, not applied to the new one (KeyError)."""
+    import threading
+
+    from enginir import Project
+    from enginir.viewer import _viewer, open_project
+
+    project_path, paths = two_file_project
+    release = threading.Event()
+    real = _viewer.load_spectra
+
+    def held(path, **kwargs):
+        release.wait(30)
+        return real(path, **kwargs)
+
+    monkeypatch.setattr(_viewer, "load_spectra", held)
+    window = open_project(project_path)
+    try:
+        dataset_id = next(iter(window.project_state.datasets))
+        window.show_dataset(dataset_id)
+        other = Project.create(tmp_path / "other.h5")
+        window.project_state.open_project(str(other.path))
+        release.set()
+        window.wait_for_data_file()
+        qapp.processEvents()
+        assert window.project_state.datasets == {}
+        assert not window.has_attached_dataset(), "the old project's scan is not shown"
+    finally:
+        release.set()
+        window.close()

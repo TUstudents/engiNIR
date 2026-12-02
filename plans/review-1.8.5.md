@@ -3,7 +3,7 @@
 Status: planned 2026-12-01. Phases A, B and C done 2026-12-01 (merged, PR #34);
 C1 decided by the user: refuse (a). Phase D (the whole-repo review of 2026-12-02)
 decided and done 2026-12-02 (branch `review-1.8.5-d`); phase E (the second
-review) decided 2026-12-02, open. 1.8.4 fixed the top seven findings. This plan covers
+review) decided and done 2026-12-02 (same branch). 1.8.4 fixed the top seven findings. This plan covers
 the remaining findings that are real. Each fix gets a test that fails when its
 fault is injected (AGENTS.md). One branch, `review-1.8.5`; one PR per phase if
 the diff grows past what one review can read.

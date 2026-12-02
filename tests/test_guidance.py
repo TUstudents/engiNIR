@@ -383,3 +383,27 @@ def test_a_refused_roi_added_later_keeps_the_outside_check(tmp_path):
     checks = _by_id(project.checks())
     assert "predict.rois_refused" in checks
     assert "predict.rois_outside" in checks, f"still judged by '{model.name}'"
+
+
+def test_the_distance_share_counts_the_pixels_the_exclusion_removed(tmp_path):
+    """Each ROI's share above DCrit is over all its drawn pixels; weighting it by the kept
+    pixels only understated the model's share (21.5 % read as 13.4 %, "ok")."""
+    from tests._scans import tray_project
+
+    project, _dataset, _path = tray_project(tmp_path)
+    model = project.fit("API", n_components=2, cv=3)
+    roi_ids = np.array([f"r{i}" for i in range(10)])
+    key = (str(project.path), model.record.model_run_id)
+    guidance._STORED[(*key, "diagnostics")] = {
+        "roi_ids": roi_ids,
+        "roi_share_above_dcrit": np.array([0.6] * 3 + [0.05] * 7),
+        "roi_score_pixels": np.array([400] * 3 + [950] * 7)}
+    guidance._STORED[(*key, "exclusion")] = {
+        "roi_ids": roi_ids, "counts": np.array([600] * 3 + [50] * 7)}
+    try:
+        check = guidance._distance_check(model)
+    finally:
+        guidance._STORED.pop((*key, "diagnostics"), None)
+        guidance._STORED.pop((*key, "exclusion"), None)
+    assert check is not None and check.severity == "attention"
+    assert check.message.startswith("21.5 %")

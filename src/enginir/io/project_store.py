@@ -1171,6 +1171,20 @@ def load_model_run_artifact_refs(
         return read_mapping(artifact_group, keys=None if keys is None else set(map(str, keys)))
 
 
+def load_model_run_diagnostics(path: PathLike, model_run_id: str,
+                               keys: Iterable[str]) -> dict[str, Any]:
+    """Only the members ``keys`` of a model run's ``artifact_refs/diagnostics``.
+
+    The group also holds per-pixel arrays (scores, T², DModX of every calibration
+    pixel); callers that need per-ROI values read just those.
+    """
+    with _open_project(path) as f:
+        group = _object_group(f, "model_runs", model_run_id).get("artifact_refs/diagnostics")
+        if not isinstance(group, h5py.Group):
+            return {}
+        return read_mapping(group, keys=set(map(str, keys)))
+
+
 def load_model_run_prediction_artifact(path: PathLike, model_run_id: str, *,
                                        active: bool = False) -> dict[str, Any]:
     """Return the ``prediction_model`` artifact needed to apply a saved model run.
@@ -1677,6 +1691,7 @@ __all__ = [
     "is_project_file",
     "iter_roi_reference_spectra",
     "load_model_run_artifact_refs",
+    "load_model_run_diagnostics",
     "load_model_run_prediction_artifact",
     "load_prediction_run_artifact_refs",
     "load_prediction_spatial_map_preview",

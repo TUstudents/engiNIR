@@ -220,3 +220,25 @@ def test_check_file_gives_the_refusal_of_predict_without_predicting(tray, tmp_pa
     assert model.check_file(path) is None
     model.retire("replaced")
     assert "is retired" in (model.check_file(new) or "")
+
+
+def test_predicting_rois_reads_only_the_per_roi_training_diagnostics(tray, monkeypatch):
+    """The model's diagnostics also hold per-pixel arrays of every calibration pixel; an ROI
+    prediction reads only the per-ROI shares and scores it uses."""
+    import h5py
+
+    project, _dataset, _path = tray
+    model = project.fit("API", n_components=2, cv=3)
+    read: list[str] = []
+    real = h5py.Dataset.__getitem__
+
+    def recording(self, key):
+        read.append(self.name)
+        return real(self, key)
+
+    monkeypatch.setattr(h5py.Dataset, "__getitem__", recording)
+    prediction = model.roi_prediction()
+    assert prediction.pixels and prediction.training_share_range is not None
+    diagnostics = [name for name in read if "/artifact_refs/diagnostics/" in name]
+    assert not any(name.rsplit("/", 1)[1] in ("x_scores_", "scores_", "t2", "dmodx")
+                   for name in diagnostics), diagnostics

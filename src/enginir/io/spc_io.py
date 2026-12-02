@@ -51,7 +51,7 @@ _X_TYPES: dict[int, tuple[str, str]] = {
     10: ("chemical shift", "ppm"),
     11: ("time", "d"),
     12: ("time", "a"),
-    13: ("raman shift", "cm-1"),
+    13: ("raman shift", "raman_shift"),  # relative to the laser line: never converted to nm
     14: ("energy", "eV"),
 }
 
@@ -155,8 +155,10 @@ def load_spc(path: str | os.PathLike[str]) -> SpectralData:
                 )
             y_data = read_exact(f, bytes_per_value * n_points, f"Y values of spectrum {index}",
                                 SPCError)
-            # The sub-header exponent applies when the main header leaves it at 0.
-            exponent = sub_exponent if header["fexp"] == 0 else header["fexp"]
+            exponent = _exponent(header["fexp"], sub_exponent, multi=bool(flags & _TMULTI))
+            if exponent == _FEXP_FLOAT32 and flags & _TSPREC:
+                log_and_raise("{}: spectrum {} is marked as float32 and as 16-bit values; the "
+                              "file is inconsistent", path, index, error=SPCError)
             spectra[index] = _decode_y_values(y_data, exponent, sixteen_bit=bool(flags & _TSPREC))
 
         log_text = _read_log_text(f, header["flogoff"])
@@ -219,6 +221,18 @@ def _decode_date(packed: int) -> str | None:
         logger.warning("SPC date field 0x{:08X} is not a valid date; ignoring it", packed)
         return None
     return timestamp.isoformat()
+
+
+def _exponent(main: int, sub: int, *, multi: bool) -> int:
+    """The Y exponent of one spectrum (Galactic ``spc.h``).
+
+    In a multi-spectrum file (``TMULTI``) each spectrum has its own ``subexp``, and the
+    main ``fexp`` is the fallback for writers that leave ``subexp`` at 0. In a single
+    spectrum file the main ``fexp`` applies, and ``subexp`` when ``fexp`` is 0.
+    """
+    if multi:
+        return sub if sub != 0 or main == 0 else main
+    return sub if main == 0 else main
 
 
 def _decode_y_values(data: bytes, exponent: int, *, sixteen_bit: bool) -> np.ndarray:

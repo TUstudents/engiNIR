@@ -179,9 +179,10 @@ def _build_spc_header(
     return bytes(buf)
 
 
-def _build_spc_sub_header(index: int = 0, subnpts: int = 0) -> bytes:
+def _build_spc_sub_header(index: int = 0, subnpts: int = 0, subexp: int = 0) -> bytes:
     buf = bytearray(32)
     buf[0] = 0x80
+    struct.pack_into("b", buf, 1, subexp)
     struct.pack_into("<H", buf, 2, index)
     struct.pack_into("<I", buf, 16, subnpts)
     return bytes(buf)
@@ -231,17 +232,25 @@ def _build_spa_file(
     x_last: float,
     y_values: np.ndarray,
     title: str = "Test Spectrum",
-    data_type_code: int = 13,
+    data_type_code: int = 17,
+    x_unit_code: int = 1,
 ) -> bytes:
-    data_offset = 580
-    buf = bytearray(data_offset)
-    buf[0:30] = title.encode("latin-1")[:30].ljust(30, b"\x00")
-    buf[32:60] = b"Thu Jan 08 10:15:00 2026".ljust(28, b"\x00")
-    struct.pack_into("<H", buf, 60, data_type_code)
-    struct.pack_into("<f", buf, 564, x_first)
-    struct.pack_into("<f", buf, 568, x_last)
-    struct.pack_into("<I", buf, 572, npts)
-    struct.pack_into("<I", buf, 576, data_offset)
+    """An SPA file in the layout the open OMNIC readers document: a key directory at 304
+    (key 2: the header at 560, key 3: the data), as OMNIC places them."""
+    header_at, data_at = 560, 2048
+    buf = bytearray(data_at)
+    buf[30:30 + len(title)] = title.encode("latin-1")
+    struct.pack_into("<I", buf, 296, 3_976_000_000)  # 2025-12-28, seconds since 1899-12-31
+    for index, (key, values) in enumerate(((2, (header_at,)), (3, (data_at, 4 * npts)),
+                                           (27, (1800, 10)), (1, ()))):
+        entry = 304 + 16 * index
+        buf[entry] = key
+        if values:
+            struct.pack_into(f"<{len(values)}I", buf, entry + 2, *values)
+    struct.pack_into("<I", buf, header_at + 4, npts)
+    buf[header_at + 8] = x_unit_code
+    buf[header_at + 12] = data_type_code
+    struct.pack_into("<ff", buf, header_at + 16, x_first, x_last)
     return bytes(buf) + y_values.astype("<f4").tobytes()
 
 
@@ -475,15 +484,40 @@ def test_spc_decodes_scaled_integer_y_values(tmp_path, flags, exponent, dtype, s
     np.testing.assert_allclose(load_spc(path).X[0], values * scale)
 
 
+def test_spc_scales_each_spectrum_of_a_multi_file_by_its_own_exponent(tmp_path):
+    """spc.h: a multi-spectrum file's sub-headers carry each spectrum's exponent; the main
+    exponent is the fallback for a sub-header left at 0. Float32 with 16-bit is refused."""
+    from enginir.io import SPCError, load_spc
+
+    values = np.full(4, 2 ** 22, dtype="<i4")
+    header = _build_spc_header(4, 1000.0, 1003.0, fnsub=3, ftflgs=0x04, fexp=10)
+    body = b"".join(_build_spc_sub_header(i, subexp=subexp) + values.tobytes()
+                    for i, subexp in enumerate((10, 12, 0)))
+    path = tmp_path / "multi.spc"
+    path.write_bytes(header + body)
+    np.testing.assert_allclose(load_spc(path).X[:, 0], [1.0, 4.0, 1.0])
+
+    odd = tmp_path / "odd.spc"
+    odd.write_bytes(_build_spc_header(4, 1000.0, 1003.0, ftflgs=0x01, fexp=0x80)
+                    + _build_spc_sub_header() + np.ones(4, "<i2").tobytes())
+    with pytest.raises(SPCError, match="float32 and as 16-bit"):
+        load_spc(odd)
+
+
 def test_spc_reports_raman_shift_axis_and_rejects_per_spectrum_x_arrays(tmp_path):
     from enginir.io import SPCError, load_spc
 
     y = np.ones(4, dtype="<f4").tobytes()
     raman = tmp_path / "raman.spc"
     raman.write_bytes(_build_spc_header(4, 100.0, 400.0, fxtype=13) + _build_spc_sub_header() + y)
-    meta = load_spc(raman).meta
-    assert (meta["x_label"], meta["x_units"]) == ("raman shift", "cm-1")
+    data = load_spc(raman)
+    meta = data.meta
+    # A Raman shift is relative to the laser line: kept as it is, never 1e7 / x in nm.
+    assert (meta["x_label"], meta["x_units"]) == ("raman shift", "raman_shift")
     assert meta["timestamp"] is None
+    from enginir.prediction import spectral_axis_in_nm
+
+    np.testing.assert_allclose(spectral_axis_in_nm(data.wavelengths, meta)[0], [100, 200, 300, 400])
 
     xyxy = tmp_path / "xyxy.spc"
     xyxy.write_bytes(_build_spc_header(4, 1.0, 4.0, ftflgs=0x40 | 0x04) + _build_spc_sub_header()
@@ -955,8 +989,32 @@ def test_load_spa_reads_values_wavelengths_and_metadata(synthetic_spa):
     assert data.wavelengths[-1] == pytest.approx(x_last, rel=1e-4)
     np.testing.assert_allclose(data.X[0], y, atol=1e-6)
     assert data.meta["title"] == "NIR Test"
-    assert data.meta["date"] == "Thu Jan 08 10:15:00 2026"  # not run into the type code
-    assert data.meta["data_type"] == "absorbance"
+    assert data.meta["date"].startswith("2025-12-28")
+    assert data.meta["data_type"] == "absorbance" and data.meta["x_units"] == "cm-1"
+
+
+def test_load_spa_keeps_a_raman_shift_and_refuses_what_it_cannot_read(tmp_path):
+    """A Raman shift is relative to the laser line: kept, never converted to nm. A file
+    without the directory's header or data, or cut short, is refused saying why."""
+    from enginir.io.spa_io import SPAError, load_spa
+    from enginir.prediction import spectral_axis_in_nm
+
+    y = np.linspace(0.0, 1.0, 50).astype(np.float32)
+    raman = tmp_path / "raman.spa"
+    raman.write_bytes(_build_spa_file(50, 500.0, 1500.0, y, data_type_code=31, x_unit_code=32))
+    data = load_spa(str(raman))
+    assert data.meta["x_units"] == "raman_shift" and data.meta["data_type"] == "raman_intensity"
+    np.testing.assert_allclose(spectral_axis_in_nm(data.wavelengths, data.meta)[0],
+                               data.wavelengths)
+
+    no_directory = tmp_path / "old.spa"
+    no_directory.write_bytes(bytes(600) + y.tobytes())
+    with pytest.raises(SPAError, match="no spectrum header .* and no intensities"):
+        load_spa(str(no_directory))
+    cut = tmp_path / "cut.spa"
+    cut.write_bytes(_build_spa_file(50, 4000.0, 400.0, y)[:-40])
+    with pytest.raises(SPAError, match="truncated: 50 points need 200 bytes"):
+        load_spa(str(cut))
 
 
 def test_load_jcamp_reads_xy_variants_multiblock_and_yfactor(tmp_path):

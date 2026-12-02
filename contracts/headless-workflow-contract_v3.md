@@ -344,7 +344,7 @@ viewer, scripts and reports show their results and add none of their own.
   label and arguments. The caller decides whether and how to run it.
   Actions: `add_dataset`, `locate_dataset`, `add_roi`, `add_target`,
   `edit_values`, `edit_samples`, `select_roi`, `fit`, `fit_again`, `refit`,
-  `show_page`, `predict_rois`.
+  `show_page`, `predict_rois`, `set_wavelengths`.
 - **Order:** by step, in the order above; within a step in a fixed order, so
   two calls on an unchanged project return equal lists.
 
@@ -354,7 +354,7 @@ Checks (id, severity when not `ok`):
 |---|---|---|---|
 | `data.none` | no dataset | attention | `add_dataset` |
 | `data.files_missing` / `data.files_found` | dataset files not found / all found | attention | `locate_dataset` |
-| `data.no_wavelengths` | datasets whose ROIs have the band index 0 … n − 1 as wavelengths | info | |
+| `data.no_wavelengths` | datasets whose ROIs have the band index 0 … n − 1 as wavelengths; when exactly one wavelength table fits a band count, it is named | info | `set_wavelengths` with that table and its datasets (none without one) |
 | `rois.none` / `rois.present` | datasets but no ROI / counts per job | attention | `add_roi` |
 | `values.no_target` | calibration ROIs but no target | attention | `add_target` |
 | `values.missing` / `values.complete` | calibration ROIs without a value for a target; blocking with fewer than 2 values | attention or blocking | `edit_values` |
