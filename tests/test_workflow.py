@@ -121,6 +121,33 @@ def test_typed_writes_check_ids_not_names(tmp_path):
     assert sum(r.name == "s0" for r in project.workspace.rois.values()) == 2
 
 
+@pytest.mark.parametrize("per_sensor_pixel", [False, True])
+def test_an_roi_takes_its_reference_pixels_from_per_band_or_per_pixel_references(
+        tmp_path, per_sensor_pixel):
+    """References ``(bands,)`` hold for every pixel; ``(height, bands)`` per sensor row."""
+    from dataclasses import replace
+
+    from enginir._workflow import make_roi, read_frames
+
+    _project, scan = labelled_project(tmp_path)
+    height, n_bands = scan.record.cube_shape[1:]
+    shape = (height, n_bands) if per_sensor_pixel else (n_bands,)
+    dark = np.arange(np.prod(shape), dtype=np.float32).reshape(shape)
+    white = dark + 1000.0
+    correction = replace(scan.reference_correction, mode="dark_white_reference",
+                         dark_ref_data=dark, white_ref_data=white, black_level=None,
+                         white_level=None, dark_ref_source="d.h5", white_ref_source="w.h5",
+                         output_signal_unit="Reflectance")
+    _roi, spectra, refs = make_roi(scan.record, correction, name="r", frames=(0, 1),
+                                   rows=(1, 2), pixels=read_frames(scan.path, 0, 1))
+    assert refs is not None
+    expected = np.tile(dark[1:3], (2, 1)) if per_sensor_pixel \
+        else np.broadcast_to(dark, spectra.shape)
+    assert refs[0].shape == spectra.shape
+    np.testing.assert_array_equal(refs[0], expected)
+    np.testing.assert_array_equal(refs[1] - refs[0], 1000.0)
+
+
 def test_a_registered_file_is_reused_and_a_changed_one_refused(tmp_path):
     project = Project.create(tmp_path / "project.h5")
     path = scan_file(tmp_path / "scan.h5")

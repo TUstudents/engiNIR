@@ -71,8 +71,13 @@ def _number(values: dict[str, Any], key: str) -> float | None:
     value = values.get(key)
     if value is None:
         return None
-    value = float(np.asarray(value))
-    return value if np.isfinite(value) else None
+    try:  # optional display data: a malformed value means no such interval, not a failure
+        number = float(np.asarray(value))
+    except (TypeError, ValueError):
+        logger.warning("The model's {} is not a number ({!r}); its prediction intervals are left "
+                       "out", key, value)
+        return None
+    return number if np.isfinite(number) else None
 
 
 def roi_score_statistics(roi_scores: np.ndarray | None,
@@ -107,8 +112,11 @@ def interval_inputs(metrics: dict[str, Any] | None, model_blob: dict[str, Any] |
     if len(blob.get("target_names") or [None]) != 1:
         return None  # intervals are for single-target regression runs
     a = int(np.asarray(n_components))
+    rois = _number(metrics, "n_rois")  # display data, like the RMSEs below
+    if rois is None:
+        return None
     inputs = IntervalInputs(
-        n_components=a, n_train=int(np.asarray(n_train)), n_rois=int(n_rois),
+        n_components=a, n_train=int(np.asarray(n_train)), n_rois=int(rois),
         pixel_rmsee=_number(metrics, "pixel_rmsee"), rmsee=_number(metrics, "rmsee"),
         t2_crit=_number(blob, "t2_crit_095"), dcrit=_number(blob, "dcrit_095"),
         roi_scores=roi_score_statistics(roi_scores, a))

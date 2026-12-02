@@ -763,7 +763,9 @@ either written in one operation or staged:
 - the staged write path creates `/staging/{prediction_run_id}/`, writes the
   artifact datasets and chunks there, and finalizes by moving the group to
   `/predictions/{prediction_run_id}/` (a rename inside the file) after all
-  required artifact writes and metadata succeeded
+  required artifact writes and metadata succeeded; the writer counts the
+  rows it wrote, and finalizing refuses a run with rows missing, which stays
+  staged (decided 2026-12-01)
 - `/predictions` therefore only ever holds complete runs; there is no
   lifecycle status attribute
 - a failed or canceled staged write deletes its staging group
@@ -787,6 +789,11 @@ Persist as datasets:
 - dataset ids where array form is useful
 - fitted numeric artifacts
 - prediction vectors/maps/previews
+
+A numeric vector of up to 16 values (`MAX_ATTRIBUTE_VECTOR`), such as the
+wavelengths of a 12-band camera or the `y_pred` of a small prediction, is
+stored as an attribute of its group instead. Every reader and every writer
+that updates a vector in place accepts both forms (decided 2026-12-01).
 
 v3 hydration rule:
 
@@ -861,7 +868,10 @@ malformed:
 - every id and every reference between objects
 - datasets and their reference corrections (with `active_reference_correction_id`)
 - ROIs: spectra, wavelengths, `spatial_bounds`, `n_pixels`, reference
-  snapshots, `job`, `dataset_id`, `reference_correction_id`
+  snapshots, `job`, `dataset_id`, `reference_correction_id`; the bounds hold
+  exactly `n_pixels` pixels (an ROI is a rectangle of its dataset's binned
+  cube), and an ROI whose reference correction has reference spectra has its
+  `reference_spectra` (decided 2026-12-01)
 - targets and target values
 - every recipe field (Object identity rules §4)
 - input contracts
@@ -870,11 +880,14 @@ malformed:
   executable model in `artifact_refs/prediction_model` (coefficients,
   intercept, wavelengths, target names, projection data with the limits at
   SIMCA's 0.95 level `dcrit_095` and `t2_crit_095`, and the MSC/EMSC state its
-  recipe needs; `dcrit_099` and `t2_crit_099` are display data); the members
-  are checked by name when the project
-  opens (a short vector may be an attribute), the arrays are read when the
-  model is used
-- stored predictions: their references, `y_pred`, its shapes and dtype
+  recipe needs, per step; `dcrit_099` and `t2_crit_099` are display data);
+  the members are checked by name when the project opens (a short vector may
+  be an attribute), and their shapes by shape alone: the per-band vectors,
+  the coefficients and the projection have one band count, the projection and
+  `score_variances` one component count (decided 2026-12-01). The arrays are
+  read when the model is used
+- stored predictions: their references, `y_pred` (refused at open when
+  missing, decided 2026-12-01), its shapes and dtype
   (`docs/hdf5_format.md` §3.9)
 
 **Display data:** metrics, the component curve, the calibration

@@ -73,6 +73,29 @@ def test_a_model_of_many_bands_gets_its_limits_too(tmp_path):
     Project.open(converted)
 
 
+def test_a_sample_named_like_an_old_value_keeps_its_name(tmp_path):
+    """Only the attributes that held the old mode value are renamed, not a user's text."""
+    source = copy_old_project(tmp_path)
+    with h5py.File(source, "r+") as f:
+        roi_id = next(iter(f["rois"]))
+        f["rois"][roi_id].attrs["sample"] = "precalibrated_import"
+    converted = migrate_project(source, source.with_name("converted.h5"))
+    assert Project.open(converted).workspace.rois[roi_id].sample == "precalibrated_import"
+
+
+def test_a_renamed_mode_attribute_gets_the_renamed_value_too(tmp_path):
+    """A prediction's ``@calibration_mode`` becomes ``@correction_mode``, and its old value
+    ``precalibrated_import`` becomes ``already_corrected`` there too."""
+    path = tmp_path / "minimal.h5"
+    with h5py.File(path, "w") as f:
+        f.create_group("project_meta")
+        f.create_group("predictions/run").attrs["calibration_mode"] = "precalibrated_import"
+    _migrate._rename(path)
+    with h5py.File(path, "r") as f:
+        attrs = f["predictions/run"].attrs
+        assert "calibration_mode" not in attrs and attrs["correction_mode"] == "already_corrected"
+
+
 def test_the_command_converts_and_reports_errors(tmp_path, capsys):
     source = copy_old_project(tmp_path)
     target = source.with_name("converted.h5")

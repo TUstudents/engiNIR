@@ -136,7 +136,10 @@ Consequences for readers:
 
 - contract field names are stable, but a small vector may be an attribute while
   a larger vector is a dataset
-- readers must handle both HDF5 attrs and datasets for array-like metadata
+- readers must handle both HDF5 attrs and datasets for array-like metadata,
+  and so must a writer that updates a vector in place (Set Wavelengths on a
+  dataset of 16 bands or fewer, the `y_pred` of a prediction of 16 pixels or
+  fewer)
 - object ids are represented by their group names, not duplicated as required
   child fields
 - no Python pickle state is part of the v3 project schema
@@ -275,8 +278,8 @@ offset and microseconds, e.g. `2026-11-12T09:56:05.852000+00:00`.
     ├── @black_level         NaN when the mode does not use it
     ├── @white_level         NaN when the mode does not use it
     ├── @created_at
-    ├── dark_ref_data        embedded reference array; empty when not used
-    └── white_ref_data       embedded reference array; empty when not used
+    ├── dark_ref_data        embedded reference array; absent when not used
+    └── white_ref_data       embedded reference array; absent when not used
 ```
 
 A dataset's wavelengths are in nm. A file whose reader gives the axis in
@@ -695,6 +698,9 @@ Every PLS and PCR model (§7.4). One entry per number of components
 ```text
 n_components             int, 1 .. Amax
 rmsecv                   ROI-level RMSECV
+press                    PRESS = R · RMSECV², the F-test's guard (engiNIR 1.8.5;
+                         display data: older models have none, and their F-test
+                         guard takes the fold groups for R)
 rmsecv_se                its standard error
 q2                       Q² per component
 q2_cum                   Q²(cum)
@@ -775,6 +781,9 @@ loss does not stop the project from opening: the reader logs one warning,
 and only `discard_staged_predictions()` deletes it (a write, which never
 touches `/predictions`). Staging refuses an id that already exists in
 `/predictions` or `/staging`; one writer at a time works on a project file.
+While it writes, the staged `y_pred` carries `@rows_written`; finalizing
+refuses a run with rows missing (the run stays staged) and removes the
+attribute.
 
 Core attributes decide whether the run is read (a missing one refuses the
 project); the others are telemetry: written by the writers, tolerated when

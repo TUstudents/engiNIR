@@ -125,8 +125,15 @@ def choose_components(curve: Mapping[str, Any], rule: str = "one_se", *,
         from scipy.stats import f as f_distribution
 
         critical = float(f_distribution.ppf(1.0 - F_TEST_ALPHA, n_samples, n_samples))
-        # PRESS(a) / PRESS(a*) = (RMSECV(a) / RMSECV(a*))²; a* itself always passes.
-        if rmsecv[best] ** 2 < 1e-10:
+        # PRESS(a) / PRESS(a*) = (RMSECV(a) / RMSECV(a*))²; a* itself always passes. The
+        # guard is on PRESS = R · RMSECV² (contract §7.4). A curve without its PRESS (stored
+        # before 1.8.5) takes the fold groups for R: exact when each ROI is its own group,
+        # otherwise an approximation, which matters only near 1e-10.
+        press = np.asarray(curve["press"], dtype=np.float64) if "press" in curve \
+            else n_samples * rmsecv ** 2
+        if press.shape != rmsecv.shape:
+            log_and_raise("curve[`press`] must match curve[`rmsecv`]")
+        if press[best] < 1e-10:
             logger.warning("f_test: the lowest PRESS is (almost) zero; choosing {} components",
                            best + 1)
             return best + 1

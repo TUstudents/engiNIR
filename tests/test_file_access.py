@@ -97,7 +97,12 @@ def test_a_read_waits_for_a_write_and_new_reads_wait_behind_a_waiting_write(tmp_
     for thread in (first_reader, edit, late_reader):
         thread.join(10)
     assert "error" not in edited and "error" not in late
-    assert edited["at"] <= late["at"], "the edit is not starved by later reads"
+    # The late read sees the edit: it waited behind it (timestamps taken after the calls
+    # return can come in either order under load).
+    values = [assignment["value"]
+              for assignments in late["result"]["target_assignments"].values()
+              for roi_id, assignment in assignments.items() if roi_id == roi.roi_id]
+    assert values == [3.0], "the edit is not starved by later reads"
 
 
 def test_a_thread_that_reads_cannot_write_and_says_so(tmp_path):
@@ -129,3 +134,22 @@ def test_a_read_inside_the_threads_own_write_uses_hdf5s_open_file(tmp_path, monk
     assert opened == []
     store.load_project_store(project.path)
     assert opened == [project.path], "outside a write: the block cache"
+
+
+def test_a_write_is_not_held_up_by_a_suspended_reference_iterator(tmp_path):
+    """Between the items of ``iter_roi_reference_spectra`` the file is closed: an edit
+    of another thread goes ahead, and a read of the loop's own thread cannot deadlock
+    with it."""
+    from ._scans import every_stored_object_project
+
+    path = every_stored_object_project(tmp_path)
+    project = Project.open(path)
+    roi_ids = [roi.roi_id for roi in project.workspace.rois.values()]
+    dataset_id = next(iter(project.workspace.datasets))
+    references = store.iter_roi_reference_spectra(path, roi_ids)
+    next(references)
+    edit, outcome = _in_thread(lambda: store.save_dataset_label(path, dataset_id, "edited"))
+    edit.join(5)
+    assert not edit.is_alive() and "error" not in outcome, "the edit waited for the loop"
+    assert len(list(references)) == len(roi_ids) - 1
+    assert store.load_project_store(path)["datasets"][dataset_id]["label"] == "edited"

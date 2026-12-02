@@ -205,6 +205,7 @@ def curve_from(*, errors: np.ndarray, y_roi: np.ndarray, rss_roi: np.ndarray,
     curve: dict[str, Any] = {
         "n_components": np.arange(1, errors.shape[1] + 1, dtype=np.int64),
         "rmsecv": rmsecv,
+        "press": press,  # the F-test's guard is on PRESS (model-run contract §7.4)
         "rmsecv_se": se,
         "q2": 1.0 - _ratio(press, previous, "RSS of the previous component count"),
         "q2_cum": 1.0 - _ratio(press, np.full_like(press, ss), "the reference spread"),

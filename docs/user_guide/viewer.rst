@@ -130,7 +130,9 @@ Example Project**) has five synthetic tablet scans with a fitted model:
 each calibration scan holds tablets with different numbers of layers, and
 each tablet is its own sample. It opens with one open check, in the Predict
 step: the prediction tablet P_T4 lies outside the model (**Go to ROI**
-shows it). It is
+shows it). A prediction ROI that the newest model cannot predict at all (its
+dataset has another source format or a reference correction the model cannot
+use) is named in a check of its own, with the reason. It is
 created on first use in the settings folder; the fastest way to see how
 everything works.
 
@@ -515,7 +517,8 @@ a prediction; when they differ from the model's, the **Wavelengths** row
 warns with the largest difference. Models with MSC or EMSC apply the
 preprocessing state stored at calibration.
 
-The map's color scale is the target's range in the model's calibration values;
+The map's color scale is the target's range in the model's calibration values,
+the values it was fitted on (a value edited later does not change it);
 predictions below and above it have their own colors (violet, pink), so the
 substrate and other material the model never saw do not flatten the scale.
 **Color scale** in the Prediction settings (or **Color limits...** in the map's ⋯
@@ -602,7 +605,8 @@ Storing ROIs, saving a fitted model and **File > Compact Project** write
 megabytes into the project; on a network drive that takes seconds per ROI or
 model. Meanwhile the window takes no input and, after a moment, a progress
 window says what is written ("Storing 5 ROIs in the project…"); nothing can be
-edited until it has ended. Small edits (a value, a sample label, the set of an
+edited in that window until it has ended. Other windows stay usable, and an
+edit made in another window of the same project meanwhile is kept in both. Small edits (a value, a sample label, the set of an
 ROI, a name) show at once and are written in the background, in the order you
 made them; if one cannot be written (the drive went away), a message says which
 edits were not stored and the window shows the project as it is on disk.

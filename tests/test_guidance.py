@@ -308,3 +308,61 @@ def test_prediction_rois_within_the_model_are_said_to_be(tmp_path):
     assert ready.message.endswith(f"; all lie within '{model.name}'.")
     (fast,) = _by_id(project.checks(predict=False))["predict.rois_ready"]
     assert "all lie within" not in fast.message, "not claimed without predicting"
+
+
+def test_a_prediction_roi_the_model_refuses_is_named_not_counted_as_ready(tmp_path):
+    """An ROI of an already corrected dataset, for a model of reflectance from references:
+    the run refuses it, so the checks name it with the reason and count only the other."""
+    from tests._scans import every_stored_object_project
+
+    project = Project.open(every_stored_object_project(tmp_path))
+    scan = next(d for d in project.datasets.values()
+                if d.reference_correction.mode == "dark_white_reference")
+    scan.add_roi("p1", frames=(0, 2), rows=(0, 3), job="prediction")
+    checks = _by_id(project.checks())
+    (ready,) = checks["predict.rois_ready"]
+    assert ready.message.startswith("1 prediction ROIs can be predicted")
+    assert ready.roi_ids == (project.roi("p1").roi_id,)
+    (refused,) = checks["predict.rois_refused"]
+    assert refused.severity == "attention" and refused.roi_ids == (project.roi("p0").roi_id,)
+    assert "p0: " in refused.message and "already_corrected" in refused.message
+    assert refused.fix is not None and refused.fix.arguments == {"roi_id": project.roi("p0").roi_id}
+
+
+def test_only_refusals_by_the_input_contract_are_kept_and_late_rois_are_looked_at(
+        tmp_path, monkeypatch):
+    """A failed read refuses an ROI this time only; the next checks predict it. An ROI
+    added after the checks found a model without the rule is still looked at."""
+    from enginir.prediction import _rois
+    from tests._scans import every_stored_object_project
+
+    project = Project.open(every_stored_object_project(tmp_path))
+    scan = next(d for d in project.datasets.values()
+                if d.reference_correction.mode == "dark_white_reference")
+    scan.add_roi("p1", frames=(0, 2), rows=(0, 3), job="prediction")
+    p1 = project.roi("p1").roi_id
+    real_read = _rois.load_roi_spectra_batch
+
+    def failing(path, keys):
+        if any(p1 in key for key in keys):
+            raise KeyError("the drive went away")
+        return real_read(path, keys)
+
+    monkeypatch.setattr(_rois, "load_roi_spectra_batch", failing)
+    (refused,) = _by_id(project.checks())["predict.rois_refused"]
+    assert set(refused.roi_ids) == {p1, project.roi("p0").roi_id}
+    monkeypatch.setattr(_rois, "load_roi_spectra_batch", real_read)
+    checks = _by_id(project.checks())
+    (refused,) = checks["predict.rois_refused"]
+    assert refused.roi_ids == (project.roi("p0").roi_id,), "the contract refusal is kept"
+    assert checks["predict.rois_ready"][0].roi_ids == (p1,), "the failed read is not"
+
+    model = max(project.models.values(), key=lambda m: m.record.created_at)
+    key = (os.path.normcase(os.path.abspath(project.path)), model.record.model_run_id)
+    has_rule, known, kept = guidance._OUTSIDE[key]
+    guidance._OUTSIDE[key] = (False, known, kept)  # a model without the 0.95 shares
+    corrected = next(d for d in project.datasets.values()
+                     if d.reference_correction.mode == "already_corrected")
+    corrected.add_roi("p2", frames=(0, 2), rows=(0, 3), job="prediction")
+    (refused,) = _by_id(project.checks())["predict.rois_refused"]
+    assert project.roi("p2").roi_id in refused.roi_ids

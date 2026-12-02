@@ -514,6 +514,11 @@ class TrainingROI(SerializableModel):
             log_and_raise("ROI '{}': spatial_bounds must be (x0, x1, y0, y1) with x0 <= x1 "
                           "and y0 <= y1, got {}", self.roi_id, (x0, x1, y0, y1))
         self.spatial_bounds = (x0, x1, y0, y1)
+        if (x1 - x0 + 1) * (y1 - y0 + 1) != self.n_pixels:
+            # An ROI is a rectangle of the dataset's (binned) cube: its pixels fill it.
+            log_and_raise("ROI '{}': spatial_bounds {} hold {} pixels, but n_pixels is {}",
+                          self.roi_id, self.spatial_bounds, (x1 - x0 + 1) * (y1 - y0 + 1),
+                          self.n_pixels)
         self.source_file = os.path.abspath(_text(self.source_file, "source_file"))
         self.created_at = _timestamp(self.created_at, "created_at")
         self.provenance = self._checked_provenance(_mapping(self.provenance, "provenance"))

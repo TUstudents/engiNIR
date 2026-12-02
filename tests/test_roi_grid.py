@@ -27,6 +27,8 @@ def test_invalid_grids_are_refused():
     ({"order": "diagonal"}, "order must be"),
     ({"name_pattern": "{file}"}, "repeated names"),
     ({"name_pattern": "{well}"}, "is not valid"),
+    ({"name_pattern": "{row.mistyped}"}, "is not valid"),
+    ({"name_pattern": "{n[0]}"}, "is not valid"),
     ({"image_size": (19, 40)}, "A2 .* lies outside the image of 19 frames"),
 ], check)
 

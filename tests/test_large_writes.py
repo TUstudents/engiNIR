@@ -136,3 +136,81 @@ def test_a_failed_write_says_why_and_leaves_the_window_usable(qapp, held_write, 
     assert shown == ["ROI not stored: the network drive went away"]
     assert {roi.name for roi in window.project_state.rois.values()} == {"first"}
     assert not window.project_state.writing and _click(window._eda_view._btn_roi_grid)
+
+
+def test_an_edit_in_another_window_during_a_large_write_stays_in_both(qapp, held_write):
+    """Window B's sample label, written while window A stores an ROI, is not overwritten
+    in B by A's older copy when A's write ends; both windows show both changes."""
+    from enginir.viewer import open_project
+
+    window, events = held_write
+    state = window.project_state
+    other = open_project(state.project_path)
+    try:
+        roi_id = next(r.roi_id for r in state.rois.values() if r.name == "first")
+        window._eda_view.on_training_roi_selected(8, 10, 1, 3)
+        assert events["writing"].wait(5)
+        other.project_state.set_roi_samples([(roi_id, "tray B")])
+        other.project_state.wait_for_writes()
+        events["release"].set()
+        wait_for_writes(qapp, state)
+        for shown in (other.project_state, state):
+            wait_until(qapp, lambda s=shown: s.rois[roi_id].sample == "tray B"
+                       and any(r.name == "drawn" for r in s.rois.values()), timeout=5)
+        assert Project.open(state.project_path).workspace.rois[roi_id].sample == "tray B"
+    finally:
+        other.close()
+
+
+def test_another_window_takes_input_while_one_window_writes(qapp, held_write):
+    """The progress window blocks the writing window only, not every window."""
+    from enginir.viewer import open_project
+
+    window, events = held_write
+    other = open_project(Project.create(window.project_state.project_path + ".other.h5").path)
+    try:
+        window._eda_view.on_training_roi_selected(8, 10, 1, 3)
+        assert events["writing"].wait(5)
+        wait_until(qapp, _progress_shown, timeout=5)
+        assert not _click(window._eda_view._btn_roi_grid), "the writing window takes no input"
+        assert _click(other._eda_view._btn_roi_grid), "another window takes input"
+    finally:
+        events["release"].set()
+        wait_for_writes(qapp, window.project_state)
+        other.close()
+
+
+def test_a_failed_reread_after_a_large_write_is_reported_and_the_window_stays_usable(
+        qapp, held_write, monkeypatch):
+    """The reread that follows another window's edit can fail (the drive went away): the
+    write's end still runs, the error is shown, and the stale copy is not handed on."""
+    from enginir.viewer import _eda, open_project
+
+    window, events = held_write
+    state = window.project_state
+    shown: list[str] = []
+    monkeypatch.setattr(_eda.QMessageBox, "warning",
+                        lambda parent, title, text: shown.append(f"{title}: {text}"))
+    finished: list[bool] = []
+    state.write_finished.connect(lambda: finished.append(True))
+    other = open_project(state.project_path)
+    try:
+        roi_id = next(r.roi_id for r in state.rois.values() if r.name == "first")
+        window._eda_view.on_training_roi_selected(8, 10, 1, 3)
+        assert events["writing"].wait(5)
+        other.project_state.set_roi_samples([(roi_id, "tray B")])
+        other.project_state.wait_for_writes()
+
+        def gone() -> None:
+            raise OSError("the network drive went away")
+
+        monkeypatch.setattr(state.project, "reload", gone)
+        events["release"].set()
+        wait_for_writes(qapp, state)
+        wait_until(qapp, lambda: bool(shown), timeout=5)
+        assert finished == [True] and not state.writing
+        assert "could not be read again: the network drive went away" in shown[0]
+        assert other.project_state.rois[roi_id].sample == "tray B", "the stale copy is not given"
+        assert _click(window._eda_view._btn_roi_grid), "input again"
+    finally:
+        other.close()

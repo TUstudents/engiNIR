@@ -331,7 +331,9 @@ def _predict_checks(project: Project, *, predict: bool) -> list[Check]:
 def prediction_roi_checks(project: Project) -> list[Check]:
     """The predict-step checks of the prediction ROIs, predicting them with the newest model.
 
-    ``predict.rois_ready`` names the prediction ROIs; ``predict.rois_outside``
+    ``predict.rois_ready`` names the prediction ROIs the newest model can predict;
+    ``predict.rois_refused`` (attention) those it refuses (another source format, a
+    missing reference correction), with the first reason; ``predict.rois_outside``
     (attention) names those outside the model by :func:`enginir.prediction.unusual_rois`.
     With none outside, ``predict.rois_ready`` says so. A model without
     calibration shares at 0.95 (converted, not refitted) gives neither
@@ -344,21 +346,36 @@ def prediction_roi_checks(project: Project) -> list[Check]:
     if not models or not prediction:
         return _predict_checks(project, predict=False)
     newest = max(models, key=lambda model: model.record.created_at)
-    outside = _outside_rois(newest, prediction)
-    ready = _rois_ready(project, prediction)
+    outside, refused = _roi_outcomes(newest, prediction)
+    checks = [] if not refused else [_rois_refused(newest, refused)]
+    predictable = tuple(roi_id for roi_id in prediction if roi_id not in refused)
+    if not predictable:
+        return checks
+    ready = _rois_ready(project, predictable)
     if outside is None:
-        return [ready]
+        return [ready, *checks]
     if not outside:
         return [Check(ready.check_id, ready.step, ready.severity,
                       ready.message[:-1] + f"; all lie within '{newest.name}'.",
-                      roi_ids=ready.roi_ids, model_run_id=ready.model_run_id, fix=ready.fix)]
-    return [ready, Check(
+                      roi_ids=ready.roi_ids, model_run_id=ready.model_run_id, fix=ready.fix),
+                *checks]
+    return [ready, *checks, Check(
         "predict.rois_outside", "predict", "attention",
         f"{len(outside)} prediction ROI(s) are outside '{newest.name}': more of their pixels "
         f"lie above DCrit ({LIMIT_LEVEL:g}) than in 90 % of its calibration ROIs, so the model "
         "does not describe their spectra.",
         roi_ids=outside, model_run_id=newest.record.model_run_id,
         fix=Fix("select_roi", "Go to ROI", {"roi_id": outside[0]}))]
+
+
+def _rois_refused(model: Model, refused: dict[str, str]) -> Check:
+    first = next(iter(refused))
+    name = model.project.workspace.rois[first].name
+    return Check("predict.rois_refused", "predict", "attention",
+                 f"{len(refused)} prediction ROI(s) cannot be predicted with '{model.name}'; "
+                 f"{name}: {refused[first]}", roi_ids=tuple(refused),
+                 model_run_id=model.record.model_run_id,
+                 fix=Fix("select_roi", "Go to ROI", {"roi_id": first}))
 
 
 def _rois_ready(project: Project, prediction: tuple[str, ...]) -> Check:
@@ -371,30 +388,42 @@ def _rois_ready(project: Project, prediction: tuple[str, ...]) -> Check:
 
 
 #: Per (project file, model run id): whether the model has the calibration shares the rule
-#: needs, and per predicted ROI whether it is outside. Sound for the process's lifetime:
-#: a model and an ROI's stored pixels never change under their ids (identity rules).
-_OUTSIDE: dict[tuple[str, str], tuple[bool, dict[str, bool]]] = {}
+#: needs, per predicted ROI whether it is outside, and per ROI its input contract refuses
+#: why. Sound for the process's lifetime: a model, an ROI's stored pixels, its dataset and
+#: its reference correction never change under their ids (identity rules). Other refusals
+#: (a read that failed, a model retired meanwhile) are reported, not kept.
+_OUTSIDE: dict[tuple[str, str], tuple[bool, dict[str, bool], dict[str, str]]] = {}
 
 
-def _outside_rois(model: Model, roi_ids: tuple[str, ...]) -> tuple[str, ...] | None:
-    """The ROIs of ``roi_ids`` outside ``model``, predicting only the ones not seen yet."""
+def _roi_outcomes(model: Model, roi_ids: tuple[str, ...]
+                  ) -> tuple[tuple[str, ...] | None, dict[str, str]]:
+    """The ROIs of ``roi_ids`` outside ``model`` (``None`` without the rule) and those the
+    model refuses with the reason, predicting only the ones not seen yet."""
     import os
 
     from .prediction import unusual_rois
 
     key = (os.path.normcase(os.path.abspath(model.project.path)), model.record.model_run_id)
-    has_rule, known = _OUTSIDE.get(key, (True, {}))
-    missing = [roi_id for roi_id in roi_ids if roi_id not in known]
-    if missing and has_rule:
+    has_rule, known, refused = _OUTSIDE.get(key, (True, {}, {}))
+    missing = [roi_id for roi_id in roi_ids if roi_id not in known and roi_id not in refused]
+    passing: dict[str, str] = {}  # refused this time only; looked at again next time
+    if missing:  # also without the rule: an ROI added later may be refused
         ws = model.project.workspace
         prediction = model.roi_prediction([ws.rois[roi_id] for roi_id in missing])
         has_rule = prediction.training_share_range is not None and prediction.dcrit_095 is not None
         outside = set(unusual_rois(prediction))
-        known = {**known, **{roi_id: roi_id in outside for roi_id in missing}}
-        _OUTSIDE[key] = (has_rule, known)
+        refused = {**refused, **{roi_id: reason for roi_id, reason in prediction.refused.items()
+                                 if roi_id in prediction.incompatible}}
+        passing = {roi_id: reason for roi_id, reason in prediction.refused.items()
+                   if roi_id not in prediction.incompatible}
+        known = {**known, **{roi_id: roi_id in outside for roi_id in missing
+                             if roi_id not in prediction.refused}}
+        _OUTSIDE[key] = (has_rule, known, refused)
+    chosen_refused = {roi_id: refused.get(roi_id) or passing[roi_id] for roi_id in roi_ids
+                      if roi_id in refused or roi_id in passing}
     if not has_rule:
-        return None
-    return tuple(roi_id for roi_id in roi_ids if known.get(roi_id))
+        return None, chosen_refused
+    return tuple(roi_id for roi_id in roi_ids if known.get(roi_id)), chosen_refused
 
 
 # --- one model -------------------------------------------------------------------------

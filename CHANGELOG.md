@@ -1,5 +1,108 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+Found by the external review of 2026-11-29 (phases A, B and C of `plans/review-1.8.5.md`);
+each fix has a test that fails without it. The new checks read names, attributes
+and shapes, never array data. Two reads of the project are added: a window's,
+after another window wrote to it during the window's own large write, and, once
+per model and session, the small `cv_outputs` group of a model shown on a map.
+
+Phase A (library):
+
+- **Datasets of 16 bands or fewer:** Set Wavelengths refused them (their axis is
+  stored as an attribute, not a dataset), and a saved prediction of 16 pixels or
+  fewer had no map. Readers and in-place updates take both forms.
+- **A damaged or incomplete project is refused when it opens**, naming the object,
+  instead of failing later when the object is used: an ROI without the reference
+  spectra its correction needs, ROI bounds that do not hold its pixel count, a
+  model missing the MSC or EMSC state of a recipe step or with arrays of
+  different band or component counts (it passed `check_file` and failed in
+  `predict`), a stored prediction without its values.
+- **Malformed interval inputs** (text as `pixel_rmsee`) left out the prediction
+  intervals with a warning instead of failing the prediction.
+- **`make_roi` with one reference spectrum for every pixel** (`(bands,)`) sliced
+  the bands and could not make the ROI.
+- **`reload()` kept a data file path found before** another handle used Locate;
+  it now keeps only the paths of datasets whose stored location is unchanged.
+- **Refit after Set Wavelengths:** a model fitted on band numbers could not be
+  refitted once its datasets had wavelengths. It is fitted on its own band
+  numbers again (the pixels are the same) and reproduces its metrics.
+- **A model another handle retired** still passed `check_file` and predicted;
+  the preflight reads the retirement with the model's arrays and refuses.
+- **`iter_roi_reference_spectra` held the project's read lock while suspended**,
+  so a queued edit and a read of the loop's thread could wait for each other. It
+  reads in batches of up to 64 MB (one open for a usual project) and yields with
+  the file closed.
+- **Finalizing a staged prediction with rows missing** stored it as complete
+  (the rows read as zeros); the writer counts its rows and finalizing refuses.
+- **Mount points with non-ASCII names** (`/mnt/Größe`) were garbled, so a
+  network drive there could be taken for a local disk (no backup, no cache).
+- **`enginir-migrate` renamed a sample called `precalibrated_import`**; it renames
+  that value only in the two attributes that held it.
+
+Phase B (viewer):
+
+- **Two windows on one project:** a value edited in one window while the other
+  stored ROIs, saved a model or compacted the project was overwritten in the
+  first window by the second's older copy when its write ended. The writing
+  window reads the project again before it hands its objects on (only then);
+  if that read fails, the error is shown and the window stays usable.
+- **A large write blocked every window**, not only its own; other windows now
+  take input while one writes.
+- **Add Dataset** raised on a reference file of another band count; it says
+  "has N bands, the file has M" and keeps OK disabled. A reference file is
+  refused from its header before its pixels are read, and a reference already
+  read is not read again when the choice changes.
+- **The Checks panel counted prediction ROIs the model refuses** (another source
+  format, a reference correction it cannot use) as ready; a new check,
+  `predict.rois_refused`, names them with the reason. Only the input contract's
+  refusals are kept for the session; a failed read is looked at again.
+- **`open_viewer(path, project)` with a binned dataset** read the file unbinned
+  and reported a mismatch; it reads the project first, the file with its
+  binning, and the project once. Dark and white files given with a binned
+  dataset are refused (they are frames as recorded).
+- **The map's colour range followed edited target values**; it is the range the
+  model was fitted on (`Model.calibration_range`).
+- **Pickers with repeated labels** (two datasets named alike, two models of one
+  name) acted on the first of the label; repeated labels are told apart by file
+  or fit date, and the chosen one is acted on (Remove dataset could remove the
+  wrong one).
+- **ENVI files without wavelengths** get band numbers, as HDF5 files do; before,
+  the unchanged registered file was refused by prediction.
+- Theme settings that are valid JSON but not an object fall back to the default;
+  the prediction progress bar fills when the totals are known; a grid name
+  pattern such as `{row.x}` is shown as not valid instead of raising.
+
+Phase C (numerical APIs):
+
+- **Kennard–Stone with identical spectra** selected one sample twice (`[0, 0]`):
+  the farthest pair could be a sample with itself.
+- **Pixels above T²Crit were reported as none** when DModX is not defined (a
+  model with as many components as bands): each statistic now counts over the
+  pixels where it is defined (`n_pixels`, new `n_pixels_dcrit`), and an
+  undefined share is "not defined", not 0 %.
+- **The F-test's guard** compared RMSECV² with 10⁻¹⁰ where the contract says
+  PRESS (= R · RMSECV²), so near that value it could take the minimum instead of
+  the F-test's choice. The component curve and the band selection's curves use
+  `press`; a curve stored before has none and takes the fold groups for R.
+- **Band ranges written as text** kept 6 significant digits, so 1000.12123 lost
+  its band when read again, and `1e-08-5e-08` could not be read. Endpoints are
+  written exactly (`1100-1350` stays as it is), and exponents parse.
+
+### Changed
+
+- **`cross_validate` refuses a splitter whose test parts do not hold every
+  sample exactly once** (`ShuffleSplit` and other repeated or partial
+  splitters), before any fold is fitted: out-of-fold predictions were paired
+  with the wrong samples and the metrics were wrong without a warning. KFold,
+  GroupKFold, leave-one-group-out, leave-one-out, `RoundRobinGroups` and the
+  stratified splitters are unchanged (decided 2026-12-01; G35).
+- A lock test compared timestamps taken after its threads returned, which can
+  come in either order under load; it checks that the late read sees the edit.
+
 ## 1.8.4 (2026-12-01)
 
 Fixes from an external review of 2026-11-29 (each has a test that fails

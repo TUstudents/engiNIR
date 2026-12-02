@@ -471,8 +471,12 @@ class ProjectInspector(QWidget):
             f"Spatial map: {map_shape}",
         ]
         if summary:
-            lines.append(f"Above DCrit: {100 * float(summary.get('share_above_dcrit', 0)):.2g} % | "
-                         f"above T²Crit: {100 * float(summary.get('share_above_t2crit', 0)):.2g} %")
+            def share(key: str) -> str:  # NaN: the statistic is not defined for the model
+                value = float(summary.get(key, float("nan")))
+                return f"{100 * value:.2g} %" if np.isfinite(value) else "not defined"
+
+            lines.append(f"Above DCrit: {share('share_above_dcrit')} | "
+                         f"above T²Crit: {share('share_above_t2crit')}")
         else:
             lines.append("DModXPS and T²PS: not available")
         self.title_label.setText("Prediction")

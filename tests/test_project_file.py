@@ -34,7 +34,7 @@ from enginir.project import FitSpec, hydrate_project_store
 from enginir.project._models import software_versions
 from tests._project_payloads import projection_payload, recipe_payload
 from tests._tables import check_all
-from tests._scans import labelled_project
+from tests._scans import every_stored_object_project, labelled_project
 
 
 # -- Contract tests for the v3 HDF5 project API and model artifact serializers ---------
@@ -119,7 +119,7 @@ def _roi_payload(
         "wavelengths": wavelengths,
         "source_file": source_file,
         "job": "calibration",
-        "spatial_bounds": (0, 2, 0, 3),
+        "spatial_bounds": (0, n_pixels - 1, 0, 0),  # a rectangle of n_pixels
         "n_pixels": n_pixels,
         "created_at": "2026-03-28T10:00:00+00:00",
         "provenance": {
@@ -398,6 +398,29 @@ def test_incremental_prediction_artifacts_are_staged_then_moved(project_path):
     with pytest.raises(ValueError, match="already exists"):
         initialize_prediction_run_artifacts(project_path, "prediction_stream", {},
                                             y_pred_shape=(4,))
+
+
+def test_a_staged_prediction_with_rows_missing_is_not_finalized(project_path):
+    """Two rows of 72 written: finalize refuses, the run stays staged, the project opens."""
+    create_project(project_path)
+    payload = {"dataset_id": "dataset_1", "reference_correction_id": "cal_1",
+               "model_run_id": "model_run_1", "signal_domain_id": "signal_domain_1",
+               "preprocessing_recipe_id": "recipe_1",
+               "artifact_refs": {"spatial_map_shape": (18, 4)},
+               "created_at": "2026-04-02T10:09:00+00:00"}
+    initialize_prediction_run_artifacts(project_path, "partial", payload, y_pred_shape=(72,))
+    with open_prediction_run_artifact_writer(project_path, "partial") as writer:
+        writer.write_chunk(row_start=0, y_pred_chunk=np.array([1.0], dtype=np.float32))
+        writer.write_chunk(row_start=1, y_pred_chunk=np.array([2.0], dtype=np.float32))
+        assert "rows_written" not in writer.y_dataset.attrs, "counted in memory, not per chunk"
+    with h5py.File(project_path, "r") as handle:
+        assert handle["staging/partial/artifact_refs/y_pred"].attrs["rows_written"] == 2
+    with pytest.raises(ValueError, match="2 of its 72 rows written"):
+        finalize_prediction_run_artifacts(project_path, "partial", {})
+    store = load_project_store(project_path)
+    assert "partial" not in store["predictions"]
+    with h5py.File(project_path, "r") as handle:
+        assert "staging/partial" in handle
 
 
 def test_hydration_rejects_calibration_id_collision_across_datasets(project_path, wavelengths):
@@ -829,6 +852,71 @@ def test_a_project_without_a_core_field_is_refused(complete_project, tmp_path):
     check_all(CORE_FIELDS, refused)
 
 
+@pytest.fixture(scope="module")
+def needing_project(tmp_path_factory):
+    """A project whose objects need more than their core fields: ROIs with reference
+    spectra, a stored prediction and a model fitted with MSC."""
+    tmp_path = tmp_path_factory.mktemp("needing")
+    path = every_stored_object_project(tmp_path)
+    project = Project.open(path)
+    msc = project.fit("API", recipe=PreprocessingRecipe(msc=True), n_components=2)
+    roi = next(roi.roi_id for roi in project.workspace.rois.values() if roi.job == "calibration")
+    return path, {"roi": roi, "model": msc.record.model_run_id}
+
+
+def _damage_rotations(f, ids):
+    model = f[f"model_runs/{ids['model']}/artifact_refs/prediction_model"]
+    rotations = model["rotations"][()]
+    del model["rotations"]
+    model["rotations"] = rotations[:-1]  # one band short
+
+
+def _damage_bounds(f, ids):
+    f[f"rois/{ids['roi']}"].attrs["spatial_bounds"] = np.array([0, 0, 0, 0])  # one pixel
+
+
+@pytest.mark.parametrize("damage, message", [
+    ("rois/{roi}/reference_spectra", "no reference_spectra"),
+    ("predictions/stored-prediction/artifact_refs/y_pred", "no artifact_refs/y_pred"),
+    ("model_runs/{model}/artifact_refs/prediction_model/preprocessing_state/msc",
+     "no fitted MSC state"),
+    (_damage_rotations, "arrays of different bands"),
+    (_damage_bounds, "spatial_bounds .* hold 1 pixels"),
+])
+def test_a_project_missing_what_an_object_needs_is_refused_when_opened(
+        needing_project, tmp_path, damage, message):
+    """Not only later, when the object is used: the message names the object."""
+    path, ids = needing_project
+    copy = tmp_path / "copy.h5"
+    shutil.copy(path, copy)
+    with h5py.File(copy, "r+") as f:
+        if callable(damage):
+            damage(f, ids)
+        else:
+            del f[damage.format(**ids)]
+    with pytest.raises(ValueError, match=message):
+        Project.open(copy)
+
+
+def test_a_malformed_interval_input_leaves_the_intervals_out_not_the_prediction(
+        needing_project, tmp_path):
+    """pixel_rmsee is display data: text there drops the intervals, the values stay."""
+    path, ids = needing_project
+    copy = tmp_path / "copy.h5"
+    shutil.copy(path, copy)
+    with h5py.File(copy, "r+") as f:
+        metrics = f[f"model_runs/{ids['model']}/metrics"].attrs
+        metrics["pixel_rmsee"] = "n/a"
+        metrics["rmsee"] = "n/a"
+    project = Project.open(copy)
+    model = project.models[next(name for name, m in project.models.items()
+                                if m.record.model_run_id == ids["model"])]
+    dataset = next(d for d in project.datasets.values() if d.record.binning == 1
+                   and d.reference_correction.mode == "dark_white_reference")
+    result = model.predict(dataset.record.source_path)
+    assert np.isfinite(result.y_pred).all()
+
+
 def test_a_project_without_display_data_opens(complete_project, tmp_path):
     """Display data (metrics, limits, ...) may be missing: the project opens without it."""
     path, ids = complete_project
@@ -1068,3 +1156,27 @@ def test_checks_work_when_two_handles_gave_two_models_one_name(tmp_path):
     model_checks = [check for check in reopened.checks(files=False, predict=False)
                     if check.step == "model"]
     assert model_checks  # both models checked (it raised KeyError on the repeated name)
+
+
+def test_reload_finds_a_data_file_another_handle_located(tmp_path):
+    project, dataset = labelled_project(tmp_path)
+    other = Project.open(project.path)
+    dataset_id = dataset.record.dataset_id
+    assert other.data_file(dataset_id) == dataset.record.source_path  # found, kept
+    moved = tmp_path / "moved" / "scan.h5"
+    moved.parent.mkdir()
+    shutil.copy(dataset.record.source_path, moved)
+    dataset.locate(moved)
+    other.reload()
+    assert other.data_file(dataset_id) == str(moved)
+
+
+def test_a_model_another_handle_retired_does_not_predict(tmp_path):
+    project, dataset = labelled_project(tmp_path)
+    model = project.fit("API", recipe=PreprocessingRecipe(snv=True), n_components=2)
+    stale = Project.open(project.path).models[model.name]
+    model.retire("replaced")
+    refusal = stale.check_file(dataset.record.source_path)
+    assert refusal is not None and "retired" in refusal and "another window" in refusal
+    with pytest.raises(ValueError, match="was retired"):
+        stale.predict(dataset.record.source_path)

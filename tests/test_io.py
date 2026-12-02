@@ -998,3 +998,20 @@ def test_roi_storage_rejects_integers_outside_uint16():
     assert as_roi_storage_array(np.array([[0, 65535]], dtype=np.int32)).dtype == np.uint16
     with pytest.raises(ValueError, match="fit into uint16"):
         as_roi_storage_array(np.array([[-1, 70000]], dtype=np.int32))
+
+
+def test_an_envi_file_without_wavelengths_has_band_numbers_like_an_hdf5_file(tmp_path):
+    """The reader, the registered dataset and the unchanged file agree: band numbers."""
+    from enginir import Project
+    from enginir._workflow import _header_mismatch, read_header
+    from enginir.io.envi_io import load_envi
+
+    hdr, _img = _write_envi_pair(tmp_path, np.full((3, 2, 5), 1000, np.uint16))
+    data = load_envi(hdr)
+    np.testing.assert_array_equal(data.wavelengths, np.arange(5))
+    assert data.meta["x_units"] == "band_index"
+    np.testing.assert_array_equal(read_header(hdr).wavelengths, np.arange(5))
+    project = Project.create(tmp_path / "p.h5")
+    dataset = project.add_dataset(hdr)
+    np.testing.assert_array_equal(dataset.record.wavelengths, np.arange(5))
+    assert _header_mismatch(dataset.record, hdr) is None, "the unchanged file is its dataset"

@@ -92,10 +92,23 @@ def open_viewer(
         return open_project(project)
 
     ensure_qt_ready()
-    viewer = _open_dataset_viewer(path, dark=dark, white=white)
+    store = None
+    binning = 1
     if project is not None:
+        # The project first: a dataset registered binned is read binned (as the window's
+        # own Open does), and the store read here is the one attached below.
+        store = load_project_store(os.path.abspath(str(project)))
+        binning = _registered_binning(os.path.abspath(str(project)), store, path)
+        if binning > 1 and (dark is not None or white is not None):
+            # Reference files are frames as recorded: their rows would not fit a binned cube.
+            log_and_raise("{} is registered binned {} x {} in {}; open it without dark/white "
+                          "files (the project's reference correction applies)", path, binning,
+                          binning, project)
+    viewer = _open_dataset_viewer(path, dark=dark, white=white, binning=binning)
+    if project is not None and store is not None:
         try:
-            _load_project_into_viewer(viewer, project, dataset_path=viewer._cube_path)
+            _load_project_store_into_viewer(viewer, os.path.abspath(str(project)), store=store,
+                                            dataset_path=viewer._cube_path)
         except Exception as exc:
             logger.error("Failed to attach project {} to dataset viewer: {}", project, exc)
             viewer.close()
@@ -204,10 +217,26 @@ def _open_dataset_viewer(
     *,
     dark: str | Path | None = None,
     white: str | Path | None = None,
+    binning: int = 1,
 ) -> "HSIViewer":
     """Open one dataset-backed viewer window."""
-    payload = _load_dataset_startup(path, dark=dark, white=white)
+    payload = _load_dataset_startup(path, dark=dark, white=white, binning=binning)
     return _open_loaded_dataset_viewer(payload)
+
+
+def _registered_binning(project_path: str, store: dict[str, Any], path: str | Path) -> int:
+    """The binning ``path`` is registered with in the project read as ``store`` (1 if none).
+
+    Hydrating the store already read costs no file access.
+    """
+    from .._workflow import is_data_file_of
+    from ..project import hydrate_project_store
+
+    workspace = hydrate_project_store(store, allow_stale_sample_set_rois=True)
+    abs_path = os.path.abspath(str(path))
+    # A file has one binning in a project (Project.add_dataset refuses a second one).
+    return next((ref.binning for ref in workspace.datasets.values()
+                 if is_data_file_of(project_path, ref, abs_path)), 1)
 
 
 def _load_dataset_startup(
@@ -216,8 +245,13 @@ def _load_dataset_startup(
     dark: str | Path | None = None,
     white: str | Path | None = None,
     progress_callback: Callable[[str, int, int], None] | None = None,
+    binning: int = 1,
 ) -> _DatasetStartupPayload:
-    """Load dataset and optional references without constructing Qt widgets."""
+    """Load dataset and optional references without constructing Qt widgets.
+
+    ``binning``: the cube's binning in a project it is registered in (the references
+    given here are read as they are).
+    """
 
     startup_started = time.perf_counter()
     logger.info("Loading cube: {}", path)
@@ -226,6 +260,7 @@ def _load_dataset_startup(
         path,
         label="cube",
         progress_callback=progress_callback,
+        binning=binning,
     )
     elapsed = time.perf_counter() - t0
     if X.ndim == 2:
@@ -283,10 +318,11 @@ def _load_spectra_startup_with_progress(
     *,
     label: str,
     progress_callback: Callable[[str, int, int], None] | None,
+    binning: int = 1,
 ) -> Any:
     if progress_callback is not None:
         progress_callback(f"Loading {label}...", 0, 0)
-    return load_spectra(str(path))
+    return load_spectra(str(path), binning=binning) if binning > 1 else load_spectra(str(path))
 
 
 def _open_loaded_dataset_viewer(payload: _DatasetStartupPayload) -> "HSIViewer":
@@ -336,28 +372,6 @@ def _open_loaded_dataset_viewer(payload: _DatasetStartupPayload) -> "HSIViewer":
         payload.path,
     )
     return viewer
-
-
-def _load_project_into_viewer(
-    viewer: "HSIViewer",
-    path: str | Path,
-    *,
-    dataset_path: str | None,
-) -> None:
-    """Load a project into an existing viewer.
-
-    A project whose ROI datasets do not match the viewer's dataset asks for
-    confirmation through the same dialog as attaching in the window, and
-    raises :class:`ValueError` when the user cancels.
-    """
-    project_path = os.path.abspath(str(path))
-    store = load_project_store(project_path)
-    _load_project_store_into_viewer(
-        viewer,
-        project_path,
-        store=store,
-        dataset_path=dataset_path,
-    )
 
 
 def _load_project_store_into_viewer(

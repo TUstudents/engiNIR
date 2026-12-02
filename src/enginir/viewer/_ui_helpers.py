@@ -195,6 +195,7 @@ __all__ = [
     "reveal_in_file_manager",
     "spectral_axis_label",
     "style_axes",
+    "unique_labels",
     "with_unit",
     "wrap_tooltip",
 ]
@@ -356,3 +357,22 @@ def wrap_tooltip(text: str, width: int = TOOLTIP_WIDTH) -> str:
         textwrap.fill(line, width=width, break_long_words=False, break_on_hyphens=False)
         if line.strip() else line
         for line in text.split("\n"))
+
+
+def unique_labels(labels: list[str], extras: list[str]) -> list[str]:
+    """``labels`` with each repeated one told apart: ``"label (extra)"``, then ``" #2"``…
+
+    For pickers that return the chosen text: every entry must name one object.
+    """
+    from collections import Counter
+
+    counts = Counter(labels)
+    shown = [f"{label} ({extra})" if counts[label] > 1 and extra else label
+             for label, extra in zip(labels, extras, strict=True)]
+    seen: Counter[str] = Counter()
+    result = []
+    repeated = Counter(shown)
+    for text in shown:
+        seen[text] += 1
+        result.append(f"{text} #{seen[text]}" if repeated[text] > 1 else text)
+    return result

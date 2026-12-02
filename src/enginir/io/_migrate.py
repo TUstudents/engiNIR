@@ -37,7 +37,7 @@ import numpy as np
 from .._checks import log_and_raise
 from . import _file_access
 from .._logging import get_logger
-from ._hdf5_groups import decode
+from ._hdf5_groups import decode, vector_member
 from .project_store import (
     FILE_SCHEMA_VERSION,
     PREVIOUS_FILE_SCHEMA_VERSION,
@@ -62,6 +62,10 @@ RENAMED_ATTRIBUTES = {
 }
 #: Attribute values renamed (the reference correction mode and the input contract's required mode).
 RENAMED_VALUES = {"precalibrated_import": "already_corrected"}
+#: The attributes that hold those values (reference correction ``@mode``, input contract
+#: ``@required_correction_mode``, a prediction's ``@correction_mode``, renamed from
+#: ``@calibration_mode`` first); a user's text elsewhere (a sample label) is kept.
+RENAMED_VALUE_KEYS = frozenset({"mode", "required_correction_mode", "correction_mode"})
 #: Per-ROI shares in a model's diagnostics that the old fit took at 0.99 (attribute or dataset).
 RENAMED_SHARES = {
     "roi_share_above_dcrit": "roi_share_above_dcrit_099",
@@ -151,7 +155,8 @@ def _rename(path: Path) -> Counter[str]:
                     obj.attrs[new] = obj.attrs[old]
                     del obj.attrs[old]
                     counts["attributes"] += 1
-            for key, value in obj.attrs.items():
+            for key in RENAMED_VALUE_KEYS & set(obj.attrs):
+                value = obj.attrs[key]
                 if isinstance(value, (str, bytes)) and decode(value) in RENAMED_VALUES:
                     obj.attrs[key] = RENAMED_VALUES[decode(value)]
                     counts["values"] += 1
@@ -191,13 +196,8 @@ def _add_limits_095(run: h5py.Group) -> int:
     a = int(np.asarray(model.attrs.get("n_components", -1)))
     # The mean spectrum is an attribute up to MAX_ATTRIBUTE_VECTOR bands, a dataset above:
     # a real NIR model's is a dataset.
-    x_mean = model.get("x_mean")
-    if "x_mean" in model.attrs:
-        k = int(np.asarray(model.attrs["x_mean"]).size)
-    elif isinstance(x_mean, h5py.Dataset):
-        k = int(np.prod(x_mean.shape, dtype=np.int64))
-    else:
-        k = -1
+    x_mean = vector_member(model, "x_mean")
+    k = -1 if x_mean is None else int(np.prod(x_mean.shape, dtype=np.int64))
     if min(n, a, k) < 1:
         return 0
     dcrit = dmodx_limit(n, k, a, 0.95) if k - a >= 1 and n - a - 1 >= 1 else float("nan")

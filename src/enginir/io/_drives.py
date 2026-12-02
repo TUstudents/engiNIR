@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import ntpath
 import os
+import re
 import subprocess
 import sys
 from collections.abc import Callable
@@ -76,7 +77,7 @@ def _mounts() -> tuple[tuple[str, str], ...]:
         output = subprocess.run(["/sbin/mount"], capture_output=True, text=True,
                                 timeout=5).stdout
         return tuple(_parse_macos_mounts(output))
-    with open("/proc/mounts", encoding="utf-8") as handle:
+    with open("/proc/mounts", encoding="utf-8", errors="surrogateescape") as handle:
         return tuple(_parse_proc_mounts(handle.read()))
 
 
@@ -84,10 +85,15 @@ def _parse_proc_mounts(text: str) -> list[tuple[str, str]]:
     mounts = []
     for line in text.splitlines():
         fields = line.split()
-        if len(fields) >= 3:  # octal escapes: \040 is a space
-            point = fields[1].encode("utf-8").decode("unicode_escape")
-            mounts.append((point, fields[2]))
+        if len(fields) >= 3:
+            mounts.append((_unescape_mount_point(fields[1]), fields[2]))
     return mounts
+
+
+def _unescape_mount_point(field: str) -> str:
+    """The kernel writes a space, tab, newline and backslash as octal escapes (``\\040``);
+    every other character, ``ß`` among them, is the path's UTF-8 as it is."""
+    return re.sub(r"\\([0-7]{3})", lambda match: chr(int(match.group(1), 8)), field)
 
 
 def _parse_macos_mounts(text: str) -> list[tuple[str, str]]:

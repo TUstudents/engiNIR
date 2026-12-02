@@ -631,3 +631,34 @@ def test_an_roi_with_some_pixels_above_dcrit_inside_the_model_is_not_ringed(qapp
     rows = {row["roi_id"]: row for row in view.roi_results_payload()["roi_rows"]}
     assert rows["inside"]["share_above_dcrit"] == pytest.approx(0.1)
     assert (rows["inside"]["unusual"], rows["outside"]["unusual"]) == (False, True)
+
+
+def test_the_map_colours_keep_the_range_the_model_was_fitted_on(qapp, fitted_tray):
+    """Editing a target value after the fit does not stretch a fitted model's map range."""
+    from enginir.viewer._prediction import PredictionView
+
+    project, model, state, _path = fitted_tray
+    fitted = model.calibration_range
+    assert fitted is not None and fitted[1] < 75.0
+    calibration_roi = next(roi for roi in project.workspace.rois.values()
+                           if roi.job == "calibration")
+    target_id = project.workspace.sample_sets[model.record.sample_set_id].target_id
+    state.set_roi_values([(calibration_roi.roi_id, target_id, 75.0)])
+    state.wait_for_writes()
+    view = PredictionView(state)
+    dataset_id = next(iter(project.workspace.datasets))
+    assert view._map_extras(model.record.model_run_id, dataset_id)["colour_range"] == fitted
+
+
+def test_the_prediction_progress_bar_fills_when_the_totals_are_known(qapp, project_state):
+    from enginir.prediction import PredictionProgressEvent
+    from enginir.viewer._prediction import PredictionView
+
+    view = PredictionView(project_state)
+    bar = view._service_status.progress
+    view._on_prediction_progress(PredictionProgressEvent(
+        phase="predict", message="", completed=3, total=10, unit="chunk", indeterminate=False))
+    assert (bar.minimum(), bar.maximum(), bar.value()) == (0, 10, 3)
+    assert "3/10" in view._service_status.label.text()
+    view._on_prediction_progress(PredictionProgressEvent(phase="preflight", message=""))
+    assert bar.maximum() == 0, "busy while the totals are unknown"

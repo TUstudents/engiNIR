@@ -281,6 +281,44 @@ def test_a_missing_data_file_is_reported_and_nothing_changes(qapp, two_file_proj
         window.close()
 
 
+def test_a_reference_file_of_another_band_count_is_an_invalid_reference(
+        qapp, tray_c, tmp_path, monkeypatch):
+    """Refused from its header, before its pixels are read, and shown, not raised; a
+    reference chosen again is not read again."""
+    from PyQt6.QtWidgets import QDialogButtonBox
+
+    from enginir._workflow import read_header
+    from enginir.io import save_hdf5
+    from enginir.viewer import _data_files
+    from enginir.viewer._data_files import AddDataFileDialog
+
+    path_c, _cube = tray_c
+    other = tmp_path / "dark_100.h5"
+    save_hdf5(str(other), np.full((2, 8, 100), 100, np.uint16), np.linspace(900, 1700, 100))
+    dialog = AddDataFileDialog(str(path_c), read_header(str(path_c)), {}, {})
+    dialog.set_choice("references")
+    reads: list[str] = []
+    real_load = _data_files.load_spectra
+    monkeypatch.setattr(_data_files, "load_spectra",
+                        lambda path, *a, **k: reads.append(str(path)) or real_load(path, *a, **k))
+    dialog.dark_source().use_file(str(other))
+    assert not dialog.check_references()
+    assert "dark_100.h5 has 100 bands, the file has 12" in dialog.check_text()
+    ok = dialog._buttons.button(QDialogButtonBox.StandardButton.Ok)
+    assert ok is not None and not ok.isEnabled()
+    assert reads == [], "refused from the header"
+    real_frames = _data_files.read_frames
+    monkeypatch.setattr(_data_files, "read_frames",
+                        lambda *a, **k: reads.append("frames") or real_frames(*a, **k))
+    dialog.dark_source().use_frames(0, 1)
+    dialog.white_source().use_frames(14, 15)
+    assert dialog.check_references()
+    calls = len(reads)
+    assert reads.count("frames") >= 2
+    dialog.check_references()
+    assert len(reads) == calls, "a reference already read is not read again"
+
+
 def test_the_dialog_blocks_ok_until_the_references_are_valid(qapp, tray_c):
     from PyQt6.QtWidgets import QDialogButtonBox
 
@@ -747,3 +785,40 @@ def test_explore_shows_an_already_corrected_absorbance_file_in_its_own_unit(qapp
                                            rtol=1e-6, err_msg=f"{dataset.record.label} {unit}")
     finally:
         window.close()
+
+
+def test_the_second_of_two_datasets_named_alike_is_the_one_removed(qapp, tmp_path, monkeypatch):
+    """A picker returns the chosen text; two datasets of one label are told apart by file,
+    and the one chosen is the one acted on (not the first of that label)."""
+    from PyQt6.QtWidgets import QInputDialog, QMessageBox
+
+    from enginir import Project
+    from enginir.io import save_hdf5
+    from enginir.viewer import open_project
+    from enginir.viewer._ui_helpers import unique_labels
+
+    project = Project.create(tmp_path / "p.h5")
+    ids = {}
+    for name in ("tray_a", "tray_b"):
+        path = tmp_path / f"{name}.h5"
+        save_hdf5(str(path), np.full((4, 2, 12), 1000, np.uint16), np.linspace(1000, 1700, 12))
+        dataset = project.add_dataset(path)
+        dataset.set_label("Layer")
+        ids[name] = dataset.record.dataset_id
+    asked: list[list[str]] = []
+
+    def pick(_parent, _title, _label, items, *_args):
+        asked.append(list(items))
+        return next(item for item in items if "tray_b" in item), True
+
+    monkeypatch.setattr(QInputDialog, "getItem", pick)
+    monkeypatch.setattr(QMessageBox, "question",
+                        lambda *args, **kwargs: QMessageBox.StandardButton.Yes)
+    window = open_project(project.path)
+    try:
+        assert window.remove_dataset()
+        assert sorted(asked[0]) == ["Layer (tray_a.h5)", "Layer (tray_b.h5)"]
+        assert set(window.project_state.datasets) == {ids["tray_a"]}
+    finally:
+        window.close()
+    assert unique_labels(["x", "x", "y"], ["a", "a", "b"]) == ["x (a) #1", "x (a) #2", "y"]

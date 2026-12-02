@@ -169,7 +169,9 @@ project's write queue (``wait_for_writes``, ``pending_writes``); a failed one
 emits ``write_failed`` after the project was read again. Large writes (storing
 ROIs, saving a fitted model, compacting) run in a background job behind a
 progress window (``write_in_background``); while ``writing`` is set the window
-reads nothing from the project, and ``write_finished`` is emitted when it ends.
+reads nothing from the project and takes no input (other windows do), and
+``write_finished`` is emitted when it ends. A window that another window wrote
+to meanwhile reads the project again before it hands its objects on.
 
 .. autoclass:: enginir.viewer.ProjectState
    :members: new_project, open_project, reload, write_in_background, wait_for_writes, pending_writes, locate_data_file, set_dataset_wavelengths, register_dataset, set_active_reference_correction, define_target, assign_target_to_roi, add_roi, register_recipe, register_signal_domain, create_sample_set, register_model_run, add_prediction, remove_roi

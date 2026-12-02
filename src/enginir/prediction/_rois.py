@@ -32,6 +32,7 @@ from ..project import (
     DatasetRecord,
     ModelRun,
     SampleSet,
+    SignalDomainCompatibilityError,
     SignalDomainContract,
     TargetAssignment,
     TrainingROI,
@@ -63,7 +64,9 @@ class RoiPrediction:
     """One model's prediction of a set of ROIs, in memory (not stored).
 
     ``pixels`` holds the predicted ROIs; ``refused`` the ROIs that could not
-    be predicted, with the reason. ``limit_args`` is ``(n_train, K, A)`` for
+    be predicted, with the reason; ``incompatible`` those of them refused by the
+    model's input contract (format, modality, correction, unit), which depends only
+    on objects that never change under their ids. ``limit_args`` is ``(n_train, K, A)`` for
     :func:`~enginir.validation.dmodx_limit` (``None`` without projection
     data); ``default_exclusion`` the DModX level of the run's own fit
     specification (``None``: no exclusion); ``training_share_range`` the
@@ -78,6 +81,7 @@ class RoiPrediction:
     target_id: str
     pixels: dict[str, RoiPixels] = field(default_factory=dict)
     refused: dict[str, str] = field(default_factory=dict)
+    incompatible: set[str] = field(default_factory=set)
     limit_args: tuple[int, int, int] | None = None
     dcrit_095: float | None = None
     t2_crit_095: float | None = None
@@ -187,6 +191,8 @@ def predict_rois(
                 signal_domain=domain)
         except (ValueError, KeyError) as exc:
             result.refused[roi.roi_id] = str(exc)
+            if isinstance(exc, SignalDomainCompatibilityError):
+                result.incompatible.add(roi.roi_id)
             logger.warning("ROI '{}' not predicted with model '{}': {}", roi.name, model_name,
                            exc)
             continue

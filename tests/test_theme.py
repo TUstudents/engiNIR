@@ -92,3 +92,14 @@ def test_icons_and_properties_take_the_colours_of_a_new_theme(qapp, window):
         assert tree_icon() != dark_icon, "the icon is drawn again in the light theme's colour"
     finally:
         window._set_theme_mode(was_dark)
+
+
+@pytest.mark.parametrize("content", ["[]", "null", '"dark"', '{"dark": "yes"}'])
+def test_a_theme_setting_of_another_shape_means_the_default(content, monkeypatch, tmp_path):
+    """Valid JSON that is not the settings object is ignored, not a crash at start."""
+    from enginir.viewer import _theme
+
+    path = tmp_path / "theme.json"
+    path.write_text(content, encoding="utf-8")
+    monkeypatch.setattr(_theme, "_preference_path", lambda: path)
+    assert _theme.load_preference() is True

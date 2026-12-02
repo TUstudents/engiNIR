@@ -195,6 +195,34 @@ def test_reopened_prediction_run_lazily_loads_spatial_map_and_preserves_model_li
                                np.array([[0.2, 0.4], [0.6, 0.8]], dtype=np.float32))
 
 
+@pytest.mark.parametrize("n_pixels", [8, 72])
+def test_a_saved_prediction_has_its_map_whether_y_pred_is_an_attribute_or_a_dataset(
+        tmp_path, n_pixels):
+    """Up to 16 pixels ``y_pred`` is stored as an attribute; the map is still reshaped from it."""
+    from enginir import Project
+    from enginir.io.project_store import load_prediction_spatial_map_preview
+
+    project_path = str(tmp_path / "small_map.h5")
+    write_model_project(project_path)
+    _fit_model(project_path)
+    y_pred = np.arange(n_pixels, dtype=np.float32)
+    run = PredictionRun(
+        prediction_run_id="prediction_run_1", dataset_id="dataset_train",
+        reference_correction_id="cal_train", model_run_id="model_run_1",
+        signal_domain_id="signal_domain_1", preprocessing_recipe_id="recipe_none",
+        artifact_refs={"y_pred": y_pred, "spatial_map_shape": (n_pixels // 4, 4)},
+        created_at="2026-04-02T10:05:30+00:00")
+    payload = run.to_dict()
+    del payload["prediction_run_id"]
+    save_prediction_run(project_path, "prediction_run_1", payload)
+
+    prediction = Project.open(project_path).predictions["prediction_run_1"]
+    np.testing.assert_array_equal(prediction.map, y_pred.reshape(-1, 4))
+    np.testing.assert_array_equal(
+        load_prediction_spatial_map_preview(project_path, "prediction_run_1"),
+        y_pred.reshape(-1, 4))
+
+
 def test_predict_dataset_requires_explicit_calibration_when_defaults_absent(tmp_path):
     project_path = str(tmp_path / "predict_no_defaults.h5")
     write_model_project(project_path)

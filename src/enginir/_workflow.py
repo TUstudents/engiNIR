@@ -869,16 +869,29 @@ class Project:
                 os.path.normcase(os.path.abspath(self.path)):
             log_and_raise("Cannot take the objects of {} into {}", other.path, self.path)
         source = other.workspace
+        before = self.workspace.datasets
         self.workspace = ProjectWorkspace(**{
             field.name: dict(getattr(source, field.name)) for field in fields(ProjectWorkspace)})
+        self._forget_moved_files(before)
 
     def _reload(self, store_contents: dict[str, Any] | None = None) -> None:
         if store_contents is None:
             store_contents = store.load_project_store(self.path)
+        before = self.workspace.datasets if hasattr(self, "workspace") else {}
         self.workspace = hydrate_project_store(store_contents, allow_stale_sample_set_rois=True)
+        self._forget_moved_files(before)
         for ref in self.workspace.datasets.values():
             if ref.wavelength_table:
                 hdf5_io.note_wavelength_table(_native_path(stored_path(ref.source_path)))
+
+    def _forget_moved_files(self, before: Mapping[str, DatasetRecord]) -> None:
+        """Drop the data files found this session for datasets whose stored paths changed
+        (another handle used Locate) or that are gone; the others stay found, unchecked."""
+        for dataset_id in list(self._found):
+            old, new = before.get(dataset_id), self.workspace.datasets.get(dataset_id)
+            if old is None or new is None or (old.source_path, old.relative_path) \
+                    != (new.source_path, new.relative_path):
+                del self._found[dataset_id]
 
     def _dataset_ref(self, abs_path: str) -> DatasetRecord | None:
         return next((ref for ref in self.workspace.datasets.values()
@@ -1389,6 +1402,21 @@ class Model:
                           "model", self.name, self.record.retired_at,
                           f": {self.record.retired_reason}" if self.record.retired_reason
                           else "", action, depth=2)
+
+    @property
+    def calibration_range(self) -> tuple[float, float] | None:
+        """The lowest and highest reference value the model was fitted on (per ROI), or
+        ``None`` without them.
+
+        From the values stored with the fit, not the current target values: editing a
+        value later does not change the range of a fitted model. Read once per session.
+        """
+        in_memory = (self.record.artifact_refs.get("cv_outputs") or {}).get("y_true_roi")
+        outputs = {"y_true_roi": in_memory} if in_memory is not None \
+            else self._stored_cv_outputs()  # a model fitted this session has them: no read
+        values = np.asarray(outputs.get("y_true_roi", []), dtype=np.float64)
+        values = values[np.isfinite(values)]
+        return None if values.size == 0 else (float(values.min()), float(values.max()))
 
     @property
     def metrics(self) -> dict[str, Any]:
@@ -2255,7 +2283,8 @@ def _plan_roi_grid(
             cell_name = name_pattern.format(row=_row_letters(r), column=c + 1,
                                             n=len(cells) + 1, file=file,
                                             name=name or file, folder=folder)
-        except (KeyError, IndexError, ValueError) as exc:
+        except (KeyError, IndexError, ValueError, AttributeError, TypeError) as exc:
+            # {row.x} raises AttributeError, {n[0]} TypeError, {n!z} ValueError
             return [], f"Name pattern {name_pattern!r} is not valid: {exc}"
         cell = GridCell(row=r, column=c, frames=(f0, f0 + width - 1),
                         rows=(r0, r0 + height - 1), name=cell_name, grid=grid)
@@ -2505,7 +2534,10 @@ def make_roi(
     refs: tuple[np.ndarray, np.ndarray] | None = None
     if reference_correction.dark_ref_data is not None and reference_correction.white_ref_data is not None:
         def pixels_of(ref: np.ndarray) -> np.ndarray:
-            return np.tile(np.asarray(ref, dtype=np.float32)[r0:r1 + 1], (f1 - f0 + 1, 1))
+            ref = np.asarray(ref, dtype=np.float32)
+            if ref.ndim == 1:  # one spectrum for every sensor pixel: a view, not copies
+                return np.broadcast_to(ref, spectra.shape)
+            return np.tile(ref[r0:r1 + 1], (f1 - f0 + 1, 1))
 
         refs = (pixels_of(reference_correction.dark_ref_data), pixels_of(reference_correction.white_ref_data))
     created_at = created_at or now_iso()

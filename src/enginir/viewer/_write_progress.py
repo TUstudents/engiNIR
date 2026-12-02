@@ -11,8 +11,6 @@ writing a project must not lose its window).
 
 from __future__ import annotations
 
-from typing import Any
-
 from PyQt6 import sip
 from PyQt6.QtCore import QEvent, QObject, Qt, QTimer
 from PyQt6.QtWidgets import QApplication, QProgressDialog, QWidget
@@ -30,7 +28,7 @@ _INPUT_EVENTS = frozenset({
 
 
 class WriteProgress(QObject):
-    """Block input to ``window`` and, after a moment, show ``text`` until :meth:`close`."""
+    """Block input to ``window`` (only) and, after a moment, show ``text`` until :meth:`close`."""
 
     def __init__(self, window: QWidget | None, text: str) -> None:
         super().__init__()  # no parent: the write's job holds it, even if the window goes
@@ -65,17 +63,22 @@ class WriteProgress(QObject):
         if a1.type() == QEvent.Type.Close and a0 is self._window:
             a1.ignore()  # the window stays until the write has ended
             return True
-        if a1.type() in _INPUT_EVENTS and not self._belongs_to_dialog(a0):
+        if a1.type() in _INPUT_EVENTS and self._blocks(a0):
             return True
         return False
 
-    def _belongs_to_dialog(self, obj: Any) -> bool:
-        widget = obj if isinstance(obj, QWidget) else None
-        while widget is not None:
-            if widget is self._dialog:
+    def _blocks(self, obj: QObject | None) -> bool:
+        """Whether input to ``obj`` is swallowed: it belongs to the writing window (a widget,
+        a dialog or menu of it, an action of it), not to the progress window. Other windows
+        take input as usual (a window without a write is not stopped by another's)."""
+        owner: QObject | None = obj
+        while owner is not None:
+            if owner is self._dialog:
+                return False
+            if owner is self._window:
                 return True
-            widget = widget.parentWidget()
-        return False
+            owner = owner.parent()
+        return self._window is None  # a write without a window blocks all input
 
     def close(self) -> None:
         """The write has ended: input again, no progress window."""
