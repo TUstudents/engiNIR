@@ -410,7 +410,9 @@ def _roi_outcomes(model: Model, roi_ids: tuple[str, ...]
     if missing:  # also without the rule: an ROI added later may be refused
         ws = model.project.workspace
         prediction = model.roi_prediction([ws.rois[roi_id] for roi_id in missing])
-        has_rule = prediction.training_share_range is not None and prediction.dcrit_095 is not None
+        if prediction.pixels:  # the limits are known only when an ROI was predicted
+            has_rule = (prediction.training_share_range is not None
+                        and prediction.dcrit_095 is not None)
         outside = set(unusual_rois(prediction))
         refused = {**refused, **{roi_id: reason for roi_id, reason in prediction.refused.items()
                                  if roi_id in prediction.incompatible}}

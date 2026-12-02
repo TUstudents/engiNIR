@@ -84,8 +84,8 @@ __all__ = ["DEFAULT_BLACK_LEVEL", "DEFAULT_WHITE_LEVEL", "Dataset", "GridCell", 
            "file_wavelengths", "is_data_file_of",
            "make_reference_correction", "make_roi", "read_frames", "read_header",
            "recipe_id_for", "resolve_reference_correction", "resolve_dataset",
-           "resolve_prediction_reference_correction", "resolve_sample_set", "resolve_signal_domain",
-           "roi_grid"]
+           "reference_levels_warning", "resolve_prediction_reference_correction",
+           "resolve_sample_set", "resolve_signal_domain", "roi_grid"]
 
 # Re-exported: the default levels live in a light module (Preferences reads them).
 from ._levels import DEFAULT_BLACK_LEVEL, DEFAULT_WHITE_LEVEL  # noqa: E402
@@ -986,6 +986,10 @@ class Project:
         if wavelength_table is not None or model_axis is not None:
             hdf5_io.note_wavelength_table(abs_path)  # its band numbers are expected
         data = read_header(abs_path, k)
+        _refuse_unused_references(abs_path, data, unit, dark=dark, white=white,
+                                  dark_frames=dark_frames, white_frames=white_frames,
+                                  references_from=references_from, black_level=black_level,
+                                  white_level=white_level)
         table = None
         if wavelength_table is not None:
             table = _table_for_file(wavelength_table, data, abs_path)
@@ -1722,13 +1726,13 @@ class Model:
             their 0.95 limits and summary, and the provenance.
         """
         self._require_active("predict")
-        common, recipe_id = self._prediction_inputs(
+        common, recipe_id, warning = self._prediction_inputs(
             path, dark=dark, white=white, dark_frames=dark_frames, white_frames=white_frames,
             black_level=black_level, white_level=white_level, wavelength_table=wavelength_table)
         result: PredictionResult = predict_with_model_run(
             # The file the caller named (a registered dataset may be found there, e.g. at Z:).
             **common, data_path=_native_path(path), preprocessing_recipe_id=recipe_id,
-            checksum=checksum)
+            checksum=checksum, reference_warning=warning)
         return Prediction(self, result)
 
     def check_file(self, path: str | os.PathLike[str], *,
@@ -1771,7 +1775,7 @@ class Model:
 
     def _prediction_inputs(self, path: str | os.PathLike[str], *, dark, white, dark_frames,
                            white_frames, black_level, white_level,
-                           wavelength_table) -> tuple[dict[str, Any], str]:
+                           wavelength_table) -> tuple[dict[str, Any], str, str | None]:
         """Resolve ``path`` and its reference correction for this model and run the preflight."""
         project, ws = self.project, self.project.workspace
         domain = ws.signal_domains[self.record.signal_domain_id]
@@ -1806,7 +1810,11 @@ class Model:
                       recipe=recipe, dataset=dataset, reference_correction=reference_correction,
                       model_registry={})
         preflight_prediction(**common)
-        return common, recipe_id
+        warning = reference_levels_warning(self.record, ws.sample_sets, ws.rois,
+                                           ws.reference_corrections, reference_correction)
+        if warning is not None:
+            logger.warning("{}: {} (model '{}')", _native_path(path), warning, self.name)
+        return common, recipe_id, warning
 
 
 class Prediction:
@@ -2464,6 +2472,26 @@ def make_reference_correction(
                            output_signal_unit=unit, created_at=created_at or now_iso(), **fields)
 
 
+def _refuse_unused_references(path: str, data: SpectralData, unit: str | None,
+                              **given: Any) -> None:
+    """Refuse references or detector levels that the reference correction would not use.
+
+    A floating-point file holds values already corrected, and ``unit="DN"`` keeps raw counts:
+    neither takes reference context (dataset-reference-correction contract), and dropping
+    what was given silently read raw counts in a float file as absorbance.
+    """
+    named = [name for name, value in given.items() if value is not None]
+    if not named:
+        return
+    if np.dtype(data.X.dtype).kind == "f":
+        log_and_raise("{} holds floating-point values, which are taken as already corrected; "
+                      "it takes no {}. Leave them out, or convert the file to raw counts first",
+                      path, ", ".join(named), depth=3)
+    if unit == "DN":
+        log_and_raise("Raw counts (DN) of {} are kept as they are; they take no {}", path,
+                      ", ".join(named), depth=3)
+
+
 def resolve_reference_correction(
     dataset: DatasetRecord,
     reference_corrections: Mapping[str, ReferenceCorrection],
@@ -2479,6 +2507,40 @@ def resolve_reference_correction(
     existing = next((cal for cal in reference_corrections.values() if cal.same_content_as(candidate)),
                     None)
     return (existing, False) if existing is not None else (candidate, True)
+
+
+def reference_levels_warning(
+    model_run: ModelRun,
+    sample_sets: Mapping[str, SampleSet],
+    rois: Mapping[str, TrainingROI],
+    reference_corrections: Mapping[str, ReferenceCorrection],
+    reference_correction: ReferenceCorrection,
+) -> str | None:
+    """A warning when a file corrected with detector levels is predicted by a model whose
+    calibration ROIs were corrected with measured dark and white references, else ``None``.
+
+    The input contract accepts both (dataset-reference-correction contract): scalar
+    levels count as references. They are not the same correction, so predictions can be
+    biased (decided 2026-12-02: a warning, not a refusal). In memory only.
+    """
+    if reference_correction.mode != "dark_white_reference" \
+            or reference_correction.dark_ref_data is not None \
+            or reference_correction.black_level is None:
+        return None
+    sample_set = sample_sets.get(model_run.sample_set_id)
+    roi_ids = () if sample_set is None else sample_set.roi_ids
+    measured = any(
+        reference_corrections[rois[roi_id].reference_correction_id].dark_ref_data is not None
+        for roi_id in roi_ids
+        if roi_id in rois and rois[roi_id].reference_correction_id in reference_corrections)
+    if not measured:
+        return None
+    levels = (f"{reference_correction.black_level:g} / {reference_correction.white_level:g}")
+    defaults = (reference_correction.black_level == DEFAULT_BLACK_LEVEL
+                and reference_correction.white_level == DEFAULT_WHITE_LEVEL)
+    return (f"the model was fitted on spectra corrected with measured dark and white "
+            f"references; this file is corrected with detector levels {levels}"
+            f"{' (the defaults)' if defaults else ''}, so its predictions can be biased")
 
 
 def resolve_prediction_reference_correction(

@@ -86,6 +86,8 @@ in the viewer follow the same rules.
 
 .. autofunction:: enginir._workflow.resolve_prediction_reference_correction
 
+.. autofunction:: enginir._workflow.reference_levels_warning
+
 .. autofunction:: enginir._workflow.make_roi
 
 .. autofunction:: enginir._workflow.resolve_sample_set

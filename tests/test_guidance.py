@@ -366,3 +366,20 @@ def test_only_refusals_by_the_input_contract_are_kept_and_late_rois_are_looked_a
     corrected.add_roi("p2", frames=(0, 2), rows=(0, 3), job="prediction")
     (refused,) = _by_id(project.checks())["predict.rois_refused"]
     assert project.roi("p2").roi_id in refused.roi_ids
+
+
+def test_a_refused_roi_added_later_keeps_the_outside_check(tmp_path):
+    """An ROI the model refuses, added after the checks ran, predicts nothing: it must not
+    turn the model into one without the rule (the outside check would vanish)."""
+    from tests._scans import tray_project
+
+    project, _dataset, _path = tray_project(tmp_path)
+    model = project.fit("API", n_components=2, cv=3)
+    assert "predict.rois_outside" in _by_id(project.checks())
+    raw = tmp_path / "raw.h5"
+    save_hdf5(raw, np.full((4, 5, 24), 2000, dtype=np.uint16), np.linspace(1000, 1600, 24))
+    counts = project.add_dataset(raw, unit="DN")
+    counts.add_roi("raw", frames=(0, 3), rows=(0, 4), job="prediction")
+    checks = _by_id(project.checks())
+    assert "predict.rois_refused" in checks
+    assert "predict.rois_outside" in checks, f"still judged by '{model.name}'"

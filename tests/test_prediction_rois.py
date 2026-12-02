@@ -53,6 +53,39 @@ def test_an_roi_that_cannot_give_the_models_signal_is_refused_and_the_others_pre
     assert len(prediction.pixels) == 3
 
 
+def test_predicting_rois_reads_the_project_a_fixed_number_of_times(tray, monkeypatch):
+    """The pixels and reference snapshots of all ROIs are read in one batch each, not one
+    open per ROI (seconds per tray on a network drive)."""
+    from contextlib import contextmanager
+
+    from enginir.io import _file_access
+
+    project, dataset, _path = tray
+    model = project.fit("API", n_components=2, cv=3)
+    for i in range(6):
+        dataset.add_roi(f"extra{i}", frames=(1 + i, 1 + i), rows=(0, 1), job="prediction")
+    rois = [roi for roi in project.workspace.rois.values() if roi.job == "prediction"]
+    assert len(rois) >= 8
+    real = _file_access.reading
+    reads: list[str] = []
+
+    @contextmanager
+    def counted(path):
+        reads.append(str(path))
+        with real(path):
+            yield
+
+    monkeypatch.setattr(_file_access, "reading", counted)
+
+    def opens(chosen) -> int:
+        reads.clear()
+        prediction = model.roi_prediction(chosen)
+        assert len(prediction.pixels) == len(chosen) and not prediction.refused
+        return len(reads)
+
+    assert opens(rois) == opens(rois[:2]), "the reads do not grow with the ROIs"
+
+
 def test_the_default_exclusion_is_the_models_own(tray):
     project, _scan, _path = tray
     plain = project.fit("API", n_components=2, cv=3)

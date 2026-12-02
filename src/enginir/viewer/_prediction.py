@@ -33,6 +33,7 @@ from PyQt6.QtWidgets import (
 
 from .._checks import log_and_raise
 from .._logging import get_logger
+from .._workflow import reference_levels_warning
 from ..prediction import (
     PredictionProgressEvent,
     PredictionResult,
@@ -1443,6 +1444,9 @@ class PredictionView(QWidget):
         rois = [roi for roi in state.rois.values()
                 if roi.job == "prediction" and roi.dataset_id == dataset_id]
         name = self._model_name(model_run_id)
+        reference_warning = reference_levels_warning(
+            context.model_run, state.sample_sets, state.rois, state.reference_corrections,
+            reference_correction)
         snapshot = {"datasets": dict(state.datasets), "reference_corrections": dict(state.reference_corrections),
                     "signal_domains": dict(state.signal_domains),
                     "recipes": dict(state.recipes), "sample_sets": dict(state.sample_sets)}
@@ -1465,7 +1469,7 @@ class PredictionView(QWidget):
                 data_path=data_path,
                 preprocessing_recipe_id=context.preprocessing_recipe_id,
                 progress_callback=emit_progress, cancel_callback=cancel_event.is_set,
-                prefer_saved_model=True)
+                prefer_saved_model=True, reference_warning=reference_warning)
             # The ROI results come from the ROIs' stored pixels, as with Predict ROIs.
             roi_prediction = None if not rois else predict_rois(
                 project_path=context.project_path, model_run=context.model_run,
@@ -1474,7 +1478,8 @@ class PredictionView(QWidget):
 
         def done(outcome: tuple[PredictionResult, RoiPrediction | None]) -> None:
             result, roi_prediction = outcome
-            self._on_prediction_success(result)
+            if not self._on_prediction_success(result):
+                return  # another project is open now: neither its map nor its ROI results
             if roi_prediction is not None:
                 self._set_roi_predictions([roi_prediction],
                                           scope=state.data_file_label(dataset_id))
@@ -1553,6 +1558,8 @@ class PredictionView(QWidget):
                             if result.dataset.dataset_id in self.project_state.datasets
                             else Path(result.dataset.source_path).name or "none")
             reference_correction_text = describe_reference_correction(result.reference_correction)
+            if result.provenance.get("reference_warning"):
+                reference_correction_text += f"\nWarning: {result.provenance['reference_warning']}"
 
         format_text = "-"
         signal_text = "-"
@@ -1781,12 +1788,14 @@ class PredictionView(QWidget):
         QMessageBox.information(self, "Prediction discarded", msg.format(what, job_project, current))
         return True
 
-    def _on_prediction_success(self, result: PredictionResult) -> None:
+    def _on_prediction_success(self, result: PredictionResult) -> bool:
+        """Show a map prediction; ``False`` when it belongs to a project no longer open."""
         if self._result_of_another_project(self._job_project_path, "Prediction"):
-            return
+            return False
         self.project_state.add_prediction(result)
         self._service_status.set_idle(
             f"Service: prediction of {Path(result.dataset.source_path).name} done (not stored)")
+        return True
 
     def _on_prediction_progress(self, event: object) -> None:
         if not isinstance(event, PredictionProgressEvent):

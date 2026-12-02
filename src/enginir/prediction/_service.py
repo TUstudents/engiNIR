@@ -421,6 +421,26 @@ def _check_model_blob(blob: dict[str, Any], n_bands: int, model_run_id: str) -> 
                           "bands", model_run_id, key, np.size(blob[key]), n_bands, depth=2)
 
 
+def finite_rows(raw: np.ndarray) -> tuple[np.ndarray, np.ndarray | None]:
+    """``raw`` with its rows holding a non-finite value replaced, and the mask of those rows.
+
+    Already corrected files may mark no-data pixels with NaN (masked edges of ENVI
+    reflectance exports). Such a pixel is not valid (prediction-runtime contract): its row
+    is filled with a finite row of the chunk so the shared conversion and preprocessing run
+    unchanged, and the caller sets its outputs to NaN. Counts are always finite: ``None``
+    without a copy; also ``None`` when every row is finite.
+    """
+    if raw.dtype.kind != "f":
+        return raw, None
+    invalid = ~np.isfinite(raw).all(axis=1)
+    if not invalid.any():
+        return raw, None
+    filled = raw.copy()
+    valid = np.flatnonzero(~invalid)
+    filled[invalid] = raw[valid[0]] if valid.size else 1.0  # 1: a finite stand-in, discarded
+    return filled, invalid
+
+
 def predict_with_model_run(
     *,
     project_path: str,
@@ -443,6 +463,7 @@ def predict_with_model_run(
     return_arrays: bool = True,
     checksum: bool = False,
     prefer_saved_model: bool = False,
+    reference_warning: str | None = None,
 ) -> PredictionResult:
     """Predict a whole dataset with a model run.
 
@@ -478,6 +499,10 @@ def predict_with_model_run(
         once more).
     prefer_saved_model:
         See :func:`preflight_prediction`.
+    reference_warning:
+        A warning about the reference correction (e.g. from
+        :func:`enginir._workflow.reference_levels_warning`): logged and kept in the
+        provenance as ``reference_warning``.
 
     Returns
     -------
@@ -523,6 +548,7 @@ def predict_with_model_run(
         "created_at": created_at or now_iso(),
     }
     stats = ReferenceCorrectionStats()
+    invalid_pixels = 0  # input pixels that are not finite (no prediction)
     with _PredictionOutputs(
         project_path=project_path if persist_artifacts else None,
         prediction_run_id=run_id,
@@ -542,8 +568,11 @@ def predict_with_model_run(
             if chunk is None:
                 break
             progress.report("correcting", f"Applying the reference correction to {step}")
+            raw, invalid = finite_rows(chunk.raw_matrix)
+            if invalid is not None:
+                invalid_pixels += int(invalid.sum())
             signal = transform_spectra_to_signal_domain(
-                chunk.raw_matrix,
+                raw,
                 dataset=dataset,
                 reference_correction=reference_correction,
                 signal_domain=signal_domain,
@@ -560,7 +589,14 @@ def predict_with_model_run(
             y_chunk = _predict_chunk(X_ready, preflight)
             diagnostics = (None if preflight.projection is None
                            else chunk_diagnostics(X_ready, preflight.projection))
-            del X_ready
+            del X_ready, raw
+            if invalid is not None:  # not valid pixels: no prediction, no diagnostics
+                y_chunk = np.asarray(y_chunk, dtype=np.float32).copy()
+                y_chunk[invalid] = np.nan
+                if diagnostics is not None:
+                    t2, distance = diagnostics
+                    diagnostics = (np.where(invalid, np.nan, t2).astype(np.float32),
+                                   np.where(invalid, np.nan, distance).astype(np.float32))
             progress.report("writing", f"Writing {step}")
             outputs.add(row_start, y_chunk, diagnostics)
             progress.completed += 1
@@ -571,15 +607,21 @@ def predict_with_model_run(
         prediction_run_id=run_id, artifact_refs=artifact_refs, **run_payload
     )
     summary = outputs.diagnostics_summary()
-    if preflight.wavelength_warning is not None:
-        logger.warning("{}: {} (model {}); predicted anyway", data_path,
-                       preflight.wavelength_warning, model_run.name or model_run.model_run_id)
+    if invalid_pixels:
+        logger.warning("{}: {} pixel(s) hold values that are not finite (e.g. masked no-data); "
+                       "they are not valid and get no prediction", data_path, invalid_pixels)
+    for warning in (preflight.wavelength_warning, reference_warning):
+        if warning is not None:
+            logger.warning("{}: {} (model {}); predicted anyway", data_path, warning,
+                           model_run.name or model_run.model_run_id)
     provenance = {
         "model_run_id": model_run.model_run_id, "model_name": model_run.name,
         "files": file_records(data_path, checksum=checksum),
         "reference_correction_id": reference_correction.reference_correction_id, "correction_mode": reference_correction.mode,
         "clip_low_count": stats.clip_low_count, "clip_high_count": stats.clip_high_count,
         "wavelength_warning": preflight.wavelength_warning,
+        "reference_warning": reference_warning,
+        "invalid_input_pixels": invalid_pixels,
         "created_at": run_payload["created_at"],
     }
     log_prediction(provenance, summary)

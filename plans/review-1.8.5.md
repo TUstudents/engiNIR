@@ -2,7 +2,8 @@
 
 Status: planned 2026-12-01. Phases A, B and C done 2026-12-01 (merged, PR #34);
 C1 decided by the user: refuse (a). Phase D (the whole-repo review of 2026-12-02)
-decided 2026-12-02, open. 1.8.4 fixed the top seven findings. This plan covers
+decided and done 2026-12-02 (branch `review-1.8.5-d`); phase E (the second
+review) decided 2026-12-02, open. 1.8.4 fixed the top seven findings. This plan covers
 the remaining findings that are real. Each fix gets a test that fails when its
 fault is injected (AGENTS.md). One branch, `review-1.8.5`; one PR per phase if
 the diff grows past what one review can read.
@@ -338,6 +339,40 @@ same way before they are fixed.
 
 Not decided for 1.8.5 (clear refusals today): semicolon / decimal-comma CSV, packed (PAC)
 JCAMP.
+
+## Phase E: the second review of 2026-12-02 (areas not reached before)
+
+A second agent reviewed what the first did not reach (guidance cost, viewer window and
+state code, SPC/SPA readers, ML models, SIMCA/LDA, docs). Its finding 1 (a refused ROI
+added later turned the model into one without the rule, so `predict.rois_outside`
+vanished) was a regression of PR #34 and is fixed in phase D. The user decided the rest
+2026-12-02:
+
+1. **SPA reader:** rewrite it to the key-directory layout that OMNIC readers document
+   (key directory at offset 304; key 2 the header, key 3 the data; points, first and last
+   X in the header), with a clear refusal for a layout it does not know. Best verified with
+   a real `.spa` file from the user; until then with files written in the documented
+   layout.
+2. **SIMCA labels:** `fit` refuses a class label equal to the rejection value (`-1` for
+   numbers, `"unknown"` for text) and says which value to avoid.
+3. **SIMCA limits:** document now that with small classes (20–30 samples) fewer new
+   same-class samples are accepted than the nominal level (simulated: 66–86 % at 95 %);
+   choose and validate a corrected limit for 1.9.
+4. **Clear fixes for 1.8.5:**
+   - `model.distance` weights each ROI's share above DCrit by all its pixels, not only
+     the kept ones (with DModX exclusion the share was understated, so the check and the
+     verdict could read better than they are);
+   - SPC files with a Raman shift axis (`fxtype` 13) keep the axis unconverted (it is
+     relative to the laser line, not an absolute wavenumber);
+   - SPC multi-spectrum files scale each spectrum by its own `subexp` (as `spc.h`
+     describes); a float flag with 16-bit values is refused with an `SPCError`;
+   - a data file that finishes loading after another project was opened is dropped
+     (with a project check, as the other jobs have), not a `KeyError`;
+   - ROI predictions read only the diagnostics they need (`roi_share_above_dcrit`,
+     `roi_scores`), not the per-pixel arrays;
+   - `enable_logging`/`disable_logging` get their own API sections, and their links
+     resolve; the contract's Guidance table lists the `set_wavelengths` fix of
+     `data.no_wavelengths`.
 
 ## Not planned (intended, irrelevant in practice, or for 1.9)
 

@@ -399,6 +399,11 @@ Signal units of a reference correction:
   for it, and Raw counts (DN) are unavailable because there are no counts
 - `viewable_signal_units` gives these signals per reference correction; Explore offers
   only them for the shown dataset
+- a floating-point file is `already_corrected`, and `raw_dn` keeps the counts:
+  neither takes reference context. References, reference frames,
+  `references_from` or detector levels given for them are refused before any
+  pixel is read, never dropped (decided 2026-12-02, review: float raw counts
+  given with reference frames were silently read as absorbance)
 
 The active viewer state must reference that reference correction spec.
 
@@ -515,6 +520,13 @@ v3 default behavior:
   or an equivalent persisted run summary
 
 ## Compatibility rules
+
+Scalar `black_level`/`white_level` satisfy `requires_dark_ref` and
+`requires_white_ref` as reference arrays do. They are not the same correction:
+when a file corrected with levels is predicted by a model whose calibration ROIs
+were corrected with measured reference arrays, the prediction runs and warns
+(`reference_levels_warning`; logged, and kept in the prediction's provenance as
+`reference_warning`; decided 2026-12-02, review).
 
 Prediction must be blocked or warned when any of these fail:
 

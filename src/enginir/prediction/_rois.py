@@ -39,7 +39,7 @@ from ..project import (
 )
 from ..validation.outliers import dmodx_limit
 from ._diagnostics import chunk_diagnostics, chunk_scores, projection_of
-from ._service import _predict_chunk, _preprocess_chunk, preflight_prediction
+from ._service import _predict_chunk, _preprocess_chunk, finite_rows, preflight_prediction
 from ._uncertainty import DEFAULT_LEVEL, IntervalInputs, interval_inputs, mean_half_width
 
 logger = get_logger(__name__)
@@ -168,6 +168,15 @@ def predict_rois(
     training = _training_diagnostics(project_path, model_run)
     result = _empty_prediction(model_run, model_name, sample_set.target_id, training)
     preflights: dict[tuple[str, str], Any] = {}
+    # The pixels and reference snapshots of all ROIs in two reads, as a fit reads them (one
+    # open per ROI and kind cost seconds per tray on a network drive); an ROI that cannot be
+    # read in the batch is read alone below and refused with its own reason.
+    keys = {roi.roi_id: f"/rois/{roi.roi_id}/spectra" for roi in rois}
+    try:
+        stored = load_roi_spectra_batch(project_path, list(keys.values()))
+        snapshots = dict(iter_roi_reference_spectra(project_path, list(keys)))
+    except (ValueError, KeyError):
+        stored, snapshots = {}, {}
     for roi in rois:
         if cancelled():
             break
@@ -182,9 +191,15 @@ def predict_rois(
                 if warning and roi.dataset_id not in result.wavelength_warnings:
                     result.wavelength_warnings[roi.dataset_id] = str(warning)
             preflight = preflights[key]
-            spectra_key = f"/rois/{roi.roi_id}/spectra"
-            raw = load_roi_spectra_batch(project_path, [spectra_key])[spectra_key]
-            snapshot = next(iter(iter_roi_reference_spectra(project_path, [roi.roi_id])))[1]
+            spectra_key = keys[roi.roi_id]
+            raw = stored[spectra_key] if spectra_key in stored else \
+                load_roi_spectra_batch(project_path, [spectra_key])[spectra_key]
+            snapshot = snapshots[roi.roi_id] if roi.roi_id in snapshots else \
+                next(iter(iter_roi_reference_spectra(project_path, [roi.roi_id])))[1]
+            raw, invalid = finite_rows(raw)  # not valid pixels: NaN results, left out
+            if invalid is not None and invalid.all():
+                log_and_raise("ROI '{}' has no valid pixel: every one holds a value that is "
+                              "not finite", roi.name)
             signal = roi_to_signal_domain(
                 raw, roi=roi, dataset=datasets[roi.dataset_id],
                 reference_correction=reference_corrections[roi.reference_correction_id], snapshot=snapshot,
@@ -208,6 +223,12 @@ def predict_rois(
         else:
             t2 = dmodx = np.full(y.shape, np.nan, dtype=np.float32)
             scores = None
+        if invalid is not None:
+            y[invalid] = np.nan
+            t2 = np.where(invalid, np.nan, t2)
+            dmodx = np.where(invalid, np.nan, dmodx)
+            if scores is not None:
+                scores = np.where(invalid[:, None], np.nan, scores)
         if preflight.projection is not None and result.intervals is None:
             result.intervals = interval_inputs(model_run.metrics, preflight.model_blob,
                                                training.get("roi_scores"))
