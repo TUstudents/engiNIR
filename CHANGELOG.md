@@ -4,7 +4,7 @@
 
 ### Fixed
 
-Found by the external review of 2026-11-29 (phases A, B and C of `plans/review-1.8.5.md`);
+Found by the external review of 2026-11-29 and a review of the whole repository on 2026-12-02 (phases A to E of `plans/review-1.8.5.md`);
 each fix has a test that fails without it. The new checks read names, attributes
 and shapes, never array data. Two reads of the project are added: a window's,
 after another window wrote to it during the window's own large write, and, once
@@ -92,8 +92,58 @@ Phase C (numerical APIs):
   its band when read again, and `1e-08-5e-08` could not be read. Endpoints are
   written exactly (`1100-1350` stays as it is), and exponents parse.
 
+Phase D (a review of the whole repository, 2026-12-02):
+
+- **References given with a floating-point data file were silently dropped**: a
+  float32 cube of raw counts added with reference frames was read as absorbance
+  (counts of about 2000), with no warning. References, reference frames,
+  `references_from` and detector levels are now refused for a float file (taken as
+  already corrected) and for `unit="DN"` (raw counts stay raw), before any pixel is
+  read; also in `Model.predict`.
+- **A map prediction that ended after another project was opened** put the old
+  project's ROI results into the new project (the map itself was dropped).
+- **NaN no-data pixels in an already corrected file** (masked edges of an ENVI
+  reflectance export) failed the whole prediction. They are not valid: no
+  prediction for them, left out of every statistic, counted as
+  `invalid_input_pixels`; an ROI of such pixels only is refused by name.
+- **Predict ROIs opened the project twice per ROI** (25 ROIs: 56 reads); the pixels
+  and reference snapshots of all ROIs are read in one batch each, as a fit does.
+
+Phase E (a second review, of the parts the first did not reach):
+
+- **The model's distance check understated the share above DCrit** for models
+  fitted with the DModX exclusion: each ROI's share counts all its drawn pixels,
+  but was weighted by the kept ones only (21.5 % read as 13.4 %, "ok"). The pixels
+  the exclusion removed are counted again.
+- **SPC files with a Raman shift axis** were converted as absolute wavenumbers
+  (500–1500 cm⁻¹ became 20000–6667 nm). A Raman shift (`x_units="raman_shift"`) is
+  kept as it is, in SPC and SPA files.
+- **Multi-spectrum SPC files** scale each spectrum by its own exponent (Galactic
+  `spc.h`); every spectrum used the main one. A spectrum marked float32 and 16-bit
+  is refused with an `SPCError` instead of a NumPy error.
+- **The SPA reader read OMNIC's layout at fixed offsets** that are not those the
+  open OMNIC readers document; it now follows the key directory (header and
+  intensities by key) and refuses a file without them saying what is missing.
+  Checked against OMNIC files of SpectroChemPy's test data (absorbance, single
+  beam, an interferogram), all of which the old reader refused or misread.
+- **A data file that finished loading after another project was opened** raised
+  `KeyError` in the window; it is dropped.
+- **ROI predictions read the model's per-pixel diagnostics** (every calibration
+  pixel's scores, T² and DModX); they read only the per-ROI shares and scores.
+- `enable_logging` and `disable_logging` have their own API sections, and links
+  to them resolve.
+
 ### Changed
 
+- **SIMCA refuses a class label equal to its rejection label** (`-1` for numbers,
+  `"unknown"` for text) at `fit`: rejected samples could not be told from that
+  class. The docs state that with 20 to 30 samples per class fewer new samples of a
+  class are accepted than `1 - alpha` (a corrected limit is planned for 1.9).
+- **A file corrected with detector levels for a model fitted on measured dark and
+  white references** (for example a new scan predicted without references, which
+  gets engiNIR's default levels 128/3100) is predicted with a warning: logged, in
+  the prediction's provenance as `reference_warning`, and in the Predict summary.
+  The input contract still accepts levels for references (decided 2026-12-02).
 - **`cross_validate` refuses a splitter whose test parts do not hold every
   sample exactly once** (`ShuffleSplit` and other repeated or partial
   splitters), before any fold is fitted: out-of-fold predictions were paired

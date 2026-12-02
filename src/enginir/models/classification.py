@@ -90,6 +90,11 @@ class SIMCA(ClassifierMixin, EnginirEstimator):
     rejected (see :meth:`predict`). Only Q residuals are used; Hotelling's
     T² is not part of the decision rule.
 
+    The limit has no small-sample correction: with 20 to 30 training samples
+    per class, fewer new samples of a class than ``1 - alpha`` are accepted by
+    it (in simulations 66 to 86 % at a nominal 95 %); with 100 or more, about
+    ``1 - alpha``. A corrected limit is planned for engiNIR 1.9.
+
     Parameters
     ----------
     n_components:
@@ -100,7 +105,7 @@ class SIMCA(ClassifierMixin, EnginirEstimator):
         subspace remains. Default ``5``.
     alpha:
         Significance level of the acceptance limit, ``0 < alpha < 1``.
-        Default ``0.05`` (95 % confidence).
+        Default ``0.05`` (95 % confidence; see the small-sample note above).
     scale:
         If ``True`` (default), each class block is autoscaled before PCA.
 
@@ -157,6 +162,12 @@ class SIMCA(ClassifierMixin, EnginirEstimator):
         if alpha >= 1.0:
             log_and_raise("alpha must be in (0, 1), got {}", alpha)
         self.classes_ = np.unique(y)
+        rejection, _dtype = _rejection_label(self.classes_)
+        if rejection is not None and not (isinstance(rejection, float) and np.isnan(rejection)) \
+                and any(label == rejection for label in self.classes_.tolist()):
+            # predict() marks rejected samples with it: they could not be told from this class.
+            log_and_raise("SIMCA marks rejected samples {!r}, which is a class label here; "
+                          "use other labels (e.g. 0 and 1, or other names)", rejection)
         self.n_components_: dict[Any, int] = {}
         self.scalers_: dict[Any, StandardScaler] = {}
         self.pca_models_: dict[Any, PCA] = {}

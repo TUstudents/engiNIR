@@ -148,6 +148,25 @@ def test_an_roi_takes_its_reference_pixels_from_per_band_or_per_pixel_references
     np.testing.assert_array_equal(refs[1] - refs[0], 1000.0)
 
 
+@pytest.mark.parametrize("given", [
+    {"dark_frames": (0, 1), "white_frames": (2, 3)},
+    {"black_level": 100.0, "white_level": 3000.0},
+])
+def test_references_a_file_would_not_use_are_refused_not_dropped(tmp_path, given):
+    """A float file's values are taken as already corrected, and raw counts (DN) stay raw:
+    references given for them were dropped silently (float counts read as absorbance)."""
+    project = Project.create(tmp_path / "p.h5")
+    floats = scan_file(tmp_path / "floats.h5", dtype=np.float32)
+    with pytest.raises(ValueError, match="floating-point values.* takes no"):
+        project.add_dataset(floats, unit="Absorbance", **given)
+    counts = scan_file(tmp_path / "counts.h5")
+    with pytest.raises(ValueError, match=r"Raw counts \(DN\) .* take no"):
+        project.add_dataset(counts, unit="DN", **given)
+    assert project.workspace.datasets == {}, "nothing was written"
+    assert project.add_dataset(floats, unit="Absorbance").reference_correction.mode \
+        == "already_corrected"
+
+
 def test_a_registered_file_is_reused_and_a_changed_one_refused(tmp_path):
     project = Project.create(tmp_path / "project.h5")
     path = scan_file(tmp_path / "scan.h5")

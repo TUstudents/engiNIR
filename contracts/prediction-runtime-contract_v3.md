@@ -317,6 +317,16 @@ Required behavior:
   levels or the defaults. A registered scan given references or levels is
   corrected with a new in-memory reference correction instead of its stored
   one (decided 2026-11-23)
+- an input pixel holding a value that is not finite (no-data pixels of an
+  already corrected file, e.g. the masked edges of an ENVI reflectance export)
+  is not valid: it gets no prediction and no diagnostics (NaN), is left out of
+  every count, share and statistic, and is counted in the provenance as
+  `invalid_input_pixels` (logged once); the other pixels are predicted as if it
+  were absent. An ROI with no valid pixel is refused with its name. A fit still
+  refuses ROI pixels that are not finite (decided 2026-12-02, review)
+- a file corrected with detector levels for a model fitted on measured reference
+  arrays is predicted with a warning, kept as `reference_warning`
+  (`dataset-reference-correction-contract_v3.md`, Compatibility rules)
 
 Forbidden behavior:
 

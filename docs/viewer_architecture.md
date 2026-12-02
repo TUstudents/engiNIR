@@ -113,7 +113,7 @@ mirrors the project's collections for the widgets and emits a Qt signal per
 change. It holds no workflow rule: Explore and Predict build datasets,
 reference corrections and ROIs with the shared functions of `enginir._workflow`
 (`resolve_dataset`, `make_reference_correction`, `resolve_reference_correction`,
-`resolve_prediction_reference_correction`, `make_roi`).
+`resolve_prediction_reference_correction`, `reference_levels_warning`, `make_roi`).
 
 Runtime collections include:
 

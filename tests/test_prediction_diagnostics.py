@@ -361,3 +361,73 @@ def test_pixels_above_t2crit_are_counted_when_dmodx_is_not_defined():
     assert (values["n_pixels"], values["n_above_t2crit"]) == (3, 1)
     assert (values["n_pixels_dcrit"], values["n_above_dcrit"]) == (4, 1)
     assert values["mean_prediction_within_limits"] == pytest.approx((0.0 + 3.0) / 2)
+
+
+def test_detector_levels_for_a_model_of_measured_references_are_warned_about(tmp_path):
+    """The input contract lets scalar levels stand for references; for a model fitted on
+    measured dark and white references the file is predicted, with a warning kept in the
+    provenance (decided 2026-12-02)."""
+    import shutil
+
+    from enginir import Project
+    from tests._scans import every_stored_object_project, warnings_during
+
+    project = Project.open(every_stored_object_project(tmp_path))
+    model = next(iter(project.models.values()))
+    scan = next(d for d in project.datasets.values()
+                if d.reference_correction.mode == "dark_white_reference")
+    copy = tmp_path / "elsewhere" / "scan.h5"
+    copy.parent.mkdir()
+    shutil.copy(scan.record.source_path, copy)
+    prediction, logged = warnings_during(lambda: model.predict(copy))
+    warning = prediction.provenance["reference_warning"]
+    assert "measured dark and white references" in warning and "(the defaults)" in warning
+    assert any("detector levels" in line for line in logged)
+    assert model.predict(scan.record.source_path).provenance["reference_warning"] is None
+
+
+def test_input_pixels_that_are_not_finite_are_not_valid_and_the_rest_is_predicted(tmp_path):
+    """A float scan with NaN no-data pixels (masked edges) is predicted: those pixels get
+    no prediction and are counted, every other pixel is predicted as without them; an ROI of
+    such pixels only is refused by name (prediction-runtime contract, decided 2026-12-02)."""
+    from enginir import Project
+    from enginir.io import save_hdf5
+    from tests._scans import (CONTENT, FRAMES_PER_SAMPLE, HEIGHT, N_BANDS, scan_file,
+                              warnings_during)
+
+    project = Project.create(tmp_path / "p.h5")
+    project.add_target("API", unit="%")
+    clean = scan_file(tmp_path / "clean.h5", dtype=np.float32)
+    dataset = project.add_dataset(clean, unit="Reflectance")
+    for i, value in enumerate(CONTENT):
+        first = FRAMES_PER_SAMPLE * i
+        dataset.add_roi(f"s{i}", frames=(first, first + FRAMES_PER_SAMPLE - 1),
+                        rows=(0, HEIGHT - 1), values={"API": value})
+    model = project.fit("API", n_components=2, cv=3)
+    from enginir.io import load_spectra
+
+    cube = np.asarray(load_spectra(clean).X)
+    masked = cube.copy()
+    masked[0, :, 3] = np.nan  # the first frame entirely
+    masked[5, 2] = np.inf  # one pixel
+    path = tmp_path / "masked.h5"
+    save_hdf5(str(path), masked, np.linspace(1000, 1600, N_BANDS))
+
+    reference = model.predict(clean).map
+    prediction, logged = warnings_during(lambda: model.predict(path))
+    shown = prediction.map
+    invalid = np.zeros(shown.shape, dtype=bool)
+    invalid[0, :] = True
+    invalid[5, 2] = True
+    assert np.isnan(shown[invalid]).all() and np.isnan(prediction.dmodx_map[invalid]).all()
+    np.testing.assert_allclose(shown[~invalid], reference[~invalid], rtol=1e-5)
+    assert prediction.provenance["invalid_input_pixels"] == HEIGHT + 1
+    assert any("not finite" in line for line in logged)
+
+    masked_dataset = project.add_dataset(path, unit="Reflectance")
+    masked_dataset.add_roi("edge", frames=(0, 0), rows=(0, HEIGHT - 1), job="prediction")
+    masked_dataset.add_roi("part", frames=(5, 6), rows=(0, HEIGHT - 1), job="prediction")
+    rois = model.roi_prediction()
+    assert "has no valid pixel" in rois.refused[project.roi("edge").roi_id]
+    part = rois.pixels[project.roi("part").roi_id]
+    assert np.isnan(part.y).sum() == 1 and np.isfinite(part.y).sum() == 2 * HEIGHT - 1

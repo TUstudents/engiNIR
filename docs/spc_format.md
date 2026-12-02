@@ -147,7 +147,7 @@ Each sub-spectrum is preceded by a 32-byte sub-header.
 | Offset | Size | Type   | Field     | Description |
 |--------|------|--------|-----------|-------------|
 | 0      | 1    | u8     | subflgs   | Sub-file flags (0x80 = float Y) |
-| 1      | 1    | i8     | subexp    | Y exponent override (signed; used when main fexp = 0) |
+| 1      | 1    | i8     | subexp    | Y exponent of this spectrum (signed): used in multi-spectrum files, and when the main fexp = 0 |
 | 2      | 2    | u16 LE | subindx   | Integer index of sub-file |
 | 4      | 4    | f32 LE | subtime   | Z axis value for this sub-file (e.g. time in seconds) |
 | 8      | 4    | f32 LE | subnext   | Z axis value of next sub-file |
@@ -175,12 +175,18 @@ y = np.frombuffer(data, dtype='<f4', count=fnpts).astype(np.float64)
 
 ### Integer encoding
 
-When `fexp != 0x80`, Y values are **int32 LE** scaled by an exponent.
-The effective exponent comes from the sub-header's `subexp` field if the main
-`fexp == 0`, otherwise from the main header's `fexp`:
+When the exponent is not `0x80`, Y values are **int32 LE** scaled by it. In a
+multi-spectrum file (`TMULTI`) each spectrum has its own exponent, the
+sub-header's `subexp` (as Galactic's `spc.h` describes it), with the main `fexp`
+for writers that leave `subexp` at 0; in a single-spectrum file the main `fexp`
+applies, and `subexp` when `fexp == 0`. A spectrum marked float32 and 16-bit is
+refused:
 
 ```python
-effective_exp = sub_hdr["subexp"] if fexp == 0 else fexp
+if multi:
+    effective_exp = sub_hdr["subexp"] if sub_hdr["subexp"] != 0 or fexp == 0 else fexp
+else:
+    effective_exp = sub_hdr["subexp"] if fexp == 0 else fexp
 y = np.frombuffer(data, dtype='<i4', count=fnpts).astype(np.float64)
 y *= 2.0 ** (effective_exp - 32)
 ```
@@ -251,6 +257,7 @@ def load_spc(path):
         assert fversn == 0x4B, f"Unsupported version 0x{fversn:02X}"
 
         ftflgs = hdr[0]
+        multi  = bool(ftflgs & TMULTI)
         fexp   = struct.unpack_from('b', hdr, 3)[0]  # signed byte
         fnpts  = struct.unpack_from('<I', hdr, 4)[0]
         ffirst = struct.unpack_from('<d', hdr, 8)[0]
@@ -269,7 +276,10 @@ def load_spc(path):
             sub = f.read(SUB_HDR)
             subexp = struct.unpack_from('b', sub, 1)[0]  # signed byte
             y_raw = f.read(fnpts * 4)
-            exp = subexp if fexp == 0 else fexp
+            if multi:
+                exp = subexp if subexp != 0 or fexp == 0 else fexp
+            else:
+                exp = subexp if fexp == 0 else fexp
             if exp == FLOAT32:
                 spectra[i] = np.frombuffer(y_raw, dtype='<f4').astype(float)
             else:

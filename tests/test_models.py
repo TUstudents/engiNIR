@@ -318,3 +318,13 @@ def test_predictions_for_every_number_of_components_come_from_one_fit():
                                                  y_scaling="center"),
                                    PCR(n_components=5), PCR(n_components=5, x_scaling="center"),
                                    PCR(n_components=5, x_scaling="uv")], check)
+
+
+@pytest.mark.parametrize("labels", [np.array([-1, 1]), np.array(["unknown", "tablet"])])
+def test_simca_refuses_a_class_named_like_its_rejection(labels):
+    """predict() marks rejected samples -1 (numbers) or "unknown" (text): a class of that
+    label would be indistinguishable from a rejection."""
+    y = np.repeat(labels, len(Y_SEP) // 2)[: len(Y_SEP)]
+    with pytest.raises(ValueError, match="marks rejected samples .* is a class label"):
+        SIMCA(n_components=2).fit(X_SEP[: len(y)], y)
+    SIMCA(n_components=2).fit(X_SEP[: len(y)], np.repeat([0, 1], len(Y_SEP) // 2)[: len(y)])

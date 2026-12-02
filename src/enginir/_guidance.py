@@ -410,7 +410,9 @@ def _roi_outcomes(model: Model, roi_ids: tuple[str, ...]
     if missing:  # also without the rule: an ROI added later may be refused
         ws = model.project.workspace
         prediction = model.roi_prediction([ws.rois[roi_id] for roi_id in missing])
-        has_rule = prediction.training_share_range is not None and prediction.dcrit_095 is not None
+        if prediction.pixels:  # the limits are known only when an ROI was predicted
+            has_rule = (prediction.training_share_range is not None
+                        and prediction.dcrit_095 is not None)
         outside = set(unusual_rois(prediction))
         refused = {**refused, **{roi_id: reason for roi_id, reason in prediction.refused.items()
                                  if roi_id in prediction.incompatible}}
@@ -504,7 +506,18 @@ def _distance_check(model: Model) -> Check | None:
     roi_ids = [str(roi_id) for roi_id in np.asarray(stored["roi_ids"]).reshape(-1)]
     pixels = np.asarray(stored.get("roi_score_pixels", np.ones(len(shares))),
                         dtype=float).reshape(-1)
-    if len(shares) != len(roi_ids) or len(pixels) != len(shares) or pixels.sum() <= 0:
+    if len(shares) != len(roi_ids) or len(pixels) != len(shares):
+        return None
+    # A share is over all of an ROI's drawn pixels; roi_score_pixels counts the kept ones
+    # only, so the pixels the DModX exclusion removed are added back (per-ROI counts).
+    excluded = _stored(model, "exclusion", ("roi_ids", "counts"))
+    position = {roi_id: index for index, roi_id in enumerate(roi_ids)}
+    pixels = pixels.copy()
+    for roi_id, count in zip(np.asarray(excluded.get("roi_ids", [])).reshape(-1),
+                             np.asarray(excluded.get("counts", [])).reshape(-1), strict=False):
+        if str(roi_id) in position:
+            pixels[position[str(roi_id)]] += float(count)
+    if pixels.sum() <= 0:
         return None
     overall = float(np.sum(shares * pixels) / pixels.sum())
     run_id = model.record.model_run_id
@@ -583,27 +596,30 @@ def _stored(model: Model, artifact: str, keys: tuple[str, ...] | None) -> dict[s
         if artifact == "component_curve":
             _STORED[key] = dict(model.component_curve or {})
         else:
-            values = model.diagnostics if keys is None else _diagnostics(model, keys)
+            values = model.diagnostics if keys is None else _diagnostics(model, keys, artifact)
             _STORED[key] = dict(values)
     return _STORED[key]
 
 
-def _diagnostics(model: Model, keys: tuple[str, ...]) -> dict[str, Any]:
-    """Only ``keys`` of a model's diagnostics and cross-validation outputs.
+def _diagnostics(model: Model, keys: tuple[str, ...],
+                 artifact: str = "diagnostics") -> dict[str, Any]:
+    """Only ``keys`` of a model's ``artifact`` group (with its cross-validation outputs
+    for the diagnostics).
 
     ``Model.diagnostics`` reads every array, including per-pixel scores;
     the checks need a few per-ROI ones.
     """
     import h5py
 
-    found = {key: value for key, value in model._stored_cv_outputs().items() if key in keys}
+    found = {} if artifact != "diagnostics" else {
+        key: value for key, value in model._stored_cv_outputs().items() if key in keys}
 
     from .io._hdf5_groups import read_mapping
 
     from .io import _file_access
 
     with _file_access.reading(model.project.path), h5py.File(model.project.path, "r") as handle:
-        group = handle.get(f"model_runs/{model.record.model_run_id}/artifact_refs/diagnostics")
+        group = handle.get(f"model_runs/{model.record.model_run_id}/artifact_refs/{artifact}")
         if isinstance(group, h5py.Group):
             # Short vectors (a model of 16 ROIs or fewer) are stored as attributes.
             found.update(read_mapping(group, keys=set(keys)))

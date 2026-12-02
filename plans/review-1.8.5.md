@@ -1,7 +1,9 @@
 # 1.8.5: the rest of the review of 2026-11-29
 
-Status: planned 2026-12-01. Phases A, B and C done 2026-12-01 (branch
-`review-1.8.5`); C1 decided by the user: refuse (a). 1.8.4 fixed the top seven findings. This plan covers
+Status: planned 2026-12-01. Phases A, B and C done 2026-12-01 (merged, PR #34);
+C1 decided by the user: refuse (a). Phase D (the whole-repo review of 2026-12-02)
+decided and done 2026-12-02 (branch `review-1.8.5-d`); phase E (the second
+review) decided and done 2026-12-02 (same branch). 1.8.4 fixed the top seven findings. This plan covers
 the remaining findings that are real. Each fix gets a test that fails when its
 fault is injected (AGENTS.md). One branch, `review-1.8.5`; one PR per phase if
 the diff grows past what one review can read.
@@ -288,6 +290,91 @@ Docs and contracts: `cross_validate`'s docstring and G35 (1), the
 `docs/hdf5_format.md` if the summary is stored (3), §7.4 unchanged (the code
 follows it, 4), and the docstrings of `format_ranges`/`parse_ranges` (5);
 coverage rows and CHANGELOG.
+
+## Phase D: the whole-repo review of 2026-12-02
+
+An agent reviewed `main` at 508eee4 (after PR #34). It found five problems that the
+phases above do not cover; findings 1 and 2 were also confirmed in the code, and the
+agent's probes reproduced 1, 2, 3 and 5. The user decided 2026-12-02 (asked one by one):
+
+1. **References given with a float data file are dropped.** `make_reference_correction`
+   (`_workflow.py`) takes `already_corrected` for every float file and never looks at
+   `dark`/`white` or the levels. A float32 cube of raw counts added with reference frames
+   is then read as absorbance (counts of about 2000), with no warning; `Model.predict` with
+   `dark=`/`white=` takes the same path. **Decision: refuse.** References, reference frames,
+   `references_from` or detector levels for a float file raise, saying that the file's values
+   are taken as already corrected and to give `unit="DN"` (keep counts) or leave the
+   references out. Checked before anything is read beyond the header. Contract:
+   dataset-reference-correction (a float file takes no reference context).
+2. **A map prediction that finishes after another project was opened** puts the old
+   project's ROI results into the new one: the job's `done` (`viewer/_prediction.py`) calls
+   `_set_roi_predictions` although `_on_prediction_success` dropped the map. Fix:
+   `_on_prediction_success` returns whether it kept the result and `done` stops if not.
+   Test: the 1.8.4 ROI test, for the map job (the agent's copy fails today).
+3. **A model fitted with measured references accepts a file corrected with the default
+   levels** (128/3100): the input contract records only "has reference context"; in the
+   example project 5.81 instead of 6.25. **Decision: warn**, no contract change. The input
+   contract cannot tell arrays from levels, so the check uses what the model's own reference
+   correction was: when the model's calibration ROIs were corrected with reference arrays and
+   the file's correction uses levels (default or given), `check_file` and `predict` log a
+   warning and the result carries it (as the wavelength warning does). Cheap: the model's
+   corrections are in memory.
+4. **One NaN in an already-corrected cube fails the whole prediction or ROI**
+   (`project/_signal_domain._raw_matrix`). **Decision: not valid pixels.** Non-finite input
+   pixels give a NaN prediction and NaN diagnostics and are left out of every statistic, as
+   non-finite outputs already are; an ROI with no valid pixel is refused with its name; the
+   count of such pixels is in the prediction's telemetry and logged once. For a fit, an ROI
+   pixel that is not finite is refused as before (training data stay complete). Contract:
+   prediction-runtime (input pixels that are not finite).
+5. **Predict ROIs opens the project about twice per ROI** (`prediction/_rois.py`: one
+   `load_roi_spectra_batch` and one `iter_roi_reference_spectra` per ROI; 25 ROIs: 56 opens).
+   Fix: one batch read of the spectra and one of the references for all chosen ROIs, as the
+   fit does. Test: count the opens (at most a constant).
+
+Also decided for 1.8.5: **a second review of what the agent did not reach**: the cost of
+the guidance checks (`_guidance.py`), the viewer's window and state code (`_viewer.py`,
+`_state.py` object handover, `_project_rois.py`, `_modeling.py`), the SPC/SPA readers,
+`models/ml.py`, SIMCA/LDA, and docs and API reference drift. Its findings are decided the
+same way before they are fixed.
+
+Not decided for 1.8.5 (clear refusals today): semicolon / decimal-comma CSV, packed (PAC)
+JCAMP.
+
+## Phase E: the second review of 2026-12-02 (areas not reached before)
+
+A second agent reviewed what the first did not reach (guidance cost, viewer window and
+state code, SPC/SPA readers, ML models, SIMCA/LDA, docs). Its finding 1 (a refused ROI
+added later turned the model into one without the rule, so `predict.rois_outside`
+vanished) was a regression of PR #34 and is fixed in phase D. The user decided the rest
+2026-12-02:
+
+1. **SPA reader:** rewrite it to the key-directory layout that OMNIC readers document
+   (key directory at offset 304; key 2 the header, key 3 the data; points, first and last
+   X in the header), with a clear refusal for a layout it does not know. Done; checked
+   against four OMNIC files of SpectroChemPy's test data (spectrochempy_data,
+   `testdata/irdata`: two absorbance spectra, a single-beam spectrum, an interferogram),
+   which the old reader refused as truncated or misread. Not vendored: that repository
+   has no license file; the tests write the same layout.
+2. **SIMCA labels:** `fit` refuses a class label equal to the rejection value (`-1` for
+   numbers, `"unknown"` for text) and says which value to avoid.
+3. **SIMCA limits:** document now that with small classes (20–30 samples) fewer new
+   same-class samples are accepted than the nominal level (simulated: 66–86 % at 95 %);
+   choose and validate a corrected limit for 1.9.
+4. **Clear fixes for 1.8.5:**
+   - `model.distance` weights each ROI's share above DCrit by all its pixels, not only
+     the kept ones (with DModX exclusion the share was understated, so the check and the
+     verdict could read better than they are);
+   - SPC files with a Raman shift axis (`fxtype` 13) keep the axis unconverted (it is
+     relative to the laser line, not an absolute wavenumber);
+   - SPC multi-spectrum files scale each spectrum by its own `subexp` (as `spc.h`
+     describes); a float flag with 16-bit values is refused with an `SPCError`;
+   - a data file that finishes loading after another project was opened is dropped
+     (with a project check, as the other jobs have), not a `KeyError`;
+   - ROI predictions read only the diagnostics they need (`roi_share_above_dcrit`,
+     `roi_scores`), not the per-pixel arrays;
+   - `enable_logging`/`disable_logging` get their own API sections, and their links
+     resolve; the contract's Guidance table lists the `set_wavelengths` fix of
+     `data.no_wavelengths`.
 
 ## Not planned (intended, irrelevant in practice, or for 1.9)
 
