@@ -350,9 +350,11 @@ vanished) was a regression of PR #34 and is fixed in phase D. The user decided t
 
 1. **SPA reader:** rewrite it to the key-directory layout that OMNIC readers document
    (key directory at offset 304; key 2 the header, key 3 the data; points, first and last
-   X in the header), with a clear refusal for a layout it does not know. Best verified with
-   a real `.spa` file from the user; until then with files written in the documented
-   layout.
+   X in the header), with a clear refusal for a layout it does not know. Done; checked
+   against four OMNIC files of SpectroChemPy's test data (spectrochempy_data,
+   `testdata/irdata`: two absorbance spectra, a single-beam spectrum, an interferogram),
+   which the old reader refused as truncated or misread. Not vendored: that repository
+   has no license file; the tests write the same layout.
 2. **SIMCA labels:** `fit` refuses a class label equal to the rejection value (`-1` for
    numbers, `"unknown"` for text) and says which value to avoid.
 3. **SIMCA limits:** document now that with small classes (20–30 samples) fewer new

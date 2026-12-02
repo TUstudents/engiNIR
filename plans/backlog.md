@@ -92,6 +92,15 @@ slow drive too (`plans/project-io.md`), and the 2.0 items are in
     passed alone three times. Next lead: what `setStyle` waits for while a
     thread without Python frames runs (a QThread finishing, the offscreen
     platform's font database).
+    **Second stack (2026-12-02, CI `gates (3.14)` on PR 35, phase D commit
+    aa1d4a0):** the main thread in `QMenu(self)` of `PlotPanel.__init__`
+    (`_plot_panel.py`, building the unopened model pages in
+    `test_plot_panels.py::test_export_plots_writes_every_model_plot_including_unopened_pages`);
+    again about 11 idle write-queue threads and one `QThread` without Python
+    frames. 3.12, 3.13, Windows and macOS passed the same commit, which did not
+    touch the plot panels. Both stacks: a widget being created (style, menu)
+    while a Qt thread runs; a common lead is Qt's style or font setup waiting
+    for that thread.
 
 14. **Python 3.15:** h5py 3.16.0 has no cp315 wheels (2026-11-24), so
     `uv tool install enginir` on a machine whose newest Python is 3.15 tried to

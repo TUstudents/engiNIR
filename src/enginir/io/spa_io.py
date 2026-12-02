@@ -3,9 +3,11 @@
 The layout is the one the open OMNIC readers document (SpectroChemPy's
 ``read_omnic``, among others): a directory of 16-byte entries from offset 304
 whose first byte is a key; key 2 points to the spectrum header, key 3 to the
-intensities, key 0 or 1 ends the directory. The reader has been tested with files
-written in that layout, not yet with files written by OMNIC itself: a file it
-cannot read is refused with a message that says what is missing.
+intensities, key 0 or 1 ends the directory. Checked against OMNIC files of
+SpectroChemPy's test data (absorbance spectra 6000–650 cm⁻¹, a single-beam
+spectrum and an interferogram; 2018 and 2020), which the earlier fixed-offset
+reader refused; the tests use files written in the same layout. A file it cannot
+read is refused with a message that says what is missing.
 
 Byte offsets (little endian):
 
@@ -16,8 +18,8 @@ Byte offsets (little endian):
                 header offset (uint32) at ``+2``; for key 3 the data offset
                 (uint32) at ``+2`` and its size in bytes (uint32) at ``+6``
 header ``+4``   number of points (uint32)
-header ``+8``   X unit (uint8): 1 cm-1, 3 nm, 4 µm, 32 Raman shift
-header ``+12``  Y unit (uint8), e.g. 17 absorbance, 16 transmittance
+header ``+8``   X unit (uint8): 1 cm-1, 2 data points, 3 nm, 4 µm, 32 Raman shift
+header ``+12``  Y unit (uint8), e.g. 17 absorbance, 16 transmittance, 15 single beam
 header ``+16``  first X (float32)
 header ``+20``  last X (float32)
 ==============  ===========================================================
@@ -44,10 +46,11 @@ _HEADER_KEY, _DATA_KEY, _END_KEYS = 2, 3, (0, 1)
 _MAX_ENTRIES = 64  # a directory that does not end within this is not an SPA directory
 #: X unit codes: the project's axis units (``raman_shift`` is relative to the laser line
 #: and is never converted to nm).
-_X_UNITS = {1: "cm-1", 3: "nm", 4: "um", 32: "raman_shift"}
+_X_UNITS = {1: "cm-1", 2: "data_points", 3: "nm", 4: "um", 32: "raman_shift"}
 _Y_UNITS = {
     11: "reflectance",
     12: "log(1/R)",
+    15: "single_beam",
     16: "transmittance",
     17: "absorbance",
     20: "kubelka_munk",

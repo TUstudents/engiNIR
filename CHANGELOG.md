@@ -123,8 +123,9 @@ Phase E (a second review, of the parts the first did not reach):
   is refused with an `SPCError` instead of a NumPy error.
 - **The SPA reader read OMNIC's layout at fixed offsets** that are not those the
   open OMNIC readers document; it now follows the key directory (header and
-  intensities by key) and refuses a file without them saying what is missing. It
-  is tested with files in the documented layout, not yet with OMNIC's own.
+  intensities by key) and refuses a file without them saying what is missing.
+  Checked against OMNIC files of SpectroChemPy's test data (absorbance, single
+  beam, an interferogram), all of which the old reader refused or misread.
 - **A data file that finished loading after another project was opened** raised
   `KeyError` in the window; it is dropped.
 - **ROI predictions read the model's per-pixel diagnostics** (every calibration
