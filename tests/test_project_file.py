@@ -401,7 +401,7 @@ def test_incremental_prediction_artifacts_are_staged_then_moved(project_path):
 
 
 def test_a_staged_prediction_with_rows_missing_is_not_finalized(project_path):
-    """One row of 72 written: finalize refuses, the run stays staged, the project opens."""
+    """Two rows of 72 written: finalize refuses, the run stays staged, the project opens."""
     create_project(project_path)
     payload = {"dataset_id": "dataset_1", "reference_correction_id": "cal_1",
                "model_run_id": "model_run_1", "signal_domain_id": "signal_domain_1",
@@ -411,7 +411,11 @@ def test_a_staged_prediction_with_rows_missing_is_not_finalized(project_path):
     initialize_prediction_run_artifacts(project_path, "partial", payload, y_pred_shape=(72,))
     with open_prediction_run_artifact_writer(project_path, "partial") as writer:
         writer.write_chunk(row_start=0, y_pred_chunk=np.array([1.0], dtype=np.float32))
-    with pytest.raises(ValueError, match="1 of its 72 rows written"):
+        writer.write_chunk(row_start=1, y_pred_chunk=np.array([2.0], dtype=np.float32))
+        assert "rows_written" not in writer.y_dataset.attrs, "counted in memory, not per chunk"
+    with h5py.File(project_path, "r") as handle:
+        assert handle["staging/partial/artifact_refs/y_pred"].attrs["rows_written"] == 2
+    with pytest.raises(ValueError, match="2 of its 72 rows written"):
         finalize_prediction_run_artifacts(project_path, "partial", {})
     store = load_project_store(project_path)
     assert "partial" not in store["predictions"]

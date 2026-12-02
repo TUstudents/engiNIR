@@ -6,8 +6,9 @@
 
 Found by the external review of 2026-11-29 (phases A, B and C of `plans/review-1.8.5.md`);
 each fix has a test that fails without it. The new checks read names, attributes
-and shapes, never array data; the only added read of the project is a window's,
-after another window wrote to it during the window's own large write.
+and shapes, never array data. Two reads of the project are added: a window's,
+after another window wrote to it during the window's own large write, and, once
+per model and session, the small `cv_outputs` group of a model shown on a map.
 
 Phase A (library):
 
@@ -47,7 +48,8 @@ Phase B (viewer):
 - **Two windows on one project:** a value edited in one window while the other
   stored ROIs, saved a model or compacted the project was overwritten in the
   first window by the second's older copy when its write ended. The writing
-  window reads the project again before it hands its objects on (only then).
+  window reads the project again before it hands its objects on (only then);
+  if that read fails, the error is shown and the window stays usable.
 - **A large write blocked every window**, not only its own; other windows now
   take input while one writes.
 - **Add Dataset** raised on a reference file of another band count; it says
@@ -56,10 +58,12 @@ Phase B (viewer):
   read is not read again when the choice changes.
 - **The Checks panel counted prediction ROIs the model refuses** (another source
   format, a reference correction it cannot use) as ready; a new check,
-  `predict.rois_refused`, names them with the reason.
+  `predict.rois_refused`, names them with the reason. Only the input contract's
+  refusals are kept for the session; a failed read is looked at again.
 - **`open_viewer(path, project)` with a binned dataset** read the file unbinned
   and reported a mismatch; it reads the project first, the file with its
-  binning, and the project once.
+  binning, and the project once. Dark and white files given with a binned
+  dataset are refused (they are frames as recorded).
 - **The map's colour range followed edited target values**; it is the range the
   model was fitted on (`Model.calibration_range`).
 - **Pickers with repeated labels** (two datasets named alike, two models of one
@@ -82,8 +86,8 @@ Phase C (numerical APIs):
   undefined share is "not defined", not 0 %.
 - **The F-test's guard** compared RMSECV² with 10⁻¹⁰ where the contract says
   PRESS (= R · RMSECV²), so near that value it could take the minimum instead of
-  the F-test's choice. The component curve stores `press`; a curve stored
-  before uses the fold groups for R.
+  the F-test's choice. The component curve and the band selection's curves use
+  `press`; a curve stored before has none and takes the fold groups for R.
 - **Band ranges written as text** kept 6 significant digits, so 1000.12123 lost
   its band when read again, and `1e-08-5e-08` could not be read. Endpoints are
   written exactly (`1100-1350` stays as it is), and exponents parse.

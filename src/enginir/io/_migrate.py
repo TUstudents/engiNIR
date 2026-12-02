@@ -63,8 +63,9 @@ RENAMED_ATTRIBUTES = {
 #: Attribute values renamed (the reference correction mode and the input contract's required mode).
 RENAMED_VALUES = {"precalibrated_import": "already_corrected"}
 #: The attributes that hold those values (reference correction ``@mode``, input contract
-#: ``@required_correction_mode``); a user's text elsewhere (a sample label) is kept.
-RENAMED_VALUE_KEYS = frozenset({"mode", "required_correction_mode"})
+#: ``@required_correction_mode``, a prediction's ``@correction_mode``, renamed from
+#: ``@calibration_mode`` first); a user's text elsewhere (a sample label) is kept.
+RENAMED_VALUE_KEYS = frozenset({"mode", "required_correction_mode", "correction_mode"})
 #: Per-ROI shares in a model's diagnostics that the old fit took at 0.99 (attribute or dataset).
 RENAMED_SHARES = {
     "roi_share_above_dcrit": "roi_share_above_dcrit_099",

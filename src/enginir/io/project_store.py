@@ -868,14 +868,14 @@ class PredictionArtifactWriter:
 
     prediction_run_id: str
     y_dataset: h5py.Dataset
+    rows_written: int = 0  # stored once when the writer closes (no metadata write per chunk)
 
     def write_chunk(self, *, row_start: int, y_pred_chunk: np.ndarray) -> None:
         """Store predictions for rows ``row_start:``."""
         y_chunk = np.asarray(y_pred_chunk, dtype=np.float32)
         self.y_dataset[row_start : row_start + y_chunk.shape[0], ...] = y_chunk
         # Counted for finalize: a written chunk of HDF5 cannot tell a row that was never written.
-        written = int(self.y_dataset.attrs.get(_ROWS_WRITTEN, 0)) + int(y_chunk.shape[0])
-        self.y_dataset.attrs[_ROWS_WRITTEN] = written
+        self.rows_written += int(y_chunk.shape[0])
 
 
 #: Rows a staged prediction's writer stored (an attribute of the staged ``y_pred``).
@@ -898,7 +898,13 @@ def open_prediction_run_artifact_writer(
         if not isinstance(y_dataset, h5py.Dataset):
             log_and_raise("PredictionRun '{}' has no y_pred dataset", prediction_run_id,
                           error=KeyError)
-        yield PredictionArtifactWriter(prediction_run_id, y_dataset)
+        writer = PredictionArtifactWriter(prediction_run_id, y_dataset)
+        try:
+            yield writer
+        finally:  # the rows this writer stored, added to those of earlier writers
+            if writer.rows_written:
+                y_dataset.attrs[_ROWS_WRITTEN] = \
+                    int(y_dataset.attrs.get(_ROWS_WRITTEN, 0)) + writer.rows_written
 
 
 def finalize_prediction_run_artifacts(

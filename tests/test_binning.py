@@ -334,6 +334,18 @@ def test_open_viewer_with_a_project_reads_a_binned_dataset_binned(qapp, tmp_path
         window.close()
 
 
+def test_open_viewer_refuses_reference_files_for_a_binned_dataset(qapp, tmp_path):
+    """Reference files are frames as recorded; their rows do not fit the binned cube."""
+    from enginir import Project
+    from enginir.viewer import open_viewer
+
+    raw, _ = _tray(tmp_path)
+    project = Project.create(tmp_path / "p.h5")
+    project.add_dataset(raw, binning=2)
+    with pytest.raises(ValueError, match="registered binned 2 x 2"):
+        open_viewer(str(raw), dark=str(raw), project=project.path)
+
+
 def test_a_layout_for_a_binned_model_is_drawn_on_the_scan_read_with_its_binning(tmp_path):
     """A production line draws its tablet layout over a new scan read through the public API
     with the model's binning: the image has the prediction map's pixels, so a cell drawn

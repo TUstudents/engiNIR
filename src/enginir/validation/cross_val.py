@@ -172,12 +172,15 @@ def cross_validate(
     # the DModX pixel exclusion, which caps the exclusion per ROI) declares
     # ``uses_sample_index``; it gets the indices of the training part only.
     pass_index = bool(getattr(estimator, "uses_sample_index", False))
-    # The splits first (index arrays only): a splitter that is no partition is refused
-    # before any fold is fitted.
-    splits = list(splitter.split(X, y, split_groups))
+    # The splits first, so a splitter that is no partition is refused before any fold is
+    # fitted; a training part that is the sorted rest of its test part is not kept (it is
+    # rebuilt per fold), so leave-one-group-out over many ROIs holds n indices, not n per fold.
+    splits = _compact_splits(splitter.split(X, y, split_groups), X.shape[0])
     _require_partition(np.concatenate([test for _train, test in splits]) if splits
                        else np.empty(0, np.int64), X.shape[0], type(splitter).__name__)
-    for train_idx, test_idx in splits:
+    for stored_train, test_idx in splits:
+        train_idx = stored_train if stored_train is not None \
+            else _rest_of(test_idx, X.shape[0])
         model: Any = clone(estimator)
         if pass_index:
             model.fit(X[train_idx], y[train_idx], sample_index=train_idx)
@@ -210,6 +213,26 @@ def cross_validate(
     if return_train_score and is_regression:
         result["fold_results"] = fold_results
     return result
+
+
+def _compact_splits(splits: Any, n_samples: int) -> list[tuple[np.ndarray | None, np.ndarray]]:
+    """``(train, test)`` per fold, ``train`` ``None`` where it is exactly the sorted rest of
+    ``test`` (KFold, GroupKFold, leave-one-group-out, ...): :func:`_rest_of` rebuilds it."""
+    compact: list[tuple[np.ndarray | None, np.ndarray]] = []
+    for train, test in splits:
+        train, test = np.asarray(train), np.asarray(test)
+        is_rest = (train.size + test.size == n_samples
+                   and bool(np.all(np.diff(train) > 0))
+                   and np.array_equal(train, _rest_of(test, n_samples)))
+        compact.append((None if is_rest else train, test))
+    return compact
+
+
+def _rest_of(test: np.ndarray, n_samples: int) -> np.ndarray:
+    """The samples not in ``test``, in ascending order."""
+    keep = np.ones(n_samples, dtype=bool)
+    keep[test] = False
+    return np.flatnonzero(keep)
 
 
 def _require_partition(tested: np.ndarray, n_samples: int, splitter: str) -> None:

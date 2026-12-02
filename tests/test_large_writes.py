@@ -178,3 +178,39 @@ def test_another_window_takes_input_while_one_window_writes(qapp, held_write):
         events["release"].set()
         wait_for_writes(qapp, window.project_state)
         other.close()
+
+
+def test_a_failed_reread_after_a_large_write_is_reported_and_the_window_stays_usable(
+        qapp, held_write, monkeypatch):
+    """The reread that follows another window's edit can fail (the drive went away): the
+    write's end still runs, the error is shown, and the stale copy is not handed on."""
+    from enginir.viewer import _eda, open_project
+
+    window, events = held_write
+    state = window.project_state
+    shown: list[str] = []
+    monkeypatch.setattr(_eda.QMessageBox, "warning",
+                        lambda parent, title, text: shown.append(f"{title}: {text}"))
+    finished: list[bool] = []
+    state.write_finished.connect(lambda: finished.append(True))
+    other = open_project(state.project_path)
+    try:
+        roi_id = next(r.roi_id for r in state.rois.values() if r.name == "first")
+        window._eda_view.on_training_roi_selected(8, 10, 1, 3)
+        assert events["writing"].wait(5)
+        other.project_state.set_roi_samples([(roi_id, "tray B")])
+        other.project_state.wait_for_writes()
+
+        def gone() -> None:
+            raise OSError("the network drive went away")
+
+        monkeypatch.setattr(state.project, "reload", gone)
+        events["release"].set()
+        wait_for_writes(qapp, state)
+        wait_until(qapp, lambda: bool(shown), timeout=5)
+        assert finished == [True] and not state.writing
+        assert "could not be read again: the network drive went away" in shown[0]
+        assert other.project_state.rois[roi_id].sample == "tray B", "the stale copy is not given"
+        assert _click(window._eda_view._btn_roi_grid), "input again"
+    finally:
+        other.close()

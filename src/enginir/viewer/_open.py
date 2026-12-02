@@ -99,6 +99,11 @@ def open_viewer(
         # own Open does), and the store read here is the one attached below.
         store = load_project_store(os.path.abspath(str(project)))
         binning = _registered_binning(os.path.abspath(str(project)), store, path)
+        if binning > 1 and (dark is not None or white is not None):
+            # Reference files are frames as recorded: their rows would not fit a binned cube.
+            log_and_raise("{} is registered binned {} x {} in {}; open it without dark/white "
+                          "files (the project's reference correction applies)", path, binning,
+                          binning, project)
     viewer = _open_dataset_viewer(path, dark=dark, white=white, binning=binning)
     if project is not None and store is not None:
         try:
@@ -229,6 +234,7 @@ def _registered_binning(project_path: str, store: dict[str, Any], path: str | Pa
 
     workspace = hydrate_project_store(store, allow_stale_sample_set_rois=True)
     abs_path = os.path.abspath(str(path))
+    # A file has one binning in a project (Project.add_dataset refuses a second one).
     return next((ref.binning for ref in workspace.datasets.values()
                  if is_data_file_of(project_path, ref, abs_path)), 1)
 

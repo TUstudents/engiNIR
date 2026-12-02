@@ -207,8 +207,8 @@ class _Search:
         previous = np.concatenate([[ss], rss_roi[:-1]])
         with np.errstate(divide="ignore", invalid="ignore"):
             q2 = np.where(previous > _EPS, 1.0 - press / previous, np.nan)
-        chosen = choose_components({"rmsecv": rmsecv, "rmsecv_se": se, "q2": q2}, self.rule,
-                                   n_samples=self.n_groups)
+        chosen = choose_components({"rmsecv": rmsecv, "press": press, "rmsecv_se": se,
+                                    "q2": q2}, self.rule, n_samples=self.n_groups)
         return float(rmsecv[chosen - 1]), float(se[chosen - 1]), chosen
 
 
@@ -290,8 +290,8 @@ class _StatsSearch:
         previous = np.concatenate([[ss], rss_roi[:-1]])
         with np.errstate(divide="ignore", invalid="ignore"):
             q2 = np.where(previous > _EPS, 1.0 - press / previous, np.nan)
-        chosen = choose_components({"rmsecv": rmsecv, "rmsecv_se": se, "q2": q2}, self.rule,
-                                   n_samples=self.n_groups)
+        chosen = choose_components({"rmsecv": rmsecv, "press": press, "rmsecv_se": se,
+                                    "q2": q2}, self.rule, n_samples=self.n_groups)
         return float(rmsecv[chosen - 1]), float(se[chosen - 1]), chosen
 
 

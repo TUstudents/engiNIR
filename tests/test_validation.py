@@ -134,6 +134,38 @@ def test_cross_validate_refuses_test_parts_that_are_no_partition_before_fitting(
         cross_validate(PLSRegression(n_components=1), X_DUMMY, Y_DUMMY, cv=Partial())
 
 
+def test_cross_validate_keeps_no_training_part_per_fold_in_memory():
+    """Leave-one-group-out over many ROIs: the folds are checked first, but a training part
+    that is the rest of its test part is not held for every fold (n per fold, 400 MB for
+    500k pixels in 100 ROIs); one with a gap is kept as the splitter gave it."""
+    import tracemalloc
+
+    from sklearn.model_selection import LeaveOneGroupOut
+
+    n = 200_000
+    groups = np.repeat(np.arange(50), n // 50)
+    tracemalloc.start()
+    try:
+        splits = cross_val._compact_splits(
+            LeaveOneGroupOut().split(np.empty((n, 1)), None, groups), n)
+        held, _peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert all(train is None for train, _test in splits)
+    assert held < 4 * n * 8, f"{held / 1e6:.1f} MB held, about the test parts only"
+    np.testing.assert_array_equal(cross_val._rest_of(splits[3][1], n),
+                                  np.flatnonzero(groups != 3))
+
+    class WithGap:
+        def split(self, X, y=None, groups=None):
+            yield np.arange(0, 4), np.arange(5, 10)  # sample 4 is left out of training
+            yield np.arange(5, 10), np.arange(0, 5)
+
+    kept = cross_val._compact_splits(WithGap().split(None), 10)
+    np.testing.assert_array_equal(kept[0][0], np.arange(0, 4))
+    assert kept[1][0] is None
+
+
 def test_cross_validate_reports_per_target_and_per_fold_errors():
     y = np.column_stack([Y_DUMMY, 100 * Y_DUMMY + RNG.random(N)])
     result = cross_validate(PLSRegression(n_components=2), X_DUMMY, y, cv=4,

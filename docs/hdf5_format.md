@@ -278,8 +278,8 @@ offset and microseconds, e.g. `2026-11-12T09:56:05.852000+00:00`.
     ├── @black_level         NaN when the mode does not use it
     ├── @white_level         NaN when the mode does not use it
     ├── @created_at
-    ├── dark_ref_data        embedded reference array; empty when not used
-    └── white_ref_data       embedded reference array; empty when not used
+    ├── dark_ref_data        embedded reference array; absent when not used
+    └── white_ref_data       embedded reference array; absent when not used
 ```
 
 A dataset's wavelengths are in nm. A file whose reader gives the axis in
@@ -699,7 +699,8 @@ Every PLS and PCR model (§7.4). One entry per number of components
 n_components             int, 1 .. Amax
 rmsecv                   ROI-level RMSECV
 press                    PRESS = R · RMSECV², the F-test's guard (engiNIR 1.8.5;
-                         display data: older models have none)
+                         display data: older models have none, and their F-test
+                         guard takes the fold groups for R)
 rmsecv_se                its standard error
 q2                       Q² per component
 q2_cum                   Q²(cum)

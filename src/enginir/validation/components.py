@@ -126,8 +126,9 @@ def choose_components(curve: Mapping[str, Any], rule: str = "one_se", *,
 
         critical = float(f_distribution.ppf(1.0 - F_TEST_ALPHA, n_samples, n_samples))
         # PRESS(a) / PRESS(a*) = (RMSECV(a) / RMSECV(a*))²; a* itself always passes. The
-        # guard is on PRESS = R · RMSECV² (contract §7.4); a curve stored before it carried
-        # its PRESS has the fold groups for R.
+        # guard is on PRESS = R · RMSECV² (contract §7.4). A curve without its PRESS (stored
+        # before 1.8.5) takes the fold groups for R: exact when each ROI is its own group,
+        # otherwise an approximation, which matters only near 1e-10.
         press = np.asarray(curve["press"], dtype=np.float64) if "press" in curve \
             else n_samples * rmsecv ** 2
         if press.shape != rmsecv.shape:

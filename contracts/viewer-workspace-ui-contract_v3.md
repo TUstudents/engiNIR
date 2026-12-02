@@ -323,7 +323,8 @@ offers to close a window that has not answered for 5 s.
 - another window that writes to the same project meanwhile (a small edit) is
   not undone: when the large write ends, the writing window reads the project
   again before it hands its objects to the other windows (decided 2026-12-01,
-  review)
+  review); if that read fails, the error is shown, the write's end runs as
+  usual and the window's copy is not handed on
 - a failed write shows its error; the window is usable afterwards
 
 ## Choosing an object by its label

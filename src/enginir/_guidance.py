@@ -388,9 +388,10 @@ def _rois_ready(project: Project, prediction: tuple[str, ...]) -> Check:
 
 
 #: Per (project file, model run id): whether the model has the calibration shares the rule
-#: needs, per predicted ROI whether it is outside, and per refused ROI why. Sound for the
-#: process's lifetime: a model, an ROI's stored pixels, its dataset and its reference
-#: correction never change under their ids (identity rules).
+#: needs, per predicted ROI whether it is outside, and per ROI its input contract refuses
+#: why. Sound for the process's lifetime: a model, an ROI's stored pixels, its dataset and
+#: its reference correction never change under their ids (identity rules). Other refusals
+#: (a read that failed, a model retired meanwhile) are reported, not kept.
 _OUTSIDE: dict[tuple[str, str], tuple[bool, dict[str, bool], dict[str, str]]] = {}
 
 
@@ -405,17 +406,21 @@ def _roi_outcomes(model: Model, roi_ids: tuple[str, ...]
     key = (os.path.normcase(os.path.abspath(model.project.path)), model.record.model_run_id)
     has_rule, known, refused = _OUTSIDE.get(key, (True, {}, {}))
     missing = [roi_id for roi_id in roi_ids if roi_id not in known and roi_id not in refused]
-    if missing and has_rule:
+    passing: dict[str, str] = {}  # refused this time only; looked at again next time
+    if missing:  # also without the rule: an ROI added later may be refused
         ws = model.project.workspace
         prediction = model.roi_prediction([ws.rois[roi_id] for roi_id in missing])
         has_rule = prediction.training_share_range is not None and prediction.dcrit_095 is not None
         outside = set(unusual_rois(prediction))
         refused = {**refused, **{roi_id: reason for roi_id, reason in prediction.refused.items()
-                                 if roi_id in missing}}
+                                 if roi_id in prediction.incompatible}}
+        passing = {roi_id: reason for roi_id, reason in prediction.refused.items()
+                   if roi_id not in prediction.incompatible}
         known = {**known, **{roi_id: roi_id in outside for roi_id in missing
-                             if roi_id not in refused}}
+                             if roi_id not in prediction.refused}}
         _OUTSIDE[key] = (has_rule, known, refused)
-    chosen_refused = {roi_id: refused[roi_id] for roi_id in roi_ids if roi_id in refused}
+    chosen_refused = {roi_id: refused.get(roi_id) or passing[roi_id] for roi_id in roi_ids
+                      if roi_id in refused or roi_id in passing}
     if not has_rule:
         return None, chosen_refused
     return tuple(roi_id for roi_id in roi_ids if known.get(roi_id)), chosen_refused

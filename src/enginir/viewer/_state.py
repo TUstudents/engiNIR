@@ -823,12 +823,23 @@ class ProjectState(QObject):
             self.writing = False
             progress.close()
             if self.project is not None:
+                reread = True
                 if self._reread_needed:
                     # Another window wrote meanwhile: this project lacks its edits, so read
                     # the file before this window's copy is mirrored and given to the others.
                     self._reread_needed = False
-                    self.project.reload()
-                self._written()
+                    try:
+                        self.project.reload()
+                    except Exception as exc:  # noqa: BLE001 - reported below, never lost in Qt
+                        reread = False
+                        logger.error("Could not read project {} again after {}: {}",
+                                     self.project_path, text, exc)
+                        outcome.setdefault("error", f"{text} ended, but the project could not "
+                                                    f"be read again: {exc}")
+                if reread:
+                    self._written()
+                # Else this window's copy lacks another window's edits: it is not handed on,
+                # and the error below says so; the signals and callbacks still run.
             for signal, args in deferred:
                 if signal is not _MIRRORED:
                     signal.emit(*args)
