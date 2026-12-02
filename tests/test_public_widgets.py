@@ -61,6 +61,28 @@ def test_a_scan_without_wavelengths_needs_its_bands(tmp_path):
     np.testing.assert_array_equal(image, by_wavelength.raw_false_colour_rgb())
 
 
+def test_a_scan_without_wavelengths_takes_its_axis_instead_of_bands(tmp_path):
+    """A caller with the camera's wavelengths gives them, not the three band indices: the
+    bands nearest 1650, 1300 and 1050 nm on that axis, as for a file with wavelengths."""
+    from enginir.io import WavelengthTable
+
+    path, _cube, _axis = _long_scan(tmp_path / "stream_hsi.h5", wavelengths=False)
+    axis = np.linspace(1000.0, 1700.0, 12)
+    nearest = [int(np.argmin(np.abs(axis - nm))) for nm in (1650.0, 1300.0, 1050.0)]
+    expected = false_color_image(path, bands=nearest)
+    np.testing.assert_array_equal(false_color_image(path, wavelengths=axis), expected)
+    table = WavelengthTable(name="camera", wavelengths=axis)
+    np.testing.assert_array_equal(false_color_image(path, wavelengths=table), expected)
+
+    with pytest.raises(ValueError, match="not both"):
+        false_color_image(path, bands=nearest, wavelengths=axis)
+    with pytest.raises(ValueError, match="has 176 bands"):
+        false_color_image(path, wavelengths="Kestreleye 176 bands")
+    own, _cube, _axis = _long_scan(tmp_path / "scan.h5")
+    with pytest.raises(ValueError, match="has its own wavelengths"):
+        false_color_image(own, wavelengths=axis)
+
+
 def test_the_scan_is_opened_read_only(tmp_path, monkeypatch):
     path = framed_scan(tmp_path / "scan.h5")
     modes = []

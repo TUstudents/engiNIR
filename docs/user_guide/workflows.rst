@@ -137,7 +137,8 @@ the prediction map's pixels:
 
 To check a layout by eye, :func:`~enginir.false_color_image` gives the
 viewer's false-color image of a scan (three raw bands, read in blocks of
-frames; ``bands=`` for a file without wavelengths), on which the viewer's
+frames; for a file without wavelengths its axis, ``wavelengths=``, e.g. a
+wavelength table, or the three ``bands=``), on which the viewer's
 canvas draws the cells (:doc:`viewer`, From Python).
 
 A file that stores no wavelengths, only band numbers (a Kestreleye

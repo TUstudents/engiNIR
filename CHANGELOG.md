@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **`false_color_image(path, wavelengths=)`:** for a file without wavelengths, its axis
+  (the wavelengths in nm, a `WavelengthTable` or a table's name or CSV path, as
+  `add_dataset(wavelength_table=)` takes it) instead of three band indices; the bands
+  nearest 1650, 1300 and 1050 nm on it are used. Refused for a file with its own
+  wavelengths, another band count, or together with `bands=` (asked by engiNIR-PRINT).
+
 ## 1.8.5 (2026-12-02)
 
 The rest of the external review of 2026-11-29 and the findings of two reviews of

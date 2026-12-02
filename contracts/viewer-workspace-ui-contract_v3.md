@@ -1037,7 +1037,10 @@ in the viewer and on the line.
   draws its cells with the same function.
 - `false_color_image(path)` is the image the Explore workspace shows for the
   scan (the same bands and stretch), read in blocks of frames from the file
-  opened read-only; a file without wavelengths needs its three `bands`.
+  opened read-only; a file without wavelengths needs its three `bands`, or
+  its axis as `wavelengths=` (an array, a wavelength table or its name), on
+  which the bands nearest 1650, 1300 and 1050 nm are chosen (decided
+  2026-12-02, 1.8.6)
 - Layouts are not project objects: an application keeps the `roi_grid`
   parameters of its layout itself and shifts it by changing `origin`.
 
