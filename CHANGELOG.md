@@ -1,11 +1,36 @@
 # Changelog
 
-## Unreleased
+## 1.8.5 (2026-12-02)
+
+The rest of the external review of 2026-11-29 and the findings of two reviews of
+the whole repository (2026-12-02): data stored or read wrong, the viewer with two
+windows or a project switch, numerical APIs, reference corrections and readers.
+No change of the file format (`enginir-1.7`); contract changes in project-schema,
+viewer-workspace-ui, headless-workflow, dataset-reference-correction and
+prediction-runtime.
+
+What can behave differently after the upgrade:
+
+- A project with an incomplete object (an ROI without the reference spectra its
+  correction needs, ROI bounds that do not hold its pixels, a model without its
+  MSC/EMSC state or with arrays of different sizes, a stored prediction without its
+  values) is refused when it opens, naming the object.
+- `cross_validate` refuses splitters whose test parts do not hold every sample
+  exactly once (`ShuffleSplit`).
+- References, reference frames and detector levels are refused for a
+  floating-point file and for `unit="DN"` (they were dropped silently).
+- SIMCA refuses a class labelled `-1` or `"unknown"`.
+- NaN no-data pixels of an already corrected file are predicted as not valid
+  instead of failing the prediction; a file corrected with detector levels for a
+  model fitted on measured references is predicted with a warning.
+- Raman shift axes (SPC, SPA) are kept, not converted to nm; SPA files are read
+  by OMNIC's key directory.
 
 ### Fixed
 
-Found by the external review of 2026-11-29 and a review of the whole repository on 2026-12-02 (phases A to E of `plans/review-1.8.5.md`);
-each fix has a test that fails without it. The new checks read names, attributes
+Found by the external review of 2026-11-29 and two reviews of the whole repository
+on 2026-12-02 (phases A to E of `plans/review-1.8.5.md`); each fix has a test that
+fails without it. The new checks read names, attributes
 and shapes, never array data. Two reads of the project are added: a window's,
 after another window wrote to it during the window's own large write, and, once
 per model and session, the small `cv_outputs` group of a model shown on a map.
