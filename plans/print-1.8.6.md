@@ -1,6 +1,7 @@
 # 1.8.6: engiNIR-PRINT's remaining asks
 
-Status: planned 2026-12-02. The public widgets (piece 4 of `plans/print-support.md`)
+Status: planned 2026-12-02. Item 2 done (3d32942) and item 1 done 2026-12-02 (branch
+`print-1.8.6`; the viewer menu entry left out); item 3 waits for the measurement. The public widgets (piece 4 of `plans/print-support.md`)
 shipped in 1.8.1 (`plans/print-widgets.md`). engiNIR-PRINT's report on 1.8.1 lists three
 asks as "later, not blocking"; the user decided 2026-12-02 to take them into 1.8.6:
 `copy_model`, `false_color_image(wavelengths=)`, and the false-color image's time on a

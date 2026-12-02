@@ -22,7 +22,7 @@ import numpy as np
 from ._checks import log_and_raise
 from ._guidance import Check, Verdict, model_checks, model_verdict, project_checks
 from ._logging import get_logger
-from ._write_queue import WriteQueue
+from ._write_queue import WriteQueue, wait_for_queued_writes
 from .io import bin_rows, file_format, load_spectra
 from .io._binning import check_binning
 from .io import project_store as store
@@ -736,6 +736,81 @@ class Project:
         self.workspace.predictions[prediction.prediction_run_id] = replace(
             prediction, artifact_refs={key: value for key, value in prediction.artifact_refs.items()
                                        if key not in ("y_pred", "spatial_map")})
+
+    def copy_model(self, model: str | Model, path: str | os.PathLike[str], *,
+                   rois: bool = True) -> Model:
+        """Copy a model and what it was made from into another project; return the copy.
+
+        Copied, with their ids: the model run, its calibration set, input contract,
+        recipe and target, the datasets of the calibration set with the reference
+        corrections its ROIs use and each dataset's active one, and with ``rois`` the
+        calibration ROIs (pixels and reference snapshots) and their target values.
+        Nothing else of this project. ``path`` is an existing project or a new file,
+        created as a project.
+
+        ``rois=False`` copies a model that only predicts, without the ROI pixels (most
+        of a project's size): the target opens and predicts with it; refitting it there
+        is refused, its calibration set naming ROIs the target does not have.
+
+        Objects the target has already are reused when they are the same objects and
+        refused otherwise (stable ids are immutable); everything is checked before
+        anything is written. The groups are copied by HDF5 (compressed chunks as they
+        are). A retired model is not copied: it no longer predicts.
+
+        Parameters
+        ----------
+        model:
+            The model, its name or its id.
+        path:
+            The target project file.
+        rois:
+            Copy the calibration ROIs and their target values (default).
+
+        Returns
+        -------
+        Model
+            The copied model, in the target project (read anew).
+        """
+        ws = self.workspace
+        if isinstance(model, Model):
+            run = model.record
+        elif str(model) in ws.model_runs:
+            run = ws.model_runs[str(model)]
+        else:
+            run = self.model(str(model)).record
+        if run.retired_at:
+            log_and_raise("Model '{}' is retired; a retired model is not copied (it does not "
+                          "predict)", self._model_name(run))
+        sample_set = ws.sample_sets[run.sample_set_id]
+        roi_ids = [roi_id for roi_id in sample_set.roi_ids if roi_id in ws.rois] if rois else []
+        corrections: dict[str, list[str]] = {
+            dataset_id: [ws.active_reference_correction_ids[dataset_id]]
+            for dataset_id in sample_set.dataset_ids
+            if dataset_id in ws.active_reference_correction_ids}
+        for roi_id in roi_ids:
+            roi = ws.rois[roi_id]
+            corrections.setdefault(roi.dataset_id, []).append(roi.reference_correction_id)
+        target = os.path.abspath(os.fspath(path))
+        if not os.path.exists(target):
+            store.create_project(target)
+        relative = {dataset_id: relative_data_path(target, ws.datasets[dataset_id].source_path)
+                    if os.path.isabs(ws.datasets[dataset_id].source_path) else ""
+                    for dataset_id in sample_set.dataset_ids}
+        wait_for_queued_writes(self.path)  # this project's last small edits are in the file
+        store.copy_project_objects(
+            self.path, target,
+            {"targets": [sample_set.target_id],
+             "recipes": [sample_set.preprocessing_recipe_id],
+             "signal_domains": [run.signal_domain_id],
+             "datasets": list(sample_set.dataset_ids), "rois": roi_ids,
+             "sample_sets": [sample_set.sample_set_id], "model_runs": [run.model_run_id]},
+            corrections=corrections,
+            assignments=[(sample_set.target_id, roi_id) for roi_id in roi_ids
+                         if (roi_id, sample_set.target_id) in ws.target_assignments],
+            relative_paths=relative)
+        logger.info("Model '{}' ({}) copied into {}{}", self._model_name(run), run.model_run_id,
+                    target, "" if rois else " without its ROIs")
+        return Project.open(target).model(model_run_id=run.model_run_id)
 
     def compact(self) -> tuple[int, int]:
         """Rewrite the project file without the space freed by deletions; return the
