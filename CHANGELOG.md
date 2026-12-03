@@ -1,6 +1,12 @@
 # Changelog
 
-## Unreleased
+## 1.8.6 (2026-12-03)
+
+Two of engiNIR-PRINT's remaining asks: copying a model into another project, and the
+false-color image of a file without wavelengths from its axis. No change of the file
+format (`enginir-1.7`); contract changes in headless-workflow and project-schema (a
+copied model), nothing behaves differently for existing calls. The false-color image on
+a network drive (read once with the prediction) waits for a measurement.
 
 ### Added
 
