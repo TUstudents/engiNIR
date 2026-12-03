@@ -761,7 +761,8 @@ predictions as the viewer does, with the viewer's own widgets and look:
    apply_theme(app)                          # before creating widgets; the user's saved mode
 
    canvas = FalseColorCanvas()              # the scan, as in Explore, with a layout on it
-   canvas.set_image(false_color_image("layer_017/stream_hsi.h5", bands=(150, 80, 20)))
+   canvas.set_image(false_color_image("layer_017/stream_hsi.h5",
+                                      wavelengths="Kestreleye 176 bands"))
    canvas.show_cells(layout, colors={"A01": "#d62728"})
    canvas.cell_hovered.connect(print)        # the cell under the cursor, "" outside
 

@@ -135,9 +135,22 @@ the prediction map's pixels:
 
 ``model.id`` is the model's stable id; its name is a label that can change.
 
+To hand one model to a line without the whole project,
+:meth:`~enginir.Project.copy_model` copies it with what it was made from into
+another project file, keeping its id:
+
+.. code-block:: python
+
+   line_model = project.copy_model("PLS 3 LV, SNV", "line/model.h5", rois=False)
+
+``rois=False`` leaves out the calibration ROIs and their pixels: the copy
+predicts exactly as the original, but cannot be refitted there. With the ROIs
+(the default) it keeps its whole provenance.
+
 To check a layout by eye, :func:`~enginir.false_color_image` gives the
 viewer's false-color image of a scan (three raw bands, read in blocks of
-frames; ``bands=`` for a file without wavelengths), on which the viewer's
+frames; for a file without wavelengths its axis, ``wavelengths=``, e.g. a
+wavelength table, or the three ``bands=``), on which the viewer's
 canvas draws the cells (:doc:`viewer`, From Python).
 
 A file that stores no wavelengths, only band numbers (a Kestreleye

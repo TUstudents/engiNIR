@@ -758,6 +758,126 @@ def compact_project(path: PathLike) -> tuple[int, int]:
     return before, after
 
 
+#: Order of the collections a copy writes (a referenced object before its users).
+_COPY_ORDER = ("targets", "recipes", "signal_domains", "datasets", "rois", "sample_sets",
+               "model_runs")
+#: Fields that may differ between two stored copies of one object (labels, locations, the
+#: Set Wavelengths identity exception, a model's retirement): not compared by a copy.
+_COPY_MUTABLE = {
+    "datasets": frozenset({"label", "relative_path", "source_path", "wavelength_table",
+                           "wavelength_table_id", "wavelengths",
+                           "active_reference_correction_id", "reference_corrections"}),
+    "rois": frozenset({"name", "sample", "job", "wavelengths"}),
+    "model_runs": frozenset({"name", "retired_at", "retired_reason", "retired_enginir"}),
+}
+
+
+def copy_project_objects(source: PathLike, target: PathLike, objects: Mapping[str, Iterable[str]],
+                         *, corrections: Mapping[str, Iterable[str]] = {},
+                         assignments: Iterable[tuple[str, str]] = (),
+                         relative_paths: Mapping[str, str] = {}) -> dict[str, int]:
+    """Copy stored objects of the project ``source`` into the project ``target``, keeping ids.
+
+    ``objects`` maps collections (``datasets``, ``targets``, ``recipes``,
+    ``signal_domains``, ``rois``, ``sample_sets``, ``model_runs``) to ids;
+    ``corrections`` maps a copied dataset to the reference corrections it needs in the
+    target; ``assignments`` are ``(target_id, roi_id)`` target values to copy;
+    ``relative_paths`` the copied datasets' ``relative_path`` for the target's folder.
+
+    An object the target has already is reused when it is the same object, refused
+    otherwise (stable ids are immutable): its attributes are compared, but for labels and
+    locations (:data:`_COPY_MUTABLE`), and its arrays by shape and dtype; pixels are not
+    read (ids are random, a same id is the same origin). A target name another target of
+    the target project has is refused. Everything is checked before anything is written.
+    The groups are copied by HDF5 (compressed chunks as they are, no pixel in memory).
+    Returns the number of objects copied per collection; a target value the target
+    project has already keeps its value (values are edits).
+    """
+    if os.path.abspath(os.fspath(source)) == os.path.abspath(os.fspath(target)):
+        log_and_raise("A model is copied into another project, not into {} itself", source)
+    wanted = {collection: list(dict.fromkeys(map(str, ids)))
+              for collection, ids in objects.items()}
+    unknown = set(wanted) - set(_COPY_ORDER)
+    if unknown:
+        log_and_raise("Cannot copy {}: only {}", sorted(unknown), list(_COPY_ORDER))
+    copied: dict[str, int] = {}
+    with _open_project(source) as src, _open_project(target, writable=True) as dst:
+        plan: list[tuple[h5py.Group, h5py.Group, str]] = []  # (source group, parent, name)
+        for collection in _COPY_ORDER:
+            for object_id in wanted.get(collection, ()):
+                group = _object_group(src, collection, object_id)
+                existing = dst[collection].get(object_id)
+                if existing is None:
+                    if collection == "targets":
+                        _require_unique_stored_name(dst, "targets", object_id,
+                                                    {"name": decode(group.attrs.get("name"))})
+                    plan.append((group, dst[collection], object_id))
+                    continue
+                difference = _object_difference(group, existing, _COPY_MUTABLE.get(collection,
+                                                                                    frozenset()))
+                if difference:
+                    log_and_raise("Not copied: {} has {} '{}' with other content ({}); stable "
+                                  "ids are immutable", target, collection.rstrip("s"), object_id,
+                                  difference)
+        for dataset_id, ids in corrections.items():
+            if any(group.name == f"/datasets/{dataset_id}" for group, _p, _n in plan):
+                continue  # a new dataset comes with its reference corrections
+            source_corrections = child_group(_object_group(src, "datasets", dataset_id),
+                                             "reference_corrections")
+            target_corrections = child_group(_object_group(dst, "datasets", dataset_id),
+                                             "reference_corrections", create=True)
+            for correction_id in dict.fromkeys(map(str, ids)):
+                group = child_group(source_corrections, correction_id)
+                existing = target_corrections.get(correction_id)
+                if existing is None:
+                    plan.append((group, target_corrections, correction_id))
+                elif difference := _object_difference(group, existing, frozenset()):
+                    log_and_raise("Not copied: {} has reference correction '{}' with other "
+                                  "content ({})", target, correction_id, difference)
+        new_values = []
+        for target_id, roi_id in dict.fromkeys(assignments):
+            values = dst["target_assignments"].get(target_id)
+            if not (isinstance(values, h5py.Group) and roi_id in values):
+                new_values.append((target_id, roi_id))
+        for group, parent, name in plan:  # checked: now written
+            src.copy(group, parent, name=name)
+            collection = (parent.name or "").strip("/").split("/")[0]
+            copied[collection] = copied.get(collection, 0) + 1
+        for dataset_id, relative in relative_paths.items():
+            if any(group.name == f"/datasets/{dataset_id}" for group, _p, _n in plan):
+                dst["datasets"][dataset_id].attrs["relative_path"] = str(relative)
+        for target_id, roi_id in new_values:
+            src.copy(src[f"target_assignments/{target_id}/{roi_id}"],
+                     dst["target_assignments"].require_group(target_id), name=roi_id)
+        copied["target_assignments"] = len(new_values)
+    logger.info("Copied {} from {} into {}", copied, source, target)
+    return copied
+
+
+def _object_difference(source: h5py.Group, target: h5py.Group,
+                       mutable: frozenset[str]) -> str:
+    """What differs between two stored copies of one object, ``""`` when nothing does:
+    attributes by value, arrays by shape and dtype, subgroups alike (``mutable`` names
+    skipped at the top level)."""
+    names = (set(source.attrs) | set(target.attrs)) - mutable
+    for name in sorted(names):
+        if name not in source.attrs or name not in target.attrs \
+                or not values_equal(decode(source.attrs[name]), decode(target.attrs[name])):
+            return f"attribute '{name}'"
+    members = (set(source) | set(target)) - mutable
+    for name in sorted(members):
+        one, other = source.get(name), target.get(name)
+        if isinstance(one, h5py.Group) and isinstance(other, h5py.Group):
+            if inner := _object_difference(one, other, frozenset()):
+                return f"{name}/{inner}"
+        elif isinstance(one, h5py.Dataset) and isinstance(other, h5py.Dataset):
+            if one.shape != other.shape or one.dtype != other.dtype:
+                return f"'{name}' {one.shape} {one.dtype} != {other.shape} {other.dtype}"
+        else:
+            return f"member '{name}'"
+    return ""
+
+
 def remove_target_assignment(path: PathLike, target_id: str, roi_id: str) -> None:
     """Delete the value of one target for one ROI; the ROI is then unlabeled for it.
 
@@ -1682,6 +1802,7 @@ __all__ = [
     "PROJECT_TOP_LEVEL_GROUPS",
     "PredictionArtifactWriter",
     "as_roi_storage_array",
+    "copy_project_objects",
     "create_project",
     "discard_prediction_run_artifacts",
     "discard_staged_predictions",

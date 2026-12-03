@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **`Project.copy_model(model, path, rois=True)`:** a model and what it was made from
+  (calibration set, input contract, recipe, target, the datasets with the reference
+  corrections in use, and with `rois` the calibration ROIs and their values) into
+  another project, a new file or an existing one, keeping every id: an object the
+  target has already is reused, one with other content refused before anything is
+  written. `rois=False` gives a model that only predicts, without the ROI pixels (most
+  of a project's size). The groups are copied by HDF5 as stored: no pixel passes through
+  memory. engiNIR-PRINT can drop its own copy of a model's chain.
+- **`false_color_image(path, wavelengths=)`:** for a file without wavelengths, its axis
+  (the wavelengths in nm, a `WavelengthTable` or a table's name or CSV path, as
+  `add_dataset(wavelength_table=)` takes it) instead of three band indices; the bands
+  nearest 1650, 1300 and 1050 nm on it are used. Refused for a file with its own
+  wavelengths, another band count, or together with `bands=` (asked by engiNIR-PRINT).
+
 ## 1.8.5 (2026-12-02)
 
 The rest of the external review of 2026-11-29 and the findings of two reviews of

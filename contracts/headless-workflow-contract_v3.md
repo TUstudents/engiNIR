@@ -307,6 +307,21 @@ and writes nothing they would reject.
   runs `preflight_prediction` and `predict_with_model_run` without
   persisting; nothing is written to the project
 
+- **Copied model** (`Project.copy_model(model, path, rois=True)`, decided
+  2026-12-02 for engiNIR-PRINT, 1.8.6): a model run and its chain go into another
+  project (an existing one, or a new file created as a project): its calibration
+  set, input contract, recipe and target, the calibration set's datasets with the
+  reference corrections its ROIs use and each dataset's active one, and with
+  `rois` the calibration ROIs and their target values; nothing else of the
+  source. Every object keeps its id (`project-schema-contract_v3.md`, Object
+  identity rules §5): one the target has already is reused when it is the same
+  object and refused otherwise, and a target name the target has under another
+  id is refused, all before the first write. `rois=False` gives a model that
+  predicts but is not refitted there (its calibration set lists ROIs the target
+  lacks). A retired model is not copied. A copied dataset's `relative_path` is
+  recomputed for the target's folder. The groups are copied by HDF5 as stored,
+  so no pixel passes through memory
+
 ### Writes and failures
 
 - every call validates and computes everything it can before its first write;

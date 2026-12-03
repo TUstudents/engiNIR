@@ -313,6 +313,14 @@ existing calibration sets, models, and prediction runs cannot be reinterpreted.
 The recipe rule generalizes: a stable id must not silently change its
 scientific content. Writers enforce, per object:
 
+- a copy into another project (`Project.copy_model`, 1.8.6) keeps each object's
+  id; an object the target has already is the same object when its attributes
+  are equal, but for labels and locations (names, sample labels, ROI jobs, a
+  dataset's paths, label, wavelength table and active reference correction, a
+  model's retirement), and its arrays have the same shapes and dtypes (pixels
+  are not compared: ids are random, a same id is the same origin); else the copy
+  is refused before anything is written
+
 - re-saving an existing id with identical persisted content is an idempotent
   no-op and always allowed
 - re-saving an existing id with changed content is rejected with a logged

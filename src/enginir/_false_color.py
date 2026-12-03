@@ -4,11 +4,15 @@ from __future__ import annotations
 
 import os
 from collections.abc import Sequence
+from typing import TYPE_CHECKING
 
 import numpy as np
 
 from ._checks import log_and_raise
 from ._logging import get_logger
+
+if TYPE_CHECKING:
+    from .io import WavelengthTable
 
 logger = get_logger(__name__)
 
@@ -33,6 +37,8 @@ def stretch_rgb(raw: np.ndarray) -> np.ndarray:
 
 
 def false_color_image(path: str | os.PathLike[str], *, bands: Sequence[int] | None = None,
+                       wavelengths: np.ndarray | Sequence[float] | str | os.PathLike[str]
+                       | WavelengthTable | None = None,
                        binning: int = 1) -> np.ndarray:
     """The false-color image of a scan, as the viewer shows a dataset.
 
@@ -47,9 +53,15 @@ def false_color_image(path: str | os.PathLike[str], *, bands: Sequence[int] | No
     path:
         An image file (EIFF, HDF5, ENVI).
     bands:
-        Three band indices (red, green, blue). Required for a file without
-        wavelengths (band numbers, e.g. a Kestreleye ``stream_hsi.h5``), whose
-        bands cannot be chosen by wavelength.
+        Three band indices (red, green, blue), for a file without wavelengths
+        (band numbers, e.g. a Kestreleye ``stream_hsi.h5``).
+    wavelengths:
+        For a file without wavelengths, its axis instead of ``bands``: the
+        wavelengths in nm (one per band), a :class:`~enginir.io.WavelengthTable`,
+        or a table's name or CSV path, as ``Project.add_dataset`` takes
+        ``wavelength_table=``. The bands nearest 1650, 1300 and 1050 nm on it are
+        used. Refused for a file with its own wavelengths, for another band
+        count, and together with ``bands``.
     binning:
         As for :func:`read_frames`: frames and rows are binned pixels.
 
@@ -63,10 +75,22 @@ def false_color_image(path: str | os.PathLike[str], *, bands: Sequence[int] | No
 
     header = read_header(path, binning=binning)
     n_frames, height, n_bands = header.cube_shape
-    if bands is None:
+    if bands is not None and wavelengths is not None:
+        log_and_raise("Give the bands of the image or the wavelengths of the file, not both")
+    if wavelengths is not None:
+        from ._workflow import _table_for_file
+        from .io import WavelengthTable
+
+        if not isinstance(wavelengths, (str, os.PathLike, WavelengthTable)):
+            wavelengths = WavelengthTable(name="wavelengths given to false_color_image",
+                                          wavelengths=np.asarray(wavelengths, dtype=np.float64))
+        table = _table_for_file(wavelengths, header, os.path.abspath(os.fspath(path)))
+        chosen = false_color_bands(table.wavelengths)
+    elif bands is None:
         if header.meta.get("x_units") == "band_index" or is_band_numbers(header.wavelengths):
-            log_and_raise("{} has no wavelengths: give the three bands of the image "
-                          "(bands=(red, green, blue))", os.fspath(path))
+            log_and_raise("{} has no wavelengths: give its wavelengths (wavelengths=, e.g. a "
+                          "wavelength table) or the three bands of the image (bands=(red, "
+                          "green, blue))", os.fspath(path))
         chosen = false_color_bands(header.wavelengths)
     else:
         chosen = [int(b) for b in bands]
