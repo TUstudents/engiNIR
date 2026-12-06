@@ -1,6 +1,13 @@
 # Changelog
 
-## Unreleased
+## 1.8.7 (2026-12-06)
+
+The prediction map in engiNIR-PRINT's window, after its first run on real layers:
+the excluded pixels, dimming the background outside the tablets, and a map that
+keeps its place when the layer changes; the viewer's Predict workspace gets the same.
+No change of the file format (`enginir-1.7`); contract changes in prediction-runtime
+and viewer-workspace-ui. Existing calls behave as before, apart from the map no
+longer moving between layers.
 
 ### Added
 

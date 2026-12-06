@@ -3,7 +3,7 @@
 Status: planned 2026-12-06 from engiNIR-PRINT's request of 2026-12-06 (the first run on
 real layers: 2091 × 312 pixels, five tablets on Teflon, "PLS 3 LV, SNV", the template
 excluding pixels above DModX 0.95). User decision 2026-12-06: with regions, (a) the
-stats and the diagnostics scales are computed inside them. Built on `print-1.8.7` (2026-12-06), A, B and C with the viewer's Dim outside ROIs.
+stats and the diagnostics scales are computed inside them. Released in 1.8.7 (2026-12-06): A, B and C with the viewer's Dim outside ROIs.
 
 Each item is needed by the viewer's Predict workspace too, so it belongs in engiNIR (the
 split rule of `plans/print-support.md`). The rules of the 1.8.5 work hold: every change
