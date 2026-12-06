@@ -216,9 +216,9 @@ def test_the_map_keeps_its_size_and_place_across_layers(qapp):
     """The axes and the color bar stay where they are when the layer changes."""
     prediction, dmodx, _cells = _bed()
     widget = PredictionMapWidget()
-    widget.resize(900, 500)
-    widget.show()
-    qapp.processEvents()
+    # A fixed canvas size, no window: a window manager may resize a shown window later
+    # (Windows scaling), and a new size rightly fits the margins anew.
+    widget._canvas.resize(900, 450)
     widget.show_maps(prediction, dmodx=dmodx * 1000, t2=dmodx, unit="%", dcrit=1200.0,
                      t2crit=1.2, color_range=(3.0, 7.0))
     places = {}
@@ -230,7 +230,6 @@ def test_the_map_keeps_its_size_and_place_across_layers(qapp):
              tuple(widget._colorbar.ax.get_position().bounds)))
     shown = {place for entries in places.values() for place in entries}
     assert len(shown) == 1, places
-    widget.close()
 
 
 # -- FalseColorCanvas.show_cells ---------------------------------------------------------
