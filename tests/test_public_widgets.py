@@ -142,6 +142,96 @@ def test_maps_given_as_arrays_show_each_layer_with_its_limit(qapp):
         widget.show_maps(prediction, t2=np.zeros((8, 30)))
 
 
+def _bed() -> tuple[np.ndarray, np.ndarray, list[GridCell]]:
+    """A print bed: two tablets of values about 5 on a background far outside the model."""
+    rng = np.random.default_rng(4)
+    prediction = rng.normal(-40, 5, (60, 20)).astype(np.float32)   # (frames, rows)
+    dmodx = rng.uniform(20, 30, (60, 20)).astype(np.float32)
+    cells = [GridCell(row=0, column=0, frames=(5, 14), rows=(3, 9), name="A1"),
+             GridCell(row=0, column=1, frames=(30, 39), rows=(3, 9), name="A2")]
+    for cell in cells:
+        window = (slice(cell.frames[0], cell.frames[1] + 1), slice(cell.rows[0], cell.rows[1] + 1))
+        prediction[window] = rng.normal(5, 0.5, prediction[window].shape)
+        dmodx[window] = rng.uniform(0.2, 1.4, dmodx[window].shape)
+    return prediction, dmodx, cells
+
+
+def test_excluded_pixels_are_grayed_on_the_prediction_layer_and_counted(qapp):
+    from enginir.viewer._theme import GUIDE_COLOR
+
+    prediction, dmodx, _cells = _bed()
+    excluded = dmodx > 1.0
+    widget = PredictionMapWidget()
+    widget.show_maps(prediction, dmodx=dmodx, dcrit=1.2, color_range=(3.0, 7.0),
+                     excluded=excluded)
+    def is_gray(image) -> bool:
+        colors = getattr(image.get_cmap(), "colors", None)
+        return isinstance(colors, list) and colors == [GUIDE_COLOR]
+
+    gray = [image for image in widget._ax.images if is_gray(image)]
+    assert len(gray) == 1
+    np.testing.assert_array_equal(~np.ma.getmaskarray(gray[0].get_array()), excluded.T)
+    n = int(excluded.sum())
+    assert f"excluded: {n} pixels ({100 * n / excluded.size:.2g} %)" in widget._stats_label.text()
+
+    widget.set_layer("DModXPS")  # only the Prediction layer
+    assert not [image for image in widget._ax.images if is_gray(image)]
+    with pytest.raises(ValueError, match="bool image"):
+        widget.show_maps(prediction, excluded=excluded[:, :5])
+    with pytest.raises(ValueError, match="bool image"):
+        widget.show_maps(prediction, excluded=excluded.astype(np.uint8))
+
+
+def test_regions_fade_the_rest_and_the_numbers_come_from_inside_them(qapp):
+    prediction, dmodx, cells = _bed()
+    widget = PredictionMapWidget()
+    widget.show_maps(prediction, dmodx=dmodx, dcrit=1.2, color_range=(3.0, 7.0), regions=cells)
+    inside = np.zeros(prediction.shape, dtype=bool)
+    for cell in cells:
+        inside[cell.frames[0]:cell.frames[1] + 1, cell.rows[0]:cell.rows[1] + 1] = True
+
+    def faded() -> np.ndarray:
+        dim = [image for image in widget._ax.images if image.get_alpha() == pytest.approx(0.7)]
+        assert len(dim) == 1
+        return ~np.ma.getmaskarray(dim[0].get_array())
+
+    np.testing.assert_array_equal(faded(), ~inside.T)
+    assert widget._ax.images[0].get_clim() == (3.0, 7.0), "the given range stays"
+    assert "Map stats inside 2 regions" in widget._stats_label.text()
+    assert f"mean={float(prediction[inside].mean()):.4g}" in widget._stats_label.text()
+
+    widget.set_layer("DModXPS")
+    np.testing.assert_array_equal(faded(), ~inside.T)
+    low, high = widget._ax.images[0].get_clim()
+    assert (low, high) == pytest.approx((float(dmodx[inside].min()), float(dmodx[inside].max())))
+    n_above = int((dmodx[inside] > 1.2).sum())
+    assert f"above DCrit 1.2: {n_above} pixels" in widget._stats_label.text()
+
+    outside = GridCell(row=1, column=0, frames=(50, 60), rows=(0, 3), name="B1")
+    with pytest.raises(ValueError, match="Cell 'B1' .* is outside the map"):
+        widget.show_maps(prediction, regions=[outside])
+
+
+def test_the_map_keeps_its_size_and_place_across_layers(qapp):
+    """The axes and the color bar stay where they are when the layer changes."""
+    prediction, dmodx, _cells = _bed()
+    widget = PredictionMapWidget()
+    # A fixed canvas size, no window: a window manager may resize a shown window later
+    # (Windows scaling), and a new size rightly fits the margins anew.
+    widget._canvas.resize(900, 450)
+    widget.show_maps(prediction, dmodx=dmodx * 1000, t2=dmodx, unit="%", dcrit=1200.0,
+                     t2crit=1.2, color_range=(3.0, 7.0))
+    places = {}
+    for layer in ("Prediction", "DModXPS", "T²PS", "Prediction"):
+        widget.set_layer(layer)
+        qapp.processEvents()
+        places.setdefault(layer, []).append(
+            (tuple(widget._ax.get_position().bounds),
+             tuple(widget._colorbar.ax.get_position().bounds)))
+    shown = {place for entries in places.values() for place in entries}
+    assert len(shown) == 1, places
+
+
 # -- FalseColorCanvas.show_cells ---------------------------------------------------------
 
 def test_cells_are_outlined_named_and_hovered(qapp):

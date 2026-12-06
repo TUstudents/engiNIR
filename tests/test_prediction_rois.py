@@ -242,3 +242,48 @@ def test_predicting_rois_reads_only_the_per_roi_training_diagnostics(tray, monke
     diagnostics = [name for name in read if "/artifact_refs/diagnostics/" in name]
     assert not any(name.rsplit("/", 1)[1] in ("x_scores_", "scores_", "t2", "dmodx")
                    for name in diagnostics), diagnostics
+
+
+# -- The excluded pixels of a scan (Prediction.excluded_pixels): the statistics' own rule ---
+
+
+def test_the_excluded_pixels_are_the_ones_the_statistics_leave_out(tmp_path):
+    """Inside every cell, the mask holds exactly the pixels roi_statistics removes, at the
+    model's own setting, with nothing excluded and at another level."""
+    from enginir import GridCell
+    from tests._scans import tray_project
+
+    project, _dataset, path = tray_project(tmp_path, odd="t10")
+    model = project.fit("API", n_components=2, cv=3,
+                        fit_spec={"exclusion": {"method": "dmodx", "level": 0.95}})
+    scan = model.predict(path)
+    rois = [project.roi(f"t{i:02d}") for i in range(1, 11)]
+    layout = [GridCell(row=0, column=i, frames=roi.spatial_bounds[:2],
+                       rows=roi.spatial_bounds[2:], name=roi.name) for i, roi in enumerate(rois)]
+    total = 0
+    for setting in (None, False, 0.5):
+        mask = scan.excluded_pixels(setting)
+        assert mask.dtype == bool and mask.shape == scan.map.shape
+        rows = {row.roi_id: row for row in scan.roi_statistics(layout, exclude_dmodx=setting).rois}
+        for cell in layout:
+            window = (slice(cell.frames[0], cell.frames[1] + 1),
+                      slice(cell.rows[0], cell.rows[1] + 1))
+            left_out = mask[window]
+            row = rows[cell.name]
+            assert int(left_out.sum()) == row.n_removed, (setting, cell.name)
+            kept = scan.map[window][~left_out & np.isfinite(scan.map[window])]
+            mean = float(kept.mean()) if kept.size else float("nan")
+            assert mean == pytest.approx(row.mean, rel=1e-6, nan_ok=True), (setting, cell.name)
+            total += row.n_removed
+        if setting is False:
+            assert not mask.any()
+    assert total > 0, "the levels exclude pixels, so the comparison means something"
+    with pytest.raises(ValueError, match="between 0 and 1"):
+        scan.excluded_pixels(1.5)
+
+
+def test_a_model_without_its_own_exclusion_leaves_nothing_out_by_default(tray):
+    project, _scan, path = tray
+    scan = project.fit("API", n_components=2, cv=3).predict(path)
+    assert not scan.excluded_pixels().any()
+    assert scan.excluded_pixels(0.5).any()

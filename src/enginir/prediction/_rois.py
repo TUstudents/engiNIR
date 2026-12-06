@@ -278,16 +278,8 @@ def layout_roi_prediction(
     missing = np.full(values.shape, np.nan, dtype=np.float32)
     dmodx = missing if dmodx_map is None else np.asarray(dmodx_map, dtype=np.float32)
     t2 = missing if t2_map is None else np.asarray(t2_map, dtype=np.float32)
-    blob = load_model_run_artifact_refs(project_path, model_run.model_run_id,
-                                        keys=("prediction_model",)).get("prediction_model")
-    projection = projection_of(blob if isinstance(blob, dict) else None)
-    result = _empty_prediction(model_run, model_name, target_id,
-                               _training_diagnostics(project_path, model_run))
-    if projection is not None:
-        result.limit_args = (int((blob or {}).get("n_train", 0)) or 1,
-                             int(projection.x_mean.size), projection.n_components)
-        result.dcrit_095, result.t2_crit_095 = projection.dcrit, projection.t2_crit
-        result.intervals = intervals
+    result = scan_roi_prediction(project_path=project_path, model_run=model_run,
+                                 model_name=model_name, target_id=target_id, intervals=intervals)
     for cell, name in zip(cells, names):
         f0, f1 = (int(v) for v in cell.frames)
         r0, r1 = (int(v) for v in cell.rows)
@@ -298,6 +290,23 @@ def layout_roi_prediction(
         result.pixels[name] = RoiPixels(
             y=np.asarray(values[window], dtype=np.float32).reshape(-1),
             dmodx=dmodx[window].reshape(-1), t2=t2[window].reshape(-1))
+    return result
+
+
+def scan_roi_prediction(*, project_path: str, model_run: ModelRun, model_name: str,
+                        target_id: str, intervals: IntervalInputs | None) -> RoiPrediction:
+    """A scan prediction's :class:`RoiPrediction` without pixels yet: the model's exclusion
+    setting, its DModX limits and interval inputs (read from the project, not the scan)."""
+    blob = load_model_run_artifact_refs(project_path, model_run.model_run_id,
+                                        keys=("prediction_model",)).get("prediction_model")
+    projection = projection_of(blob if isinstance(blob, dict) else None)
+    result = _empty_prediction(model_run, model_name, target_id,
+                               _training_diagnostics(project_path, model_run))
+    if projection is not None:
+        result.limit_args = (int((blob or {}).get("n_train", 0)) or 1,
+                             int(projection.x_mean.size), projection.n_components)
+        result.dcrit_095, result.t2_crit_095 = projection.dcrit, projection.t2_crit
+        result.intervals = intervals
     return result
 
 
@@ -318,6 +327,43 @@ def _empty_prediction(model_run: ModelRun, model_name: str, target_id: str,
         training_share_range=_share_percentiles(training.get("roi_share_above_dcrit")))
 
 
+def exclusion_level(prediction: RoiPrediction,
+                    exclude_dmodx: float | bool | None) -> float | None:
+    """The DModX level an ``exclude_dmodx`` argument stands for: ``None`` the model's own
+    setting (its fit specification), ``False`` no exclusion, a number that level."""
+    if exclude_dmodx is None:
+        return prediction.default_exclusion
+    return None if exclude_dmodx is False else float(exclude_dmodx)
+
+
+def exclusion_limit(prediction: RoiPrediction, level: float | None) -> float | None:
+    """The DModXPS above which pixels are excluded at ``level`` (in (0, 1)), or ``None``
+    when nothing is excluded (no level, or a model without projection data: warned)."""
+    if level is None:
+        return None
+    if not 0.0 < float(level) < 1.0:
+        log_and_raise("exclude_dmodx must be a level between 0 and 1, got {}", level)
+    limit = prediction.dmodx_limit_at(float(level))
+    if limit is None:
+        logger.warning("Model '{}' has no projection data: pixels cannot be excluded by "
+                       "DModX", prediction.model_name)
+    return limit
+
+
+def excluded_mask(y: np.ndarray, dmodx: np.ndarray, limit: float | None) -> np.ndarray:
+    """The exclusion rule (contract, Prediction ROIs): True where a pixel is left out of the
+    statistics, its prediction finite and its DModXPS strictly above ``limit``. ``y`` may
+    have an output axis more than ``dmodx`` (all outputs finite); ``None``: none left out."""
+    values = np.asarray(y)
+    dmodx = np.asarray(dmodx)
+    valid = np.isfinite(values)
+    if valid.ndim > dmodx.ndim:
+        valid = valid.all(axis=-1)
+    if limit is None:
+        return np.zeros(valid.shape, dtype=bool)
+    return valid & (np.nan_to_num(dmodx, nan=-np.inf) > limit)
+
+
 def roi_prediction_statistics(
     prediction: RoiPrediction,
     *,
@@ -330,20 +376,11 @@ def roi_prediction_statistics(
     above the DCrit at that level are removed from every statistic except the
     shares above the limits. ``None``: keep every pixel.
     """
-    limit = None
-    if exclude_dmodx is not None:
-        if not 0.0 < float(exclude_dmodx) < 1.0:
-            log_and_raise("exclude_dmodx must be a level between 0 and 1, got {}",
-                          exclude_dmodx)
-        limit = prediction.dmodx_limit_at(float(exclude_dmodx))
-        if limit is None:
-            logger.warning("Model '{}' has no projection data: pixels cannot be excluded by "
-                           "DModX", prediction.model_name)
+    limit = exclusion_limit(prediction, exclude_dmodx)
     rows: list[RoiStatistics] = []
     for roi_id, pixels in prediction.pixels.items():
         valid = np.isfinite(pixels.y)
-        removed = valid & (np.nan_to_num(pixels.dmodx, nan=-np.inf) > limit) if limit is not None \
-            else np.zeros_like(valid)
+        removed = excluded_mask(pixels.y, pixels.dmodx, limit)
         kept = valid & ~removed
         values = pixels.y[kept].astype(np.float64)
         n_valid = int(valid.sum())

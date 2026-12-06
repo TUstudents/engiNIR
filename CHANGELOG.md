@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **`Prediction.excluded_pixels(exclude_dmodx=None)`:** the pixels the statistics
+  leave out at an exclusion setting, as an image; the rule of `roi_statistics`
+  (one function for both), so inside a cell it holds exactly the pixels its
+  statistics remove (asked by engiNIR-PRINT).
+- **`PredictionMapWidget.show_maps(excluded=, regions=)`:** the excluded pixels
+  grayed on the Prediction layer and counted, as the viewer grays them; the
+  pixels outside the regions (e.g. the layout's cells) faded on every layer,
+  with the stats, the counts and the diagnostics color scales computed inside
+  them (asked by engiNIR-PRINT).
+- **Viewer, Predict: Display > Dim outside ROIs** fades everything but the
+  prediction ROIs, with the numbers and diagnostics scales from inside them.
+
+### Fixed
+
+- The prediction map no longer changes size or moves when the layer changes
+  (Prediction, DModXPS, T²PS): the color bar is drawn in place and the margins
+  are fitted once per map for every layer's labels.
+
 ## 1.8.6 (2026-12-03)
 
 Two of engiNIR-PRINT's remaining asks: copying a model into another project, and the

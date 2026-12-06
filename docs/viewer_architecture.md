@@ -282,7 +282,15 @@ contract, Public widgets): `apply_theme`, `theme_tokens`, `value_colormap`,
 
 - `PredictionMapWidget.show_maps` builds the same payload as the Predict
   workspace (`_map_previews`) from plain arrays, so both render through
-  `update_data`.
+  `update_data`. Its excluded mask (`excluded`) and the viewer's
+  (`removed_limit`, computed with `prediction._rois.excluded_mask` on the
+  shown maps) are drawn by the same code; `regions` (cells, or the viewer's
+  prediction ROIs with Dim outside ROIs) fade the rest and scope the numbers.
+- Each layer is drawn from a `_LayerView` (colormap, explicit limits, color
+  bar label). The color bar has one mappable for the widget's life, so a
+  layer change redraws it in place; `_fit_layout` fits the margins once per
+  payload and canvas size over every layer's view, so the map does not move
+  when the layer changes.
 - `FalseColorCanvas.show_cells` and the grid dialog's preview
   (`set_grid_preview`) draw cells with one helper (`_draw_cell`); hover
   reports the cell under the cursor (`cell_hovered`), pixel `(f, r)`

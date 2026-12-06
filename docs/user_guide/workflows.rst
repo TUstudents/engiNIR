@@ -116,7 +116,9 @@ applied to the scan's prediction. The statistics are those of
 stores band numbers only is given the model's wavelength axis when the band
 counts match. ``prediction.roi_prediction(layout)`` returns the pixel
 predictions, for :func:`~enginir.prediction.unusual_rois` or another
-exclusion.
+exclusion. ``prediction.excluded_pixels()`` is the image of the pixels the
+statistics leave out (the same argument as ``exclude_dmodx``), for showing
+or recording what a cell's value is made of.
 
 A setup is checked before the scans arrive: ``model.check_file(path, ...)``
 takes the parameters of ``model.predict`` and returns why the file would be

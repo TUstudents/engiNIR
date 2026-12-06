@@ -587,6 +587,15 @@ correction has. Keyed by cell name; no values, so no residuals or RMSEP; the
 interval of a cell's mean is NaN (a scan prediction keeps no pixel scores).
 A cell outside the scan or a repeated name is refused.
 
+**The excluded pixels of a scan** (decided 2026-12-06, 1.8.7):
+`Prediction.excluded_pixels(exclude_dmodx)` is the image `(frames, height)` of
+the pixels the statistics leave out at that setting (`None` the model's own,
+`False` none, a level in (0, 1)): a pixel with a finite prediction whose
+DModXPS is strictly above the DModX limit at the level. One function decides
+it for the mask and for the statistics, so inside a cell the mask holds
+exactly the pixels its statistics remove. All False for a model without
+projection data (warned); nothing is read but the model's limits.
+
 **Checking a file before predicting it** (decided 2026-11-24): `Model.check_file`
 takes the parameters of `Model.predict` and returns the refusal `predict`
 would raise (its message), or `None`. It resolves the file and its reference
