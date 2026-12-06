@@ -525,7 +525,12 @@ substrate and other material the model never saw do not flatten the scale.
 menu) sets your own limits, for one scale over a series of trays; the color
 bar and the CSV record the scale. The prediction ROIs are outlined with
 their mean; with the pixel exclusion on, excluded pixels are grayed. **Map** in
-the Prediction settings turns the outlines and the graying off. Hovering the map
+the Prediction settings turns the outlines and the graying off, and **Dim
+outside ROIs** fades everything but the prediction ROIs, for a tray or print
+bed whose background would otherwise dominate the map: the map stats, the
+counts above the limits and the DModXPS and T²PS color scales then come from
+the pixels inside the ROIs. The map keeps its size and place when you switch
+the layer. Hovering the map
 shows the pixel in the status line at the bottom of the window: its frame and
 row, the prediction (and whether it is outside the color scale) with its
 95 % interval, DModXPS against DCrit (and whether the pixel is excluded), T²PS
@@ -769,8 +774,13 @@ predictions as the viewer does, with the viewer's own widgets and look:
    maps = PredictionMapWidget()              # Prediction, DModXPS and T²PS, as in Predict
    maps.show_maps(prediction.map, dmodx=prediction.dmodx_map, t2=prediction.t2_map,
                   unit="%", dcrit=prediction.diagnostics["dcrit_095"],
-                  t2crit=prediction.diagnostics["t2_crit_095"], color_range=(80, 120))
+                  t2crit=prediction.diagnostics["t2_crit_095"], color_range=(80, 120),
+                  excluded=prediction.excluded_pixels(),   # grayed, as in Predict
+                  regions=layout)                          # the rest faded
 
+``excluded`` grays the pixels the statistics leave out on the Prediction
+layer; ``regions`` fades everything outside the layout's cells and computes
+the stats line, the counts and the diagnostics scales inside them.
 ``show_maps`` takes plain arrays, so maps read back from the application's
 own records show the same way. ``maps.header_widgets()`` are the layer
 selector and the pan, zoom and reset buttons, for the application to place

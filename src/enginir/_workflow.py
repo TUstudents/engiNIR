@@ -73,8 +73,12 @@ from .project._models import check_roi_job, sample_label
 from .prediction._rois import (
     RoiPrediction,
     RoiPredictionSummary,
+    excluded_mask,
+    exclusion_level,
+    exclusion_limit,
     predict_rois,
     roi_prediction_statistics,
+    scan_roi_prediction,
 )
 
 logger = get_logger(__name__)
@@ -1737,11 +1741,9 @@ class Model:
             the exclusion without predicting again.
         """
         prediction = self.roi_prediction(rois)
-        level = prediction.default_exclusion if exclude_dmodx is None else (
-            None if exclude_dmodx is False else float(exclude_dmodx))
         summary = roi_prediction_statistics(
             prediction, target_assignments=self.project.workspace.target_assignments,
-            exclude_dmodx=level)
+            exclude_dmodx=exclusion_level(prediction, exclude_dmodx))
         logger.info("Predicted {} ROI(s) of {} with model '{}' ({}); exclusion {}; {} refused; "
                     "RMSEP (per ROI) {} over {} ROI(s) with a value", len(prediction.pixels),
                     self.project.path, self.name, self.record.model_run_id,
@@ -1962,6 +1964,40 @@ class Prediction:
             prediction_map=self.map, dmodx_map=self.dmodx_map, t2_map=self.t2_map,
             intervals=self.result.intervals)
 
+    def excluded_pixels(self, exclude_dmodx: float | bool | None = None) -> np.ndarray:
+        """The pixels left out of the statistics at an exclusion setting, as an image.
+
+        The rule of :meth:`roi_statistics` (one function computes both): a pixel
+        is left out when its prediction is finite and its DModXPS is strictly
+        above the DModX limit at the level. Inside a cell, the True pixels are
+        the ones its statistics do not use. Nothing is read but the model's
+        limits.
+
+        Parameters
+        ----------
+        exclude_dmodx:
+            As for :meth:`roi_statistics`: a level in (0, 1); ``False`` leaves
+            nothing out; ``None`` (default) the model's own setting.
+
+        Returns
+        -------
+        numpy.ndarray
+            Booleans ``(frames, height)``, the orientation of :attr:`map`;
+            all False when nothing is excluded or the model has no projection
+            data (warned).
+        """
+        ws = self.model.project.workspace
+        record = self.model.record
+        base = scan_roi_prediction(
+            project_path=self.model.project.path, model_run=record, model_name=self.model.name,
+            target_id=ws.sample_sets[record.sample_set_id].target_id, intervals=None)
+        limit = exclusion_limit(base, exclusion_level(base, exclude_dmodx))
+        values = self.map
+        dmodx = self.dmodx_map
+        if dmodx is None:
+            return np.zeros(values.shape[:2], dtype=bool)
+        return excluded_mask(values, dmodx, limit)
+
     def roi_statistics(self, layout: Sequence[GridCell], *,
                        exclude_dmodx: float | bool | None = None) -> RoiPredictionSummary:
         """Statistics of the predicted pixels inside each cell of ``layout``, e.g. per tablet.
@@ -1991,10 +2027,9 @@ class Prediction:
             NaN (a scan prediction keeps no pixel scores).
         """
         prediction = self.roi_prediction(layout)
-        level = prediction.default_exclusion if exclude_dmodx is None else (
-            None if exclude_dmodx is False else float(exclude_dmodx))
         summary = roi_prediction_statistics(prediction, target_assignments={},
-                                            exclude_dmodx=level)
+                                            exclude_dmodx=exclusion_level(prediction,
+                                                                          exclude_dmodx))
         logger.info("Statistics of {} cell(s) of {} with model '{}'; exclusion {}",
                     len(summary.rois), self.result.dataset.source_path, self.model.name,
                     "none" if summary.exclusion is None else f"DModX {summary.exclusion}")

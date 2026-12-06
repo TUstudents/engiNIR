@@ -722,8 +722,9 @@ Required controls:
   results follow without predicting again
 - display settings of the session (not stored): the color scale (calibration
   range, or own low and high limits; the map's ⋯ menu sets the same), ROI
-  outlines and grayed excluded pixels on the map, and the histogram's pixels
-  (the ROI pixels or the whole map)
+  outlines and grayed excluded pixels on the map, **Dim outside ROIs** (off by
+  default; the prediction ROIs of the shown dataset as the map's regions, see
+  below), and the histogram's pixels (the ROI pixels or the whole map)
 - the Settings dock (`Prediction settings`) holds the controls and the
   progress, not the summary's
   status texts
@@ -737,7 +738,21 @@ Required prediction-map interaction:
   in their own colors, or limits the user sets (Prediction settings or ⋯ menu);
   the color bar and the CSV record the scale
 - the prediction ROIs of the shown dataset are drawn on the map with their
-  mean; with the exclusion on, excluded pixels are grayed
+  mean; with the exclusion on, excluded pixels are grayed (the pixels of the
+  exclusion rule, `prediction._rois.excluded_mask`, at the chosen level)
+- with regions (Dim outside ROIs, or `show_maps(regions=)`), the pixels outside
+  every region are faded on every layer (the panel background at 70 %
+  opacity over them); the stats line ("inside N regions"), the counts above
+  the limits and of excluded pixels, and the scales of the layers without a
+  given range (DModXPS, T²PS, Prediction interval, a Prediction layer without
+  a range) are computed inside the regions; the hover readout is per pixel
+  (decided 2026-12-06: a print bed's background would squeeze the tablets
+  into one end of a diagnostics scale)
+- the map and its color bar keep their size and place when the layer
+  changes: the color bar is made once per map and redrawn in place, with the
+  same arrows on every layer (empty where nothing is outside the scale), and
+  the margins are fitted once per map and canvas size over the labels of
+  every layer it has (decided 2026-12-06)
 - a per-ROI plot (a plot panel): each ROI's mean with its 5–95 % range,
   the value at each mean and the target value when present, ROIs in name
   order; a ring marks a tablet outside its model, exactly the ROIs of
@@ -1030,7 +1045,12 @@ in the viewer and on the line.
 - `PredictionMapWidget.show_maps` shows maps given as arrays (prediction,
   DModXPS, T²PS, their 0.95 limits, the unit and a color range) exactly as the
   Predict workspace shows a prediction: the same layers, limit overlay and
-  counts above the limits, through the same rendering.
+  counts above the limits, through the same rendering. `excluded=` (a bool
+  image of the prediction's shape, e.g. `Prediction.excluded_pixels`) is
+  grayed on the Prediction layer as the viewer grays excluded pixels and
+  counted in the stats line; `regions=` (`GridCell`s) fades the pixels outside
+  them as above, the counts made on the full arrays; a cell outside the map,
+  a mask of another shape or not bool is refused (decided 2026-12-06, 1.8.7).
 - `FalseColorCanvas.show_cells` outlines layout cells (`GridCell`) in the
   image's pixels, optionally colored per cell; `cell_hovered` names the cell
   under the cursor (`""` outside every cell). The ROI grid dialog's preview

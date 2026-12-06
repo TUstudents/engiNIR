@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+import warnings
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from threading import Event
 from typing import Any
@@ -10,8 +12,9 @@ from typing import Any
 import numpy as np
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
 from matplotlib.backends.backend_qt import NavigationToolbar2QT as NavigationToolbar
+from matplotlib.cm import ScalarMappable
 from matplotlib.colorbar import Colorbar
-from matplotlib.colors import ListedColormap
+from matplotlib.colors import ListedColormap, Normalize
 from matplotlib.figure import Figure
 from matplotlib.patches import Rectangle
 from PyQt6.QtCore import QObject, QThread, pyqtSignal
@@ -46,6 +49,7 @@ from ..prediction import (
 )
 from ..project import ReferenceCorrection
 from ..prediction import unusual_rois
+from ..prediction._rois import excluded_mask
 from ..validation.outliers import LIMIT_LEVEL
 from ._predict_dialogs import ModelChoice, PredictMapDialog, PredictRoisDialog
 from ._jobs import BackgroundWorker, BusyStatusWidget, start_background_job
@@ -150,6 +154,42 @@ def interval_text(summary: dict[str, Any] | None) -> str:
     return text
 
 
+#: Opacity of the panel background over the pixels outside the regions (they show at 30 %).
+_DIM_ALPHA = 0.7
+
+
+@dataclass(frozen=True)
+class _LayerView:
+    """How one map layer is drawn: colormap, scale and color-bar label."""
+
+    cmap: Any
+    vmin: float
+    vmax: float
+    #: The Prediction layer's given range (calibration range or user limits), or ``None``.
+    given: tuple[float, float] | None
+    label: str
+
+
+def _region_scope(payload: dict[str, Any]) -> str:
+    """`` inside 5 regions`` when the payload has regions, else ``""``."""
+    n = len(payload.get("regions") or ())
+    return f" inside {n} region{'' if n == 1 else 's'}" if n else ""
+
+
+def _cell_bounds(regions: Sequence[Any], shape: tuple[int, int]) -> list[tuple[int, int, int, int]]:
+    """``(f0, f1, r0, r1)`` of each cell (inclusive ranges); a cell outside the map is
+    refused, as ``roi_statistics`` refuses it."""
+    bounds = []
+    for cell in regions:
+        f0, f1 = (int(v) for v in cell.frames)
+        r0, r1 = (int(v) for v in cell.rows)
+        if not (0 <= f0 <= f1 < shape[0] and 0 <= r0 <= r1 < shape[1]):
+            log_and_raise("Cell '{}' (frames {}-{}, rows {}-{}) is outside the map of {} frames "
+                          "x {} rows", getattr(cell, "name", ""), f0, f1, r0, r1, *shape)
+        bounds.append((f0, f1, r0, r1))
+    return bounds
+
+
 def _missing_layer_reason(layer: str) -> str:
     return _NO_INTERVAL if layer == "Prediction interval" else _NO_DIAGNOSTICS.format(layer)
 
@@ -199,6 +239,11 @@ class PredictionMapWidget(QWidget):
         self._canvas = FigureCanvas(self._fig)
         self._ax = self._fig.add_subplot(111)
         self._colorbar: Colorbar | None = None
+        self._image: Any = None
+        self._view: _LayerView | None = None
+        #: The payload and (canvas size, output) the margins were fitted for.
+        self._layout_payload: dict[str, Any] | None = None
+        self._layout_key: tuple[Any, ...] | None = None
         self._last_payload: dict[str, Any] | None = None
         self._last_empty_reason: str | None = None
         self._last_layout_size: LayoutState | None = None
@@ -339,52 +384,22 @@ class PredictionMapWidget(QWidget):
 
         colors = panel_colors()
         step = max(1, int(payload.get("map_step", 1)))
+        inside = self._region_mask(payload, arr.shape, step)
+        view = self._layer_view(payload, layer, arr, inside)
         self._fig.set_facecolor(colors["bg"])
-        self._remove_colorbar()
         self._ax.clear()
         style_axes(self._ax)
         # Each shown pixel covers ``step`` true frames and rows, starting at its index * step.
         extent = (-0.5, arr.shape[1] * step - 0.5, arr.shape[0] * step - 0.5, -0.5)
-        limits = None
-        cmap: Any = value_colormap(colors) if layer == "Prediction" else heat_colormap()
-        if layer == "Prediction interval":
-            # Its own scale over the shown half-widths (they never fall below q · s, so a
-            # scale from zero would hide their spread); pixels outside the model marked.
-            finite = arr[np.isfinite(arr)]
-            limits = ((float(finite.min()), float(finite.max()))
-                      if finite.size and finite.max() > finite.min() else None)
-            cmap = heat_colormap().with_extremes(bad=colors["series0"])
-        elif layer == "Prediction":
-            # The training range (or the user's limits); values outside get their own colours.
-            limits = self.user_limits or payload.get("colour_range")
-            if limits is not None and limits[1] > limits[0]:
-                # Values outside the range: violet below, pink above (not in the scale).
-                cmap = value_colormap(colors).with_extremes(under=colors["series3"],
-                                                             over=colors["series4"])
-            else:
-                limits = None
-        self._shown_limits = limits
+        self._shown_limits = view.given
         image = self._ax.imshow(
-            arr, cmap=cmap, origin="upper", aspect="auto", interpolation="nearest",
-            extent=extent, vmin=None if limits is None else float(limits[0]),
-            vmax=None if limits is None else float(limits[1]))
-        removed_limit = payload.get("removed_limit")
-        dmodx = (payload.get("layers") or {}).get("DModXPS")
-        if layer == "Prediction" and removed_limit is not None and dmodx is not None \
-                and payload.get("grey_removed", True):
-            removed = self._display_spatial_map(dmodx)
-            if removed is not None and removed.shape == arr.shape:
-                self._ax.imshow(np.ma.masked_where(~(removed > removed_limit),
-                                                   np.ones_like(arr)),
-                                cmap=ListedColormap([GUIDE_COLOR]), alpha=0.85, origin="upper",
-                                aspect="auto", interpolation="nearest", extent=extent)
-        outlines = payload.get("roi_overlays") if payload.get("show_roi_outlines", True) else ()
-        for (f0, f1, r0, r1), label, *_name in outlines or ():
-            self._ax.add_patch(Rectangle((f0 - 0.5, r0 - 0.5), f1 - f0 + 1, r1 - r0 + 1,
-                                         fill=False, edgecolor=colors["fg"], linewidth=1.0,
-                                         linestyle="--"))
-            self._ax.text(f0, r0 - 1, label, fontsize=7, color=colors["fg"], va="bottom",
-                          clip_on=True)
+            arr, cmap=view.cmap, origin="upper", aspect="auto", interpolation="nearest",
+            extent=extent, vmin=view.vmin, vmax=view.vmax)
+        excluded = self._excluded_mask(payload, output_index, arr.shape)
+        if layer == "Prediction" and excluded is not None and payload.get("grey_removed", True):
+            self._ax.imshow(np.ma.masked_where(~excluded, np.ones_like(arr)),
+                            cmap=ListedColormap([GUIDE_COLOR]), alpha=0.85, origin="upper",
+                            aspect="auto", interpolation="nearest", extent=extent)
         self._current_display_map = arr
         self._step = step
         self._rendered_output_index = output_index
@@ -397,37 +412,48 @@ class PredictionMapWidget(QWidget):
             above = np.ma.masked_where(~(arr > limit), np.ones_like(arr))
             self._overlay = self._ax.imshow(
                 above, cmap=ListedColormap([colors["highlight"]]), alpha=0.9,
-                origin="upper", aspect="auto", interpolation="nearest",
-                extent=(-0.5, arr.shape[1] * step - 0.5, arr.shape[0] * step - 0.5, -0.5))
+                origin="upper", aspect="auto", interpolation="nearest", extent=extent)
+        if inside is not None:
+            # Outside the regions: covered with the panel background, so they show faded.
+            self._ax.imshow(np.ma.masked_where(inside, np.ones_like(arr)),
+                            cmap=ListedColormap([colors["bg"]]), alpha=_DIM_ALPHA,
+                            origin="upper", aspect="auto", interpolation="nearest",
+                            extent=extent)
+        outlines = payload.get("roi_overlays") if payload.get("show_roi_outlines", True) else ()
+        for (f0, f1, r0, r1), label, *_name in outlines or ():
+            self._ax.add_patch(Rectangle((f0 - 0.5, r0 - 0.5), f1 - f0 + 1, r1 - r0 + 1,
+                                         fill=False, edgecolor=colors["fg"], linewidth=1.0,
+                                         linestyle="--"))
+            self._ax.text(f0, r0 - 1, label, fontsize=7, color=colors["fg"], va="bottom",
+                          clip_on=True)
         self._set_title(f"± {100 * INTERVAL_LEVEL:.0f} % prediction interval{unit_suffix}"
                         if layer == "Prediction interval" else f"{layer} map{unit_suffix}")
         self._ax.set_xlabel("Frame", color=colors["fg"])
         self._ax.set_ylabel("Row", color=colors["fg"])
-        self._colorbar = self._fig.colorbar(
-            image, ax=self._ax, fraction=0.046, pad=0.04,
-            extend="both" if limits is not None and layer == "Prediction" else "neither")
-        self._style_colorbar(unit_suffix=unit_suffix)
+        self._show_colorbar(view)
 
-        finite = arr[np.isfinite(arr)]
+        shown = arr if inside is None else arr[inside]
+        finite = shown[np.isfinite(shown)]
         preview = f" | preview: every {_ordinal(step)} frame and row" if step > 1 else ""
+        scope = _region_scope(payload)
         if finite.size == 0:
-            self._stats_label.setText(f"Map stats: no finite values.{preview}")
+            self._stats_label.setText(f"Map stats{scope}: no finite values.{preview}")
         else:
             self._stats_label.setText(
-                ("Map stats (preview): " if step > 1 else "Map stats: ")
+                ("Map stats (preview)" if step > 1 else "Map stats") + f"{scope}: "
                 + f"{arr.shape[1]} frames x {arr.shape[0]} rows shown | "
                 f"min={float(np.min(finite)):.4g} | "
                 f"mean={float(np.mean(finite)):.4g} | "
-                f"max={float(np.max(finite)):.4g}{self._limit_text(payload, layer)}{preview}"
+                f"max={float(np.max(finite)):.4g}"
+                f"{self._limit_text(payload, layer, arr, inside)}"
+                f"{self._excluded_text(payload, layer, arr, excluded, inside)}{preview}"
             )
         self._hover = self._hover_layers(payload, output_index, arr.shape)
+        self._hover["excluded"] = excluded
         self._set_hover("")
-        self._last_layout_size = maybe_tight_layout(
-            self._fig,
-            self._canvas,
-            pad=1.0,
-            last_size=self._last_layout_size,
-        )
+        self._image = image
+        self._view = view
+        self._fit_layout(payload, output_index)
         self._canvas.draw_idle()
         self._toolbar.update()
         self._toolbar.push_current()  # the whole new map is the home view
@@ -438,6 +464,131 @@ class PredictionMapWidget(QWidget):
             "quantity": layer, "limit": limit,
             "map_step": step, "provenance": self.plot_table_metadata()})
 
+    def _layer_array(self, payload: dict[str, Any], layer: str,
+                     output_index: int) -> np.ndarray | None:
+        """A layer of ``payload`` as shown (rows x frames), or ``None`` without it."""
+        if layer == "Prediction":
+            return self._display_spatial_map(payload.get("spatial_map"),
+                                             output_index=output_index)
+        values = (payload.get("layers") or {}).get(layer)
+        return None if values is None else self._display_spatial_map(values)
+
+    def _layer_view(self, payload: dict[str, Any], layer: str, arr: np.ndarray,
+                    inside: np.ndarray | None) -> _LayerView:
+        """Colormap, scale and color-bar label of ``layer`` showing ``arr``.
+
+        Every scale has explicit limits: the Prediction layer the calibration range
+        or the user's limits (values outside get their own colors), the others the
+        range of their values, inside the regions when there are regions (a print
+        bed's background would squeeze the regions into one end of the scale). The
+        color bar's arrows are the panel background where nothing is outside."""
+        colors = panel_colors()
+        empty = {"under": colors["bg"], "over": colors["bg"]}
+        units = (str(payload.get("target_unit", ""))
+                 if layer in ("Prediction", "Prediction interval") else "")
+        label = f"{layer} ({units})" if units else layer
+        given = None
+        if layer == "Prediction":
+            given = self.user_limits or payload.get("colour_range")
+            if given is not None and given[1] > given[0]:
+                # Values outside the range: violet below, pink above (not in the scale).
+                cmap = value_colormap(colors).with_extremes(under=colors["series3"],
+                                                             over=colors["series4"])
+                low, high = float(given[0]), float(given[1])
+                return _LayerView(cmap, low, high, (low, high), label)
+            given = None
+            cmap = value_colormap(colors).with_extremes(**empty)
+        elif layer == "Prediction interval":
+            # Pixels outside the model have no interval: marked.
+            cmap = heat_colormap().with_extremes(bad=colors["series0"], **empty)
+        else:
+            cmap = heat_colormap().with_extremes(**empty)
+        values = arr if inside is None else arr[inside]
+        finite = values[np.isfinite(values)]
+        low, high = ((float(finite.min()), float(finite.max())) if finite.size
+                     else (0.0, 1.0))
+        if not high > low:  # one value: a scale around it
+            half = 0.05 * abs(low) or 0.5
+            low, high = low - half, high + half
+        return _LayerView(cmap, low, high, given, label)
+
+    @staticmethod
+    def _region_mask(payload: dict[str, Any], shape: tuple[int, ...],
+                     step: int) -> np.ndarray | None:
+        """True for the shown pixels inside a region (``None``: no regions)."""
+        regions = payload.get("regions")
+        if not regions:
+            return None
+        mask = np.zeros(shape[:2], dtype=bool)
+        for f0, f1, r0, r1 in regions:
+            # Shown pixel (i, j) is the true row i * step and frame j * step.
+            mask[-(-int(r0) // step):int(r1) // step + 1,
+                 -(-int(f0) // step):int(f1) // step + 1] = True
+        return mask
+
+    def _excluded_mask(self, payload: dict[str, Any], output_index: int,
+                       shape: tuple[int, ...]) -> np.ndarray | None:
+        """The shown pixels left out of the statistics (rows x frames), or ``None``: the
+        caller's mask, or the exclusion rule on the shown maps at the payload's limit."""
+        given = payload.get("excluded")
+        if given is not None:
+            mask = np.asarray(given, dtype=bool).T
+        else:
+            limit = payload.get("removed_limit")
+            dmodx = self._layer_array(payload, "DModXPS", output_index)
+            prediction = self._layer_array(payload, "Prediction", output_index)
+            if limit is None or dmodx is None or prediction is None:
+                return None
+            mask = excluded_mask(prediction, dmodx, float(limit))
+        return mask if mask.shape == shape[:2] else None
+
+    def _show_colorbar(self, view: _LayerView) -> None:
+        """The color bar of ``view``: made once, then redrawn in place (its own mappable
+        takes the layer's colormap and scale), so the map keeps its size and place when
+        the layer changes."""
+        if self._colorbar is None:
+            self._colorbar = self._fig.colorbar(
+                ScalarMappable(norm=Normalize(view.vmin, view.vmax), cmap=view.cmap),
+                ax=self._ax, fraction=0.046, pad=0.04, extend="both")
+        else:
+            mappable = self._colorbar.mappable
+            mappable.set_cmap(view.cmap)
+            mappable.set_norm(Normalize(view.vmin, view.vmax))
+        self._style_colorbar(view.label)
+
+    def _fit_layout(self, payload: dict[str, Any], output_index: int) -> None:
+        """Fit the margins once per payload (and canvas size) over every layer it has, the
+        widest labels winning: a layer change then moves neither the map nor its bar."""
+        size = (int(self._canvas.width()), int(self._canvas.height()))
+        key = (size, output_index)
+        if size == (0, 0) or self._colorbar is None or self._image is None \
+                or self._view is None:
+            return
+        if payload is self._layout_payload and key == self._layout_key:
+            return
+        inside = self._region_mask(payload, self._image.get_array().shape,
+                                   max(1, int(payload.get("map_step", 1))))
+        boxes = []
+        with warnings.catch_warnings():
+            warnings.filterwarnings("ignore", message="Tight layout not applied.*",
+                                    category=UserWarning)
+            for layer in MAP_LAYERS:
+                arr = self._layer_array(payload, layer, output_index)
+                if arr is None:
+                    continue
+                self._show_colorbar(self._layer_view(payload, layer, arr, inside))
+                self._fig.tight_layout(pad=1.0)
+                params = self._fig.subplotpars
+                boxes.append((params.left, params.bottom, params.right, params.top))
+        self._show_colorbar(self._view)
+        if boxes:
+            self._fig.subplots_adjust(left=max(b[0] for b in boxes),
+                                      bottom=max(b[1] for b in boxes),
+                                      right=min(b[2] for b in boxes),
+                                      top=min(b[3] for b in boxes))
+        self._layout_payload = payload
+        self._layout_key = key
+
     @staticmethod
     def _layer_limit(payload: dict[str, Any], layer: str) -> float | None:
         """The 0.95 limit of a diagnostics layer, or ``None``."""
@@ -447,8 +598,10 @@ class PredictionMapWidget(QWidget):
         return None if value is None or not np.isfinite(value) else float(value)
 
     @staticmethod
-    def _limit_text(payload: dict[str, Any], layer: str) -> str:
-        """`` | above DCrit 2.1: 40 pixels (1.3 %)`` over the whole scan, or ``""``."""
+    def _limit_text(payload: dict[str, Any], layer: str, arr: np.ndarray,
+                    inside: np.ndarray | None) -> str:
+        """`` | above DCrit 2.1: 40 pixels (1.3 %)`` over the whole scan, or over the
+        regions when there are regions; ``""`` without a limit."""
         if layer == "Prediction interval":
             text = interval_text(payload.get("interval"))
             return f" | {text}" if text else ""
@@ -456,8 +609,29 @@ class PredictionMapWidget(QWidget):
         if layer not in _LAYER_LIMITS or summary.get(_LAYER_LIMITS[layer][0]) is None:
             return ""
         key, count, share, name = _LAYER_LIMITS[layer]
-        return (f" | above {name} {float(summary[key]):.3g}: {int(summary[count])} pixels "
-                f"({100 * float(summary[share]):.2g} %)")
+        n_above, fraction = int(summary[count]), float(summary[share])
+        if inside is not None and not payload.get("region_counts"):
+            # Counted on the shown pixels inside the regions (the stats say "preview").
+            finite = arr[inside & np.isfinite(arr)]
+            n_above = int(np.count_nonzero(finite > float(summary[key])))
+            fraction = n_above / finite.size if finite.size else 0.0
+        return (f" | above {name} {float(summary[key]):.3g}: {n_above} pixels "
+                f"({100 * fraction:.2g} %)")
+
+    @staticmethod
+    def _excluded_text(payload: dict[str, Any], layer: str, arr: np.ndarray,
+                       excluded: np.ndarray | None, inside: np.ndarray | None) -> str:
+        """`` | excluded: 120 pixels (3.1 %)`` on the Prediction layer, or ``""``."""
+        if layer != "Prediction" or excluded is None:
+            return ""
+        counted = payload.get("excluded_count")
+        if counted is not None:
+            n, fraction = int(counted[0]), float(counted[1])
+        else:
+            predicted = np.isfinite(arr) if inside is None else np.isfinite(arr) & inside
+            n = int(np.count_nonzero(excluded & predicted))
+            fraction = n / int(predicted.sum()) if predicted.any() else 0.0
+        return f" | excluded: {n} pixels ({100 * fraction:.2g} %)"
 
     def _show_missing_layer(self, payload: dict[str, Any], reason: str) -> None:
         """Placeholder for a diagnostics layer the prediction does not have."""
@@ -470,8 +644,13 @@ class PredictionMapWidget(QWidget):
     def show_maps(self, prediction: np.ndarray, *, dmodx: np.ndarray | None = None,
                   t2: np.ndarray | None = None, unit: str = "", dcrit: float | None = None,
                   t2crit: float | None = None,
-                  color_range: tuple[float, float] | None = None) -> None:
+                  color_range: tuple[float, float] | None = None,
+                  excluded: np.ndarray | None = None,
+                  regions: Sequence[Any] | None = None) -> None:
         """Show maps given as arrays, e.g. read back from a caller's own records.
+
+        The map and its color bar keep their size and place when the layer
+        changes.
 
         Parameters
         ----------
@@ -491,6 +670,18 @@ class PredictionMapWidget(QWidget):
             ``(low, high)`` of the color scale of the Prediction layer, e.g. the
             calibration range, so that maps of several scans compare; values
             outside get their own colors. ``None`` scales to the map.
+        excluded:
+            The pixels left out of the statistics, a bool image of the
+            prediction's frames and rows (:meth:`enginir.Prediction.excluded_pixels`).
+            Drawn gray on the Prediction layer, as the viewer draws its excluded
+            pixels, and counted in the stats line.
+        regions:
+            Cells with inclusive ``frames`` and ``rows`` ranges
+            (:class:`enginir.GridCell`, e.g. the layout given to
+            ``roi_statistics``). The pixels outside every cell are faded on every
+            layer; the stats line, the counts above the limits and of excluded
+            pixels, and the scales of the layers without a given range are
+            computed inside the cells. A cell outside the map is refused.
         """
         from ..io.project_store import _preview_step
 
@@ -500,6 +691,27 @@ class PredictionMapWidget(QWidget):
                           values.shape)
         full = (int(values.shape[0]), int(values.shape[1]))
         step = _preview_step(full, _MAP_PREVIEW_PIXELS)
+        cells = None if regions is None else _cell_bounds(regions, full)
+        inside: np.ndarray | None = None
+        if cells:
+            inside = np.zeros(full, dtype=bool)
+            for f0, f1, r0, r1 in cells:
+                inside[f0:f1 + 1, r0:r1 + 1] = True
+        mask = None
+        excluded_count = None
+        if excluded is not None:
+            mask = np.asarray(excluded)
+            if mask.dtype != bool or mask.shape != full:
+                log_and_raise("The excluded pixels must be a bool image of the prediction's "
+                              "frames and rows {}, got {} of shape {}", full, mask.dtype,
+                              mask.shape)
+            predicted = np.isfinite(values) if values.ndim == 2 else \
+                np.isfinite(values).all(axis=-1)
+            if inside is not None:
+                predicted &= inside
+            n_excluded = int(np.count_nonzero(mask & predicted))
+            n_predicted = int(predicted.sum())
+            excluded_count = (n_excluded, n_excluded / n_predicted if n_predicted else 0.0)
         layers: dict[str, np.ndarray] = {}
         diagnostics: dict[str, Any] = {}
         for name, layer_values, crit in (("DModXPS", dmodx, dcrit), ("T²PS", t2, t2crit)):
@@ -512,7 +724,10 @@ class PredictionMapWidget(QWidget):
             layers[name] = np.ascontiguousarray(layer_values[::step, ::step])
             if crit is not None and np.isfinite(crit):
                 key, count, share, _label = _LAYER_LIMITS[name]
-                finite = layer_values[np.isfinite(layer_values)]
+                counted = np.isfinite(layer_values)
+                if inside is not None:
+                    counted &= inside
+                finite = layer_values[counted]
                 n_above = int(np.count_nonzero(finite > crit))
                 diagnostics.update({key: float(crit), count: n_above,
                                     share: n_above / finite.size if finite.size else 0.0})
@@ -521,6 +736,9 @@ class PredictionMapWidget(QWidget):
             "layers": layers, "diagnostics": diagnostics, "interval": None,
             "target_unit": unit, "map_step": step, "full_map_shape": full,
             "colour_range": None if color_range is None else tuple(map(float, color_range)),
+            "excluded": None if mask is None else np.ascontiguousarray(mask[::step, ::step]),
+            "excluded_count": excluded_count,
+            "regions": cells, "region_counts": True,
         })
 
     def clear(self, *, empty_reason: str = "") -> None:
@@ -533,6 +751,8 @@ class PredictionMapWidget(QWidget):
         self._ax.clear()
         self._current_display_map = None
         self._overlay = None
+        self._image = self._view = None
+        self._layout_payload = self._layout_key = None
         self._output_combo.setVisible(False)
         style_axes(self._ax)
         self._set_title(f"{self.layer} map")
@@ -601,6 +821,9 @@ class PredictionMapWidget(QWidget):
             self.title_changed.emit(title)
 
     def _on_canvas_resize(self, _event: Any) -> None:
+        if self._last_payload is not None and self._image is not None:
+            self._fit_layout(self._last_payload, self._rendered_output_index)
+            return
         self._last_layout_size = maybe_tight_layout(
             self._fig, self._canvas, pad=1.0, last_size=self._last_layout_size)
 
@@ -700,6 +923,9 @@ class PredictionMapWidget(QWidget):
                     text += " (below the color range)"
                 elif value > limits[1]:
                     text += " (above the color range)"
+            excluded = self._hover.get("excluded")
+            if excluded is not None and bool(excluded[shown_row, shown_column]):
+                text += " (excluded)"
             parts.append(text)
         if "Prediction interval" in layers:
             half = float(layers["Prediction interval"][shown_row, shown_column])
@@ -748,17 +974,17 @@ class PredictionMapWidget(QWidget):
         self._colorbar.remove()
         self._colorbar = None
 
-    def _style_colorbar(self, *, unit_suffix: str) -> None:
+    def _style_colorbar(self, label: str) -> None:
         if self._colorbar is None:
             return
         colors = panel_colors()
-        label = f"{self.layer}{unit_suffix}"
         self._colorbar.set_label(label, color=colors["fg"], fontsize=8)
         self._colorbar.ax.tick_params(colors=colors["fg"], labelsize=8)
 
     def restyle_theme(self) -> None:
         """Repaint the widget for the current theme."""
         self._last_layout_size = None
+        self._layout_payload = None
         payload = self._last_payload
         empty_reason = self._last_empty_reason or ""
         if payload is None:
@@ -991,12 +1217,18 @@ class PredictionView(QWidget):
         self._grey_removed = QCheckBox("Gray excluded pixels")
         self._grey_removed.setToolTip(wrap_tooltip("Gray the pixels above the DModXPS limit when pixels are "
                                       "excluded"))
+        self._dim_outside = QCheckBox("Dim outside ROIs")
+        self._dim_outside.setToolTip(wrap_tooltip(
+            "Fade the pixels outside the prediction ROIs (e.g. a print bed's background); the "
+            "stats, the counts and the diagnostics scales are then computed inside the ROIs"))
         for check in (self._show_outlines, self._grey_removed):
             check.setChecked(True)
             check.toggled.connect(self._on_display_changed)
+        self._dim_outside.toggled.connect(self._on_display_changed)
         grid.addWidget(QLabel("Map"), 3, 0)
         grid.addWidget(self._show_outlines, 3, 1, 1, 2)
         grid.addWidget(self._grey_removed, 4, 1, 1, 2)
+        grid.addWidget(self._dim_outside, 5, 1, 1, 2)
         self._histogram_source = QComboBox()
         self._histogram_source.addItem("ROI pixels", "rois")
         self._histogram_source.addItem("Whole map", "map")
@@ -1004,8 +1236,8 @@ class PredictionView(QWidget):
                                           "prediction ROIs (when there are ROI results), or "
                                           "every pixel of the shown map"))
         self._histogram_source.currentIndexChanged.connect(self._on_display_changed)
-        grid.addWidget(QLabel("Histogram"), 5, 0)
-        grid.addWidget(self._histogram_source, 5, 1, 1, 2)
+        grid.addWidget(QLabel("Histogram"), 6, 0)
+        grid.addWidget(self._histogram_source, 6, 1, 1, 2)
         grid.setColumnStretch(1, 1)
         grid.setColumnStretch(2, 1)
         return grid
@@ -1699,6 +1931,8 @@ class PredictionView(QWidget):
                 if roi.dataset_id == dataset_id and roi.job == "prediction"]
         short = _short_names({roi.roi_id: roi.name for roi in rois}, {})
         extras["show_roi_outlines"] = self.show_roi_outlines
+        if self._dim_outside.isChecked() and rois:
+            extras["regions"] = [roi.spatial_bounds for roi in rois]
         extras["roi_overlays"] = [
             (roi.spatial_bounds, short[roi.roi_id] if roi.roi_id not in means
              else f"{short[roi.roi_id]}  {means[roi.roi_id]:.3g}", short[roi.roi_id])

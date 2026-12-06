@@ -686,6 +686,22 @@ def test_the_map_colours_keep_the_range_the_model_was_fitted_on(qapp, fitted_tra
     assert view._map_extras(model.record.model_run_id, dataset_id)["colour_range"] == fitted
 
 
+def test_dim_outside_rois_gives_the_prediction_rois_as_regions(qapp, fitted_tray):
+    """Display > Dim outside ROIs: the map fades everything but the prediction ROIs of the
+    shown dataset; off (the default) leaves the map as it was."""
+    from enginir.viewer._prediction import PredictionView
+
+    project, model, state, _path = fitted_tray
+    view = PredictionView(state)
+    dataset_id = next(iter(project.workspace.datasets))
+    assert "regions" not in view._map_extras(model.record.model_run_id, dataset_id)
+    view._dim_outside.setChecked(True)
+    regions = view._map_extras(model.record.model_run_id, dataset_id)["regions"]
+    expected = {roi.spatial_bounds for roi in project.workspace.rois.values()
+                if roi.job == "prediction" and roi.dataset_id == dataset_id}
+    assert set(regions) == expected and len(expected) == 3
+
+
 def test_the_prediction_progress_bar_fills_when_the_totals_are_known(qapp, project_state):
     from enginir.prediction import PredictionProgressEvent
     from enginir.viewer._prediction import PredictionView
