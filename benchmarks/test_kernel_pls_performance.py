@@ -1,4 +1,4 @@
-"""Timing benchmark of a fit on statistics (plans/kernel-pls.md).
+"""Timing benchmark of a fit on statistics (the kernel PLS engine).
 
 Skipped unless ``ENGINIR_PERF=1``; run it with output shown::
 

@@ -19,7 +19,7 @@ nothing, since those imports would have blocked the pick anyway.
 
 Each step is logged with its time and what it loaded (modules, how many of
 them native, their size), so a cold start's log shows where the time goes:
-many small files or large native ones (plan ``plans/cold-start.md``, phase 2).
+many small files or large native ones (since 1.7.6).
 """
 
 from __future__ import annotations

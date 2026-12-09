@@ -116,7 +116,6 @@ scikit-learn estimators:
    eiff_format
    spc_format
    hdf5_format
-   hsi_viewer
 
 .. toctree::
    :maxdepth: 1

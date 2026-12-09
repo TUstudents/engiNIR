@@ -25,7 +25,6 @@ The main published docs are organized into:
   - `eiff_format.md`
   - `spc_format.md`
   - `hdf5_format.md`
-  - `hsi_viewer.md`
   - `workspace_domain_model.md`
   - `viewer_architecture.md`
 
@@ -36,7 +35,7 @@ runs them.
 
 ```bash
 uv sync --extra docs
-uv run python -m sphinx -W -b html docs docs/_build/html
+uv run python -m sphinx -W -E -b html docs docs/_build/html
 ```
 
 ## Documentation goal

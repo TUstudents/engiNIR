@@ -1,4 +1,4 @@
-"""Spatial pixel binning of image cubes (plan ``plans/pixel-binning.md``, phase 1)."""
+"""Spatial pixel binning of image cubes."""
 
 from __future__ import annotations
 

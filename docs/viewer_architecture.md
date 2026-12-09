@@ -369,8 +369,8 @@ paths on the UI thread:
   Qt modules (`UI_MODULES`, among them `_viewer`) one per step on the UI
   thread. Each step logs its time and what it loaded ("warm-up imported scipy
   in 0.58s (644 modules, 104 native, 61 MB native)"), so a cold start's log
-  shows whether many small files or large native ones cost the time (plan
-  `plans/cold-start.md`). pandas is not a dependency: scikit-learn imports it
+  shows whether many small files or large native ones cost the time (since
+  1.7.6). pandas is not a dependency: scikit-learn imports it
   whenever it is installed, about 290 modules more on every start. A pick before the warm-up ends first waits for the
   background imports (`_warmup.wait_for_library`, called by the launcher's
   loaders in `__main__`): two threads importing the same packages at once can

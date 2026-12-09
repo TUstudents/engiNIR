@@ -1,4 +1,4 @@
-"""Spatial pixel binning of image cubes (plan ``plans/pixel-binning.md``).
+"""Spatial pixel binning of image cubes.
 
 ``k × k`` blocks of pixels, ``k`` frames by ``k`` rows, become one pixel: the
 mean of the block, taken on the values as stored. Integer cubes (raw counts)

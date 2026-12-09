@@ -72,7 +72,7 @@ model and how precise it is.
 ROIs, recipes and models by stable ids; stored objects are never overwritten,
 and a refit is a new model. engiNIR supplies the evidence that ICH Q2(R2),
 Q12 and Q14, USP <1039> and <1119> and the FDA PAT guidance ask for; see the
-[regulatory context](https://enginir.readthedocs.io/en/latest/user_guide/regulatory.html)
+[regulatory context](https://enginir.readthedocs.io/en/stable/user_guide/regulatory.html)
 for what it covers and what it does not.
 
 ## Installation

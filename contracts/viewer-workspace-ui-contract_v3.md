@@ -301,7 +301,7 @@ Decided 2026-11-18:
 
 ## Large writes
 
-Decided 2026-11-29 (plan `plans/network-speed.md`, P4): on a slow network
+Decided 2026-11-29: on a slow network
 drive storing ROIs, saving a fitted model and compacting a project take
 seconds to minutes; on the UI thread they froze the window, and Windows
 offers to close a window that has not answered for 5 s.
@@ -337,7 +337,7 @@ models given the same default name by two windows).
 
 ## Small edits
 
-Decided 2026-11-29 (plan `plans/project-io.md`, I5): on a slow network drive
+Decided 2026-11-29: on a slow network drive
 each small edit opened, wrote and closed the project on the UI thread, about
 0.8 s per edit, so typing a column of values froze the window per value.
 
@@ -363,7 +363,7 @@ each small edit opened, wrote and closed the project on the UI thread, about
 
 ## Backups and the local cache
 
-Decided 2026-11-29 (plan `plans/project-io.md`, I7 and I8): HDF5 has no
+Decided 2026-11-29: HDF5 has no
 journal, so a write cut off by a lost network connection can damage the whole
 project file; and every session read the ROI pixels of a network project again.
 
@@ -1041,7 +1041,7 @@ A test that iterates over all registered plots verifies this.
 
 ## Public widgets
 
-Decided 2026-11-24 (plan `plans/print-widgets.md`): other Qt applications,
+Decided 2026-11-24: other Qt applications,
 such as a status window on a production line, show scans, layouts and
 predictions with the viewer's widgets, so a tablet looks and reads the same
 in the viewer and on the line.

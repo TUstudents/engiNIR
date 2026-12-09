@@ -1,12 +1,14 @@
 # Backlog
 
 Status: open points left after the review of every plan (2026-11-22;
-updated 2026-11-23). Not
-planned; each item gets its decisions before work starts. Pixel binning has
-its own plan (`plans/pixel-binning.md`), reading and saving projects on a
-slow drive too (`plans/project-io.md`), and the 2.0 items are in
-`plans/v2.0.md`. The plans of finished work were deleted; `git log` has them
-(last commit that contained them: `ab26a81`).
+updated 2026-11-23 and 2026-12-09). Not planned; each item gets its decisions
+before work starts. The 2.0 items are in `plans/v2.0.md`; what engiNIR builds
+for engiNIR-PRINT follows the split rule of `plans/print-support.md`. The
+plans of finished work were deleted; `git log` has them (last commits that
+contained them: `ab26a81`, and `ac842a8` for the plans of 1.7.5 to 1.8.7:
+cold start, pixel binning, menu polish, network speed, project I/O, the
+review of 1.8.5, the PRINT widgets and the PRINT requests of 1.8.6 and
+1.8.7).
 
 ## Features
 
@@ -49,10 +51,10 @@ slow drive too (`plans/project-io.md`), and the 2.0 items are in
 11. **Windows novice walkthrough:** one-line install, Start menu, taskbar pin
     and icon, update, uninstall.
 12. **Windows startup measurement:** cold and warm, with the `Startup timing`
-    log lines (per warm-up step since `plans/cold-start.md`). First result
+    log lines (per warm-up step since 1.7.6). First result
     (2026-11-22, 1.7.4): warm 0.8 s to the welcome window, warm-up 3.7 s;
     cold 19.3 s and 31.3 s. Per step on a second machine, fresh install:
-    `plans/cold-start.md` (SciPy 12 of 20 s; half small files, half native).
+    SciPy 12 of 20 s, half of it small files, half native libraries.
     A start after a reboot on the work laptop is not recorded yet.
 13. **Rare flakiness, not reproduced since:** a hang in garbage collection, a
     hang of the two-window tests, a Qt `commitData` warning when editing the
@@ -112,28 +114,20 @@ slow drive too (`plans/project-io.md`), and the 2.0 items are in
     package's lock or `.python-version`. When h5py ships cp315 wheels, add
     3.15 to the CI matrix.
 
-15. **From engiNIR-PRINT (report of 2026-11-25), for 1.9 or 2.0; PRINT does not
-    wait.** PRINT records each job as an engiNIR project holding the job's model
-    and its provenance chain plus a group of its own (`Project.open` warns once
-    about the unknown group; the copied model predicts as the original). Today
-    PRINT copies the chain with h5py by following ids from the model run, so it
-    depends on the file format.
-    - `Project.copy_model(model_run_id, path)`: write a model run with its
-      provenance chain into a new or existing project; also lets the viewer hand
-      a model to a line without the whole project (relates to the 2.0 method
-      file).
-    - A job-file group in engiNIR (PRINT's group is laid out like engiNIR's
-      objects), so the viewer could open a printing job.
-    - `false_color_image(..., wavelengths=)` for files without wavelengths,
-      instead of band indices.
-    PRINT sets `HDF5_USE_FILE_LOCKING=FALSE` itself, so no lock-free open is
-    needed in engiNIR unless the check on the Kestreleye PC finds a problem.
-    PRINT's note that `docs/hdf5_format.md` and the schema contract still say
-    `viewer-v3` and `calibrations/` was checked: both describe `enginir-1.7`
-    and `reference_corrections/` (old names appear only in the migration
-    notes), so it read an older copy.
+15. **Slow network drive, on the real share** (from the project I/O work of
+    1.8.3, 2026-11-29):
+    - whether HDF5's file locking works on the Windows share (two processes
+      opening one project for writing);
+    - a real-viewer run on `Z:`: Add Dataset while the Project ROIs tab reads
+      (the log's waits should be under 1 s);
+    - the measured paged copy `Teflon_demo_v1.paged.h5` (72 MB) on `Z:` can be
+      deleted.
 
 ## Done since the review
+
+- **engiNIR-PRINT's report of 2026-11-25** (was 15): `Project.copy_model` and
+  `false_color_image(..., wavelengths=)` built in 1.8.6; the job-file group
+  stays a 2.0 item (`plans/v2.0.md`); a lock-free open was not needed.
 
 - **Kestreleye wavelength tables** (was 9): built in 1.7.2 (Add Dataset's
   Wavelengths, Set Wavelengths, `wavelength_table=`); the item was stale.

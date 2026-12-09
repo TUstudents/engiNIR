@@ -5,8 +5,8 @@ Viewer
 on PyQt6 and pyqtgraph. It runs the whole workflow interactively in three
 workspaces and stores every step in a project file through
 :class:`enginir.Project`, so a project edited in the viewer and one written
-from Python follow the same rules. :doc:`/hsi_viewer` is the full reference
-of controls and panels.
+from Python follow the same rules. :doc:`/viewer_architecture` describes
+how it is built, for developers.
 
 Starting
 --------
@@ -19,6 +19,7 @@ Starting
    enginir-viewer scan.eiff --project project.h5      # scan and project together
    enginir-viewer project.h5                          # a project on its own
    enginir-viewer --version
+   python -m enginir.viewer project.h5                # the same, from a Python environment
 
 The welcome screen lists the recent files at once; a file that no longer
 exists (or whose drive is not reachable) is grayed out a moment later. While

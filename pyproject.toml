@@ -31,7 +31,6 @@ dev = [
     # Lint and type-check versions the code is verified against; newer releases
     # change rules and inference, so bump them deliberately.
     "ruff==0.15.4",
-    "mypy",
     "pyright==1.1.410",
     "pytest-timeout>=2.3",
     "ikpls>=6.3",
