@@ -916,6 +916,7 @@ class HSIViewer(QMainWindow):
         # ROI table: target values of all ROIs; available in every workspace.
         self._roi_table = RoiTableWidget(self.project_state)
         self._roi_table.roi_selected.connect(self._on_canvas_roi_selected)
+        self._roi_table.new_target_requested.connect(self.new_target)
         self._roi_table_dock = QDockWidget("ROI table", self)
         self._roi_table_dock.setObjectName("RoiTableDock")
         self._roi_table_dock.setWidget(self._roi_table)
@@ -1479,6 +1480,17 @@ class HSIViewer(QMainWindow):
         self._roi_table_dock.show()
         self._roi_table_dock.raise_()
 
+    def new_target(self) -> str | None:
+        """Define a new target and open the ROI table on its column; its id, or ``None``.
+
+        Project > New Target..., the ROI table's New Target... and the check
+        "The project has no target" all come here.
+        """
+        target_id = self._modeling_view.new_target_btn_clicked()
+        if target_id is not None:
+            self.show_roi_table()
+        return target_id
+
     def _on_data_file_page(self) -> bool:
         return (self._workspace_tabs.currentWidget() is self._eda_view
                 and self._explore_tabs.currentWidget() is self._data_file_page)
@@ -1958,6 +1970,10 @@ class HSIViewer(QMainWindow):
         act.triggered.connect(lambda: self.remove_dataset())
         m.addSeparator()
         self._menu_button_action(m, "Targets...", model._btn_target, icon_name="target")
+        act = _add_required_action(m, "New Target...")
+        act.setToolTip(wrap_tooltip("Define a property to model with its unit, e.g. API in "
+                                    "% w/w; the ROI table gets a column for its values"))
+        act.triggered.connect(lambda: self.new_target())
         # Both open the ROI table. Only ROI > ROI Table holds Ctrl+T: two actions with one
         # shortcut would be ambiguous in Qt and neither would fire; this item shows the
         # key after a tab, which Qt draws in the shortcut column (plan menu-polish, P1).
@@ -2407,8 +2423,7 @@ class HSIViewer(QMainWindow):
         elif action == "add_roi":
             self.add_rois_on("add_roi")  # shows a dataset, then starts drawing
         elif action == "add_target":
-            self.show_step("model")
-            self._modeling_view.select_target_btn_clicked()
+            self.new_target()
         elif action in ("edit_values", "edit_samples"):
             self.show_step("values")
             roi_ids = args.get("roi_ids") or ()

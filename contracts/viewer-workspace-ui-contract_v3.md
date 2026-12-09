@@ -748,6 +748,17 @@ Required prediction-map interaction:
   a range) are computed inside the regions; the hover readout is per pixel
   (decided 2026-12-06: a print bed's background would squeeze the tablets
   into one end of a diagnostics scale)
+- with the model's `limit_args` (the viewer's map has them; `show_maps(limit_args=)`),
+  the DModXPS color bar has a level scale on its map side, labelled
+  "level": ticks at 50, 90, 95 and 99 %, each at its DCrit (95 % at the
+  stored DCrit), a level outside the bar's range or nearer than 4 % of the
+  range to one already marked left out (95 % first, then 50, 99 and 90 %);
+  the hover readout gives a pixel's level (`dmodx_level`). The gap between
+  map and bar is then wider for every layer of that map; without
+  `limit_args` the map is as before (decided 2026-12-09, 1.8.8, asked by
+  engiNIR-PRINT)
+- shares in the stats line are written with one decimal (`99.8 %`),
+  `0 %` and `100 %` only when exact, `< 0.1 %` and `> 99.9 %` next to them
 - the map and its color bar keep their size and place when the layer
   changes: the color bar is made once per map and redrawn in place, with the
   same arrows on every layer (empty where nothing is outside the scale), and
@@ -1051,6 +1062,8 @@ in the viewer and on the line.
   counted in the stats line; `regions=` (`GridCell`s) fades the pixels outside
   them as above, the counts made on the full arrays; a cell outside the map,
   a mask of another shape or not bool is refused (decided 2026-12-06, 1.8.7).
+  `limit_args=` (*N*, *K*, *A*, e.g. `Prediction.limit_args`) adds the level
+  scale above; *N*, *K*, *A* without a DModX limit are refused.
 - `FalseColorCanvas.show_cells` outlines layout cells (`GridCell`) in the
   image's pixels, optionally colored per cell; `cell_hovered` names the cell
   under the cursor (`""` outside every cell). The ROI grid dialog's preview

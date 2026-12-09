@@ -296,13 +296,13 @@ obvious.
 
 | Control | Action |
 |---|---|
-| **Target...** | Select one existing target or define a new target |
+| **Target...** | Select the target to model; **New Target...** in it defines one (name and unit, e.g. API in % w/w); with no target yet it opens New Target directly |
 | **Target Values...** | Open the ROI table on the selected target: type, clear or paste the values of all ROIs |
 | **Fit Model** | Fits with the Fit settings (Data, Preprocessing, Bands, Model, Validation, Fitting; foldable parts in the Settings dock); stores the grouped v3 `ModelRun` |
 | **Load Model Settings** | Shows the selected model's settings in the Fit settings again, discarding edits |
 
-In the window, **Target...** and **Target Values...** are menu items (Model
-menu); the Fit settings choose the target in their Data part.
+In the window, **Targets...**, **New Target...** and **Target Values...** are
+menu items (Project menu); the ROI table has **New Target...** too; the Fit settings choose the target in their Data part.
 
 The Modeling section operates from project state. The Fit settings find the
 calibration set of all ROIs with a value for the target (`resolve_sample_set`,
@@ -477,7 +477,7 @@ runs.
 
 1. Click **Project → New** to create a project file.
 2. Open a hyperspectral cube in the viewer or attach the project during startup.
-3. Use **Target...** in the `Model` workspace to select one active target or define a new one.
+3. Use **Project > New Target...** to define a target with its unit, or **Target...** in the `Model` workspace to select one.
 4. Click **Add ROI** in the ROI group box.
 5. Draw a rectangle on the `Spatial Image` canvas. A dialog prompts for:
    - **Name** — display label for this ROI

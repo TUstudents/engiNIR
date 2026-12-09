@@ -229,7 +229,8 @@ To record calibration data:
 
 1. Create or open a project (**Project > New** or **Open**). A new project
    gets the ``.h5`` extension even when you type the name without it.
-2. Choose the target to model with **Target...** (or define a new one).
+2. Define the target to model with **New Target...** (a name and a unit, e.g.
+   ``API`` in ``% w/w``), or choose an existing one with **Target...**.
 3. Click **Add ROI** and drag a rectangle on the Spatial Image.
 4. Name the ROI and, optionally, enter its target value.
 
@@ -402,7 +403,9 @@ tab, as a tab of the bottom panel, and is not shown on the Dataset tab; opened t
 or opening it on either tab is kept for that tab.
 
 - One row per ROI (dataset, name, pixel count, **Set**, sample) and one
-  column per target. **Set** is Calibration or Prediction; a prediction ROI
+  column per target. A project without a target has no value column yet; the
+  table says so, and its **New Target...** adds one (a name and a unit, e.g.
+  ``API`` in ``% w/w``). **Set** is Calibration or Prediction; a prediction ROI
   is a tablet to predict and is never used to fit a model. The dataset
   column shows the data file's name without its folder (the ROI name tells
   the sample); its tooltip shows the folder. Rows stay grouped by data file,
@@ -533,10 +536,13 @@ the pixels inside the ROIs. The map keeps its size and place when you switch
 the layer. Hovering the map
 shows the pixel in the status line at the bottom of the window: its frame and
 row, the prediction (and whether it is outside the color scale) with its
-95 % interval, DModXPS against DCrit (and whether the pixel is excluded), T²PS
+95 % interval, DModXPS with its level (for example ``DModXPS 1.7 (level 88.1 %, ...)``)
+against DCrit (and whether the pixel is excluded), T²PS
 and the prediction ROI under it. Hovering a tablet in the per-ROI plot shows its values there. The map header has the **Layer** selector (the
 prediction, **DModXPS** and **T²PS**, with the pixels above the 0.95 limits
-marked, and **Prediction interval**, the ± half-width of each pixel's 95 %
+marked; the DModXPS color bar has a **level** scale on its left, with 50, 90,
+95 and 99 % at their DCrit, the levels of the exclusion setting; levels outside
+the bar's range, or too close to one already shown, are left out; and **Prediction interval**, the ± half-width of each pixel's 95 %
 prediction interval with the pixels outside the model, which have none,
 marked; see :ref:`prediction-intervals`), the output selector (models with several targets), **Pan**,
 **Zoom** and **Reset View**. Large maps are shown as a preview that keeps
@@ -720,8 +726,10 @@ white references recorded once. From an empty project to a model:
    references as** the first tray for the rest of the session, then draw their
    grids. The dataset list in the image header switches between the trays;
    each shows only its own ROIs.
-5. **Enter the target values.** **Target...** in Model defines the target
-   (for example ``API`` in ``%``). **Target Values...** opens the ROI table:
+5. **Enter the target values.** **Project > New Target...** (also in the
+   ROI table and the Target dialog) defines the target with its unit (for
+   example ``API`` in ``% w/w``) and opens the ROI table on its column.
+   **Target Values...** opens the ROI table later:
    type each value and press **Enter**, or paste a column from a spreadsheet
    with **Ctrl+V**. Cells left empty are samples without a value.
 6. **Look at what you collected.** The **Project ROIs** tab shows every ROI
@@ -776,11 +784,16 @@ predictions as the viewer does, with the viewer's own widgets and look:
                   unit="%", dcrit=prediction.diagnostics["dcrit_095"],
                   t2crit=prediction.diagnostics["t2_crit_095"], color_range=(80, 120),
                   excluded=prediction.excluded_pixels(),   # grayed, as in Predict
-                  regions=layout)                          # the rest faded
+                  regions=layout,                          # the rest faded
+                  limit_args=prediction.limit_args)        # levels on the DModXPS bar
 
 ``excluded`` grays the pixels the statistics leave out on the Prediction
 layer; ``regions`` fades everything outside the layout's cells and computes
 the stats line, the counts and the diagnostics scales inside them.
+``limit_args`` (the model's *N*, *K*, *A*) adds a level scale to the DModXPS
+color bar, as in Predict: 50, 90, 95 and 99 % at their DCrit, so a DModXPS
+reads in the terms of the exclusion level
+(:func:`~enginir.validation.dmodx_level` gives the level of any value).
 ``show_maps`` takes plain arrays, so maps read back from the application's
 own records show the same way. ``maps.header_widgets()`` are the layer
 selector and the pan, zoom and reset buttons, for the application to place

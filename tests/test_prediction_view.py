@@ -270,7 +270,7 @@ def test_the_layer_selector_shows_the_diagnostics_and_marks_pixels_above_the_lim
     overlay = widget._ax.images[1].get_array()
     assert int((~np.ma.getmaskarray(overlay)).sum()) == 1, "one pixel above DCrit is marked"
     assert not np.ma.getmaskarray(overlay)[0, 1]  # frame 1, row 0 (shown transposed)
-    assert "above DCrit 1: 1 pixels (17 %)" in widget._stats_label.text()
+    assert "above DCrit 1: 1 pixels (16.7 %)" in widget._stats_label.text()
     assert widget.plot_title == "DModXPS map"
     assert shown[-1]["quantity"] == "DModXPS" and shown[-1]["limit"] == 1.0
     assert widget.plot_table_metadata()["layer"] == "DModXPS"
@@ -337,7 +337,8 @@ def test_the_prediction_interval_layer_shows_the_pixel_intervals_and_none_outsid
     view = PredictionView(state)
     view.predict_btn_clicked()
     wait_until(qapp, lambda: bool(state.predictions), timeout=30)
-    expected = model.predict(path).interval_map(0.95)
+    predicted = model.predict(path)
+    expected = predicted.interval_map(0.95)
     assert expected is not None
     outside = np.isnan(expected)
     assert outside.any() and not outside.all(), "the dark and white frames are outside"
@@ -362,6 +363,18 @@ def test_the_prediction_interval_layer_shows_the_pixel_intervals_and_none_outsid
     frame, row = np.argwhere(outside)[0]
     assert "no interval (outside the model)" in widget.describe_pixel(int(frame), int(row))
     assert "95 % interval: median ±" in view.workspace_summary()["diagnostics"]
+
+    # The model's (N, K, A) come with the map: the DModXPS bar's level scale and the
+    # hover's level use the limits of the model's own DCrit.
+    from enginir.validation import dmodx_limit
+
+    args = payload["limit_args"]
+    assert args is not None
+    assert dmodx_limit(*args, 0.95) == pytest.approx(payload["diagnostics"]["dcrit_095"])
+    assert predicted.limit_args == args, "a script's Prediction has the same (N, K, A)"
+    widget.set_layer("DModXPS")
+    assert widget._level_axis.get_visible() == bool(widget._view.levels)
+    assert "level " in widget.describe_pixel(int(frame), int(row))
 
 
 def test_predict_rois_compares_models_and_the_exclusion_needs_no_new_prediction(

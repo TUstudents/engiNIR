@@ -50,7 +50,7 @@ from ..prediction import (
 from ..project import ReferenceCorrection
 from ..prediction import unusual_rois
 from ..prediction._rois import excluded_mask
-from ..validation.outliers import LIMIT_LEVEL
+from ..validation.outliers import LIMIT_LEVEL, dmodx_level, dmodx_limit
 from ._predict_dialogs import ModelChoice, PredictMapDialog, PredictRoisDialog
 from ._jobs import BackgroundWorker, BusyStatusWidget, start_background_job
 from ._loading import LoadingProgressEvent
@@ -125,6 +125,47 @@ _NO_INTERVAL = ("No prediction interval map: this model has no prediction-interv
 INTERVAL_LEVEL = 0.95
 
 
+def percent_text(share: float) -> str:
+    """A share as ``"3.1 %"``: one decimal, ``"0 %"`` and ``"100 %"`` only when exact,
+    ``"< 0.1 %"`` and ``"> 99.9 %"`` next to them (never ``1e+02 %``)."""
+    if not np.isfinite(share):
+        return "n/a"
+    percent = 100.0 * float(share)
+    if percent <= 0.0:
+        return "0 %"
+    if percent >= 100.0:
+        return "100 %"
+    if percent < 0.05:
+        return "< 0.1 %"
+    if percent >= 99.95:
+        return "> 99.9 %"
+    return f"{percent:.1f} %"
+
+
+#: Levels marked on the DModXPS color bar, most wanted first: each where its DCrit lies,
+#: left out outside the bar's range or too near a level already marked.
+LEVEL_TICKS = (0.95, 0.5, 0.99, 0.9)
+#: The least distance of two level ticks, as a share of the color bar's range.
+_LEVEL_MIN_GAP = 0.04
+#: The gap between the map and its color bar (a share of the map's width); wider when the
+#: bar has the level scale on its map side, for every layer of that map.
+_BAR_PAD, _BAR_PAD_LEVELS = 0.04, 0.075
+
+
+def level_ticks(limit_args: tuple[int, int, int], low: float, high: float, *,
+                dcrit_095: float | None = None) -> list[tuple[float, float]]:
+    """``(level, DCrit)`` of the :data:`LEVEL_TICKS` to mark on a DModXPS scale from
+    ``low`` to ``high`` (0.95 at ``dcrit_095`` when given, the model's stored limit)."""
+    ticks: list[tuple[float, float]] = []
+    gap = _LEVEL_MIN_GAP * (high - low)
+    for level in LEVEL_TICKS:
+        value = (dcrit_095 if level == 0.95 and dcrit_095 is not None
+                 else dmodx_limit(*limit_args, level))
+        if low <= value <= high and all(abs(value - v) >= gap for _l, v in ticks):
+            ticks.append((level, float(value)))
+    return sorted(ticks, key=lambda tick: tick[1])
+
+
 def interval_summary(result: PredictionResult) -> dict[str, Any] | None:
     """Median half-width and the pixels without an interval over the whole map, or ``None``."""
     half = result.half_width(INTERVAL_LEVEL)
@@ -149,7 +190,7 @@ def interval_text(summary: dict[str, Any] | None) -> str:
             else f"{level} interval: none")
     if summary["n_without"]:
         count = f"{summary['n_without']:,}".replace(",", " ")
-        text += (f"; no interval for {count} pixels ({100 * summary['share_without']:.2g} %), "
+        text += (f"; no interval for {count} pixels ({percent_text(summary['share_without'])}), "
                  "outside the model (whole map, background included)")
     return text
 
@@ -168,6 +209,8 @@ class _LayerView:
     #: The Prediction layer's given range (calibration range or user limits), or ``None``.
     given: tuple[float, float] | None
     label: str
+    #: ``(level, DCrit)`` marked on the bar's level scale (DModXPS with ``limit_args``).
+    levels: tuple[tuple[float, float], ...] = ()
 
 
 def _region_scope(payload: dict[str, Any]) -> str:
@@ -238,7 +281,12 @@ class PredictionMapWidget(QWidget):
         self._fig = Figure(figsize=(8, 5), facecolor=panel_colors()["bg"])
         self._canvas = FigureCanvas(self._fig)
         self._ax = self._fig.add_subplot(111)
+        #: The map's own grid cell: a color bar splits it, and its removal does not undo that.
+        self._ax_spec = self._ax.get_subplotspec()
         self._colorbar: Colorbar | None = None
+        #: The level scale on the color bar's map side (DModXPS), made with the bar.
+        self._level_axis: Any = None
+        self._bar_pad = self._colorbar_pad = _BAR_PAD
         self._image: Any = None
         self._view: _LayerView | None = None
         #: The payload and (canvas size, output) the margins were fitted for.
@@ -386,6 +434,9 @@ class PredictionMapWidget(QWidget):
         step = max(1, int(payload.get("map_step", 1)))
         inside = self._region_mask(payload, arr.shape, step)
         view = self._layer_view(payload, layer, arr, inside)
+        # One gap for every layer of this map, so the map does not move between them.
+        self._bar_pad = (_BAR_PAD_LEVELS if payload.get("limit_args") is not None
+                         and "DModXPS" in (payload.get("layers") or {}) else _BAR_PAD)
         self._fig.set_facecolor(colors["bg"])
         self._ax.clear()
         style_axes(self._ax)
@@ -510,7 +561,12 @@ class PredictionMapWidget(QWidget):
         if not high > low:  # one value: a scale around it
             half = 0.05 * abs(low) or 0.5
             low, high = low - half, high + half
-        return _LayerView(cmap, low, high, given, label)
+        levels: tuple[tuple[float, float], ...] = ()
+        limit_args = payload.get("limit_args")
+        if layer == "DModXPS" and limit_args is not None:
+            levels = tuple(level_ticks(tuple(limit_args), low, high,
+                                       dcrit_095=self._layer_limit(payload, "DModXPS")))
+        return _LayerView(cmap, low, high, given, label, levels)
 
     @staticmethod
     def _region_mask(payload: dict[str, Any], shape: tuple[int, ...],
@@ -546,15 +602,33 @@ class PredictionMapWidget(QWidget):
         """The color bar of ``view``: made once, then redrawn in place (its own mappable
         takes the layer's colormap and scale), so the map keeps its size and place when
         the layer changes."""
+        if self._colorbar is not None and self._colorbar_pad != self._bar_pad:
+            self._remove_colorbar()  # another map, with or without the level scale
         if self._colorbar is None:
             self._colorbar = self._fig.colorbar(
                 ScalarMappable(norm=Normalize(view.vmin, view.vmax), cmap=view.cmap),
-                ax=self._ax, fraction=0.046, pad=0.04, extend="both")
+                ax=self._ax, fraction=0.046, pad=self._bar_pad, extend="both")
+            self._colorbar_pad = self._bar_pad
+            self._level_axis = self._colorbar.ax.secondary_yaxis("left")
         else:
             mappable = self._colorbar.mappable
             mappable.set_cmap(view.cmap)
             mappable.set_norm(Normalize(view.vmin, view.vmax))
         self._style_colorbar(view.label)
+        self._show_levels(view)
+
+    def _show_levels(self, view: _LayerView) -> None:
+        """The level scale on the bar's map side: each level's tick at its DCrit."""
+        axis = self._level_axis
+        if axis is None:
+            return
+        axis.set_visible(bool(view.levels))
+        colors = panel_colors()
+        axis.set_yticks([value for _level, value in view.levels],
+                        labels=[f"{100 * level:g} %" for level, _value in view.levels])
+        axis.set_ylabel("level" if view.levels else "", color=colors["fg"], fontsize=8,
+                        labelpad=1)
+        axis.tick_params(colors=colors["fg"], labelsize=7, length=3, pad=1)
 
     def _fit_layout(self, payload: dict[str, Any], output_index: int) -> None:
         """Fit the margins once per payload (and canvas size) over every layer it has, the
@@ -616,7 +690,7 @@ class PredictionMapWidget(QWidget):
             n_above = int(np.count_nonzero(finite > float(summary[key])))
             fraction = n_above / finite.size if finite.size else 0.0
         return (f" | above {name} {float(summary[key]):.3g}: {n_above} pixels "
-                f"({100 * fraction:.2g} %)")
+                f"({percent_text(fraction)})")
 
     @staticmethod
     def _excluded_text(payload: dict[str, Any], layer: str, arr: np.ndarray,
@@ -631,7 +705,7 @@ class PredictionMapWidget(QWidget):
             predicted = np.isfinite(arr) if inside is None else np.isfinite(arr) & inside
             n = int(np.count_nonzero(excluded & predicted))
             fraction = n / int(predicted.sum()) if predicted.any() else 0.0
-        return f" | excluded: {n} pixels ({100 * fraction:.2g} %)"
+        return f" | excluded: {n} pixels ({percent_text(fraction)})"
 
     def _show_missing_layer(self, payload: dict[str, Any], reason: str) -> None:
         """Placeholder for a diagnostics layer the prediction does not have."""
@@ -646,7 +720,8 @@ class PredictionMapWidget(QWidget):
                   t2crit: float | None = None,
                   color_range: tuple[float, float] | None = None,
                   excluded: np.ndarray | None = None,
-                  regions: Sequence[Any] | None = None) -> None:
+                  regions: Sequence[Any] | None = None,
+                  limit_args: tuple[int, int, int] | None = None) -> None:
         """Show maps given as arrays, e.g. read back from a caller's own records.
 
         The map and its color bar keep their size and place when the layer
@@ -682,9 +757,23 @@ class PredictionMapWidget(QWidget):
             layer; the stats line, the counts above the limits and of excluded
             pixels, and the scales of the layers without a given range are
             computed inside the cells. A cell outside the map is refused.
+        limit_args:
+            ``(N, K, A)`` of the model's DModX limits
+            (``RoiPrediction.limit_args``; engiNIR's limits are centred). The
+            DModXPS color bar then gets a level scale on its map side: ticks at
+            50, 90, 95 and 99 %, each at its DCrit
+            (:func:`enginir.validation.dmodx_limit`; 95 % at ``dcrit`` when
+            given), the levels outside the bar's range or too near another
+            left out; the hover readout gives a pixel's level
+            (:func:`~enginir.validation.dmodx_level`). ``None``: no level scale.
         """
         from ..io.project_store import _preview_step
 
+        if limit_args is not None:
+            if len(tuple(limit_args)) != 3:
+                log_and_raise("limit_args must be (N, K, A), got {!r}", limit_args)
+            limit_args = (int(limit_args[0]), int(limit_args[1]), int(limit_args[2]))
+            dmodx_limit(*limit_args, 0.95)  # refuses (N, K, A) without a limit
         values = np.asarray(prediction, dtype=np.float32)
         if values.ndim < 2:
             log_and_raise("show_maps needs a prediction image (frames, rows), got shape {}",
@@ -738,7 +827,7 @@ class PredictionMapWidget(QWidget):
             "colour_range": None if color_range is None else tuple(map(float, color_range)),
             "excluded": None if mask is None else np.ascontiguousarray(mask[::step, ::step]),
             "excluded_count": excluded_count,
-            "regions": cells, "region_counts": True,
+            "regions": cells, "region_counts": True, "limit_args": limit_args,
         })
 
     def clear(self, *, empty_reason: str = "") -> None:
@@ -900,12 +989,13 @@ class PredictionMapWidget(QWidget):
         return {"layers": layers, "limits": limits,
                 "dcrit": self._layer_limit(payload, "DModXPS"),
                 "removed": payload.get("removed_limit"),
+                "limit_args": payload.get("limit_args"),
                 "rois": [(entry[0], entry[2] if len(entry) > 2 else str(entry[1]).split()[0])
                          for entry in payload.get("roi_overlays") or ()]}
 
     def describe_pixel(self, frame: int, row: int) -> str:
-        """``Frame f | Row r | Prediction 6.12 | DModXPS 1.8 (DCrit 1.4: excluded) | T²PS 3.2 |
-        ROI 03`` for the shown pixel at a true frame and row (``""`` outside the map)."""
+        """``Frame f | Row r | Prediction 6.12 | DModXPS 1.8 (level 99.2 %, DCrit 0.95 1.4:
+        above) | T²PS 3.2 | ROI 03`` for the shown pixel at a true frame and row (``""`` outside the map)."""
         layers = self._hover.get("layers") or {}
         shown_row, shown_column = row // self._step, frame // self._step
         first = next(iter(layers.values()), None)
@@ -940,6 +1030,9 @@ class PredictionMapWidget(QWidget):
             text = f"DModXPS {value:.3g}"
             dcrit, removed = self._hover.get("dcrit"), self._hover.get("removed")
             notes = []
+            limit_args = self._hover.get("limit_args")
+            if limit_args is not None and np.isfinite(value):
+                notes.append(f"level {percent_text(dmodx_level(value, *limit_args))}")
             if dcrit is not None:
                 notes.append(f"DCrit 0.95 {dcrit:.3g}" + (": above" if value > dcrit else ""))
             if removed is not None:
@@ -973,6 +1066,9 @@ class PredictionMapWidget(QWidget):
             return
         self._colorbar.remove()
         self._colorbar = None
+        self._level_axis = None
+        if self._ax_spec is not None:  # a new bar splits the map's cell, not the old split
+            self._ax.set_subplotspec(self._ax_spec)
 
     def _style_colorbar(self, label: str) -> None:
         if self._colorbar is None:
@@ -1890,7 +1986,8 @@ class PredictionView(QWidget):
                 if target is not None:
                     target_unit = shown_unit(target.unit)
         payload: dict[str, Any] = {"target_unit": target_unit,
-                                   "diagnostics": result.diagnostics or {}}
+                                   "diagnostics": result.diagnostics or {},
+                                   "limit_args": result.limit_args}
         for key in ("output_names", "output_axis", "output_index", "n_outputs"):
             if key in run.artifact_refs:
                 payload[key] = run.artifact_refs[key]

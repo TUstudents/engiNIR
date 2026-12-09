@@ -10,7 +10,7 @@ from tests._tables import check_all
 
 from enginir import Project
 from enginir.modeling import _exclusion, _service
-from enginir.validation import dmodx, dmodx_limit, modelling_power
+from enginir.validation import dmodx, dmodx_level, dmodx_limit, modelling_power
 from tests._scans import EXCLUSION, project_with_an_odd_pixel, warnings_during
 
 N_BANDS = 30
@@ -51,6 +51,26 @@ def test_dmodx_needs_degrees_of_freedom():
         dmodx(np.ones((5, 10)), 4)
     with pytest.raises(ValueError, match="K - A >= 1"):
         dmodx_limit(50, 4, 4, 0.99)
+
+
+def test_the_level_of_a_dmodx_is_the_inverse_of_its_limit():
+    """A DModX on the limit at a level has that level (SIMCA's models M1 and M4, a small one)."""
+    for n, k, a in ((140, 100, 4), (14, 100, 2), (20, 8, 3)):
+        for level in (0.5, 0.9, 0.95, 0.99):
+            assert dmodx_level(dmodx_limit(n, k, a, level), n, k, a) == pytest.approx(level)
+    uncentred = dmodx_limit(20, 8, 3, 0.9, centred=False)
+    assert dmodx_level(uncentred, 20, 8, 3, centred=False) == pytest.approx(0.9)
+    assert dmodx_level(uncentred, 20, 8, 3) != pytest.approx(0.9)
+
+    values = np.array([[0.0, 1.0], [np.nan, 5.0]], dtype=np.float32)
+    levels = dmodx_level(values, 20, 8, 3)
+    assert levels.shape == (2, 2) and np.isnan(levels[1, 0])
+    assert levels[0, 0] == 0.0 < levels[0, 1] < levels[1, 1] <= 1.0
+    assert isinstance(dmodx_level(1.0, 20, 8, 3), float)
+    with pytest.raises(ValueError, match="never negative"):
+        dmodx_level(np.array([0.5, -0.1]), 20, 8, 3)
+    with pytest.raises(ValueError, match="K - A >= 1"):
+        dmodx_level(1.0, 50, 4, 4)
 
 
 # -- exclusion in a fit -----------------------------------------------------------------

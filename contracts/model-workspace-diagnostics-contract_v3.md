@@ -59,8 +59,10 @@ regions:
 3. the summary column beside the pages: fit summary and metrics
 
 Targets and target values are not part of the workspace: targets are
-defined from Project > **Targets...** and the Target row of the Fit
-settings, values are edited in the ROI table (the Values step of the
+selected from Project > **Targets...** (or the Model page's **Target...**)
+and the Target row of the Fit settings, and defined with **New Target...**
+(a name and a unit; in the Project menu, the Target dialog and the ROI
+table; **Target...** opens it directly while the project has no target), values are edited in the ROI table (the Values step of the
 workflow strip, or the ROI table tab of the bottom panel).
 
 Required meanings:

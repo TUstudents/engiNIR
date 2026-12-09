@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
+from PyQt6.QtCore import Qt
 
 from enginir import Project
 from enginir.io import save_hdf5
@@ -151,6 +152,48 @@ def test_target_values_button_opens_the_table_on_the_shown_file_and_target(qapp,
         qapp.processEvents()
         b1 = next(r for r, ref in window.project_state.rois.items() if ref.name == "B1")
         assert window._canvas._selected_roi_id == b1
+    finally:
+        window.close()
+
+
+def test_new_target_in_the_table_adds_its_column_and_the_hint_goes(qapp, tmp_path,
+                                                                    monkeypatch):
+    from enginir.viewer import open_viewer
+    from enginir.viewer._modeling import NewTargetDialog
+
+    path = tmp_path / "tray.h5"
+    save_hdf5(str(path), np.full((8, 4, 6), 900, dtype=np.uint16),
+              np.linspace(1000.0, 1700.0, 6))
+    project = Project.create(tmp_path / "no_target.h5")
+    project.add_dataset(path).add_roi("A1", frames=(0, 1), rows=(0, 1))
+
+    def fake_exec(self):
+        self._name_edit.setText("API")
+        self._unit_combo.setCurrentText("% w/w")
+        return 1
+
+    monkeypatch.setattr(NewTargetDialog, "exec", fake_exec)
+    window = open_viewer(path, project=project.path)
+    qapp.processEvents()
+    try:
+        table = window._roi_table
+        window.show_roi_table()
+        assert table._no_target_hint.isVisible()
+        assert not table._missing.isEnabled()
+        columns = table.model.columnCount()
+
+        table._new_target.click()
+        qapp.processEvents()
+
+        api = window._modeling_view.selected_target_id
+        assert api is not None and window.project_state.targets[api].unit == "% w/w"
+        assert table.model.columnCount() == columns + 1
+        assert table.model.target_id(table.view.currentIndex().column()) == api
+        header = table.model.headerData(table.view.currentIndex().column(),
+                                        Qt.Orientation.Horizontal)
+        assert header == "API (% w/w)"
+        assert not table._no_target_hint.isVisible() and table._missing.isEnabled()
+        assert Project.open(project.path).target("API").unit == "% w/w"
     finally:
         window.close()
 

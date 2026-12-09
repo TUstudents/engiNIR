@@ -1,5 +1,43 @@
 # Changelog
 
+## 1.8.8 (2026-12-09)
+
+The DModX levels on the prediction map, asked by engiNIR-PRINT, and an easier way
+to define a target in the viewer. No change of the file format (`enginir-1.7`);
+contract changes in prediction-runtime, headless-workflow, viewer-workspace-ui,
+roi-target and model-workspace-diagnostics. Existing calls behave as before; the
+DModXPS color bar of the Predict workspace gets its level scale, and the map's
+shares are written with one decimal.
+
+### Added
+
+- **The DModX levels on the DModXPS color bar** (asked by engiNIR-PRINT): a
+  "level" scale on the bar's map side with 50, 90, 95 and 99 % at their DCrit,
+  so a DModXPS reads in the terms of the exclusion level; in the Predict
+  workspace and with `PredictionMapWidget.show_maps(limit_args=)`. The hover
+  readout gives each pixel's level. Levels outside the bar's range, or too
+  close to one already shown, are left out.
+- **`enginir.validation.dmodx_level(value, n, k, a)`:** the level whose DCrit a
+  DModXPS reaches, the inverse of `dmodx_limit`; for numbers and arrays.
+- **`Prediction.limit_args`** and `PredictionResult.limit_args`: the model's
+  (N, K, A) of the DModX limits, as `RoiPrediction.limit_args`.
+
+### Changed
+
+- **Viewer: defining a target is easy to find.** **New Target...** asks for
+  a name and a unit (with common units such as `% w/w` offered) and then
+  opens the ROI table on the new column. It is in the Project menu, in the
+  Target dialog and in the ROI table, which says so while the project has no
+  target; **Target...** opens it directly then, and so does the check "The
+  project has no target". The Target dialog is a plain list of the targets
+  with their units, no longer a box to type a new name into. A name that
+  repeats an existing target's is asked about first.
+
+### Fixed
+
+- Shares in the prediction map's stats line read `100 %` or `99.8 %`, no
+  longer `1e+02 %` (one decimal; `0 %` and `100 %` only when exact).
+
 ## 1.8.7 (2026-12-06)
 
 The prediction map in engiNIR-PRINT's window, after its first run on real layers:

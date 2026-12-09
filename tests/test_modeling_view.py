@@ -44,24 +44,98 @@ def state_and_project(tmp_path):
     return state, project
 
 
-def test_modeling_view_can_define_target(qapp, state_and_project, monkeypatch):
-    from enginir.viewer._modeling import ModelingView, TargetSelectionDialog
+def test_target_opens_new_target_while_the_project_has_none(qapp, state_and_project,
+                                                             monkeypatch):
+    from enginir.viewer._modeling import ModelingView, NewTargetDialog, TargetSelectionDialog
 
     state, project = state_and_project
     view = ModelingView(state, project)
+    opened: list[str] = []
 
-    def fake_exec(self):
-        self._target_combo.setCurrentText("protein")
-        self._unit_edit.setText("% w/w")
+    def fake_new(self):
+        opened.append("new")
+        self._name_edit.setText(" protein ")
+        self._unit_combo.setCurrentText("% w/w")
         return QDialog.DialogCode.Accepted
 
-    monkeypatch.setattr(TargetSelectionDialog, "exec", fake_exec)
+    monkeypatch.setattr(NewTargetDialog, "exec", fake_new)
+    monkeypatch.setattr(TargetSelectionDialog, "exec",
+                        lambda self: pytest.fail("no target to select yet"))
     view.select_target_btn_clicked()
 
     selected = view.current_target()
-    assert selected is not None
-    assert selected.name == "protein"
-    assert "% w/w" in selected.unit
+    assert opened == ["new"]
+    assert selected is not None and (selected.name, selected.unit) == ("protein", "% w/w")
+
+
+def test_the_target_dialog_selects_clears_or_defines_a_new_target(qapp, state_and_project,
+                                                                  monkeypatch):
+    from enginir.viewer._modeling import ModelingView, NewTargetDialog, TargetSelectionDialog
+
+    state, project = state_and_project
+    project.define_target(build.target(target_id="target_2", name="fat", unit="%"))
+    view = ModelingView(state, project)
+
+    def pick(index):
+        def fake_exec(self):
+            self._target_combo.setCurrentIndex(index)
+            return QDialog.DialogCode.Accepted
+        return fake_exec
+
+    monkeypatch.setattr(TargetSelectionDialog, "exec", pick(1))  # 0 is "(none)"
+    view.select_target_btn_clicked()
+    assert view.selected_target_id == "target_2"
+    monkeypatch.setattr(TargetSelectionDialog, "exec", pick(0))
+    view.select_target_btn_clicked()
+    assert view.selected_target_id is None
+
+    def fake_new(self):
+        self._name_edit.setText("API")
+        self._unit_combo.setCurrentText("% w/w")
+        return QDialog.DialogCode.Accepted
+
+    def press_new(self):
+        self._new_button.click()
+        return self.result()
+
+    monkeypatch.setattr(NewTargetDialog, "exec", fake_new)
+    monkeypatch.setattr(TargetSelectionDialog, "exec", press_new)
+    view.select_target_btn_clicked()
+    selected = view.current_target()
+    assert selected is not None and (selected.name, selected.unit) == ("API", "% w/w")
+    assert sorted(t.name for t in project.targets.values()) == ["API", "fat"]
+
+
+@pytest.mark.parametrize(("name", "unit", "error"), [
+    ("", "% w/w", "Enter a name"),
+    ("API", " ", "Enter the unit"),
+    ("API", "% w/w", None),
+])
+def test_new_target_needs_a_name_and_a_unit(qapp, boxes, name, unit, error):
+    from enginir.viewer._modeling import NewTargetDialog
+
+    dialog = NewTargetDialog(["fat"])
+    dialog._name_edit.setText(name)
+    dialog._unit_combo.setCurrentText(unit)
+    dialog._on_accept()
+    assert dialog.result() == (QDialog.DialogCode.Accepted if error is None else 0)
+    assert (error is None) == (not boxes.warning)
+    assert error is None or error in boxes.warning[0]
+
+
+@pytest.mark.parametrize("answer", ["Yes", "No"])
+def test_a_repeated_target_name_is_asked_not_refused(qapp, boxes, answer):
+    from PyQt6.QtWidgets import QMessageBox
+
+    from enginir.viewer._modeling import NewTargetDialog
+
+    boxes.answer = getattr(QMessageBox.StandardButton, answer)
+    dialog = NewTargetDialog(["fat"])
+    dialog._name_edit.setText(" fat ")
+    dialog._unit_combo.setCurrentText("%")
+    dialog._on_accept()
+    assert len(boxes.question) == 1 and "'fat' already exists" in boxes.question[0]
+    assert (dialog.result() == QDialog.DialogCode.Accepted) == (answer == "Yes")
 
 
 def test_new_roi_dialog_rejects_non_finite_target_value(qapp, state_and_project, boxes):

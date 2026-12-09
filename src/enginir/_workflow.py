@@ -1931,6 +1931,17 @@ class Prediction:
         """T²PS per pixel as an image, or ``None`` without projection data."""
         return self.result.diagnostic_map(self.result.t2)
 
+    @property
+    def limit_args(self) -> tuple[int, int, int] | None:
+        """``(N, K, A)`` of the model's DModX limits, or ``None`` without projection data.
+
+        :func:`~enginir.validation.dmodx_limit` gives DCrit at any level from
+        them, :func:`~enginir.validation.dmodx_level` the level a DModXPS
+        reaches; ``PredictionMapWidget.show_maps(limit_args=)`` marks the levels
+        on the DModXPS color bar.
+        """
+        return self.result.limit_args
+
     def interval_map(self, level: float = 0.95) -> np.ndarray | None:
         """Half-width of each pixel's prediction interval at ``level``, as an image.
 

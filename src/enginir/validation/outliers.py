@@ -8,7 +8,7 @@ the same leverage); pass model scores instead.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, overload
 
 import numpy as np
 from scipy.stats import beta, chi2, f
@@ -314,6 +314,20 @@ def dmodx(residuals: np.ndarray, n_components: int, *, centred: bool = True,
     return np.sqrt(ss / (k - a)) * v / s0, s0
 
 
+def _dmodx_degrees(n_samples: int, n_variables: int, n_components: int,
+                   centred: bool) -> tuple[float, float]:
+    """DF_obs and DF_mod of the DModX F test (SIMCA 18), checked."""
+    n, k, a, a0 = int(n_samples), int(n_variables), int(n_components), 1 if centred else 0
+    if n - a0 - a < 1 or k - a < 1:
+        log_and_raise("DCrit needs N - A0 - A >= 1 and K - A >= 1, got N={}, K={}, A={}, A0={}",
+                      n, k, a, a0, depth=2)
+    df_mod = max(np.sqrt((n - a0 - a) * (k - a)), 1.0)
+    m = min(k, 100, df_mod)
+    corr = n / (n - a0 - a)
+    df_obs = (m + np.sqrt(k - df_mod) - a) / corr if k > df_mod else (m - a) / corr
+    return max(df_obs, 1.0), df_mod
+
+
 def dmodx_limit(n_samples: int, n_variables: int, n_components: int, level: float, *,
                 centred: bool = True) -> float:
     """Critical normalised DModX (DCrit) at probability ``level`` (contract §7.2, SIMCA 18).
@@ -321,7 +335,8 @@ def dmodx_limit(n_samples: int, n_variables: int, n_components: int, level: floa
     DCrit = sqrt(F^-1(level; DF_obs, DF_mod)) with DF_mod = sqrt((N - A0 - A)(K - A))
     (at least 1); M = min(K, 100, DF_mod), CORR = N / (N - A0 - A);
     DF_obs = (M + sqrt(K - DF_mod) - A) / CORR if K > DF_mod, else
-    (M - A) / CORR (at least 1). Verified against SIMCA 18.1.
+    (M - A) / CORR (at least 1). Verified against SIMCA 18.1. The inverse is
+    :func:`dmodx_level`.
 
     Parameters
     ----------
@@ -335,17 +350,49 @@ def dmodx_limit(n_samples: int, n_variables: int, n_components: int, level: floa
     level = check_real(level, "level", positive=True)
     if level >= 1.0:
         log_and_raise("level must be in (0, 1), got {}", level)
-    n, k, a, a0 = int(n_samples), int(n_variables), int(n_components), 1 if centred else 0
-    if n - a0 - a < 1 or k - a < 1:
-        log_and_raise("DCrit needs N - A0 - A >= 1 and K - A >= 1, got N={}, K={}, A={}, A0={}",
-                      n, k, a, a0)
-    df_mod = max(np.sqrt((n - a0 - a) * (k - a)), 1.0)
-    m = min(k, 100, df_mod)
-    corr = n / (n - a0 - a)
-    df_obs = (m + np.sqrt(k - df_mod) - a) / corr if k > df_mod else (m - a) / corr
-    df_obs = max(df_obs, 1.0)
+    df_obs, df_mod = _dmodx_degrees(n_samples, n_variables, n_components, centred)
     return float(np.sqrt(f.ppf(level, df_obs, df_mod)))
 
 
-__all__ = ["LIMIT_LEVEL", "dmodx", "dmodx_limit", "hotelling_t2", "leverage_outliers", "modelling_power",
+@overload
+def dmodx_level(value: float, n_samples: int, n_variables: int, n_components: int, *,
+                centred: bool = True) -> float: ...
+@overload
+def dmodx_level(value: np.ndarray, n_samples: int, n_variables: int, n_components: int, *,
+                centred: bool = True) -> np.ndarray: ...
+def dmodx_level(value: float | np.ndarray, n_samples: int, n_variables: int,
+                n_components: int, *, centred: bool = True) -> float | np.ndarray:
+    """The probability level whose DCrit a normalised DModX reaches: the inverse of
+    :func:`dmodx_limit`.
+
+    ``dmodx_level(dmodx_limit(n, k, a, 0.9), n, k, a)`` is 0.9: a pixel with
+    this DModX lies exactly on the model's limit at 90 %. The level is the F
+    distribution's cdf at DModX² with the degrees of freedom of
+    :func:`dmodx_limit`.
+
+    Parameters
+    ----------
+    value:
+        Normalised DModX (DModXPS), a number or an array; NaN gives NaN.
+    n_samples, n_variables, n_components:
+        *N*, *K* and *A* of the model (``RoiPrediction.limit_args``).
+    centred:
+        Whether X was centred (*A0* = 1), as engiNIR's limits are.
+
+    Returns
+    -------
+    float or numpy.ndarray
+        The level in [0, 1], a float for a number, else an array of the
+        value's shape.
+    """
+    values = np.asarray(value, dtype=np.float64)
+    if np.any(values[np.isfinite(values)] < 0):
+        log_and_raise("DModX values are never negative, got a minimum of {}",
+                      float(np.nanmin(values)))
+    df_obs, df_mod = _dmodx_degrees(n_samples, n_variables, n_components, centred)
+    levels = f.cdf(np.square(values), df_obs, df_mod)
+    return float(levels) if levels.ndim == 0 else np.asarray(levels)
+
+
+__all__ = ["LIMIT_LEVEL", "dmodx", "dmodx_level", "dmodx_limit", "hotelling_t2", "leverage_outliers", "modelling_power",
            "spectral_outliers"]

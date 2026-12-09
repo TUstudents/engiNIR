@@ -39,6 +39,7 @@ from PyQt6.QtWidgets import (
     QHeaderView,
     QLabel,
     QMessageBox,
+    QPushButton,
     QStyledItemDelegate,
     QTableView,
     QVBoxLayout,
@@ -46,7 +47,7 @@ from PyQt6.QtWidgets import (
 )
 
 from .._logging import get_logger
-from ._ui_helpers import with_unit
+from ._ui_helpers import with_unit, wrap_tooltip
 from ._state import ProjectState
 from ._theme import secondary_text_style
 
@@ -448,6 +449,8 @@ class RoiTableWidget(QWidget):
 
     #: The user selected an ROI in the table.
     roi_selected = pyqtSignal(str)
+    #: The user asked for a new target (the window defines it and selects its column).
+    new_target_requested = pyqtSignal()
 
     def __init__(self, project_state: ProjectState, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -462,6 +465,15 @@ class RoiTableWidget(QWidget):
         self._missing_target.currentIndexChanged.connect(self._on_filter_changed)
         self._count = QLabel("")
         self._count.setStyleSheet(secondary_text_style())
+        self._new_target = QPushButton("New Target...")
+        self._new_target.setToolTip(wrap_tooltip("Define a property to model with its unit, "
+                                                 "e.g. API in % w/w; it gets a column here"))
+        self._new_target.clicked.connect(self.new_target_requested.emit)
+        #: Shown while the project has no target: the table has no value column yet.
+        self._no_target_hint = QLabel(
+            "No target yet: click New Target... to add a column for the values "
+            "(e.g. API in % w/w).")
+        self._no_target_hint.setWordWrap(True)
         self.view = _RoiTableView()
         self.view.setModel(self.model)
         self.view.setItemDelegateForColumn(_SET_COLUMN, _SetDelegate(self.view))
@@ -490,9 +502,11 @@ class RoiTableWidget(QWidget):
         filters.addWidget(self._file_filter, 1)
         filters.addWidget(self._missing)
         filters.addWidget(self._missing_target)
+        filters.addWidget(self._new_target)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(4, 4, 4, 4)
         layout.addLayout(filters)
+        layout.addWidget(self._no_target_hint)
         layout.addWidget(self.view, 1)
         layout.addWidget(self._count)
         for signal in (project_state.project_loaded, project_state.datasets_changed,
@@ -535,6 +549,11 @@ class RoiTableWidget(QWidget):
             max(0, self._missing_target.findData(current_target)))
         for combo in (self._file_filter, self._missing_target):
             combo.blockSignals(False)
+        has_targets = bool(state.targets)
+        self._no_target_hint.setVisible(not has_targets and state.project_path is not None)
+        self._missing.setEnabled(has_targets)
+        self._missing_target.setEnabled(has_targets)
+        self._new_target.setEnabled(state.project_path is not None)
         self._on_filter_changed()
 
     def _on_filter_changed(self, *_args: Any) -> None:

@@ -372,7 +372,9 @@ The viewer edits target values in an ROI table:
   fills consecutive rows (labels are text, so any text is accepted;
   leading and trailing spaces are removed and an empty result removes the
   label)
-- one column per target definition
+- one column per target definition; while the project has no target, the
+  table says so and its **New Target...** defines one (name and unit, e.g.
+  `API` in `% w/w`), then shows its column
 - an empty cell is a missing assignment, never zero
 - typing a value creates or updates the assignment when the cell is left;
   clearing a cell removes it

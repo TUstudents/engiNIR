@@ -188,6 +188,11 @@ class PredictionResult:
     intervals : IntervalInputs or None
         What the model run stores for prediction intervals (``None``
         without them); see :meth:`half_width`.
+    limit_args : tuple of int or None
+        ``(N, K, A)`` of the model's DModX limits, as
+        ``RoiPrediction.limit_args`` (``None`` without projection data);
+        :func:`~enginir.validation.dmodx_limit` and
+        :func:`~enginir.validation.dmodx_level` take them.
     provenance : dict
         Model run id and name, data file(s) with size and modification time
         (and SHA-256 on request), reference correction, clipping counts and time; the
@@ -205,6 +210,7 @@ class PredictionResult:
     diagnostics: dict[str, Any] | None = None
     provenance: dict[str, Any] = field(default_factory=dict)
     intervals: IntervalInputs | None = None
+    limit_args: tuple[int, int, int] | None = None
 
     def diagnostic_map(self, values: np.ndarray | None) -> np.ndarray | None:
         """``t2`` or ``dmodx`` as an image, shaped like ``spatial_map``'s first two axes."""
@@ -639,6 +645,10 @@ def predict_with_model_run(
         provenance=provenance,
         intervals=(None if preflight.projection is None
                    else interval_inputs(model_run.metrics, preflight.model_blob)),
+        limit_args=(None if preflight.projection is None
+                    else (int((preflight.model_blob or {}).get("n_train", 0)) or 1,
+                          int(preflight.projection.x_mean.size),
+                          int(preflight.projection.n_components))),
     )
 
 

@@ -172,7 +172,7 @@ def test_excluded_pixels_are_grayed_on_the_prediction_layer_and_counted(qapp):
     assert len(gray) == 1
     np.testing.assert_array_equal(~np.ma.getmaskarray(gray[0].get_array()), excluded.T)
     n = int(excluded.sum())
-    assert f"excluded: {n} pixels ({100 * n / excluded.size:.2g} %)" in widget._stats_label.text()
+    assert f"excluded: {n} pixels ({100 * n / excluded.size:.1f} %)" in widget._stats_label.text()
 
     widget.set_layer("DModXPS")  # only the Prediction layer
     assert not [image for image in widget._ax.images if is_gray(image)]
@@ -230,6 +230,87 @@ def test_the_map_keeps_its_size_and_place_across_layers(qapp):
              tuple(widget._colorbar.ax.get_position().bounds)))
     shown = {place for entries in places.values() for place in entries}
     assert len(shown) == 1, places
+
+
+def _ticks(axis) -> tuple[list[float], list[str]]:
+    return (list(axis.get_yticks()), [label.get_text() for label in axis.get_yticklabels()])
+
+
+def test_the_dmodx_bar_has_a_level_scale_at_the_limits(qapp):
+    """With (N, K, A), the DModXPS bar shows the levels at their DCrit on its map side;
+    the map keeps its place across layers, and without them all is as before."""
+    from enginir.validation import dmodx_level, dmodx_limit
+    from enginir.viewer._prediction import percent_text
+
+    prediction, _dmodx, _cells = _bed()
+    dmodx = np.random.default_rng(5).uniform(0.0, 4.0, prediction.shape).astype(np.float32)
+    args = (20, 8, 3)
+    dcrit = dmodx_limit(*args, 0.95)
+    plain = PredictionMapWidget()
+    plain._canvas.resize(900, 450)
+    # Twice: a figure's first fit differs from a refit by about 1e-4 (tight_layout).
+    for _ in range(2):
+        plain.show_maps(prediction, dmodx=dmodx, dcrit=dcrit)
+    plain.set_layer("DModXPS")
+    before = tuple(plain._ax.get_position().bounds)
+    assert not plain._level_axis.get_visible()
+
+    widget = PredictionMapWidget()
+    widget._canvas.resize(900, 450)
+    widget.show_maps(prediction, dmodx=dmodx, dcrit=dcrit, limit_args=args)
+    places = set()
+    for layer in ("Prediction", "DModXPS", "Prediction"):
+        widget.set_layer(layer)
+        places.add(tuple(widget._ax.get_position().bounds))
+        assert widget._level_axis.get_visible() == (layer == "DModXPS")
+    assert len(places) == 1, "the map stays in place"
+    widget.set_layer("DModXPS")
+    values, labels = _ticks(widget._level_axis)
+    assert labels == ["50 %", "90 %", "95 %", "99 %"]
+    assert values == pytest.approx([dmodx_limit(*args, 0.5), dmodx_limit(*args, 0.9), dcrit,
+                                    dmodx_limit(*args, 0.99)])
+    assert widget._level_axis.get_ylabel() == "level"
+    value = float(dmodx[3, 2])
+    assert (f"DModXPS {value:.3g} (level {percent_text(dmodx_level(value, *args))}"
+            in widget.describe_pixel(3, 2))
+
+    # The same widget without (N, K, A): no level scale, the map where it was before.
+    widget.show_maps(prediction, dmodx=dmodx, dcrit=dcrit)
+    widget.set_layer("DModXPS")
+    assert not widget._level_axis.get_visible()
+    assert tuple(widget._ax.get_position().bounds) == pytest.approx(before, abs=1e-6)
+    assert "level" not in widget.describe_pixel(3, 2)
+    with pytest.raises(ValueError, match="K - A >= 1"):
+        widget.show_maps(prediction, dmodx=dmodx, limit_args=(50, 4, 4))
+
+
+def test_levels_outside_the_bar_or_too_near_another_are_left_out():
+    from enginir.validation import dmodx_limit
+    from enginir.viewer._prediction import level_ticks
+
+    # A large K: DCrit 1.00 (50 %) to 1.27 (99 %); 95 % is always kept.
+    ticks = level_ticks((60, 176, 3), 0.0, 4.0)
+    assert 0.95 in [level for level, _value in ticks]
+    assert all(b[1] - a[1] >= 0.04 * 4.0 for a, b in zip(ticks, ticks[1:]))
+    assert len(ticks) < 4
+    assert level_ticks((20, 8, 3), 2.0, 4.0) == [(0.99, pytest.approx(dmodx_limit(20, 8, 3,
+                                                                               0.99)))]
+
+
+@pytest.mark.parametrize(("share", "text"), [
+    (0.0, "0 %"), (1.0, "100 %"), (0.998, "99.8 %"), (0.9996, "> 99.9 %"),
+    (0.0004, "< 0.1 %"), (0.031, "3.1 %"), (float("nan"), "n/a")])
+def test_shares_read_as_percent_with_one_decimal(share, text):
+    from enginir.viewer._prediction import percent_text
+
+    assert percent_text(share) == text
+
+
+def test_every_pixel_excluded_reads_100_percent(qapp):
+    prediction, dmodx, _cells = _bed()
+    widget = PredictionMapWidget()
+    widget.show_maps(prediction, dmodx=dmodx, excluded=np.ones(prediction.shape, dtype=bool))
+    assert f"excluded: {prediction.size} pixels (100 %)" in widget._stats_label.text()
 
 
 # -- FalseColorCanvas.show_cells ---------------------------------------------------------

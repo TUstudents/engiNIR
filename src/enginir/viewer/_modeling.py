@@ -183,8 +183,88 @@ class NewROIDialog(QDialog):
         return value
 
 
+#: Units offered for a new target; any other text can be typed.
+TARGET_UNITS = ("% w/w", "% w/v", "% v/v", "mg/g", "mg/tablet", "g/L", "ppm")
+
+
+class NewTargetDialog(QDialog):
+    """Define a new target: a name and a unit (e.g. ``API`` in ``% w/w``).
+
+    A name that repeats an existing target's is a label, not an error
+    (roi-target contract §2), but OK asks first, so it is never repeated by
+    accident: scripts address targets by name.
+    """
+
+    def __init__(self, existing_names: list[str], parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("New target")
+        self._existing = {name.strip() for name in existing_names}
+        layout = QFormLayout(self)
+        hint = QLabel("The property to model; the ROI table gets a column for its values.")
+        hint.setWordWrap(True)
+        hint.setStyleSheet(secondary_text_style())
+        layout.addRow(hint)
+        self._name_edit = QLineEdit()
+        self._name_edit.setPlaceholderText("e.g. API")
+        layout.addRow("Name:", self._name_edit)
+        self._unit_combo = QComboBox()
+        self._unit_combo.setEditable(True)
+        self._unit_combo.addItems(TARGET_UNITS)
+        self._unit_combo.setCurrentIndex(-1)
+        line = self._unit_combo.lineEdit()
+        if line is not None:
+            line.setPlaceholderText("choose or type, e.g. % w/w")
+        layout.addRow("Unit:", self._unit_combo)
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+        )
+        buttons.accepted.connect(self._on_accept)
+        buttons.rejected.connect(self.reject)
+        layout.addRow(buttons)
+        self._name_edit.setFocus()
+
+    def validation_error(self) -> str | None:
+        """Why the entered target cannot be defined, or ``None``."""
+        if not self.target_name:
+            return "Enter a name for the target."
+        if not self.target_unit:
+            return "Enter the unit of the target values, e.g. % w/w."
+        return None
+
+    def _on_accept(self) -> None:
+        error = self.validation_error()
+        if error is not None:
+            QMessageBox.warning(self, "New target", error)
+            return
+        if self.repeats_name:
+            answer = QMessageBox.question(
+                self, "New target",
+                f"A target called '{self.target_name}' already exists; select it in "
+                "Target... to type its values. Define another target with the same name?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No)
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+        self.accept()
+
+    @property
+    def repeats_name(self) -> bool:
+        """Whether the entered name is an existing target's."""
+        return self.target_name in self._existing
+
+    @property
+    def target_name(self) -> str:
+        """The entered name, stripped."""
+        return self._name_edit.text().strip()
+
+    @property
+    def target_unit(self) -> str:
+        """The entered unit, stripped."""
+        return self._unit_combo.currentText().strip()
+
+
 class TargetSelectionDialog(QDialog):
-    """Dialog for selecting an active target or defining a new target."""
+    """Select the active target, or define a new one with **New Target...**."""
 
     def __init__(
         self,
@@ -193,97 +273,78 @@ class TargetSelectionDialog(QDialog):
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Select target")
-        self._targets_by_id = {target.target_id: target for target in targets}
+        self.setWindowTitle("Target")
+        self._targets = targets
+        self._new: tuple[str, str] | None = None
         name_counts: dict[str, int] = {}
         for target in targets:
             name_counts[target.name] = name_counts.get(target.name, 0) + 1
 
         layout = QFormLayout(self)
         self._target_combo = QComboBox()
-        self._target_combo.setEditable(True)
-        self._target_combo.addItem("", None)
+        self._target_combo.addItem("(none)", None)
         for target in targets:
-            label = target.name
+            label = with_unit(target.name, target.unit)
             if name_counts[target.name] > 1:
-                label = f"{target.name} [{target.target_id}]"
+                label = f"{label} [{target.target_id}]"
             self._target_combo.addItem(label, target.target_id)
-        layout.addRow("Target:", self._target_combo)
-
-        self._unit_edit = QLineEdit()
-        self._unit_edit.setPlaceholderText("required for a new target")
-        layout.addRow("Unit:", self._unit_edit)
+        index = self._target_combo.findData(current_target_id) if current_target_id else -1
+        self._target_combo.setCurrentIndex(max(0, index))
+        row = QHBoxLayout()
+        row.addWidget(self._target_combo, 1)
+        self._new_button = QPushButton("New Target...")
+        self._new_button.setToolTip(wrap_tooltip("Define a new target with its unit, "
+                                                 "e.g. API in % w/w"))
+        self._new_button.clicked.connect(self._new_target)
+        row.addWidget(self._new_button)
+        layout.addRow("Target:", row)
+        if not targets:
+            hint = QLabel("The project has no target yet: click New Target... to define one.")
+            hint.setWordWrap(True)
+            hint.setStyleSheet(secondary_text_style())
+            layout.addRow(hint)
 
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
         )
-        buttons.accepted.connect(self._on_accept)
+        buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addRow(buttons)
 
-        self._target_combo.currentTextChanged.connect(self._sync_target_fields)
-        current_target = (
-            None if current_target_id is None else self._targets_by_id.get(current_target_id)
-        )
-        if current_target is not None:
-            current_index = self._target_combo.findData(current_target.target_id)
-            if current_index >= 0:
-                self._target_combo.setCurrentIndex(current_index)
-        self._sync_target_fields(self._target_combo.currentText())
-
-    def _sync_target_fields(self, _text: str) -> None:
-        target = self._selected_target()
-        if target is None:
-            if not self._unit_edit.isEnabled():
-                self._unit_edit.clear()
-            self._unit_edit.setEnabled(bool(self._target_combo.currentText().strip()))
+    def _new_target(self) -> None:
+        dialog = NewTargetDialog([target.name for target in self._targets], parent=self)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
             return
-        self._unit_edit.setText(target.unit)
-        self._unit_edit.setEnabled(False)
-
-    def _on_accept(self) -> None:
-        target_name = self.target_name
-        if not target_name:
-            self.accept()
-            return
-        if self.selected_target_id is not None:
-            self.accept()
-            return
-        if not self.target_unit:
-            QMessageBox.warning(self, "Validation", "Unit is required for a new target.")
-            return
+        self._new = (dialog.target_name, dialog.target_unit)
         self.accept()
 
     @property
     def target_name(self) -> str:
-        """Return the selected or newly entered target name."""
+        """The selected or new target's name; empty for none."""
+        if self._new is not None:
+            return self._new[0]
         target = self._selected_target()
-        if target is not None:
-            return target.name
-        return self._target_combo.currentText().strip()
+        return "" if target is None else target.name
 
     @property
     def target_unit(self) -> str:
-        """Return the unit entered for a new target, or the selected target unit."""
-        return self._unit_edit.text().strip()
+        """The selected or new target's unit; empty for none."""
+        if self._new is not None:
+            return self._new[1]
+        target = self._selected_target()
+        return "" if target is None else target.unit
 
     @property
     def selected_target_id(self) -> str | None:
-        """Return the selected existing target id, or ``None`` for a new target."""
-        current_index = self._target_combo.currentIndex()
-        if current_index <= 0:
-            return None
-        current_text = self._target_combo.currentText().strip()
-        if current_text != self._target_combo.itemText(current_index).strip():
+        """The selected existing target's id, or ``None`` (none, or a new target)."""
+        if self._new is not None:
             return None
         target_id = self._target_combo.currentData()
         return None if target_id is None else str(target_id)
 
     def _selected_target(self) -> TargetDefinition | None:
-        selected_target_id = self.selected_target_id
-        if selected_target_id is None:
-            return None
-        return self._targets_by_id.get(selected_target_id)
+        target_id = self.selected_target_id
+        return next((t for t in self._targets if t.target_id == target_id), None)
 
 
 class _SeedEdit(QLineEdit):
@@ -1226,6 +1287,8 @@ class ModelingView(QWidget):
 
         self._btn_target = QToolButton()
         self._btn_target.setText("Target...")
+        self._btn_target.setToolTip(wrap_tooltip("Select the target to model, or define a new "
+                                                 "one with its unit (New Target...)"))
         configure_action(self._btn_target)
         self._btn_target.clicked.connect(self.select_target_btn_clicked)
         action_grid.addWidget(self._btn_target, 1, 0)
@@ -1528,32 +1591,48 @@ class ModelingView(QWidget):
     def selected_target_id(self, value: str | None) -> None:
         self._selected_target_id = None if value is None else str(value)
 
+    def _project_open(self) -> bool:
+        if self.project_state.project_path is not None:
+            return True
+        QMessageBox.warning(
+            self,
+            "No project open",
+            "No project open. Use File > New Project or File > Open Project first.",
+        )
+        return False
+
     def select_target_btn_clicked(self) -> None:
-        if self.project_state.project_path is None:
-            QMessageBox.warning(
-                self,
-                "No project open",
-                "No project open. Use File > New Project or File > Open Project first.",
-            )
+        """Select the target to model; with no target yet, define one (New Target)."""
+        if not self._project_open():
             return
-        dlg = TargetSelectionDialog(self.visible_targets(), self._selected_target_id, parent=self)
+        targets = self.visible_targets()
+        if not targets:
+            self.new_target_btn_clicked()
+            return
+        dlg = TargetSelectionDialog(targets, self._selected_target_id, parent=self)
         if dlg.exec() != QDialog.DialogCode.Accepted:
             return
-        if not dlg.target_name:
-            self._selected_target_id = None
-            self._update_target_status()
-            self._update_model_status()
+        if dlg.selected_target_id is None and dlg.target_name:
+            self._define_target(dlg.target_name, dlg.target_unit)
             return
-        if dlg.selected_target_id is not None:
-            self._selected_target_id = dlg.selected_target_id
-            self._update_target_status()
-            self._update_model_status()
-            return
+        self._selected_target_id = dlg.selected_target_id
+        self._update_target_status()
+        self._update_model_status()
 
+    def new_target_btn_clicked(self) -> str | None:
+        """Define a new target (name and unit) and select it; its id, or ``None``."""
+        if not self._project_open():
+            return None
+        dlg = NewTargetDialog([target.name for target in self.visible_targets()], parent=self)
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return None
+        return self._define_target(dlg.target_name, dlg.target_unit)
+
+    def _define_target(self, name: str, unit: str) -> str:
         target = TargetDefinition(
             target_id=str(uuid.uuid4()),
-            name=dlg.target_name,
-            unit=dlg.target_unit,
+            name=name,
+            unit=unit,
             value_type="float",
             missing_value_policy="allowed",
             created_at=now_iso(),
@@ -1562,15 +1641,11 @@ class ModelingView(QWidget):
         self._selected_target_id = target.target_id
         self._update_target_status()
         self._update_model_status()
+        return target.target_id
 
     def target_values_btn_clicked(self) -> None:
         """Open the ROI table on the selected target (ROI/target contract)."""
-        if self.project_state.project_path is None:
-            QMessageBox.warning(
-                self,
-                "No project open",
-                "No project open. Use File > New Project or File > Open Project first.",
-            )
+        if not self._project_open():
             return
         self.roi_table_requested.emit()
 
@@ -2586,5 +2661,6 @@ __all__ = [
     "FitModelRunDialog",
     "ModelingView",
     "NewROIDialog",
+    "NewTargetDialog",
     "TargetSelectionDialog",
 ]

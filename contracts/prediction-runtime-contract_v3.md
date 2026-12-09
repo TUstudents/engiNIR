@@ -552,7 +552,11 @@ Per ROI and model, over its pixels:
 above the limit at a chosen level are excluded. The limit is
 `dmodx_limit(n_train, K, A, level, centred=True)` with the run's stored
 `n_train`, *K* the band count on the model's axis (after a band selection)
-and *A* its components; at 0.95 it is the stored DCrit. DModXPS is
+and *A* its components (`limit_args`, on `RoiPrediction`, `PredictionResult`
+and `Prediction`); at 0.95 it is the stored DCrit. Its inverse,
+`dmodx_level(value, N, K, A, centred=True)`, is the level whose DCrit a
+DModXPS reaches: the F distribution's cdf at DModXPS² with the same degrees
+of freedom (decided 2026-12-09, 1.8.8, asked by engiNIR-PRINT). DModXPS is
 unweighted and compared with this unweighted DCrit, as in Applicability
 Diagnostics. The default comes from the run's fit specification: on at
 `exclusion/level` when `exclusion/method = dmodx`, off otherwise; its
