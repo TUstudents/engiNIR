@@ -1,5 +1,33 @@
 # Changelog
 
+## 1.9.1 (2026-12-10)
+
+What the display orientation of 1.9.0 missed, found when reviewing it. No
+change of the file format (`enginir-1.7`); contract wording in
+viewer-workspace-ui (exports, the ROI mosaic, public widgets) and roi-target
+(the grid's origin). Existing projects and calls behave as before.
+
+### Added
+
+- **`plot_image_map(..., flip_frames=, flip_rows=)`:** a script draws a map as
+  the viewer shows its dataset (pass a scan's `(frames, rows)` map
+  transposed, e.g. `prediction.map.T`). Only the axes run reversed.
+- **`FalseColorCanvas.view_box` is public API:** the image's pyqtgraph view,
+  for the mouse mode (pan or zoom into a rectangle) and to read the shown
+  direction.
+
+### Fixed
+
+- The PNG and SVG exports of the **Sensor frame** and the **Spatial profile**
+  run their rows as on screen; on a dataset shown flipped top/bottom they ran
+  top to bottom.
+- **Project ROIs, Grid view:** a grid drawn before its dataset was flipped is
+  placed as the dataset is shown now (it was placed as it was shown when
+  drawn, mirrored against the scan). Its names stay.
+- The ROI grid dialog labels the origin **Origin**: it is the grid's smallest
+  frame and row, which on a dataset shown flipped is not the first ROI's
+  corner, as "Origin (first ROI)" said.
+
 ## 1.9.0 (2026-12-10)
 
 A dataset can be shown as the samples look to the operator: flipped left/right
