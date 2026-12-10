@@ -122,6 +122,18 @@ Hyperspectral image map
 Pixels that are ``NaN`` in ``y_map`` (e.g. masked background) are left
 transparent.
 
+``plot_image_map`` draws the first axis down and the second across. To draw a
+scan as the viewer shows it (frames across, rows down), pass its
+``(frames, rows)`` map transposed, with the dataset's display orientation:
+
+.. code-block:: python
+
+   prediction = model.predict(scan.path)     # scan: a dataset of the project
+   plot_image_map(prediction.map.T, flip_frames=scan.flip_frames,
+                  flip_rows=scan.flip_rows)
+
+The flags only reverse the axes; the pixel coordinates stay as recorded.
+
 Composing subplots
 ------------------
 

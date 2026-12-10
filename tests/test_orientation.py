@@ -9,7 +9,7 @@ from PyQt6.QtCore import QPointF
 
 from enginir import Project, roi_grid
 from enginir.io import project_store as store
-from tests._scans import labelled_project, tray_project
+from tests._scans import labelled_project, scan_file, tray_project
 
 
 def _dataset_attrs(path, dataset_id) -> dict:
@@ -160,6 +160,10 @@ def test_the_sensor_frame_and_profile_rows_run_with_the_image(qapp):
     from enginir.viewer._panels import SensorPanel, SpatialProfilePanel
     from enginir.viewer._state import ViewerState
 
+    def exported_rows_down(panel) -> bool:
+        low, high = panel.print_figure().axes[0].get_ylim()
+        return low > high
+
     state = ViewerState(np.full((6, 5, 4), 900, dtype=np.uint16), np.linspace(1000, 1300, 4))
     canvas = FalseColorCanvas()
     panels = [SensorPanel(state), SpatialProfilePanel(state)]
@@ -167,10 +171,14 @@ def test_the_sensor_frame_and_profile_rows_run_with_the_image(qapp):
         for panel in panels:
             panel.link_rows(canvas.view_box)
             assert panel.view_box.yInverted()
+        assert [exported_rows_down(panel) for panel in panels] == [True, True]
         canvas.set_orientation(flip_frames=False, flip_rows=True)
         assert [panel.view_box.yInverted() for panel in panels] == [False, False]
+        assert [exported_rows_down(panel) for panel in panels] == [False, False], \
+            "the exports as shown"
         canvas.set_orientation(flip_frames=True, flip_rows=False)
         assert [panel.view_box.yInverted() for panel in panels] == [True, True]
+        assert [exported_rows_down(panel) for panel in panels] == [True, True]
     finally:
         canvas.close()
         for panel in panels:
@@ -225,6 +233,29 @@ def test_the_mosaic_places_and_shows_tiles_as_the_dataset_is_shown(tmp_path):
     patch = np.arange(24).reshape(3, 4, 2)
     np.testing.assert_array_equal(shown_patch(patch, (True, True)), patch[::-1, ::-1])
     assert shown_patch(patch, (False, False)) is patch
+
+
+ORIENTATIONS = [(False, False), (True, False), (False, True), (True, True)]
+
+
+@pytest.mark.parametrize("drawn", ORIENTATIONS)
+def test_the_mosaic_places_a_grid_as_its_dataset_is_shown_now(tmp_path, drawn):
+    """A grid drawn in one orientation and shown in any: the places follow the scan as
+    shown, and the empty well keeps its place (the grid's positions, not scan order)."""
+    from enginir.viewer._project_rois import grid_cells
+
+    project = Project.create(tmp_path / "project.h5")
+    dataset = project.add_dataset(scan_file(tmp_path / "scan.h5"))
+    dataset.add_rois(roi_grid(n_rows=2, n_columns=3, size=(2, 1), origin=(0, 0),
+                              spacing=(1, 1), skip=[(0, 1)], flip_frames=drawn[0],
+                              flip_rows=drawn[1]))
+    rois = list(project.workspace.rois.values())
+    for shown in ORIENTATIONS:
+        frames = sorted({roi.spatial_bounds[0] for roi in rois}, reverse=shown[0])
+        rows = sorted({roi.spatial_bounds[2] for roi in rois}, reverse=shown[1])
+        expected = {roi.roi_id: (rows.index(roi.spatial_bounds[2]),
+                                 frames.index(roi.spatial_bounds[0])) for roi in rois}
+        assert grid_cells(rois, shown) == expected, f"drawn {drawn}, shown {shown}"
 
 
 # -- the window -------------------------------------------------------------------------

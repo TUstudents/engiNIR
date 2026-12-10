@@ -221,7 +221,15 @@ class FalseColorCanvas(QWidget):
 
     @property
     def view_box(self) -> ViewBox:
-        """The image's view; the Sensor frame and the Spatial profile follow its rows."""
+        """The image's pyqtgraph :class:`~pyqtgraph.ViewBox`.
+
+        For the mouse mode (``setMouseMode(view_box.PanMode)`` or ``RectMode``
+        to zoom into a drawn rectangle) and to read the shown direction
+        (``xInverted()``, ``yInverted()``). Change the orientation with
+        :meth:`set_orientation`, not by inverting the box, and fit the image
+        with :meth:`reset_view`. The viewer's Sensor frame and Spatial profile
+        follow its rows.
+        """
         return self._view
 
     def reset_view(self) -> None:

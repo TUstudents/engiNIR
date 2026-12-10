@@ -499,6 +499,8 @@ def plot_image_map(
     ax: Axes | None = None,
     *,
     colorbar_label: str = "",
+    flip_frames: bool = False,
+    flip_rows: bool = False,
     **kwargs: Any,
 ) -> Axes:
     """Show a map of predicted values, optionally over an RGB image.
@@ -506,8 +508,11 @@ def plot_image_map(
     Parameters
     ----------
     y_map:
-        Predicted values, shape ``(rows, cols)``. ``NaN`` marks pixels without
-        a prediction (e.g. background) and is drawn transparent.
+        Predicted values, shape ``(rows, cols)``, drawn with row 0 on top and
+        column 0 on the left. ``NaN`` marks pixels without a prediction (e.g.
+        background) and is drawn transparent. To draw a push-broom scan as the
+        viewer does (frames across, rows down), pass its ``(frames, rows)``
+        map transposed, e.g. ``prediction.map.T``.
     background_rgb:
         Optional RGB composite of the same scene, shape ``(rows, cols, 3)``,
         drawn underneath at reduced opacity. Values outside ``[0, 1]`` are
@@ -520,6 +525,12 @@ def plot_image_map(
         Axes to draw on; a new figure is created if ``None``.
     colorbar_label:
         Label of the colorbar (e.g. the predicted property and unit).
+    flip_frames, flip_rows:
+        Reverse the columns (right to left) and the rows (bottom to top): a
+        scan's display orientation (:attr:`enginir.Dataset.flip_frames`,
+        :attr:`~enginir.Dataset.flip_rows`) for a map given as
+        ``(rows, frames)``. Only the axes run reversed; the background follows
+        and the pixel coordinates stay as recorded, as in the viewer.
     **kwargs:
         Passed to :meth:`~matplotlib.axes.Axes.imshow` for ``y_map``.
 
@@ -548,6 +559,10 @@ def plot_image_map(
                                 "alpha": 0.85 if background_rgb is not None else 1.0, **kwargs})
     ax.figure.colorbar(image, ax=ax, fraction=0.046, pad=0.04, label=colorbar_label)
     ax.set(xlabel="Column", ylabel="Row", title=title)
+    if flip_frames:
+        ax.invert_xaxis()
+    if flip_rows:
+        ax.invert_yaxis()
     return ax
 
 

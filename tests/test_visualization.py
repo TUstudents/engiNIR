@@ -125,6 +125,22 @@ def test_plot_image_map_draws_nan_pixels_transparent():
         plot_image_map(np.full((3, 3), np.inf))
 
 
+def test_plot_image_map_reverses_its_axes_as_a_scan_is_shown():
+    y_map = RNG.random((4, 6))  # (rows, frames), as the viewer draws a scan
+
+    def directions(**flags) -> tuple[bool, bool]:
+        ax = plot_image_map(y_map, **flags)
+        (x0, x1), (y0, y1) = ax.get_xlim(), ax.get_ylim()
+        return x0 < x1, y0 > y1  # frames to the right, rows down
+
+    assert directions() == (True, True)
+    assert directions(flip_frames=True) == (False, True)
+    assert directions(flip_rows=True) == (True, False)
+    assert directions(flip_frames=True, flip_rows=True) == (False, False)
+
+    _close_all()
+
+
 def test_plot_image_map_rescales_backgrounds_outside_unit_range():
     background = RNG.random((6, 7, 3)) * 2.0 - 0.5
     ax = plot_image_map(RNG.random((6, 7)), background_rgb=background)

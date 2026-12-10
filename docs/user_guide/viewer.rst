@@ -242,7 +242,10 @@ lays out equal ROIs in pixels, with x along frames and y along rows:
 - **Number**: columns (x) and rows (y).
 - **ROI size**: the width and height of every ROI. Choose it smaller than a
   well to keep sample edges out.
-- **Origin**: the frame and row of the first ROI's top-left corner (A1).
+- **Origin**: the smallest frame and row of the grid, which is the top-left
+  corner of the first ROI (A1). On a dataset shown flipped, A1 is the
+  top-left ROI as shown and the origin stays the grid's smallest frame and
+  row (see **Display** in Add Dataset, below).
 - **Spacing**: the gap between neighboring ROIs; the dialog shows the
   resulting pitch and the frames and rows the grid covers.
 - **Names**: a pattern from the list (``{name}-{row}{column:02d}`` gives
@@ -615,13 +618,15 @@ left/right**, **Flip top/bottom**; both turn the image 180°) shows the dataset
 as you see the tray, and **Project > Dataset Orientation...** changes it
 later. Only the display changes: the image, its ROIs, the sensor frame and
 spatial profile, the Project ROIs tiles and the prediction maps are shown
-flipped, while the file, ROIs, models, predictions and CSV exports keep the
-recorded frames and rows, and so do the axis numbers and the readout in the
-status line (a flipped axis runs right to left or bottom to top). An ROI grid
-names its cells as shown, so A1 is the top-left sample on screen. New
-datasets start from **Edit > Preferences** (Data and paths, "New datasets");
-a scan added from **Predict** starts as the model's calibration datasets are
-shown, when they agree.
+flipped, and so are their PNG and SVG exports, while the file, ROIs, models,
+predictions and CSV exports keep the recorded frames and rows, and so do the
+axis numbers and the readout in the status line (a flipped axis runs right to
+left or bottom to top). An ROI grid names its cells as shown, so A1 is the
+top-left sample on screen; a grid drawn before its dataset was flipped keeps
+its names, and the mosaic places its tiles as shown. New datasets start from
+**Edit > Preferences** (Data and paths, "New datasets"); a scan added from
+**Predict** starts as the model's calibration datasets are shown, when they
+agree.
 
 While a dataset is read, the status bar shows how much of an HDF5 file is
 read ("Loading dataset: stream_hsi.h5 (40 %)"); on a slow network drive a

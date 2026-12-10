@@ -293,8 +293,9 @@ Many samples in one dataset (a tray) may be created as a grid:
 
 - the grid is explicit geometry in image pixels: the number of rows and
   columns, the ROI size (width along frames, height along rows), the origin
-  (frame and row of the first ROI's top-left pixel) and the spacing between
-  neighboring ROIs; all ROIs of a grid have the same size and never overlap
+  (the grid's smallest frame and row: the first ROI's top-left pixel on a
+  dataset not shown flipped) and the spacing between neighboring ROIs; all
+  ROIs of a grid have the same size and never overlap
 - the user also chooses the empty positions and a name pattern (selectable
   presets or a custom pattern) and the order
 - every created ROI lies inside the image; positions marked empty may lie

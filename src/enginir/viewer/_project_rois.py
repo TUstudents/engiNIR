@@ -125,15 +125,20 @@ def grid_cells(members: list[TrainingROI], flips: tuple[bool, bool] = (False, Fa
     shown); otherwise rows in scan order: ROIs whose rows overlap the first ROI
     of a row join it, ordered along the frames, both as shown (``flips``: the
     dataset's ``flip_frames`` and ``flip_rows``).
+
+    A grid drawn while its dataset was shown otherwise keeps its names, and
+    its places are mirrored to the dataset as shown now
+    (:func:`_shown_positions`).
     """
     cells = {roi.roi_id: _position_cell((roi.provenance or {}).get("grid_position"))
              for roi in members}
-    if all(cell is not None for cell in cells.values()) \
-            and len(set(cells.values())) == len(cells):
-        found = [cell for cell in cells.values() if cell is not None]
-        top, left = min(r for r, _c in found), min(c for _r, c in found)
-        return {roi_id: (cell[0] - top, cell[1] - left)
-                for roi_id, cell in cells.items() if cell is not None}
+    found = {roi_id: cell for roi_id, cell in cells.items() if cell is not None}
+    if len(found) == len(cells) and len(set(found.values())) == len(found):
+        bounds = {roi.roi_id: roi.spatial_bounds for roi in members}
+        found = _shown_positions(found, bounds, axis=0, flipped=flips[1])
+        found = _shown_positions(found, bounds, axis=1, flipped=flips[0])
+        top, left = min(r for r, _c in found.values()), min(c for _r, c in found.values())
+        return {roi_id: (row - top, column - left) for roi_id, (row, column) in found.items()}
     rows: list[list[TrainingROI]] = []
     for roi in sorted(members, key=lambda r: (r.spatial_bounds[2], r.spatial_bounds[0])):
         if rows:
@@ -147,6 +152,33 @@ def grid_cells(members: list[TrainingROI], flips: tuple[bool, bool] = (False, Fa
     return {roi.roi_id: (i, j) for i, row in enumerate(rows)
             for j, roi in enumerate(sorted(row, key=lambda r: r.spatial_bounds[0],
                                            reverse=flips[0]))}
+
+
+def _shown_positions(cells: dict[str, tuple[int, int]],
+                     bounds: Mapping[str, tuple[int, int, int, int]], *, axis: int,
+                     flipped: bool) -> dict[str, tuple[int, int]]:
+    """Grid positions along ``axis`` (0: rows, 1: columns) as the dataset is shown now.
+
+    A grid counts its positions as its dataset was shown when it was drawn
+    (``roi_grid(flip_frames=, flip_rows=)``). How is read from the geometry
+    already loaded: the first position lying at larger frames (rows) than the
+    last means the grid was drawn flipped on that axis. When that differs from
+    ``flipped`` (the dataset's flag now), the positions are mirrored. One
+    position on the axis leaves nothing to tell or mirror. ROIs of two grids
+    drawn in different orientations get one answer; redrawing a grid places
+    and names it as shown.
+    """
+    first = min(cells, key=lambda roi_id: cells[roi_id][axis])
+    last = max(cells, key=lambda roi_id: cells[roi_id][axis])
+    end = cells[last][axis]
+    if cells[first][axis] == end:
+        return cells
+    start = 2 if axis == 0 else 0  # r0 for rows, f0 for columns (f0, f1, r0, r1)
+    drawn_flipped = bounds[first][start] > bounds[last][start]
+    if drawn_flipped == flipped:
+        return cells
+    return {roi_id: (end - row, column) if axis == 0 else (row, end - column)
+            for roi_id, (row, column) in cells.items()}
 
 
 def shown_patch(patch: np.ndarray, flips: tuple[bool, bool]) -> np.ndarray:

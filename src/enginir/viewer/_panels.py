@@ -384,7 +384,8 @@ class _ImagePanel(_PanelBase):
             ax.axhline(self._crosshair[1], color="yellow", linewidth=0.8)
             (x0, x1), (y0, y1) = self._view.viewRange()
             ax.set_xlim(x0, x1)
-            ax.set_ylim(y1, y0)  # rows grow downwards, as on screen
+            # The rows as on screen: down, or up on a dataset shown flipped (linked rows).
+            ax.set_ylim((y1, y0) if self._view.yInverted() else (y0, y1))
         ax.set_xlabel(self._x_label, color=colors["fg"])
         ax.set_ylabel(self._y_label, color=colors["fg"])
         fig.tight_layout()
@@ -667,7 +668,7 @@ class SpatialProfilePanel(_PanelBase):
                          metadata=self._metadata("frame", "band"))
 
     def print_figure(self) -> Figure:
-        """The shown profile (upright, rows down) redrawn in the print colors."""
+        """The shown profile (upright, rows as on screen) redrawn in the print colors."""
         colors = print_colors()
         fig = Figure(figsize=(max(self.width(), 200) / 100, max(self.height(), 150) / 100),
                      facecolor=colors["bg"])
@@ -680,7 +681,9 @@ class SpatialProfilePanel(_PanelBase):
             scale = rows[1] if rows.size > 1 else 1.0
             ax.axhline(self._state.row * scale, color="red", linewidth=1.2)
             (_x0, _x1), (y0, y1) = self._view.viewRange()
-            ax.set_ylim(y1 * scale, y0 * scale)  # rows grow downwards, as on screen
+            # The rows as on screen: down, or up on a dataset shown flipped (linked rows).
+            low, high = y0 * scale, y1 * scale
+            ax.set_ylim((high, low) if self._view.yInverted() else (low, high))
         value_label, row_label = self.axis_labels()
         ax.set_xlabel(value_label, color=colors["fg"])
         ax.set_ylabel(row_label, color=colors["fg"])

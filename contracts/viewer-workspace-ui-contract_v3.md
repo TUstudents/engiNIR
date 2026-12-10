@@ -465,7 +465,10 @@ Required visual elements:
 - spectral profile
 - ROI mosaic: one tile per stored ROI, grouped by dataset, with name and
   current target value; tiles in a compact grid (ROI grid positions, else
-  scan order) or at their scan positions; text in mosaic units in reserved
+  scan order) or at their scan positions; both as the dataset is shown now:
+  a grid drawn while its dataset was shown otherwise keeps its names, its
+  places are mirrored to match, read from its positions against its bounds
+  (decided 2026-12-10, 1.9.1); text in mosaic units in reserved
   room, so it never covers a tile; columns wide enough for the labels of
   narrow tiles (up to 14 characters); the blocks beside each other in as
   many columns as fill the view's shape best (one in a narrow view); outlines in the value color of the ROI
@@ -979,8 +982,9 @@ Each plot is shown in its own plot panel with a header. The header contains:
 Every plot panel offers these exports:
 
 - **PNG** at 300 dpi or more, and **SVG**:
-  - The export contains the same data and the current axis limits as the
-    panel.
+  - The export contains the same data, the current axis limits and the
+    axis directions as the panel (a dataset shown flipped is exported
+    flipped; decided 2026-12-10, 1.9.1).
   - It is rendered in a print style (light background, dark text), whatever
     the screen theme.
 - **CSV** of the plotted data, exactly as drawn: one row per point, bin or
@@ -1056,7 +1060,8 @@ in the viewer and on the line.
   `set_orientation`, `PredictionMapWidget.show_maps(..., flip_frames=,
   flip_rows=)`, and `roi_grid(..., flip_frames=, flip_rows=)` for cell names
   as shown; arrays, cells, clicks, `cell_hovered` and `hovered` keep recorded
-  frames and rows
+  frames and rows; `FalseColorCanvas.view_box` (the pyqtgraph view: mouse
+  mode, shown direction) is public since 1.9.1
 - `enginir.viewer` exports `apply_theme`, `theme_tokens`, `value_colormap`,
   `heat_colormap`, `PredictionMapWidget` and `FalseColorCanvas`; `enginir`
   exports `false_color_image` (Qt-free). These names and the members listed

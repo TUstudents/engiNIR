@@ -197,6 +197,9 @@ so ``A01`` is the top-left sample as shown:
    cells = roi_grid(n_rows=4, n_columns=5, size=(60, 40), origin=(20, 10),
                     flip_frames=scan.flip_frames, flip_rows=scan.flip_rows)
 
+A map drawn with :func:`~enginir.visualization.plot_image_map` takes the same
+flags (with the map as ``(rows, frames)``, e.g. ``prediction.map.T``).
+
 A scan that was moved or renamed is pointed at its new place with
 ``dataset.locate(new_path)``. The file is accepted only if it is the same
 scan (format, shape, wavelengths, and the stored pixels of every ROI);

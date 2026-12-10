@@ -80,7 +80,7 @@ class GridGeometryForm(QWidget):
         for row, (label, x, y) in enumerate((
                 ("Number:", "n_columns", "n_rows"),
                 ("ROI size:", "width", "height"),
-                ("Origin (first ROI):", "origin_x", "origin_y"),
+                ("Origin:", "origin_x", "origin_y"),
                 ("Spacing between ROIs:", "spacing_x", "spacing_y")), start=1):
             grid.addWidget(QLabel(label), row, 0)
             grid.addWidget(self._spins[x], row, 1)
