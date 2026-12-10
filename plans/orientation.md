@@ -1,7 +1,7 @@
 # 1.9.0: a dataset's display orientation (flips)
 
 Status: planned 2026-12-09 from the user's request of the same day; built
-2026-12-09 on branch `orientation`. Decisions
+2026-12-09 on branch `orientation`; released in 1.9.0 (2026-12-10). Decisions
 (user, 2026-12-09):
 
 - the orientation is a **display setting** of a dataset: the raw cube, ROI bounds and

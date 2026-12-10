@@ -1,6 +1,13 @@
 # Changelog
 
-## Unreleased
+## 1.9.0 (2026-12-10)
+
+A dataset can be shown as the samples look to the operator: flipped left/right
+and/or top/bottom. Display only: the data, ROIs, models, predictions and exports
+keep the recorded frames and rows. No change of the file format (`enginir-1.7`;
+two optional dataset attributes); contract changes in project-schema,
+project-dataset-attachment, roi-target and viewer-workspace-ui. Existing projects
+and calls behave as before.
 
 ### Added
 
@@ -22,9 +29,11 @@
   flip_rows=)`, `FalseColorCanvas.set_orientation` and
   `PredictionMapWidget.show_maps(..., flip_frames=, flip_rows=)`.
 
-The project file gains two optional dataset attributes, stored only when set;
-the format stays `enginir-1.7`. engiNIR 1.8.x opens such a project, logs that
-it ignores the unknown fields and shows the datasets unflipped.
+### Compatibility
+
+- The project file gains two optional dataset attributes, stored only when set.
+  engiNIR 1.8.x opens such a project, logs that it ignores the unknown fields and
+  shows the datasets unflipped.
 
 ## 1.8.8 (2026-12-09)
 
