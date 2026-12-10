@@ -58,7 +58,7 @@ from ..io import file_format
 from ..io import is_band_numbers
 from ..prediction import spectral_axis_in_nm
 from ._inspector import ProjectInspector, binning_text
-from ._data_files import AddDataFileDialog, SetWavelengthsDialog
+from ._data_files import AddDataFileDialog, DatasetOrientationDialog, SetWavelengthsDialog
 from ._project_rois import ProjectRoisView
 from ._roi_table import RoiTableWidget
 from ._bottom_panels import ChecksPanel, ModelsPanel, verdict_mark
@@ -1367,6 +1367,7 @@ class HSIViewer(QMainWindow):
         # The data files are looked up in the background.
         self.project_state.project_loaded.connect(self._look_up_data_files)
         self.project_state.datasets_changed.connect(self._look_up_data_files)
+        self.project_state.datasets_changed.connect(self._apply_canvas_orientation)
         self._project_browser.itemDoubleClicked.connect(self._on_browser_item_activated)
         self._eda_view.roi_table_requested.connect(self.show_roi_table)
         self._eda_view.dataset_needed.connect(self.add_rois_on)
@@ -1958,6 +1959,10 @@ class HSIViewer(QMainWindow):
         act = _add_required_action(m, "Rename Dataset...")
         act.setToolTip(wrap_tooltip("A short name for a dataset, shown instead of its file name"))
         act.triggered.connect(lambda: self.name_dataset())
+        act = _add_required_action(m, "Dataset Orientation...")
+        act.setToolTip(wrap_tooltip("Show a dataset flipped left/right or top/bottom, as the "
+                                    "samples look to you; only the display changes"))
+        act.triggered.connect(lambda: self.orient_dataset())
         act = _add_required_action(m, "Set Wavelengths...")
         act.setToolTip(wrap_tooltip("Wavelengths from a table for datasets whose files have none"))
         act.triggered.connect(lambda: self.set_wavelengths())
@@ -2563,7 +2568,8 @@ class HSIViewer(QMainWindow):
     # ------------------------------------------------------------------
 
     def add_data_file(self, path: str | None = None, *,
-                      trained_with: str | None = None, binning: int = 1) -> str | None:
+                      trained_with: str | None = None, binning: int = 1,
+                      flips: tuple[bool, bool] | None = None) -> str | None:
         """Add a data file to the project with its reference correction, then show it.
 
         A file that is already registered is shown directly. Returns the
@@ -2594,7 +2600,7 @@ class HSIViewer(QMainWindow):
             path, header, state.datasets,
             {dataset_id: reference_correction for dataset_id in state.datasets
              if (reference_correction := state.active_reference_correction(dataset_id)) is not None},
-            trained_with=trained_with, binning=binning, parent=self)
+            trained_with=trained_with, binning=binning, flips=flips, parent=self)
         if dialog.exec() != QDialog.DialogCode.Accepted or dialog.request is None:
             return None
         request = dialog.request
@@ -3124,6 +3130,40 @@ class HSIViewer(QMainWindow):
             return False
         return True
 
+    def orient_dataset(self, dataset_id: str | None = None) -> bool:
+        """Project > Dataset Orientation: show a dataset flipped, as the samples look."""
+        state = self.project_state
+        if not state.datasets:
+            QMessageBox.information(self, "Dataset orientation", "The project has no dataset.")
+            return False
+        if dataset_id is None:  # the shown dataset, the only one, or the one chosen
+            shown = self._eda_view.shown_dataset_id()
+            dataset_id = (shown if shown in state.datasets
+                          else next(iter(state.datasets)) if len(state.datasets) == 1
+                          else self._choose_dataset("Dataset orientation", "Dataset:",
+                                                    list(state.datasets), shown))
+            if dataset_id is None:
+                return False
+        ref = state.datasets[dataset_id]
+        dialog = DatasetOrientationDialog(state.data_file_label(dataset_id), ref.flip_frames,
+                                          ref.flip_rows, parent=self)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return False
+        if dialog.flips == (ref.flip_frames, ref.flip_rows):
+            return True
+        state.set_dataset_orientation(dataset_id, flip_frames=dialog.flips[0],
+                                      flip_rows=dialog.flips[1])
+        return True
+
+    def _apply_canvas_orientation(self, *_args: Any) -> None:
+        """Show the image as its dataset says (display only; recorded coordinates)."""
+        eda = getattr(self, "_eda_view", None)  # the canvas is built before Explore
+        shown = None if eda is None else eda.shown_dataset_id()
+        dataset = self.project_state.datasets.get(shown or "")
+        self._canvas.set_orientation(
+            flip_frames=dataset is not None and dataset.flip_frames,
+            flip_rows=dataset is not None and dataset.flip_rows)
+
     def name_dataset(self, dataset_id: str | None = None) -> bool:
         """Project > Rename Dataset: give a dataset a short display name ("Layer 7")."""
         from PyQt6.QtWidgets import QInputDialog
@@ -3154,6 +3194,7 @@ class HSIViewer(QMainWindow):
             self._canvas.clear_image()
             return
         try:
+            self._apply_canvas_orientation()
             self._canvas.set_image(self._false_colour_rgb())
         except Exception:
             # The rest of the viewer stays usable; the log keeps the reason the canvas is empty.
@@ -3478,7 +3519,21 @@ class HSIViewer(QMainWindow):
         note = self._prediction_view._training_reference_correction(model_run)
         domain = self.project_state.signal_domains.get(model_run.signal_domain_id)
         return self.add_data_file(trained_with=note,
-                                  binning=1 if domain is None else domain.binning)
+                                  binning=1 if domain is None else domain.binning,
+                                  flips=self._calibration_flips(model_run.sample_set_id))
+
+    def _calibration_flips(self, sample_set_id: str) -> tuple[bool, bool] | None:
+        """How the model's calibration datasets are shown, when they all agree; else
+        ``None`` (Add Dataset then starts from Preferences)."""
+        state = self.project_state
+        sample_set = state.sample_sets.get(sample_set_id)
+        if sample_set is None:
+            return None
+        flips = {(dataset.flip_frames, dataset.flip_rows)
+                 for roi_id in sample_set.roi_ids
+                 if (roi := state.rois.get(roi_id)) is not None
+                 and (dataset := state.datasets.get(roi.dataset_id)) is not None}
+        return flips.pop() if len(flips) == 1 else None
 
     def _release_minimum_size(self) -> None:
         """Let the compositor choose the window size, whatever the docks' minimums.

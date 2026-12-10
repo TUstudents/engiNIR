@@ -116,12 +116,15 @@ def _position_cell(position: Any) -> tuple[int, int] | None:
     return row - 1, int(digits) - 1
 
 
-def grid_cells(members: list[TrainingROI]) -> dict[str, tuple[int, int]]:
+def grid_cells(members: list[TrainingROI], flips: tuple[bool, bool] = (False, False)
+               ) -> dict[str, tuple[int, int]]:
     """Row and column of each ROI of one data file in the compact grid.
 
     The ROI grid's positions when every ROI has a distinct one (empty wells
-    keep their place, so B4 stays B4); otherwise rows in scan order: ROIs whose
-    rows overlap the first ROI of a row join it, ordered along the frames.
+    keep their place, so B4 stays B4; a grid names its cells as its dataset is
+    shown); otherwise rows in scan order: ROIs whose rows overlap the first ROI
+    of a row join it, ordered along the frames, both as shown (``flips``: the
+    dataset's ``flip_frames`` and ``flip_rows``).
     """
     cells = {roi.roi_id: _position_cell((roi.provenance or {}).get("grid_position"))
              for roi in members}
@@ -139,8 +142,20 @@ def grid_cells(members: list[TrainingROI]) -> dict[str, tuple[int, int]]:
                 rows[-1].append(roi)
                 continue
         rows.append([roi])
+    if flips[1]:
+        rows.reverse()  # the last recorded rows are shown on top
     return {roi.roi_id: (i, j) for i, row in enumerate(rows)
-            for j, roi in enumerate(sorted(row, key=lambda r: r.spatial_bounds[0]))}
+            for j, roi in enumerate(sorted(row, key=lambda r: r.spatial_bounds[0],
+                                           reverse=flips[0]))}
+
+
+def shown_patch(patch: np.ndarray, flips: tuple[bool, bool]) -> np.ndarray:
+    """A tile ``(frames, rows, ...)`` as its dataset is shown (a view, no copy)."""
+    if flips[0]:
+        patch = patch[::-1]
+    if flips[1]:
+        patch = patch[:, ::-1]
+    return patch
 
 
 #: Width of a label character in units of the label height (proportional fonts).
@@ -162,7 +177,8 @@ def _fitted_text(metrics: QFontMetricsF, text: str, width: float) -> str:
 
 def mosaic_layout(rois: list[TrainingROI], file_names: Mapping[str, str],
                   mode: str = GRID, *, label_chars: int = 0,
-                  aspect: float | None = None) -> MosaicLayout:
+                  aspect: float | None = None,
+                  flips: Mapping[str, tuple[bool, bool]] | None = None) -> MosaicLayout:
     """Lay out the ROIs, one block per data file with a header each.
 
     The blocks are stacked down; with ``aspect`` (width / height of the view)
@@ -176,7 +192,10 @@ def mosaic_layout(rois: list[TrainingROI], file_names: Mapping[str, str],
     tile keeps its size in pixels. ``SCAN``: each ROI at its frame (x) and row
     (y) in its data file. Room for the header above a block and for the labels
     below each tile is reserved in the same units, so text never covers tiles.
+    ``flips`` (per dataset id: ``flip_frames``, ``flip_rows``) places a data
+    file's ROIs as the dataset is shown.
     """
+    flips = flips or {}
     by_file: dict[str, list[TrainingROI]] = {}
     for roi in rois:
         by_file.setdefault(roi.dataset_id, []).append(roi)
@@ -192,19 +211,23 @@ def mosaic_layout(rois: list[TrainingROI], file_names: Mapping[str, str],
     blocks: list[tuple[str, dict[str, tuple[float, float, float, float]], float, float]] = []
     for dataset_id in sorted(by_file, key=lambda d: file_names.get(d, d).lower()):
         members = by_file[dataset_id]
+        flip_frames, flip_rows = flips.get(dataset_id, (False, False))
         places: dict[str, tuple[float, float, float, float]] = {}
         y = header_band
         if mode == SCAN:
             top = min(roi.spatial_bounds[2] for roi in members)
             bottom = max(roi.spatial_bounds[3] for roi in members)
+            width = max(float(roi.spatial_bounds[1] + 1) for roi in members)
             for roi in members:
                 f0, f1, r0, r1 = roi.spatial_bounds
-                places[roi.roi_id] = (float(f0), y + r0 - top, float(f1 - f0 + 1),
+                # As shown: the last frames on the left, the last rows on top when flipped.
+                x = width - (f1 + 1) if flip_frames else float(f0)
+                offset = bottom - r1 if flip_rows else r0 - top
+                places[roi.roi_id] = (float(x), y + offset, float(f1 - f0 + 1),
                                       float(r1 - r0 + 1))
-            width = max(float(roi.spatial_bounds[1] + 1) for roi in members)
             y += bottom - top + 1 + label_band
         else:
-            cells = grid_cells(members)
+            cells = grid_cells(members, (flip_frames, flip_rows))
             n_rows = 1 + max(i for i, _j in cells.values())
             n_columns = 1 + max(j for _i, j in cells.values())
             for roi in members:
@@ -401,6 +424,7 @@ class RoiMosaic(QWidget):
         self.stretch_mode = SHARED
         self._view_button = self._make_view_button()
         self._rois: dict[str, TrainingROI] = {}
+        self._flips: dict[str, tuple[bool, bool]] = {}
         self._file_names: dict[str, str] = {}
         self._labels: dict[str, str] = {}
         self._values: dict[str, float | None] = {}
@@ -479,8 +503,11 @@ class RoiMosaic(QWidget):
 
     def set_rois(self, rois: list[TrainingROI], file_names: Mapping[str, str],
                  labels: Mapping[str, str],
-                 values: Mapping[str, float | None] | None = None) -> None:
-        """Lay out ``rois`` (tiles stay empty until :meth:`add_patches`)."""
+                 values: Mapping[str, float | None] | None = None,
+                 flips: Mapping[str, tuple[bool, bool]] | None = None) -> None:
+        """Lay out ``rois`` (tiles stay empty until :meth:`add_patches`); ``flips`` shows
+        each dataset's ROIs as the dataset is shown (per dataset id)."""
+        self._flips = dict(flips or {})
         self._patches = {k: v for k, v in self._patches.items() if k in {r.roi_id for r in rois}}
         self._rois = {roi.roi_id: roi for roi in rois}
         self._file_names = dict(file_names)
@@ -489,6 +516,10 @@ class RoiMosaic(QWidget):
         self._roi_files = {roi.roi_id: file_names.get(roi.dataset_id, roi.dataset_id)
                            for roi in rois}
         self._lay_out()
+
+    def _roi_flips(self, roi_id: str) -> tuple[bool, bool]:
+        roi = self._rois.get(roi_id)
+        return (False, False) if roi is None else self._flips.get(roi.dataset_id, (False, False))
 
     def _lay_out(self) -> None:
         self._plot.clear()
@@ -502,7 +533,7 @@ class RoiMosaic(QWidget):
         self._laid_out_aspect = self._view_aspect()
         self._layout = mosaic_layout(list(self._rois.values()), self._file_names,
                                      self.layout_mode, label_chars=chars,
-                                     aspect=self._laid_out_aspect)
+                                     aspect=self._laid_out_aspect, flips=self._flips)
         unit = self._layout.unit
         self._label_width = (_CHAR_WIDTH * unit * min(chars, _MAX_LABEL_CHARS)
                              if self.layout_mode == GRID else 0.0)
@@ -659,7 +690,7 @@ class RoiMosaic(QWidget):
         if old is not None:
             self._plot.removeItem(old)
         x, y, w, h = self._layout.places[roi_id]
-        rgb = _stretched(self._patches[roi_id], limits)
+        rgb = _stretched(shown_patch(self._patches[roi_id], self._roi_flips(roi_id)), limits)
         item = pg.ImageItem(np.transpose(rgb, (1, 0, 2)), axisOrder="row-major",
                             levels=(0.0, 1.0))
         item.setRect(QRectF(x, y, w, h))
@@ -759,6 +790,7 @@ class RoiMosaic(QWidget):
         groups = {roi_id: self._group(roi_id) for roi_id in self._patches}
         for roi_id, rgb in stretch_to_rgb(self._patches, groups).items():
             x, y, w, h = places[roi_id]
+            rgb = shown_patch(rgb, self._roi_flips(roi_id))
             ax.imshow(np.transpose(rgb, (1, 0, 2)), extent=(x, x + w, y + h, y),
                       interpolation="nearest")
         norm = value_norm(self._values.get(roi_id) for roi_id in places)
@@ -1064,7 +1096,10 @@ class ProjectRoisView(QWidget):
             return
         self._generation += 1
         rois = self._shown_rois()
-        self.mosaic.set_rois(rois, self._file_names(), self._labels(), self._values())
+        self.mosaic.set_rois(rois, self._file_names(), self._labels(), self._values(),
+                             flips={dataset_id: (dataset.flip_frames, dataset.flip_rows)
+                                    for dataset_id, dataset
+                                    in self.project_state.datasets.items()})
         self._spectra_stale = True
         self._load_next_tiles()
         self._compute_spectra()

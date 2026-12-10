@@ -436,6 +436,10 @@ Primary task:
 
 - move from raw dataset context to validated ROI selection
 
+Every spatial view shows the dataset in its display orientation
+(`project-dataset-attachment-contract_v3.md`, Display orientation): the axes
+run reversed, the ticks, readouts and clicks keep recorded frames and rows.
+
 Primary content region, as two tabs:
 
 1. `Dataset`: the spatial image of the shown dataset, with the ROI
@@ -1046,6 +1050,13 @@ such as a status window on a production line, show scans, layouts and
 predictions with the viewer's widgets, so a tablet looks and reads the same
 in the viewer and on the line.
 
+- a dataset's display orientation (decided 2026-12-09, 1.9.0): the widgets
+  take it as arguments, for scans that are not project datasets:
+  `FalseColorCanvas.set_image(rgb, flip_frames=, flip_rows=)` and
+  `set_orientation`, `PredictionMapWidget.show_maps(..., flip_frames=,
+  flip_rows=)`, and `roi_grid(..., flip_frames=, flip_rows=)` for cell names
+  as shown; arrays, cells, clicks, `cell_hovered` and `hovered` keep recorded
+  frames and rows
 - `enginir.viewer` exports `apply_theme`, `theme_tokens`, `value_colormap`,
   `heat_colormap`, `PredictionMapWidget` and `FalseColorCanvas`; `enginir`
   exports `false_color_image` (Qt-free). These names and the members listed

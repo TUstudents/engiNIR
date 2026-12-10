@@ -322,6 +322,31 @@ Required behavior:
   table has their band count, its fix opens Set Wavelengths with them and
   that table
 
+### Display orientation
+
+Decided 2026-12-09 (1.9.0): a push-broom scan's recorded order is not how the
+samples look to the operator, so a dataset may be **shown** mirrored, while
+its data stay as recorded.
+
+- two flags: `flip_frames` (frames run right to left) and `flip_rows` (rows
+  run bottom to top); both together turn the image 180°. No 90° rotation:
+  frames stay on x and rows on y
+- chosen in `Add Dataset...` (Display: Flip left/right, Flip top/bottom),
+  which starts from the Preferences ("New datasets"), or, opened from Predict,
+  from the model's calibration datasets when they are all shown alike;
+  `Project.add_dataset(path, flip_frames=, flip_rows=)`; changed later with
+  Project > `Dataset Orientation...` or `Dataset.set_orientation`
+- display only: the file, ROI bounds and pixels, references, models,
+  predictions, every library array and every CSV keep recorded frames and
+  rows; changing the flags changes nothing else and needs no refit
+- every spatial view shows the dataset so (the image and its ROIs and grid
+  preview, the sensor frame and spatial profile, the Project ROIs tiles and
+  their placement, the prediction maps, and their PNG/SVG exports) by
+  running its axes reversed; the axis ticks, the hover readout and the
+  clicks keep the recorded frame and row
+- the Preferences hold only the default for new datasets; a project opened
+  elsewhere shows its datasets as they say
+
 ### Binned datasets
 
 A dataset may average `k × k` blocks of frames and rows of its file, k in

@@ -43,6 +43,8 @@ any release. Apply the theme before creating the widgets.
    :no-members:
 
 .. automethod:: enginir.viewer.FalseColorCanvas.set_image
+.. automethod:: enginir.viewer.FalseColorCanvas.set_orientation
+.. autoproperty:: enginir.viewer.FalseColorCanvas.orientation
 .. automethod:: enginir.viewer.FalseColorCanvas.clear_image
 .. automethod:: enginir.viewer.FalseColorCanvas.reset_view
 .. automethod:: enginir.viewer.FalseColorCanvas.show_cells

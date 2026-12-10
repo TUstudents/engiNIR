@@ -316,7 +316,8 @@ scientific content. Writers enforce, per object:
 - a copy into another project (`Project.copy_model`, 1.8.6) keeps each object's
   id; an object the target has already is the same object when its attributes
   are equal, but for labels and locations (names, sample labels, ROI jobs, a
-  dataset's paths, label, wavelength table and active reference correction, a
+  dataset's paths, label, display orientation, wavelength table and active
+  reference correction, a
   model's retirement), and its arrays have the same shapes and dtypes (pixels
   are not compared: ids are random, a same id is the same origin); else the copy
   is refused before anything is written
@@ -349,6 +350,13 @@ Explicit exceptions, each already governed by its own contract rule:
   identity. Both may be updated after `Locate File...` has verified the
   file against the dataset and against the stored raw pixels of its ROIs
   (`project-dataset-attachment-contract_v3.md`, Missing and moved files)
+- `DatasetRecord.flip_frames`, `flip_rows`: how a dataset is shown (frames
+  right to left, rows bottom to top), display data like `label`: stored only
+  when set, a missing or malformed one reads `False`; changed in place only
+  by `save_dataset_orientation` (`Dataset.set_orientation`), never compared
+  by a re-save or a copy, and nothing else of the dataset, its ROIs or models
+  changes with them (decided 2026-12-09, 1.9.0; `project-dataset-attachment`,
+  Display orientation)
 - `DatasetRecord.label`: a short display name the user gives a dataset
   ("Layer 7"); a mutable name like every name, set by `Dataset.set_label`,
   shown instead of the file name where datasets are listed (engiNIR 1.6)

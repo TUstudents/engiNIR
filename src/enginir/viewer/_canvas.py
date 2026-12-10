@@ -111,6 +111,11 @@ class FalseColorCanvas(QWidget):
         self._hovered_cell = ""
         self._ignore_next_click = False
         self._selected_roi_id: str | None = None
+        #: The display orientation (a dataset's flip_frames, flip_rows): axes run reversed,
+        #: coordinates stay recorded frame and row.
+        self._flips = (False, False)
+        #: Every label with the bounds it names, placed at the shown top-left corner.
+        self._labels: list[tuple[pg.TextItem, tuple[int, int, int, int]]] = []
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -131,13 +136,22 @@ class FalseColorCanvas(QWidget):
     # Public API
     # ------------------------------------------------------------------
 
-    def set_image(self, rgb: np.ndarray) -> None:
+    def set_image(self, rgb: np.ndarray, *, flip_frames: bool | None = None,
+                  flip_rows: bool | None = None) -> None:
         """Display an RGB image.
 
         Parameters
         ----------
-        rgb : ndarray, shape (height, width, 3), float32 in [0, 1].
+        rgb : ndarray, shape (height, width, 3), float32 in [0, 1]
+            Rows by frames, in recorded order (as :func:`enginir.false_color_image`).
+        flip_frames, flip_rows : bool, optional
+            Show the frames right to left, the rows bottom to top (see
+            :meth:`set_orientation`); ``None`` keeps the current orientation.
         """
+        if flip_frames is not None or flip_rows is not None:
+            self.set_orientation(
+                flip_frames=self._flips[0] if flip_frames is None else bool(flip_frames),
+                flip_rows=self._flips[1] if flip_rows is None else bool(flip_rows))
         rgb_arr = np.asarray(rgb)
         if rgb_arr.size == 0:
             self.clear_image()
@@ -167,6 +181,43 @@ class FalseColorCanvas(QWidget):
         self._hline.setPos(row)
         self._vline.setVisible(True)
         self._hline.setVisible(True)
+
+    def set_orientation(self, *, flip_frames: bool, flip_rows: bool) -> None:
+        """Show the image mirrored, as the samples look to the operator.
+
+        ``flip_frames`` runs the frames right to left, ``flip_rows`` the rows
+        bottom to top (both: turned 180°); a dataset's
+        :attr:`~enginir.project.DatasetRecord.flip_frames` and ``flip_rows``.
+        Only the axes run reversed: the image, ROIs and cells keep their
+        recorded frames and rows, and so do the clicks, the drawn ROIs and
+        ``cell_hovered``. Labels stay at each outline's shown top-left corner.
+        """
+        flips = (bool(flip_frames), bool(flip_rows))
+        if flips == self._flips:
+            return
+        self._flips = flips
+        self._view.invertX(flips[0])
+        self._view.invertY(not flips[1])  # rows run down unless flipped
+        self._place_labels()
+
+    @property
+    def orientation(self) -> tuple[bool, bool]:
+        """``(flip_frames, flip_rows)`` of the shown image."""
+        return self._flips
+
+    def _label_corner(self, f0: int, f1: int, r0: int, r1: int) -> tuple[float, float]:
+        """The shown top-left corner of an outline (pixel ``i`` covers ``[i, i + 1]``)."""
+        return (f1 + 1 if self._flips[0] else f0), (r1 + 1 if self._flips[1] else r0)
+
+    def _add_label(self, text: pg.TextItem, bounds: tuple[int, int, int, int]) -> None:
+        text.setPos(*self._label_corner(*bounds))
+        self._labels.append((text, bounds))
+
+    def _place_labels(self) -> None:
+        self._labels = [(text, bounds) for text, bounds in self._labels
+                        if text.scene() is not None]
+        for text, bounds in self._labels:
+            text.setPos(*self._label_corner(*bounds))
 
     @property
     def view_box(self) -> ViewBox:
@@ -224,9 +275,9 @@ class FalseColorCanvas(QWidget):
             rect.removeHandle(handle)
         text = pg.TextItem(text=label, color=self._roi_color(selected=is_selected),
                            anchor=(0, 0), fill=self._label_fill())
-        text.setPos(f0, r0)
         self._plot.addItem(rect)
         self._plot.addItem(text)
+        self._add_label(text, (f0, f1, r0, r1))
         items = [rect, text]
         self._roi_items.extend(items)
         if roi_id is not None:
@@ -302,8 +353,8 @@ class FalseColorCanvas(QWidget):
         if label:
             text = pg.TextItem(text=cell.name, color=color, anchor=(0, 0),
                                fill=self._label_fill())
-            text.setPos(f0, r0)
             self._plot.addItem(text)
+            self._add_label(text, (f0, f1, r0, r1))
             items.append(text)
         return items
 
@@ -369,13 +420,15 @@ class FalseColorCanvas(QWidget):
             color = self._roi_color(selected=roi_id == self._selected_roi_id)
             ax.add_patch(Rectangle((f0, r0), f1 - f0 + 1, r1 - r0 + 1, fill=False,
                                    edgecolor=color, linewidth=1.2))
-            ax.text(f0, r0, entry.label, color=color, fontsize=7, va="top")
+            ax.text(*self._label_corner(f0, f1, r0, r1), entry.label, color=color,
+                    fontsize=7, va="top")
         if self._crosshair is not None and self._vline.isVisible():
             ax.axvline(self._crosshair[0], color="yellow", linewidth=0.8)
             ax.axhline(self._crosshair[1], color="yellow", linewidth=0.8)
         (x0, x1), (y0, y1) = self._view.viewRange()
-        ax.set_xlim(x0, x1)
-        ax.set_ylim(y1, y0)  # rows grow downwards, as on screen
+        # As on screen: rows grow downwards and frames to the right, unless flipped.
+        ax.set_xlim((x1, x0) if self._flips[0] else (x0, x1))
+        ax.set_ylim((y0, y1) if self._flips[1] else (y1, y0))
         ax.set_xlabel("Frame", color=colors["fg"])
         ax.set_ylabel("Row", color=colors["fg"])
         fig.tight_layout()

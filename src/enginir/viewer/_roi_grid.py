@@ -175,11 +175,13 @@ class RoiGridDialog(QDialog):
 
     def __init__(self, image_size: tuple[int, int], *, file: str, defaults: GridDefaults,
                  taken_names: Iterable[str] = (), prediction: bool = False,
-                 name: str = "", folder: str = "",
-                 parent: QWidget | None = None) -> None:
+                 name: str = "", folder: str = "", flip_frames: bool = False,
+                 flip_rows: bool = False, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setWindowTitle("Add ROI grid")
         self._image_size, self._file = image_size, file
+        #: The dataset's display orientation: rows and columns are counted as shown.
+        self._flips = {"flip_frames": bool(flip_frames), "flip_rows": bool(flip_rows)}
         self._name, self._folder = name, folder  # the values of {name} and {folder}
         #: Names of the project's ROIs. Names are labels: repeating one is allowed and only
         #: mentioned, because ROIs are told apart by id and data file.
@@ -308,7 +310,8 @@ class RoiGridDialog(QDialog):
         ok = self._buttons_box.button(QDialogButtonBox.StandardButton.Ok)
         geometry: dict[str, Any] = dict(
             n_rows=v.n_rows, n_columns=v.n_columns, size=(v.width, v.height),
-            origin=(v.origin_x, v.origin_y), spacing=(v.spacing_x, v.spacing_y))
+            origin=(v.origin_x, v.origin_y), spacing=(v.spacing_x, v.spacing_y),
+            **self._flips)
         # Quietly: a pattern being typed is not an error for the log (roi_grid logs one).
         planned, problem = _plan_roi_grid(
             **geometry, skip=self._skip, order=v.order, name_pattern=v.name_pattern,

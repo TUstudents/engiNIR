@@ -302,9 +302,16 @@ class _ImagePanel(_PanelBase):
         return int(np.argmin(np.abs(self._x_values - x)))
 
     def link_rows(self, view: ViewBox) -> None:
-        """Show the rows of ``view`` (zoom and pan follow it), e.g. the Spatial image's."""
+        """Show the rows of ``view`` (zoom and pan follow it), e.g. the Spatial image's,
+        running the same way (rows bottom to top on a dataset shown flipped)."""
         self._rows_linked = True
         self._view.setYLink(view)
+        self._follow_row_direction(view)
+        view.sigStateChanged.connect(self._follow_row_direction)
+
+    def _follow_row_direction(self, view: ViewBox) -> None:
+        if self._view.yInverted() != view.yInverted():
+            self._view.invertY(view.yInverted())
 
     @property
     def view_box(self) -> ViewBox:
@@ -568,9 +575,16 @@ class SpatialProfilePanel(_PanelBase):
         state.row_changed.connect(self._on_row_changed)
 
     def link_rows(self, view: ViewBox) -> None:
-        """Show the rows of ``view`` (zoom and pan follow it), e.g. the Spatial image's."""
+        """Show the rows of ``view`` (zoom and pan follow it), e.g. the Spatial image's,
+        running the same way (rows bottom to top on a dataset shown flipped)."""
         self._rows_linked = True
         self._view.setYLink(view)
+        self._follow_row_direction(view)
+        view.sigStateChanged.connect(self._follow_row_direction)
+
+    def _follow_row_direction(self, view: ViewBox) -> None:
+        if self._view.yInverted() != view.yInverted():
+            self._view.invertY(view.yInverted())
 
     @property
     def view_box(self) -> ViewBox:

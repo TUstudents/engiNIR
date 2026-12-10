@@ -275,7 +275,12 @@ def save_dataset_ref(
 ) -> None:
     """Save a dataset reference to ``/datasets/{dataset_id}``."""
     _save_object(path, "datasets", dataset_id, dataset_dict, "DatasetRecord", compression,
+                 mutable_fields=_DATASET_FLIPS,
                  child_members=frozenset({"reference_corrections", "active_reference_correction_id"}))
+
+
+#: A dataset's display orientation: labels, not content (project-schema contract §5).
+_DATASET_FLIPS = frozenset({"flip_frames", "flip_rows"})
 
 
 def save_reference_correction(
@@ -676,6 +681,26 @@ def save_dataset_label(path: PathLike, dataset_id: str, label: str) -> None:
     logger.info("Dataset '{}' named '{}' in {}", dataset_id, label, path)
 
 
+def save_dataset_orientation(path: PathLike, dataset_id: str, *, flip_frames: bool,
+                             flip_rows: bool) -> None:
+    """Set how a stored dataset is shown: frames right to left, rows bottom to top.
+
+    Display data like a label (``project-schema-contract_v3.md`` §5): only these two
+    attributes change; a flag that is not set is not stored.
+    """
+    with _open_project(path, writable=True) as f:
+        group = f["datasets"].get(dataset_id)
+        if not isinstance(group, h5py.Group):
+            log_and_raise("Unknown dataset '{}' in {}", dataset_id, path, error=KeyError)
+        for key, value in (("flip_frames", flip_frames), ("flip_rows", flip_rows)):
+            if value:
+                group.attrs[key] = True
+            elif key in group.attrs:
+                del group.attrs[key]
+    logger.info("Dataset '{}' shown with flip_frames={} and flip_rows={} in {}", dataset_id,
+                bool(flip_frames), bool(flip_rows), path)
+
+
 def save_model_run_name(path: PathLike, model_run_id: str, name: str) -> None:
     """Rename a stored model run; a name is a mutable label, not identity (§5)."""
     with _open_project(path, writable=True) as f:
@@ -764,8 +789,9 @@ _COPY_ORDER = ("targets", "recipes", "signal_domains", "datasets", "rois", "samp
 #: Fields that may differ between two stored copies of one object (labels, locations, the
 #: Set Wavelengths identity exception, a model's retirement): not compared by a copy.
 _COPY_MUTABLE = {
-    "datasets": frozenset({"label", "relative_path", "source_path", "wavelength_table",
-                           "wavelength_table_id", "wavelengths",
+    "datasets": frozenset({"label", "flip_frames", "flip_rows", "relative_path",
+                           "source_path", "wavelength_table", "wavelength_table_id",
+                           "wavelengths",
                            "active_reference_correction_id", "reference_corrections"}),
     "rois": frozenset({"name", "sample", "job", "wavelengths"}),
     "model_runs": frozenset({"name", "retired_at", "retired_reason", "retired_enginir"}),

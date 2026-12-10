@@ -442,6 +442,7 @@ class PredictionMapWidget(QWidget):
         style_axes(self._ax)
         # Each shown pixel covers ``step`` true frames and rows, starting at its index * step.
         extent = (-0.5, arr.shape[1] * step - 0.5, arr.shape[0] * step - 0.5, -0.5)
+        flip_frames, flip_rows = (bool(flag) for flag in payload.get("flips") or (False, False))
         self._shown_limits = view.given
         image = self._ax.imshow(
             arr, cmap=view.cmap, origin="upper", aspect="auto", interpolation="nearest",
@@ -475,8 +476,14 @@ class PredictionMapWidget(QWidget):
             self._ax.add_patch(Rectangle((f0 - 0.5, r0 - 0.5), f1 - f0 + 1, r1 - r0 + 1,
                                          fill=False, edgecolor=colors["fg"], linewidth=1.0,
                                          linestyle="--"))
-            self._ax.text(f0, r0 - 1, label, fontsize=7, color=colors["fg"], va="bottom",
-                          clip_on=True)
+            # At the outline's shown top-left corner, above it.
+            self._ax.text(f1 if flip_frames else f0, r1 + 1 if flip_rows else r0 - 1, label,
+                          fontsize=7, color=colors["fg"], va="bottom", clip_on=True)
+        # The dataset's display orientation: the axes run reversed, the data and the
+        # readout stay in recorded frames and rows.
+        x_low, x_high, y_bottom, y_top = extent
+        self._ax.set_xlim((x_high, x_low) if flip_frames else (x_low, x_high))
+        self._ax.set_ylim((y_top, y_bottom) if flip_rows else (y_bottom, y_top))
         self._set_title(f"± {100 * INTERVAL_LEVEL:.0f} % prediction interval{unit_suffix}"
                         if layer == "Prediction interval" else f"{layer} map{unit_suffix}")
         self._ax.set_xlabel("Frame", color=colors["fg"])
@@ -721,7 +728,8 @@ class PredictionMapWidget(QWidget):
                   color_range: tuple[float, float] | None = None,
                   excluded: np.ndarray | None = None,
                   regions: Sequence[Any] | None = None,
-                  limit_args: tuple[int, int, int] | None = None) -> None:
+                  limit_args: tuple[int, int, int] | None = None,
+                  flip_frames: bool = False, flip_rows: bool = False) -> None:
         """Show maps given as arrays, e.g. read back from a caller's own records.
 
         The map and its color bar keep their size and place when the layer
@@ -766,6 +774,12 @@ class PredictionMapWidget(QWidget):
             given), the levels outside the bar's range or too near another
             left out; the hover readout gives a pixel's level
             (:func:`~enginir.validation.dmodx_level`). ``None``: no level scale.
+        flip_frames, flip_rows:
+            Show the maps with the frames running right to left and the rows
+            bottom to top (a dataset's display orientation,
+            :meth:`enginir.Dataset.set_orientation`), as the samples look to the
+            operator. Only the axes run reversed: the arrays, the regions, the
+            hover readout and the CSV keep recorded frames and rows.
         """
         from ..io.project_store import _preview_step
 
@@ -828,6 +842,7 @@ class PredictionMapWidget(QWidget):
             "excluded": None if mask is None else np.ascontiguousarray(mask[::step, ::step]),
             "excluded_count": excluded_count,
             "regions": cells, "region_counts": True, "limit_args": limit_args,
+            "flips": (bool(flip_frames), bool(flip_rows)),
         })
 
     def clear(self, *, empty_reason: str = "") -> None:
@@ -1219,6 +1234,8 @@ class PredictionView(QWidget):
         self.project_state.target_assignments_changed.connect(self._recompute_if_results)
         self._results_project = project_state.project_path
         self.project_state.project_loaded.connect(self._on_project_loaded)
+        # A dataset's orientation (or name) is display data of the shown map.
+        self.project_state.datasets_changed.connect(self._on_display_changed)
         self._update_status()
 
     def _build_group(self) -> QGroupBox:
@@ -2001,6 +2018,9 @@ class PredictionView(QWidget):
         """Colour range (the training values), ROI outlines with their means, removal limit."""
         state = self.project_state
         extras: dict[str, Any] = {}
+        dataset = state.datasets.get(dataset_id)
+        if dataset is not None:  # shown as the dataset is (display orientation)
+            extras["flips"] = (dataset.flip_frames, dataset.flip_rows)
         run = state.model_runs.get(model_run_id)
         if run is not None and state.project is not None:
             from .._workflow import Model

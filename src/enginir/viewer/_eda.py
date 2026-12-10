@@ -586,7 +586,7 @@ class EDAView(QWidget):
     def open_roi_grid_dialog(self) -> None:
         """Lay out an ROI grid on the shown image and store its ROIs, all or none.
 
-        The dialog starts from Tools > ROI Grid Defaults every time; its
+        The dialog starts from ROI > ROI Grid Defaults every time; its
         changes apply to this grid only (ROI/target contract).
         """
         if self.project_state.project_path is None:
@@ -601,6 +601,8 @@ class EDAView(QWidget):
         dialog = RoiGridDialog((n_frames, height), file=pathlib.Path(cube_path).stem,
                                name="" if dataset is None else dataset.label,
                                folder=pathlib.Path(cube_path).parent.name,
+                               flip_frames=dataset is not None and dataset.flip_frames,
+                               flip_rows=dataset is not None and dataset.flip_rows,
                                defaults=load_grid_defaults(),
                                taken_names={roi.name
                                             for roi in self.project_state.rois.values()},

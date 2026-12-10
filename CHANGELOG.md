@@ -1,5 +1,31 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **A dataset's display orientation.** A push-broom scan is recorded along the
+  stage, which is often not how the tray looks to the operator. **Flip
+  left/right** and **Flip top/bottom** (both: turned 180°) show a dataset as
+  the samples are seen: in Add Dataset (starting from the new Preferences
+  setting "New datasets", or, from Predict, from the model's calibration
+  datasets) and later with **Project > Dataset Orientation...**. Display only:
+  the file, ROIs, models, predictions, arrays and CSVs keep the recorded
+  frames and rows, and so do the axis numbers and the readout. Every spatial
+  view follows: the image, the sensor frame and spatial profile, the Project
+  ROIs tiles and the prediction maps, and their PNG/SVG exports.
+- `Project.add_dataset(..., flip_frames=, flip_rows=)`,
+  `Dataset.set_orientation`, `Dataset.flip_frames`/`flip_rows`.
+- **ROI grids name their cells as shown:** on a flipped dataset A1 is the
+  top-left sample on screen; `roi_grid(..., flip_frames=, flip_rows=)`.
+- **For engiNIR-PRINT:** `FalseColorCanvas.set_image(..., flip_frames=,
+  flip_rows=)`, `FalseColorCanvas.set_orientation` and
+  `PredictionMapWidget.show_maps(..., flip_frames=, flip_rows=)`.
+
+The project file gains two optional dataset attributes, stored only when set;
+the format stays `enginir-1.7`. engiNIR 1.8.x opens such a project, logs that
+it ignores the unknown fields and shows the datasets unflipped.
+
 ## 1.8.8 (2026-12-09)
 
 The DModX levels on the prediction map, asked by engiNIR-PRINT, and an easier way

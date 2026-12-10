@@ -259,6 +259,8 @@ offset and microseconds, e.g. `2026-11-12T09:56:05.852000+00:00`.
 ├── @source_path
 ├── @relative_path           relative to the project file's folder, "/" separators; "" when not computable (display data)
 ├── @label                   the user's short name for the dataset; "" for none (display data, engiNIR 1.6; missing reads "")
+├── @flip_frames             True: shown with frames right to left; only when set (display data, engiNIR 1.9; missing reads False)
+├── @flip_rows               True: shown with rows bottom to top; only when set (display data, engiNIR 1.9; missing reads False)
 ├── @wavelength_table        name of the wavelength table that gave a file without wavelengths its axis; "" for none (display data, engiNIR 1.7.2; missing reads "")
 ├── @wavelength_table_id     the table's content id, "wlt-" and 16 hex digits; "" for none (display data, engiNIR 1.7.2)
 ├── @binning                 k: every read averages k × k blocks of frames and rows; only when above 1 (content, engiNIR 1.8; missing reads 1)

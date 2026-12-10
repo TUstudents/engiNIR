@@ -375,6 +375,19 @@ class ProjectState(QObject):
         self.datasets_changed.emit()
         self.saved.emit(f"Dataset named '{label}'" if label else "Dataset name removed")
 
+    def set_dataset_orientation(self, dataset_id: str, *, flip_frames: bool,
+                                flip_rows: bool) -> None:
+        """Set how a dataset is shown (display only; written behind like a name)."""
+        project = self._require_project("set_dataset_orientation", behind=True)
+        ref = self.datasets.get(dataset_id)
+        if ref is None:
+            log_and_raise("Unknown dataset '{}'", dataset_id, error=KeyError)
+        with self._behind(project):
+            Dataset(project, ref).set_orientation(flip_frames=flip_frames, flip_rows=flip_rows)
+        self._written()
+        self.datasets_changed.emit()
+        self.saved.emit(f"Orientation of {self.data_file_label(dataset_id)} saved")
+
     def set_dataset_wavelengths(self, dataset_ids: tuple[str, ...] | list[str],
                                 table: str) -> None:
         """Give datasets with band numbers, and their ROIs, the wavelengths of a table.

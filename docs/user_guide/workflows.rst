@@ -184,6 +184,19 @@ A file has one binning in a project. A model fitted on binned data bins a new
 scan the same way when it predicts it (``model.predict(path)``); a scan
 registered with another binning is refused.
 
+How a scan is **shown** is a separate, display-only setting: ``flip_frames``
+runs its frames right to left, ``flip_rows`` its rows bottom to top, so the
+viewer's image looks as the tray does to the operator. Every array, ROI bound
+and CSV stays in recorded order. An ROI grid can name its cells the same way,
+so ``A01`` is the top-left sample as shown:
+
+.. code-block:: python
+
+   scan = project.add_dataset("tray.h5", flip_frames=True)     # or later:
+   scan.set_orientation(flip_frames=True, flip_rows=False)
+   cells = roi_grid(n_rows=4, n_columns=5, size=(60, 40), origin=(20, 10),
+                    flip_frames=scan.flip_frames, flip_rows=scan.flip_rows)
+
 A scan that was moved or renamed is pointed at its new place with
 ``dataset.locate(new_path)``. The file is accepted only if it is the same
 scan (format, shape, wavelengths, and the stored pixels of every ROI);

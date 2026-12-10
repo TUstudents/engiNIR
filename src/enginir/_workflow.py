@@ -282,6 +282,8 @@ class Project:
         wavelength_table: str | os.PathLike[str] | WavelengthTable | None = None,
         name: str | None = None,
         binning: int | None = None,
+        flip_frames: bool | None = None,
+        flip_rows: bool | None = None,
     ) -> Dataset:
         """Register a data file with its reference correction.
 
@@ -336,6 +338,13 @@ class Project:
             one gets none). Fixed when the file is added: a file has one binning
             in a project. Reference frames (``dark_frames``, ``white_frames``)
             stay frames of the file as stored.
+        flip_frames, flip_rows:
+            How the dataset is shown: frames running right to left, rows running
+            bottom to top (both: turned 180°), so the image looks as the samples
+            do to the operator. Display only: pixels, ROI bounds and every array
+            stay in recorded order. ``None`` keeps a registered file's setting (a
+            new one is not flipped); the same as :meth:`Dataset.set_orientation`
+            afterwards.
 
         Returns
         -------
@@ -354,10 +363,18 @@ class Project:
             binning=binning)
         if name is not None and new_dataset:
             dataset = replace(dataset, label=str(name).strip())
+        if new_dataset:
+            dataset = replace(dataset, flip_frames=bool(flip_frames),
+                              flip_rows=bool(flip_rows))
         self._write_dataset(dataset, reference_correction, new_dataset, new_reference_correction)
         added = Dataset(self, self.workspace.datasets[dataset.dataset_id])
         if name is not None and not new_dataset and added.record.label != str(name).strip():
             added.set_label(str(name))  # a registered dataset: its mutable name
+        if not new_dataset and (flip_frames is not None or flip_rows is not None):
+            frames = added.flip_frames if flip_frames is None else bool(flip_frames)
+            rows = added.flip_rows if flip_rows is None else bool(flip_rows)
+            if (frames, rows) != (added.flip_frames, added.flip_rows):
+                added.set_orientation(flip_frames=frames, flip_rows=rows)
         return added
 
     def add_target(self, name: str, *, unit: str, value_type: str = "float",
@@ -1319,6 +1336,37 @@ class Dataset:
                        store.save_dataset_label,
                        project.path, self.record.dataset_id, label)
         self.record = replace(self.record, label=label)
+        ws.datasets[self.record.dataset_id] = self.record
+        return self
+
+    @property
+    def flip_frames(self) -> bool:
+        """Whether the dataset is shown with its frames running right to left."""
+        return self.record.flip_frames
+
+    @property
+    def flip_rows(self) -> bool:
+        """Whether the dataset is shown with its rows running bottom to top."""
+        return self.record.flip_rows
+
+    def set_orientation(self, *, flip_frames: bool, flip_rows: bool) -> Dataset:
+        """Set how the dataset is shown, so its image looks as the samples do.
+
+        ``flip_frames`` shows the frames right to left (mirrored left/right),
+        ``flip_rows`` the rows bottom to top (mirrored top/bottom); both turn
+        the image 180°. Display data like a name (project-schema contract §5):
+        pixels, ROI bounds, models and every array stay in recorded order, so
+        changing it changes nothing else.
+        """
+        for flag, value in (("flip_frames", flip_frames), ("flip_rows", flip_rows)):
+            if not isinstance(value, (bool, np.bool_)):
+                log_and_raise("{} must be True or False, got {!r}", flag, value)
+        project, ws = self.project, self.project.workspace
+        project._write("The dataset's orientation", store.save_dataset_orientation,
+                       project.path, self.record.dataset_id, flip_frames=bool(flip_frames),
+                       flip_rows=bool(flip_rows))
+        self.record = replace(self.record, flip_frames=bool(flip_frames),
+                              flip_rows=bool(flip_rows))
         ws.datasets[self.record.dataset_id] = self.record
         return self
 
@@ -2317,6 +2365,8 @@ def roi_grid(
     name: str = "",
     folder: str = "",
     image_size: tuple[int, int] | None = None,
+    flip_frames: bool = False,
+    flip_rows: bool = False,
 ) -> list[GridCell]:
     """Lay out a grid of equal ROIs (a tray of samples) in pixels.
 
@@ -2326,6 +2376,13 @@ def roi_grid(
     onwards for ``width`` frames, and rows ``origin_y + r * (height +
     spacing_y)`` onwards for ``height`` rows.
 
+    With ``flip_frames`` or ``flip_rows`` (a dataset shown mirrored,
+    :meth:`Dataset.set_orientation`), the grid covers the same pixels, but its
+    rows and columns are counted as shown: cell ``(0, 0)``, ``A01``, is the
+    top-left one on screen, i.e. the one at the largest frames with
+    ``flip_frames`` and at the largest rows with ``flip_rows``. ``skip`` and
+    ``order`` follow the shown positions too.
+
     Parameters
     ----------
     n_rows, n_columns:
@@ -2333,7 +2390,8 @@ def roi_grid(
     size:
         ``(width, height)`` of every ROI, in frames and rows.
     origin:
-        ``(x, y)`` of the first ROI's top-left pixel (frame, row).
+        ``(x, y)``, the smallest frame and row of the grid (the first ROI's
+        top-left pixel when the dataset is not flipped).
     spacing:
         ``(x, y)`` gap between neighbouring ROIs; ``0`` makes them touch.
     skip:
@@ -2356,6 +2414,10 @@ def roi_grid(
     image_size:
         ``(n_frames, height)`` of the image; every created cell must lie
         inside it.
+    flip_frames, flip_rows:
+        Count columns from the largest frame, rows from the largest row: the
+        dataset's display orientation (:attr:`Dataset.flip_frames`,
+        :attr:`Dataset.flip_rows`), so names read as the samples are seen.
 
     Returns
     -------
@@ -2364,7 +2426,7 @@ def roi_grid(
     cells, problem = _plan_roi_grid(
         n_rows=n_rows, n_columns=n_columns, size=size, origin=origin, spacing=spacing,
         skip=skip, order=order, name_pattern=name_pattern, file=file, name=name,
-        folder=folder, image_size=image_size)
+        folder=folder, image_size=image_size, flip_frames=flip_frames, flip_rows=flip_rows)
     if problem is not None:
         log_and_raise("{}", problem)
     return cells
@@ -2374,7 +2436,7 @@ def _plan_roi_grid(
     *, n_rows: int, n_columns: int, size: tuple[int, int], origin: tuple[int, int],
     spacing: tuple[int, int], skip: Iterable[tuple[int, int]], order: str,
     name_pattern: str, file: str, name: str, folder: str,
-    image_size: tuple[int, int] | None,
+    image_size: tuple[int, int] | None, flip_frames: bool = False, flip_rows: bool = False,
 ) -> tuple[list[GridCell], str | None]:
     """The cells of :func:`roi_grid`, or why there are none; logs nothing.
 
@@ -2399,6 +2461,10 @@ def _plan_roi_grid(
         return [], f"order must be 'rows' or 'columns', got {order!r}"
     grid = (f"{n_rows} x {n_columns}, size {width} x {height}, origin ({x0}, {y0}), "
             f"spacing ({gap_x}, {gap_y})")
+    shown = [label for label, flag in (("frames flipped", flip_frames),
+                                       ("rows flipped", flip_rows)) if flag]
+    if shown:  # named as shown: the same pixels, other names
+        grid += ", " + " and ".join(shown)
     skipped = {(int(r), int(c)) for r, c in skip}
     positions = [(r, c) for r in range(n_rows) for c in range(n_columns)]
     if order == "columns":
@@ -2407,7 +2473,10 @@ def _plan_roi_grid(
     for r, c in positions:
         if (r, c) in skipped:
             continue
-        f0, r0 = x0 + c * (width + gap_x), y0 + r * (height + gap_y)
+        # (r, c) is the position as shown; the pixels count from the recorded corner.
+        pc = n_columns - 1 - c if flip_frames else c
+        pr = n_rows - 1 - r if flip_rows else r
+        f0, r0 = x0 + pc * (width + gap_x), y0 + pr * (height + gap_y)
         try:
             cell_name = name_pattern.format(row=_row_letters(r), column=c + 1,
                                             n=len(cells) + 1, file=file,

@@ -304,8 +304,14 @@ Many samples in one dataset (a tray) may be created as a grid:
   origin 150, 64, spacing 214, 10); changes in the grid dialog apply to that
   grid only, unless the user makes them the defaults from the dialog
   (`Make defaults`)
+- on a dataset shown flipped (`project-dataset-attachment`, Display
+  orientation), the grid covers the same pixels but counts its rows and
+  columns as shown: `A1` is the cell at the operator's top-left
+  (`roi_grid(flip_frames=, flip_rows=)`); the origin stays the grid's
+  smallest frame and row, and empty positions and the order follow the shown
+  positions (decided 2026-12-09, 1.9.0)
 - each ROI's provenance records its grid position (e.g. `B4`) and the grid
-  geometry
+  geometry (with "frames flipped" / "rows flipped" when named so)
 - every cell becomes one `TrainingROI` with its own raw spectra, reference
   snapshot and provenance, exactly as a single ROI
 - the grid is validated completely before anything is written, and written

@@ -29,6 +29,7 @@ from matplotlib.figure import Figure
 from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtWidgets import (
     QButtonGroup,
+    QCheckBox,
     QComboBox,
     QDialog,
     QDialogButtonBox,
@@ -87,6 +88,9 @@ class DataFileRequest:
     name: str | None = None
     #: ``k`` to average ``k x k`` blocks of frames and rows on every read (1: none).
     binning: int = 1
+    #: How the dataset is shown: frames right to left, rows bottom to top.
+    flip_frames: bool = False
+    flip_rows: bool = False
 
     def add_dataset_kwargs(self) -> dict[str, Any]:
         """Keyword arguments for :meth:`enginir.Project.add_dataset` (besides the path)."""
@@ -94,7 +98,8 @@ class DataFileRequest:
                 "dark_frames": self.dark_frames, "white_frames": self.white_frames,
                 "references_from": self.references_from, "black_level": self.black_level,
                 "white_level": self.white_level, "wavelength_table": self.wavelength_table,
-                "name": self.name, "binning": self.binning}
+                "name": self.name, "binning": self.binning,
+                "flip_frames": self.flip_frames, "flip_rows": self.flip_rows}
 
 
 def saturation_level(meta: Mapping[str, Any], dtype: np.dtype) -> float | None:
@@ -173,6 +178,52 @@ class _ReferenceSource(QWidget):
         return None, (self._first.value(), self._last.value())
 
 
+def orientation_boxes(flip_frames: bool, flip_rows: bool) -> tuple[QWidget, QCheckBox, QCheckBox]:
+    """A row with "Flip left/right" and "Flip top/bottom", and its two checkboxes."""
+    row = QWidget()
+    layout = QHBoxLayout(row)
+    layout.setContentsMargins(0, 0, 0, 0)
+    frames, rows = QCheckBox("Flip left/right"), QCheckBox("Flip top/bottom")
+    frames.setChecked(bool(flip_frames))
+    rows.setChecked(bool(flip_rows))
+    for box in (frames, rows):
+        box.setToolTip(wrap_tooltip(
+            "Show the scan as the samples look to you; only the display changes, the "
+            "data, ROIs and models stay as recorded. Can be changed later (Project > "
+            "Dataset Orientation)."))
+        layout.addWidget(box)
+    layout.addStretch(1)
+    return row, frames, rows
+
+
+class DatasetOrientationDialog(QDialog):
+    """Project > Dataset Orientation: how one dataset is shown."""
+
+    def __init__(self, label: str, flip_frames: bool, flip_rows: bool,
+                 parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Dataset orientation")
+        layout = QFormLayout(self)
+        note = QLabel(f"How {label} is shown, so the image looks as the samples do. Only "
+                      "the display changes: the data, ROIs, models and exports stay as "
+                      "recorded, and the axes keep the recorded frame and row numbers.")
+        note.setWordWrap(True)
+        note.setStyleSheet(secondary_text_style())
+        layout.addRow(note)
+        row, self.flip_frames, self.flip_rows = orientation_boxes(flip_frames, flip_rows)
+        layout.addRow("Display:", row)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok
+                                   | QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addRow(buttons)
+
+    @property
+    def flips(self) -> tuple[bool, bool]:
+        """``(flip_frames, flip_rows)`` as chosen."""
+        return self.flip_frames.isChecked(), self.flip_rows.isChecked()
+
+
 class AddDataFileDialog(QDialog):
     """Choose the reference correction of a data file before it is added to the project."""
 
@@ -186,6 +237,7 @@ class AddDataFileDialog(QDialog):
         *,
         trained_with: str | None = None,
         binning: int = 1,
+        flips: tuple[bool, bool] | None = None,
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle("Add dataset")
@@ -231,6 +283,13 @@ class AddDataFileDialog(QDialog):
             row = QFormLayout()
             row.addRow("Binning:", self._binning)
             layout.addLayout(row)
+        if flips is None:  # Preferences; from Predict, the model's calibration datasets'
+            preferences = load_preferences()
+            flips = (preferences.flip_frames, preferences.flip_rows)
+        self._flips = orientation_boxes(*flips)
+        row = QFormLayout()
+        row.addRow("Display:", self._flips[0])
+        layout.addLayout(row)
         if trained_with:
             # Opened from Predict: say what the model used, never reuse it silently
             # (dataset-reference-correction contract).
@@ -290,7 +349,7 @@ class AddDataFileDialog(QDialog):
                 header.X.dtype, np.integer) else 1e9
             self._black = QDoubleSpinBox()
             self._white_level = QDoubleSpinBox()
-            # The file's own levels, else those of Tools > Preferences (default 128 / 3100).
+            # The file's own levels, else those of Edit > Preferences (default 128 / 3100).
             preferences = load_preferences()
             for spin, value in ((self._black, header.meta.get("black_level",
                                                               preferences.black_level)),
@@ -577,6 +636,8 @@ class AddDataFileDialog(QDialog):
         request = replace(self._reference_request(), name=self._name.text().strip())
         if self._binning is not None:
             request = replace(request, binning=int(self._binning.currentData()))
+        request = replace(request, flip_frames=self._flips[1].isChecked(),
+                          flip_rows=self._flips[2].isChecked())
         table = None if self._wavelengths is None else self._wavelengths.currentData()
         return replace(request, wavelength_table=table) if table else request
 

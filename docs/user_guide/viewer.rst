@@ -609,6 +609,20 @@ one binning in a project. A model predicts only scans binned like it: a scan
 added from **Predict** gets the model's binning. In a map of a whole scan, the
 blocks at the scan's own reference frames mix reference and sample frames.
 
+A push-broom scan is recorded frame by frame along the stage, which is often
+not how the samples look to you. **Display** in Add Dataset (**Flip
+left/right**, **Flip top/bottom**; both turn the image 180°) shows the dataset
+as you see the tray, and **Project > Dataset Orientation...** changes it
+later. Only the display changes: the image, its ROIs, the sensor frame and
+spatial profile, the Project ROIs tiles and the prediction maps are shown
+flipped, while the file, ROIs, models, predictions and CSV exports keep the
+recorded frames and rows, and so do the axis numbers and the readout in the
+status line (a flipped axis runs right to left or bottom to top). An ROI grid
+names its cells as shown, so A1 is the top-left sample on screen. New
+datasets start from **Edit > Preferences** (Data and paths, "New datasets");
+a scan added from **Predict** starts as the model's calibration datasets are
+shown, when they agree.
+
 While a dataset is read, the status bar shows how much of an HDF5 file is
 read ("Loading dataset: stream_hsi.h5 (40 %)"); on a slow network drive a
 scan can take a minute or more. The window stays usable meanwhile.

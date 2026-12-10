@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass, fields
 from typing import Any, TypeVar
 
+import numpy as np
+
 from enginir._checks import log_and_raise
 from enginir.io.project_store import FILE_SCHEMA_VERSION, PROJECT_TOP_LEVEL_GROUPS
 from enginir._logging import get_logger
@@ -34,6 +36,8 @@ _RETIREMENT_FIELDS = ("retired_at", "retired_reason", "retired_enginir")
 _MODEL_DISPLAY_FIELDS = ("cv_spec", "metrics")
 #: Display data of a dataset: tolerated when missing or malformed (schema contract).
 _DATASET_DISPLAY_FIELDS = ("relative_path", "label", "wavelength_table", "wavelength_table_id")
+#: A dataset's display orientation (engiNIR 1.9): missing or malformed read as not flipped.
+_DATASET_FLIPS = ("flip_frames", "flip_rows")
 _REFERENCE_FIELDS = ("dark_ref_source", "white_ref_source", "dark_ref_data",
                                  "white_ref_data", "black_level", "white_level")
 
@@ -242,8 +246,16 @@ def _dataset_ref(location: str, payload: dict[str, Any], dataset_id: str) -> Dat
                        "are ignored", location, display["wavelength_table"],
                        display["wavelength_table_id"])
         display["wavelength_table"] = display["wavelength_table_id"] = ""
+    flips = {}
+    for key in _DATASET_FLIPS:
+        value = payload.get(key, False)
+        if not isinstance(value, (bool, np.bool_)):
+            logger.warning("{}: {} {!r} is not a bool; the dataset is shown unflipped",
+                           location, key, value)
+            value = False
+        flips[key] = bool(value)
     # binning is stored only when a dataset has one (engiNIR 1.7.5): absent means none
-    return _build(DatasetRecord, location, {**payload, **display,
+    return _build(DatasetRecord, location, {**payload, **display, **flips,
                                             "binning": payload.get("binning", 1)},
                   {"dataset_id": dataset_id}, ignored={"reference_corrections", "active_reference_correction_id"})
 
@@ -330,7 +342,7 @@ _WRITABLE_MODELS: dict[str, type] = {
 }
 _WRITE_OPTIONS: dict[str, dict[str, Any]] = {
     "DatasetRecord": {"ignored": {"reference_corrections", "active_reference_correction_id"},
-                   "optional": (*_DATASET_DISPLAY_FIELDS, "binning")},
+                   "optional": (*_DATASET_DISPLAY_FIELDS, *_DATASET_FLIPS, "binning")},
     "ReferenceCorrection": {"optional": _REFERENCE_FIELDS},
     "TrainingROI": {"ignored": {"spectra", "reference_spectra"}, "optional": ("sample",)},
     "ModelRun": {"optional": ("name", *_RETIREMENT_FIELDS)},

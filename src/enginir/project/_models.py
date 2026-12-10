@@ -237,6 +237,12 @@ class DatasetRecord(SerializableModel):
         its file (:data:`enginir.io.BINNING_FACTORS`), else 1. Every read of the
         file bins it; ``cube_shape`` and the references are binned. Content,
         never changed; stored only when above 1 (engiNIR 1.7.5).
+    flip_frames, flip_rows : bool
+        How the dataset is shown: frames running right to left, rows running
+        bottom to top (both: turned 180°), so the image looks as the operator
+        sees the samples. Display data, a mutable label like ``label``: pixels,
+        ROI bounds and every array stay in recorded order. Stored only when
+        set (engiNIR 1.9).
     """
 
     dataset_id: str
@@ -253,10 +259,16 @@ class DatasetRecord(SerializableModel):
     wavelength_table: str = ""
     wavelength_table_id: str = ""
     binning: int = 1
+    flip_frames: bool = False
+    flip_rows: bool = False
 
     def __post_init__(self) -> None:
         self.dataset_id = _text(self.dataset_id, "dataset_id")
         self.binning = _binning(self.binning)
+        # Display data: None (not stored) is "not flipped".
+        self.flip_frames = False if self.flip_frames is None else _flag(self.flip_frames,
+                                                                         "flip_frames")
+        self.flip_rows = False if self.flip_rows is None else _flag(self.flip_rows, "flip_rows")
         self.source_path = _text(self.source_path, "source_path")
         # Display data: None (not stored) is "not defined", an empty string.
         self.relative_path = ("" if self.relative_path is None
@@ -284,10 +296,14 @@ class DatasetRecord(SerializableModel):
 
     def to_dict(self) -> dict[str, Any]:
         """The fields; ``binning`` only when there is one, so unbinned datasets keep the
-        content they had before binning existed (a stored object never changes)."""
+        content they had before binning existed (a stored object never changes), and the
+        flips only when set."""
         payload = SerializableModel.to_dict(self)
         if self.binning == 1:
             payload["binning"] = None
+        for flag in ("flip_frames", "flip_rows"):
+            if not payload[flag]:
+                payload[flag] = None
         return payload
 
 

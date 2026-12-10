@@ -1,4 +1,4 @@
-"""Preferences of the viewer: Tools > Preferences.
+"""Preferences of the viewer: Edit > Preferences.
 
 Stored per user in ``preferences.json`` next to the other viewer settings
 (``config_dir()``), never in a project: a project must not depend on one
@@ -54,7 +54,7 @@ SCALES = (0.8, 0.9, 1.0, 1.1, 1.25)
 
 @dataclass(frozen=True)
 class Preferences:
-    """Everything Tools > Preferences sets."""
+    """Everything Edit > Preferences sets."""
 
     # Appearance
     theme: str = "dark"                 # dark, light, system
@@ -67,6 +67,9 @@ class Preferences:
     # Detector levels a new dataset starts with (Add Dataset; a file's own levels win)
     black_level: float = float(DEFAULT_BLACK_LEVEL)
     white_level: float = float(DEFAULT_WHITE_LEVEL)
+    # How a new dataset is shown (Add Dataset starts with it; each dataset keeps its own)
+    flip_frames: bool = False
+    flip_rows: bool = False
     # Fitting defaults (pre-fill the Fit settings)
     model_type: str = "PLS"
     n_components: int = 6
@@ -192,7 +195,7 @@ def shortcut_table(shortcuts: Sequence[tuple[str, str]]) -> QTableWidget:
     return table
 
 class PreferencesDialog(QDialog):
-    """Tools > Preferences: pages on the left, the settings of the page on the right."""
+    """Edit > Preferences: pages on the left, the settings of the page on the right."""
 
     PAGES = ("Appearance", "Data and paths", "Fitting defaults", "Prediction defaults",
              "Plots and export", "Performance", "Logging", "Keyboard")
@@ -299,6 +302,16 @@ class PreferencesDialog(QDialog):
         self._note(form, "The levels Add Dataset starts with for a camera that corrects its "
                          "counts with its own dark and white reference (128 and 3100: the EVK "
                          "Helios white balance). A file that states its levels keeps them.")
+        flips = QHBoxLayout()
+        self.flip_frames = QCheckBox("Flip left/right")
+        self.flip_rows = QCheckBox("Flip top/bottom")
+        flips.addWidget(self.flip_frames)
+        flips.addWidget(self.flip_rows)
+        flips.addStretch(1)
+        form.addRow("New datasets:", flips)
+        self._note(form, "How Add Dataset starts showing a scan, so the image looks as the "
+                         "samples do; each dataset keeps its own (Project > Dataset "
+                         "Orientation). Only the display: the data stays as recorded.")
         self.drive_mapping = QLabel(drive_mapping_text())
         self.drive_mapping.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         form.addRow("Drive mapping:", self.drive_mapping)
@@ -433,6 +446,8 @@ class PreferencesDialog(QDialog):
         select(self.log_level, p.log_level)
         self.black_level.setValue(p.black_level)
         self.white_level.setValue(p.white_level)
+        self.flip_frames.setChecked(p.flip_frames)
+        self.flip_rows.setChecked(p.flip_rows)
 
     def values(self) -> Preferences:
         """The preferences the dialog shows."""
@@ -456,6 +471,8 @@ class PreferencesDialog(QDialog):
             log_level=self.log_level.currentText(),
             black_level=self.black_level.value(),
             white_level=self.white_level.value(),
+            flip_frames=self.flip_frames.isChecked(),
+            flip_rows=self.flip_rows.isChecked(),
         )
 
 
