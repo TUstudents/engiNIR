@@ -319,10 +319,15 @@ def kernel_pls(moments: Moments, n_components: int, *, x_scaling: str,
     arithmetic; signs as scikit-learn's. PLS2 takes each weight vector as the
     dominant left singular vector of the deflated ZᵀYs.
 
-    When the data support fewer components (the X or Y residual is zero,
-    e.g. after SNV, which lowers the rank by one), the remaining components
-    are zero, with a warning, as scikit-learn's NIPALS leaves them: their
-    predictions equal those of the last supported component.
+    Once y is fitted (the deflated ZᵀYs is below 1e-10 of the first), the
+    next weight is the direction of largest X variance left, as NIPALS goes
+    on along the X residual (its weights then follow rounding noise): the
+    component has X variance and a Y loading of about zero, so it changes no
+    prediction (before 1.9.2 the fit stopped there and left zero
+    components). Only when the X residual is exhausted too (e.g. after SNV,
+    which lowers the rank by one) are the remaining components zero, with a
+    warning, as scikit-learn's NIPALS leaves them: their predictions equal
+    those of the last supported component.
     """
     x_std = moments.x_scale(x_scaling)
     y_std = moments.y_scale(y_scaling)
@@ -334,6 +339,7 @@ def kernel_pls(moments: Moments, n_components: int, *, x_scaling: str,
     Q, tt_all = np.zeros((t, a_max)), np.zeros(a_max)
     xy = gram_y.copy()
     scale = max(float(np.abs(gram_y).max()), _EPS)
+    y_fitted = False
     for a in range(a_max):
         if t == 1:
             w = xy[:, 0].copy()
@@ -342,10 +348,15 @@ def kernel_pls(moments: Moments, n_components: int, *, x_scaling: str,
             w = u[:, 0].copy()
         norm = float(np.linalg.norm(w))
         if norm < _EPS * scale:
-            logger.warning("Kernel PLS: the residual is exhausted after {} of {} components; "
-                           "the rest are zero", a, a_max)
-            break
-        w /= norm
+            if not y_fitted:
+                logger.info("Kernel PLS: y is fitted after {} of {} components; the rest "
+                            "follow the X variance left and change no prediction", a, a_max)
+                y_fitted = True
+            # Zₐᵀ Zₐ = ZᵀZ − Σ tⱼᵀtⱼ pⱼ pⱼᵀ: the X variance the components so far leave.
+            _values, vectors = np.linalg.eigh(gram - (P[:, :a] * tt_all[:a]) @ P[:, :a].T)
+            w = vectors[:, -1].copy()
+        else:
+            w /= norm
         w *= _flip(w)
         r = w.copy()
         for j in range(a):

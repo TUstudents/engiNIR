@@ -363,7 +363,14 @@ class PLSRegression(RegressorMixin, EnginirEstimator):
         Intelligent Laboratory Systems* 78 (2005) 103-112.
         """
         check_is_fitted(self, "x_weights_")
-        weights = self.x_weights_ / np.linalg.norm(self.x_weights_, axis=0)
+        norms = np.linalg.norm(self.x_weights_, axis=0)
+        zero = norms < _EPS  # components the data no longer support (zero-filled)
+        if np.any(zero):
+            logger.warning("VIP: {} component(s) without weights are left out (the data "
+                           "support fewer components)", int(zero.sum()))
+        weights = np.divide(self.x_weights_, norms, out=np.zeros_like(self.x_weights_,
+                                                                       dtype=np.float64),
+                            where=~zero)
         explained = np.asarray(self.x_score_ss_) * np.sum(self.y_loadings_**2, axis=0)
         total = explained.sum()
         if total <= 0.0:

@@ -350,6 +350,27 @@ def test_the_fit_form_shows_the_selected_model_until_it_is_edited(qapp, layers):
         window.close()
 
 
+def test_a_setting_changed_while_the_fit_runs_shows_as_changed_since_the_fit(qapp, layers):
+    """The form stays editable during a fit; its settings were taken when the fit ended, so
+    an edit made meanwhile counted as fitted ("Settings of ...", no mark)."""
+    window = _open(qapp, layers)
+    try:
+        view = window._modeling_view
+        _fit(qapp, window, n_components=1)
+        form = view.fit_form
+        before = set(window.project_state.model_runs)
+        form._components_spin.setValue(2)
+        view._btn_fit_model.click()
+        form._components_spin.setValue(3)  # the result arrives through the event loop: later
+        wait_until(qapp, lambda: set(window.project_state.model_runs) - before
+                   and view._job_thread is None)
+        (new,) = set(window.project_state.model_runs) - before
+        assert window.project_state.model_runs[new].hyperparameters["n_components"] == 2
+        assert view._fit_changed_label.text().startswith("● Changed since the last fit")
+    finally:
+        window.close()
+
+
 def test_a_fit_uses_the_forms_preprocessing_when_its_bands_differ_from_explore(qapp, layers):
     """Showing the fit's bands in Explore changes the preview; that must not put the
     preview's other preprocessing into the form or the fit."""
@@ -844,6 +865,11 @@ def test_menus_and_fixes_reach_pages_that_were_never_shown(qapp, tmp_path, monke
         assert form is not None and form._target_combo.currentData() == target_id
         window.run_fix(Fix("predict_rois", "Predict"))
         assert window._prediction_page is not None
+        run_id = next(iter(window.project_state.model_runs))  # "PLS 2 LV"
+        window.run_fix(Fix("refit", "Refit with 1 Components",
+                           {"model_run_id": run_id, "n_components": 1}))
+        form = window._modeling_view.fit_form
+        assert form is not None and form.n_components == 1, "the supported count is asked for"
     finally:
         window.close()
 

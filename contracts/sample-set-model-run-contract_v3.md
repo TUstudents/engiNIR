@@ -825,6 +825,17 @@ is reproducible and its first *a* components are those of an *a*-component
 fit, for both algorithms. Likewise the first *a* components of a PLS fit
 are the *a*-component PLS model for both `kernel` and `nipals`.
 
+A PLS fit asked for more components than y needs keeps them, as NIPALS does
+(decided 2026-12-12, engiNIR 1.9.2): once y is fitted (`kernel`: the
+deflated XᵀY below 1e-10 of the first), `kernel` takes the next weight along
+the largest X variance left (`nipals` follows rounding noise of its X
+residual). Such components have X variance and a Y loading of about zero, so
+they change no prediction; before 1.9.2 `kernel` stopped there and left them
+zero. Only an exhausted X residual (e.g. SNV lowers the rank by one) leaves
+the remaining components zero, with a warning, for both algorithms; their
+score variance is then NaN (`prediction-runtime-contract_v3.md`) and
+`Model.checks()` reports `model.supported_components`.
+
 The final model's `prediction_model` artifact also stores its projection
 data (`x_mean`, `x_std`, `rotations`, `loadings`, `score_variances`, `s0`,
 `n_train`, `n_components`, `t2_crit_095`, `dcrit_095`, and as display data

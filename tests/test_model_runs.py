@@ -777,3 +777,30 @@ def test_fit_model_run_rejects_a_signal_domain_the_training_data_cannot_produce(
     with pytest.raises(SignalDomainCompatibilityError, match="source_modality"):
         fit_model_run(**_fit_kwargs(project_path, state, data.sample_set,
                                     signal_domain_id="signal_domain_swir"))
+
+
+@pytest.mark.parametrize(("stop_at", "after"), [
+    (1, "reading the spectra"), (2, "the component curve"), (3, "the cross-validation"),
+    (4, "the final fit")])
+def test_a_fit_stops_between_its_steps_when_cancelled(tmp_path, stop_at, after):
+    """Closing a window cancels its fit (viewer-workspace-ui, Window lifetime); the fit
+    polls ``cancel`` between its steps and stops without a result."""
+    from enginir.modeling import FitCancelledError
+    from enginir.modeling import fit_model_run as fit
+    from tests._scans import labelled_project
+
+    project, _dataset = labelled_project(tmp_path)
+    model = project.fit("API", n_components=2)
+    ws, record = project.workspace, model.record
+    polls: list[int] = []
+
+    def cancel() -> bool:
+        polls.append(1)
+        return len(polls) >= stop_at
+
+    with pytest.raises(FitCancelledError, match=f"after {after}"):
+        fit(project_path=project.path, sample_set=ws.sample_sets[record.sample_set_id],
+            datasets=ws.datasets, reference_corrections=ws.reference_corrections,
+            rois=ws.rois, target_assignments=ws.target_assignments, recipes=ws.recipes,
+            signal_domains=ws.signal_domains, signal_domain_id=record.signal_domain_id,
+            model_type="PLS", hyperparameters={"n_components": 2}, cancel=cancel)

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import ntpath
+import posixpath
 import shutil
 
 import h5py
@@ -66,6 +68,13 @@ def test_a_malformed_table_is_refused(tmp_path, problem):
         rows[1] = (1, "one thousand")
     with pytest.raises(ValueError):
         load_wavelength_table(_table(tmp_path, rows=rows, **kwargs))
+
+
+@pytest.mark.parametrize("pathmodule", [posixpath, ntpath], ids=["posix", "windows"])
+def test_the_tests_keep_out_of_the_users_own_home(pathmodule, tmp_path):
+    """conftest moves the home folder, as each platform finds it, into the test's folder:
+    a test writing to ``~/.enginir`` must never reach the user's own tables or backups."""
+    assert pathmodule.expanduser("~") == str(tmp_path / "home")
 
 
 def test_the_users_tables_are_found_and_a_bad_one_is_skipped(tmp_path):

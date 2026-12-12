@@ -936,6 +936,17 @@ def remove_dataset(path: PathLike, dataset_id: str) -> None:
             log_and_raise("Dataset '{}' is not removed: {} in {} refer to it (added in "
                           "another window or program); reload the project", dataset_id,
                           ", ".join(users), path)
+        # A prediction being written would be stored for a dataset that is gone.
+        staging = f.get(STAGING_GROUP)
+        staged = sorted(run_id for run_id, group in (
+            staging.items() if isinstance(staging, h5py.Group) else ())
+            if isinstance(group, h5py.Group)
+            and decode(group.attrs.get("dataset_id", "")) == dataset_id)
+        if staged:
+            log_and_raise("Dataset '{}' is not removed: prediction(s) {} of it are being "
+                          "written in {}; wait for them to end (one left by a crash is "
+                          "removed with discard_staged_predictions())", dataset_id,
+                          ", ".join(f"'{run_id}'" for run_id in staged), path)
         del datasets[dataset_id]
     logger.info("Removed dataset '{}' and its reference corrections from {}", dataset_id, path)
 
@@ -996,6 +1007,8 @@ def initialize_prediction_run_artifacts(
         if prediction_run_id in f["predictions"] or prediction_run_id in staging:
             log_and_raise("Prediction run '{}' already exists in {}; use a new id",
                           prediction_run_id, path)
+        _require_prediction_dataset(f, prediction_run_id,
+                                    str(prediction_run_dict.get("dataset_id", "")), path)
         with replacement_group(staging, prediction_run_id) as group:
             write_mapping(group, payload, compression)
             artifact_group = child_group(group, "artifact_refs", create=True)
@@ -1064,6 +1077,8 @@ def finalize_prediction_run_artifacts(
     """
     with _open_project(path, writable=True) as f:
         group = _staged_group(f, prediction_run_id)
+        _require_prediction_dataset(f, prediction_run_id,
+                                    decode(group.attrs.get("dataset_id", "")), path)
         artifact_group = child_group(group, "artifact_refs")
         y_dataset = artifact_group.get("y_pred")
         if isinstance(y_dataset, h5py.Dataset):
@@ -1122,6 +1137,15 @@ def discard_staged_predictions(path: PathLike) -> list[str]:
     if removed:
         logger.warning("Discarded {} staged prediction(s) in {}: {}", len(removed), path, removed)
     return removed
+
+
+def _require_prediction_dataset(f: h5py.File, prediction_run_id: str, dataset_id: str,
+                                path: PathLike) -> None:
+    """A stored prediction needs its dataset: without it the project does not open."""
+    if dataset_id not in f["datasets"]:
+        log_and_raise("Prediction '{}' is not stored: its dataset '{}' is not in {} (never "
+                      "added, or removed meanwhile)", prediction_run_id, dataset_id, path,
+                      depth=3)
 
 
 def _staged_group(f: h5py.File, prediction_run_id: str) -> h5py.Group:

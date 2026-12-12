@@ -407,3 +407,21 @@ def test_the_distance_share_counts_the_pixels_the_exclusion_removed(tmp_path):
         guidance._STORED.pop((*key, "exclusion"), None)
     assert check is not None and check.severity == "attention"
     assert check.message.startswith("21.5 %")
+
+
+def test_components_the_data_do_not_support_are_named_with_the_count_to_refit(tmp_path):
+    """SNV lowers the rank of the 12 bands to 11: a twelfth component has no score
+    variance, and then T² is NaN for every pixel (prediction-runtime contract)."""
+    from enginir import PreprocessingRecipe
+
+    project, _scan = _project(tmp_path)
+    snv = PreprocessingRecipe(snv=True)
+    supported = project.fit("API", recipe=snv, n_components=N_BANDS - 1)
+    beyond = project.fit("API", recipe=snv, n_components=N_BANDS)
+    assert "model.supported_components" not in _by_id(supported.checks())
+    [check] = _by_id(beyond.checks())["model.supported_components"]
+    assert check.is_open and f"support {N_BANDS - 1}:" in check.message
+    assert check.fix is not None and check.fix.action == "refit"
+    assert check.fix.arguments == {"model_run_id": beyond.record.model_run_id,
+                                   "n_components": N_BANDS - 1}
+    assert np.isnan(beyond.diagnostics["t2"]).all(), "what the check explains"

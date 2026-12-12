@@ -262,3 +262,42 @@ def test_an_unknown_algorithm_is_refused():
         PCR(algorithm="kernel").fit(X, y)
 
 
+
+
+def _three_bands(*, noise: float, n=300, k=40, seed=0):
+    """Spectra of three absorption bands; y is the first band's amount, without noise."""
+    rng = np.random.default_rng(seed)
+    axis = np.arange(k)
+    peaks = np.stack([np.exp(-((axis - c) / w) ** 2) for c, w in ((8, 3), (20, 5), (31, 2.5))])
+    amounts = rng.uniform(0, 1, (n, 3))
+    X = 1.0 - 0.3 * amounts @ peaks + noise * rng.standard_normal((n, k))
+    return X, 10 * amounts[:, 0]
+
+
+@pytest.mark.parametrize("snv", [False, True], ids=["raw", "snv"])
+def test_kernel_pls_keeps_the_components_nipals_finds_once_y_is_fitted(snv):
+    """Up to 1.9.1 the kernel fit stopped once y was fitted to 1e-10 (here after 14 of 38
+    components) and left the rest zero: no score variance, so T² was NaN for every pixel."""
+    from enginir.preprocessing import SNV
+
+    X, y = _three_bands(noise=1e-3)
+    if snv:
+        X = SNV().fit_transform(X)
+    kernel = PLSRegression(n_components=38).fit(X, y)
+    nipals = PLSRegression(n_components=38, algorithm="nipals").fit(X, y)
+    variances = np.var(kernel.transform(X), axis=0, ddof=1)
+    assert np.all(variances > 1e-10), "every component keeps X variance (the T² limit)"
+    assert _rel(kernel.predict_components(X), nipals.predict_components(X)) < 1e-6
+
+
+def test_kernel_pls_stops_where_the_x_residual_is_exhausted():
+    """Spectra of rank 3 support three components; the rest are zero and predict as the third."""
+    X, y = _three_bands(noise=0.0)
+    kernel = PLSRegression(n_components=6).fit(X, y)
+    variances = np.var(kernel.transform(X), axis=0, ddof=1)
+    assert np.all(variances[:3] > 1e-3) and np.all(variances[3:] == 0)
+    predictions = kernel.predict_components(X)
+    np.testing.assert_allclose(predictions[:, 3:], predictions[:, [2, 2, 2]], rtol=0, atol=1e-9)
+    supported = PLSRegression(n_components=3).fit(X, y)
+    np.testing.assert_allclose(kernel.vip_scores(), supported.vip_scores(), rtol=1e-9,
+                               err_msg="the zero components add nothing to VIP (was NaN)")

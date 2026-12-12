@@ -389,7 +389,8 @@ Decided 2026-11-22 (engiNIR 1.7.7):
 
 - `Project.remove_dataset` (viewer: Project > Remove Dataset…, after a
   confirmation naming the file) removes a dataset and its reference
-  corrections when no ROI, calibration set or stored prediction refers to it;
+  corrections when no ROI, calibration set or stored prediction refers to it,
+  and no prediction of it is being written (staged; from engiNIR 1.9.2);
   otherwise it is refused, naming them, and nothing is written
 - the data file on disk is never touched. It can be added again as a new
   dataset, e.g. with other references or another binning (a dataset's

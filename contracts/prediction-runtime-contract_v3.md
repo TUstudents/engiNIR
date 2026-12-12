@@ -208,6 +208,11 @@ Allowed behavior:
   read completely and then processed in bounded chunks
 - chunks may be read in any order (e.g. a reversed EIFF frame selection is
   read in file order) as long as each is written to its own output position
+- a frame selection (`loader_kwargs={"frames": slice}` of an HDF5 or EIFF
+  file; binned frames for a binned dataset) is counted from the file's
+  header, so the dataset record may describe the whole file or the selection
+  (decided 2026-12-12, engiNIR 1.9.2); a selection is predicted in memory
+  only, since a stored prediction covers its whole dataset
 
 Forbidden behavior:
 

@@ -444,8 +444,9 @@ preview, but what the settings show is what the model is trained with),
 the same target value) and **Fitting**. **Fit Model** (F5) stays in view
 under the settings and fits with what they show. The settings show those of
 the selected model until you edit them; a line above the button then says
-that they changed, and **Load Model Settings** shows the model's settings
-again. **Bands** sets **Keep** and **Exclude**
+that they changed (also when you edit them while a fit runs: the fit uses the
+settings it started with), and **Load Model Settings** shows the model's
+settings again. **Bands** sets **Keep** and **Exclude**
 ranges (``1100-1350, 1500-2300``, applied after every other step), with a
 **Water bands** menu, **Select on plot...** to drag the ranges on the mean
 spectrum of the target's ROIs, and **Propose...** to run the band proposal
@@ -641,7 +642,10 @@ edit made in another window of the same project meanwhile is kept in both. Small
 ROI, a name) show at once and are written in the background, in the order you
 made them; if one cannot be written (the drive went away), a message says which
 edits were not stored and the window shows the project as it is on disk.
-Closing the window waits until the last edits are written.
+Closing the window waits until the last edits are written. While a model is
+fitted or a prediction runs, closing the window asks first: **Yes** stops it
+(its result is not stored) and closes, **No** keeps the window and lets it
+finish.
 
 For a project on a network drive, engiNIR keeps a copy of the ROI pixels it
 reads on this computer (in ``~/.enginir/cache``, at most 400 MB, the oldest

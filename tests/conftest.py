@@ -28,13 +28,17 @@ os.environ["APPDATA"] = _SESSION_CONFIG
 def _isolated_user_config(tmp_path, monkeypatch):
     """Keep the viewer's settings out of the user's real config.
 
-    HOME is redirected on every platform, so a test that unsets
-    XDG_CONFIG_HOME still writes into ``tmp_path``.
+    The home folder is redirected on every platform, so a test that unsets
+    XDG_CONFIG_HOME still writes into ``tmp_path``, and so do the folders in
+    ``~/.enginir`` (wavelength tables, backups, cache). ``Path.home()`` reads
+    HOME on Linux and macOS but USERPROFILE on Windows.
     """
     config = tmp_path / "user_config"
+    home = str(tmp_path / "home")
     monkeypatch.setenv("XDG_CONFIG_HOME", str(config))  # Linux
     monkeypatch.setenv("APPDATA", str(config))          # Windows
-    monkeypatch.setenv("HOME", str(tmp_path / "home"))  # macOS, and Linux without XDG
+    monkeypatch.setenv("HOME", home)                    # Linux and macOS
+    monkeypatch.setenv("USERPROFILE", home)             # Windows
 
 
 @pytest.fixture(autouse=True)

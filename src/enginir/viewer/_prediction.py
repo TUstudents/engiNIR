@@ -2203,6 +2203,15 @@ class PredictionView(QWidget):
         self._btn_cancel.setEnabled(False)
         self._service_status.set_busy("Service: canceling after current chunk...")
 
+    def running_job(self) -> str | None:
+        """What runs that closing the window would stop (a prediction), or ``None``."""
+        return None if self._job_cancel_event is None else "A prediction is running"
+
+    def cancel_running_job(self) -> None:
+        """Stop the running prediction after its current chunk; nothing is stored."""
+        if self._job_cancel_event is not None:
+            self._job_cancel_event.set()
+
     def _clear_job(self) -> None:
         self._job_thread = None
         self._job_worker = None

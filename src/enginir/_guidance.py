@@ -135,9 +135,9 @@ def model_checks(model: Model) -> list[Check]:
     distance = _distance_check(model)
     if distance is not None:
         checks.append(distance)
-    components = _components_check(model)
-    if components is not None:
-        checks.append(components)
+    for check in (_components_check(model), _supported_components_check(model)):
+        if check is not None:
+            checks.append(check)
     metrics = model.metrics
     if "n_rois" in metrics and "n_pixels" in metrics:
         checks.append(Check(
@@ -579,6 +579,33 @@ def _components_check(model: Model) -> Check | None:
         f"'{model.name}' uses {chosen} components; {agree} of {len(suggestions)} selection "
         f"rules suggest {chosen}" + ("." if supported else f", most suggest {usual}."),
         model_run_id=run_id)
+
+
+def _supported_components_check(model: Model) -> Check | None:
+    """Components without score variance: more components than the data support.
+
+    Their score variance is stored as NaN, which makes T² (and with it the
+    prediction intervals) NaN for every pixel (prediction-runtime contract).
+    Reads one attribute of the stored model, no array.
+    """
+    stored = _stored(model, "prediction_model", ("score_variances",))
+    if "score_variances" not in stored:
+        return None
+    finite = np.isfinite(np.asarray(stored["score_variances"], dtype=float).reshape(-1))
+    if finite.all():
+        return None
+    supported, chosen = int(np.argmin(finite)), int(finite.size)  # the leading ones count
+    run_id = model.record.model_run_id
+    logger.debug("Model '{}': {} of {} components have score variance", model.name,
+                 supported, chosen)
+    return Check(
+        "model.supported_components", "model", "attention",
+        f"'{model.name}' has {chosen} components, but its data support {supported}: the "
+        "others have no variance, so T² and the prediction intervals are not available.",
+        model_run_id=run_id,
+        fix=None if supported < 1 else Fix(
+            "refit", f"Refit with {supported} Components",
+            {"model_run_id": run_id, "n_components": supported}))
 
 
 # --- helpers ---------------------------------------------------------------------------

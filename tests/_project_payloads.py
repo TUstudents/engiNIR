@@ -174,6 +174,16 @@ def model_run(model_run_id: str = "model_1", sample_set_id: str = "sample_set_1"
 
 # -- a model project written with the low-level writers ---------------------------
 
+def register_dataset(path: str, dataset: Any, reference_correction: Any) -> None:
+    """Store ``dataset`` and its reference correction: a stored prediction needs both."""
+    from enginir.io.project_store import save_dataset_ref, save_reference_correction
+
+    save_dataset_ref(path, dataset.dataset_id, dataset.to_dict())
+    save_reference_correction(path, dataset.dataset_id,
+                              reference_correction.reference_correction_id,
+                              reference_correction.to_dict())
+
+
 def write_model_project(path: str) -> None:
     """Datasets, references, ROIs and a fitted PLS model of three bands (low-level writers)."""
     from enginir.io.project_store import (

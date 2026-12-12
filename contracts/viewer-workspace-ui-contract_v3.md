@@ -296,6 +296,11 @@ Decided 2026-11-18:
   project does not reload it
 - a background job that finishes after its window closed calls nothing; its
   thread still finishes
+- closing a window while its fit or prediction runs asks first ("A model is
+  being fitted. Stop it and close the window?"); No keeps the window and the
+  job, Yes stops the job after its current step (a fit between its steps, a
+  prediction after its chunk) and closes; nothing of it is stored (decided
+  2026-12-12, engiNIR 1.9.2)
 - closing a window never closes another one, and every open window stays
   alive until it is closed (no window depends on another to stay alive)
 
@@ -357,6 +362,10 @@ each small edit opened, wrote and closed the project on the UI thread, about
   file holds) and says which edits were not stored
 - closing a window waits for the project's queued edits; after a short delay
   (0.4 s) a progress window says that the last edits are written
+- when the process exits (a script), every queue is written to its end; a
+  queue is given up only when none of its edits ended for 60 s (a drive that
+  hangs), and its edits not written are named in the log (decided 2026-12-12,
+  engiNIR 1.9.2; before, 60 s in all)
 - a batch of edits (a pasted column, several rows) is one write
 - other writes (adding datasets, targets, removals, retiring a model) are
   written at once, after the queued edits
@@ -622,6 +631,10 @@ Required controls:
   recipe's AsLS fields and `sg_edges` are kept (the Fit settings have no
   controls for them and cannot add AsLS; a recipe with AsLS is labeled
   "AsLS")
+- "● Changed since the last fit" compares the Fit settings with those the
+  last fit started with; the settings stay editable while a fit runs, and an
+  edit made meanwhile shows as a change (decided 2026-12-12, engiNIR 1.9.2;
+  before, the settings were taken when the fit ended)
 - Savitzky-Golay in the Fit settings and in Explore drops the edge bands
   (`sg_edges = drop`, the default of new recipes); in the Explore preview
   of preprocessed spectra (spectrum, sensor frame, histogram) the dropped

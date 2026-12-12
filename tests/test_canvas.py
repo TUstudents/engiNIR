@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import numpy as np
+import pyqtgraph as pg
 import pytest
 from PyQt6.QtCore import QEvent, Qt
 from PyQt6.QtGui import QKeyEvent
@@ -80,6 +83,25 @@ def test_roi_overlays_are_tracked_selected_hit_and_cleared(canvas):
 
     canvas.clear_roi_rects()
     assert canvas._roi_items == []
+
+
+def test_redrawing_keeps_only_the_labels_shown(canvas):
+    """ROIs, cells and the ROI grid dialog's live preview are redrawn often; the labels
+    they removed used to stay in the canvas's list, which grew with every redraw."""
+    cells = [SimpleNamespace(name=name, frames=(f0, f0 + 2), rows=(0, 2))
+             for name, f0 in (("A1", 0), ("A2", 4))]
+    for _ in range(5):
+        canvas.clear_roi_rects()
+        canvas.add_roi_rect(1, 3, 4, 6, "roi_a", "roi_1")
+        canvas.show_cells(cells)
+        canvas.set_grid_preview(cells, skipped=[])
+    shown = [item for item in canvas.view_box.addedItems if isinstance(item, pg.TextItem)]
+    assert len(canvas._labels) == len(shown) == 5
+
+    canvas.clear_roi_rects()
+    canvas.clear_cells()
+    canvas.clear_grid_preview()
+    assert canvas._labels == []
 
 
 def test_an_image_opens_fitted_as_reset_view_fits_it(qapp):

@@ -182,3 +182,28 @@ def test_a_large_write_starts_after_the_queued_edits(held, qapp):
     wait_until(qapp, lambda: done)
     assert order == ["S-6"], "the large write saw the queued label already written"
     window.close()
+
+
+def test_at_exit_a_long_queue_is_written_and_only_a_stalled_one_is_given_up(tmp_path):
+    """Up to 1.9.1 the exit waited 60 s in all, and a longer queue (about 75 edits on the
+    user's share) lost the rest; now a queue is given up only when no edit ends."""
+    from enginir import _write_queue
+    from tests._scans import warnings_during
+
+    queue = _write_queue.write_queue(tmp_path / "slow.h5")
+    written: list[int] = []
+    for i in range(8):  # 0.4 s in all, 0.05 s each
+        queue.submit(f"edit {i}", lambda i=i: (time.sleep(0.05), written.append(i)))
+    assert _write_queue.wait_for_all_queued_writes(stall=0.2)
+    assert written == list(range(8))
+
+    release = threading.Event()
+    queue.submit("a value of s0", lambda: release.wait(10))  # a drive that hangs
+    queue.submit("the label of s1", lambda: None)
+    try:
+        done, messages = warnings_during(
+            lambda: _write_queue.wait_for_all_queued_writes(stall=0.2))
+    finally:
+        release.set()
+    assert not done
+    assert any("not written: the label of s1" in message for message in messages), messages

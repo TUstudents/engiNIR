@@ -24,6 +24,7 @@ logger = get_logger(__name__)
 #: The library's cancellation errors, by the module that defines them: reported to the
 #: caller and logged as info, not as a failure.
 _CANCELLATIONS = (("enginir.modeling._bands", "BandProposalCancelledError"),
+                  ("enginir.modeling._service", "FitCancelledError"),
                   ("enginir.prediction._service", "PredictionCancelledError"))
 
 

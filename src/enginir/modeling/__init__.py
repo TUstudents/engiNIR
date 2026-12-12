@@ -9,6 +9,7 @@ nested validation.
 
 from ._bands import BandProposal, BandProposalCancelledError, BandStep, propose_bands
 from ._service import (
+    FitCancelledError,
     ModelRunResult,
     RoiSpectrumSummary,
     SampleSetData,
@@ -28,6 +29,7 @@ __all__ = [
     "BandProposal",
     "BandProposalCancelledError",
     "BandStep",
+    "FitCancelledError",
     "ModelRunResult",
     "RoiSpectrumSummary",
     "SampleSetData",

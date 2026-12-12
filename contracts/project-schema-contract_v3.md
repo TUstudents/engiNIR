@@ -390,8 +390,11 @@ Explicit exceptions, each already governed by its own contract rule:
   with it. Retirement is enforced from engiNIR 1.7.7 on
 - **removing a dataset** (decided 2026-11-22, engiNIR 1.7.7):
   `Project.remove_dataset` deletes a dataset and its reference corrections in
-  one write, only when no ROI, calibration set or stored prediction refers to
-  it (refused naming them; nothing is written). The data file is never
+  one write, only when no ROI, calibration set, stored prediction or
+  prediction being written (`/staging`, from 1.9.2) refers to it (refused
+  naming them; nothing is written). A prediction is staged and stored only
+  while its dataset is in the file (a stored prediction without its dataset
+  stops the project from opening; decided 2026-12-12). The data file is never
   touched; the file can be added again, e.g. with other references or another
   binning (a dataset's binning still never changes)
 - **compacting** (decided 2026-11-23, engiNIR 1.7.7): HDF5 does not shrink a

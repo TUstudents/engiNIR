@@ -40,6 +40,7 @@ class WriteQueue:
         self.path = path
         self._items: deque[tuple[str, Callable[[], Any]]] = deque()
         self._busy = False
+        self._finished = 0  # edits written or failed: progress, for waiting at exit
         self._condition = threading.Condition()
         self._thread: threading.Thread | None = None
         self._listeners: weakref.WeakKeyDictionary[Any, FailureListener] = \
@@ -76,6 +77,18 @@ class WriteQueue:
             return self._condition.wait_for(lambda: not self._items and not self._busy,
                                             timeout=timeout)
 
+    def wait_while_writing(self, stall: float) -> bool:
+        """Block until every submitted edit is written, as long as one ends every ``stall``
+        seconds; ``False`` when the queue stalled (e.g. a network drive that hangs)."""
+        with self._condition:
+            while self._items or self._busy:
+                finished = self._finished
+                if not self._condition.wait_for(
+                        lambda: self._finished != finished
+                        or not (self._items or self._busy), timeout=stall):
+                    return False
+            return True
+
     def _run(self) -> None:
         while True:
             with self._condition:
@@ -102,6 +115,7 @@ class WriteQueue:
             finally:
                 with self._condition:
                     self._busy = False
+                    self._finished += 1
                     self._condition.notify_all()
 
 
@@ -132,21 +146,26 @@ def wait_for_queued_writes(path: str | os.PathLike[str]) -> None:
         queue.wait()
 
 
-def wait_for_all_queued_writes(timeout: float = 60.0) -> bool:
-    """Let every queue write its edits (up to ``timeout`` seconds in all); ``True`` if done.
+def wait_for_all_queued_writes(stall: float = 60.0) -> bool:
+    """Let every queue write its edits; ``True`` if all were written.
 
     Registered with :mod:`atexit`: the queues' threads are daemons, and an edit
-    still queued when Python exits would be lost.
+    still queued when Python exits would be lost. There is no limit in all (a
+    long queue on a slow drive is written to its end, about 0.8 s per edit on
+    the user's share); a queue is given up only when no edit of it ended for
+    ``stall`` seconds, and its edits not written are named in the log (before
+    1.9.2: 60 s in all).
     """
-    import time
-
-    deadline = time.monotonic() + timeout
     with _QUEUES_LOCK:
         queues = list(_QUEUES.values())
     done = True
     for queue in queues:
-        if not queue.wait(max(0.0, deadline - time.monotonic())):
-            logger.error("Edits of {} were still being written when engiNIR exited", queue.path)
+        if not queue.wait_while_writing(stall):
+            with queue._condition:
+                left = [name for name, _write in queue._items]
+            logger.error("Edits of {} were not written when engiNIR exited: none ended for {} s"
+                         "{}", queue.path, stall, f"; not written: {', '.join(left)}"
+                         if left else "")
             done = False
     return done
 

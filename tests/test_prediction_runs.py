@@ -446,6 +446,7 @@ def test_hdf5_prediction_reuses_source_and_artifact_file_handles(tmp_path):
         white_level=100.0,
         output_signal_unit="Reflectance",
     )
+    build.register_dataset(project_path, dataset, reference_correction)
 
     class _DummyPredictor:
         def predict(self, X):
@@ -501,6 +502,7 @@ def test_predict_with_model_run_cancels_between_chunks_and_discards_artifacts(tm
         white_level=20.0,
         output_signal_unit="Reflectance",
     )
+    build.register_dataset(project_path, dataset, reference_correction)
 
     class _DummyPredictor:
         def predict(self, X):
@@ -683,6 +685,7 @@ def _second_review_setup(tmp_path, name: str, X: np.ndarray, **calibration_kwarg
         mode="dark_white_reference", dark_ref_source=None, white_ref_source=None,
         output_signal_unit="Reflectance", created_at="2026-04-02T11:09:30+00:00", **fields,
     )
+    build.register_dataset(project_path, dataset, reference_correction)
     return context, spectral_data, dataset, reference_correction
 
 
@@ -871,12 +874,52 @@ def test_image_files_stream_into_the_same_prediction_as_in_memory_data(tmp_path,
         )
 
     in_memory = predict(selected, "in_memory")
-    monkeypatch.setattr("enginir.prediction._service.load_spectra",
-                        lambda *args, **kwargs: pytest.fail("the image was read completely"))
+    real = load_spectra
+
+    def header_only(*args, **kwargs):  # the frames a selection holds are read from the header
+        if not kwargs.get("header_only"):
+            pytest.fail("the image was read completely")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr("enginir.prediction._service.load_spectra", header_only)
     streamed = predict(None, "streamed")
 
     np.testing.assert_allclose(streamed.y_pred, in_memory.y_pred, rtol=1e-6)
     assert streamed.spatial_map.shape == selected.X.shape[:2]
+
+
+@pytest.mark.parametrize("binning", [1, 2])
+def test_a_frame_selection_of_a_registered_dataset_predicts_those_frames(tmp_path, binning):
+    """G16 with the registered dataset's record, which describes the whole file: the
+    preflight expected every frame ("Prediction produced 24 spectra, expected 72")."""
+    from enginir import Project
+    from enginir.prediction import predict_with_model_run
+    from tests._scans import FRAMES_PER_SAMPLE, HEIGHT, N_SAMPLES, scan_file
+
+    project = Project.create(tmp_path / "project.h5")
+    project.add_target("API", unit="%")
+    path = scan_file(tmp_path / "scan.h5")
+    dataset = project.add_dataset(path, binning=binning)  # frames of a binned one are binned
+    n_frames, height = N_SAMPLES * FRAMES_PER_SAMPLE // binning, HEIGHT // binning
+    for i in range(n_frames // 2):
+        dataset.add_roi(f"r{i}", frames=(2 * i, 2 * i + 1), rows=(0, height - 1),
+                        values={"API": float(i)})
+    model = project.fit("API", n_components=2)
+    whole = model.predict(path)
+    assert whole.map.shape == (n_frames, height)
+    common, recipe_id, _warning = model._prediction_inputs(
+        path, dark=None, white=None, dark_frames=None, white_frames=None, black_level=None,
+        white_level=None, wavelength_table=None)
+
+    def selected(frames, **kwargs):
+        return predict_with_model_run(**common, data_path=path, preprocessing_recipe_id=recipe_id,
+                                      loader_kwargs={"frames": frames}, **kwargs)
+
+    np.testing.assert_allclose(selected(slice(1, 4)).spatial_map, whole.map[1:4], rtol=1e-5)
+    with pytest.raises(ValueError, match="with a slice"):
+        selected((1, 4))
+    with pytest.raises(ValueError, match="in memory"):
+        selected(slice(1, 4), persist_artifacts=True)
 
 
 def test_preflight_prediction_uses_memory_budgeted_default_frame_chunks(tmp_path):

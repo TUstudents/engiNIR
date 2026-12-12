@@ -334,10 +334,11 @@ def test_v3_project_store_round_trip_and_skip_flags(project_path, rng, wavelengt
         hydrate_project_store(invalid_store)
 
 
-def test_incremental_prediction_artifacts_are_staged_then_moved(project_path):
+def test_incremental_prediction_artifacts_are_staged_then_moved(project_path, wavelengths):
     """Project-schema contract §7: a staged run lives under /staging until it is finalized;
     the project opens meanwhile (with a warning), and /predictions holds only complete runs."""
     create_project(project_path)
+    _seed_dataset_context(project_path, wavelengths)  # a stored prediction needs its dataset
     payload = {
         "dataset_id": "dataset_1",
         "reference_correction_id": "cal_1",
@@ -400,9 +401,10 @@ def test_incremental_prediction_artifacts_are_staged_then_moved(project_path):
                                             y_pred_shape=(4,))
 
 
-def test_a_staged_prediction_with_rows_missing_is_not_finalized(project_path):
+def test_a_staged_prediction_with_rows_missing_is_not_finalized(project_path, wavelengths):
     """Two rows of 72 written: finalize refuses, the run stays staged, the project opens."""
     create_project(project_path)
+    _seed_dataset_context(project_path, wavelengths)  # a stored prediction needs its dataset
     payload = {"dataset_id": "dataset_1", "reference_correction_id": "cal_1",
                "model_run_id": "model_run_1", "signal_domain_id": "signal_domain_1",
                "preprocessing_recipe_id": "recipe_1",
@@ -456,14 +458,15 @@ def test_hydration_rejects_calibration_id_collision_across_datasets(project_path
         hydrate_project_store(load_project_store(project_path))
 
 
-def test_a_crash_while_staging_leaves_a_project_that_opens(project_path):
+def test_a_crash_while_staging_leaves_a_project_that_opens(project_path, wavelengths):
     """Fault case of contract §7: the writer dies between initialize and finalize. The project
     still opens, the run is not in /predictions, and discard_staged_predictions removes it
     (as a write)."""
     from enginir.io import discard_staged_predictions
 
     create_project(project_path)
-    initialize_prediction_run_artifacts(project_path, "crashed", {"dataset_id": "d"},
+    _seed_dataset_context(project_path, wavelengths)
+    initialize_prediction_run_artifacts(project_path, "crashed", {"dataset_id": "dataset_1"},
                                         y_pred_shape=(2,))
     # ... no finalize: the process died here.
     store = load_project_store(project_path)
@@ -1132,6 +1135,29 @@ def test_a_dataset_another_handle_gave_an_roi_is_not_removed(tmp_path):
         other.remove_dataset(dataset.record.dataset_id)
     reopened = Project.open(project.path)
     assert len(reopened.datasets) == 1 and len(reopened.rois) == 1
+
+
+def test_a_dataset_is_not_removed_while_a_prediction_of_it_is_written(tmp_path):
+    """A prediction stored for a removed dataset makes the project refuse to open
+    (relationship validation): removal waits for the staged run, and a run whose dataset
+    is gone (removed by an older engiNIR meanwhile) is not stored."""
+    from enginir.io import discard_staged_predictions
+    from tests._scans import scan_file
+
+    project = Project.create(tmp_path / "project.h5")
+    dataset_id = project.add_dataset(scan_file(tmp_path / "scan.h5")).record.dataset_id
+    run = {"dataset_id": dataset_id, "artifact_refs": {}}
+    initialize_prediction_run_artifacts(project.path, "running", run, y_pred_shape=(2,))
+    with pytest.raises(ValueError, match="'running' of it are being written"):
+        project.remove_dataset(dataset_id)
+    with h5py.File(project.path, "a") as handle:  # what a version without the check did
+        del handle[f"datasets/{dataset_id}"]
+    with pytest.raises(ValueError, match="is not stored: its dataset"):
+        finalize_prediction_run_artifacts(project.path, "running", {})
+    with pytest.raises(ValueError, match="is not stored: its dataset"):
+        initialize_prediction_run_artifacts(project.path, "next", run, y_pred_shape=(2,))
+    assert discard_staged_predictions(project.path) == ["running"]
+    Project.open(project.path)  # opens: nothing refers to the missing dataset
 
 
 def test_target_names_stay_unique_across_handles_and_spaces(tmp_path):

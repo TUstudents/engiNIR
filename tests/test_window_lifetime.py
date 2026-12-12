@@ -136,3 +136,53 @@ def test_a_job_that_ends_after_its_window_closed_calls_nothing(qapp, project_pat
     assert wait_for_running_jobs(timeout=5.0)
     _deleted_later(qapp)
     assert called == []
+
+
+@pytest.mark.parametrize("job", ["fit", "prediction"])
+def test_closing_a_window_while_its_job_runs_asks_and_stops_it(qapp, example, boxes,
+                                                                monkeypatch, job):
+    """A fit or a prediction used to run on after its window closed (its result lost, the
+    exit waiting for it). Now closing asks; No keeps the window, Yes stops the job."""
+    import threading
+    import time
+
+    from PyQt6.QtWidgets import QMessageBox
+
+    from enginir.modeling import FitCancelledError
+    from enginir.prediction import PredictionCancelledError
+    from enginir.viewer import open_project
+    from enginir.viewer._jobs import wait_for_running_jobs
+
+    started = threading.Event()
+
+    def runs_until_cancelled(*_args, cancel=None, cancelled=None, **_kwargs):
+        started.set()
+        stop, deadline = cancel or cancelled, time.monotonic() + 10
+        while not stop():
+            if time.monotonic() > deadline:
+                return []  # never cancelled: ends late, so the exit check below fails
+            time.sleep(0.01)
+        raise (FitCancelledError if job == "fit" else PredictionCancelledError)("stopped")
+
+    window = open_project(example)
+    if job == "fit":
+        monkeypatch.setattr("enginir.modeling.fit_model_run", runs_until_cancelled)
+        window.show_step("model")
+        window._modeling_view._btn_fit_model.click()
+        question = "A model is being fitted. Stop it and close the window?"
+    else:
+        monkeypatch.setattr("enginir.viewer._prediction.predict_rois", runs_until_cancelled)
+        view, state = window._prediction_view, window.project_state
+        view._start_roi_job([next(iter(state.model_runs))], list(state.rois.values()),
+                            scope="all datasets")
+        question = "A prediction is running. Stop it and close the window?"
+    assert started.wait(10)
+    boxes.answer = QMessageBox.StandardButton.No
+    window.close()
+    assert window.isVisible(), "No keeps the window open"
+    assert not wait_for_running_jobs(timeout=0.2), "and the job running"
+    boxes.answer = QMessageBox.StandardButton.Yes
+    window.close()
+    _deleted_later(qapp)
+    assert wait_for_running_jobs(timeout=5.0), "Yes stops the job"
+    assert boxes.question == [question, question]

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import fields, replace
@@ -1038,6 +1039,11 @@ class FitModelRunDialog(QDialog):
         """The number of components, or ``"auto"`` to choose it from the component curve."""
         return "auto" if self._auto_check.isChecked() else int(self._components_spin.value())
 
+    def set_components(self, n_components: int) -> None:
+        """Ask for ``n_components`` components (not Auto), e.g. a check's fix."""
+        self._auto_check.setChecked(False)
+        self._components_spin.setValue(int(n_components))
+
     @property
     def signal_unit(self) -> str:
         """Return the signal unit requested for fitting."""
@@ -1216,6 +1222,8 @@ class ModelingView(QWidget):
         self._job_worker: BackgroundWorker | None = None
         # Hold the relay strongly so Qt callbacks remain connected for the full job lifetime.
         self._job_relay: object | None = None
+        #: Set to stop the running fit (closing the window); None while no fit runs.
+        self._fit_cancel: threading.Event | None = None
         self._cached_diagnostics_model_key: tuple[str, str] | None = None
         self._cached_diagnostics_model_artifact: dict[str, Any] | None = None
         # Model runs are immutable, so their CV outputs are read once per run.
@@ -1796,6 +1804,8 @@ class ModelingView(QWidget):
         fit_spec = dlg.fit_spec
         cv: int | str | None = dlg.cv if fit_spec is None else None
         hyperparameters = dlg.hyperparameters
+        model_type = dlg.model_type  # read here, on the UI thread, as every setting
+        cancel = threading.Event()
 
         def job():
             return fit_project_model_run(
@@ -1808,13 +1818,17 @@ class ModelingView(QWidget):
                 recipes=recipes,
                 signal_domains=resolved_signal_domains,
                 signal_domain_id=signal_domain.signal_domain_id,
-                model_type=dlg.model_type,
+                model_type=model_type,
                 hyperparameters=hyperparameters,
                 cv=cv,
                 fit_spec=fit_spec,
                 target_name=target_name,
+                cancel=cancel.is_set,
             )
 
+        # The settings this fit uses: the form stays editable while it runs.
+        fitted_key = None if self._fit_form is None else self._fit_form.settings_key()
+        self._fit_cancel = cancel
         self._set_busy(True, "Fitting model...")
         self._job_thread, self._job_worker, self._job_relay = start_background_job(
             owner=self,
@@ -1825,6 +1839,7 @@ class ModelingView(QWidget):
                 project_path=project_path,
                 sample_set=sample_set if is_new else None,
                 recipe=recipe,
+                fitted_key=fitted_key,
             ),
             on_error=lambda msg: self._on_job_error("Fit model failed", msg),
             on_finished=self._clear_job,
@@ -2477,12 +2492,18 @@ class ModelingView(QWidget):
         project_path: str,
         sample_set: SampleSet | None = None,
         recipe: PreprocessingRecipe | None = None,
+        fitted_key: tuple[Any, ...] | None = None,
     ) -> None:
-        """Store the fitted run with its new sample set and recipe (``None``: already stored)."""
+        """Store the fitted run with its new sample set and recipe (``None``: already stored).
+
+        ``fitted_key`` is the form's :meth:`settings_key` when the fit started, so a
+        setting changed while it ran shows as changed since the fit.
+        """
         if self._job_result_is_stale(project_path, what="model"):
             return
         if self._fit_form is not None:  # before the run is stored and selected
-            self._fitted_key = self._fit_form.settings_key()
+            self._fitted_key = (self._fit_form.settings_key() if fitted_key is None
+                                else fitted_key)
             self._fitted_run_id = model_run_result.model_run.model_run_id
         state = self.project_state
         new_recipe = sample_set is not None and recipe is not None \
@@ -2529,7 +2550,17 @@ class ModelingView(QWidget):
         else:
             self._service_status.set_idle()
 
+    def running_job(self) -> str | None:
+        """What runs that closing the window would stop (a fit), or ``None``."""
+        return None if self._fit_cancel is None else "A model is being fitted"
+
+    def cancel_running_job(self) -> None:
+        """Stop the running fit after its current step; its result is not stored."""
+        if self._fit_cancel is not None:
+            self._fit_cancel.set()
+
     def _clear_job(self) -> None:
+        self._fit_cancel = None
         self._job_thread = None
         self._job_worker = None
         self._job_relay = None

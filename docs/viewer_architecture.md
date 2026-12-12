@@ -128,7 +128,7 @@ Runtime collections include:
 **Key methods:**
 - `new_project(path)`, `open_project(path)` — create/load HDF5 project
 - `reload()` — re-read the project file. Several windows stay in step without it: every write (`_written`) hands the writer's objects to the other `ProjectState`s of the process on the same project file (`Project.update_from`, no file read), which refresh their views on the next event loop pass; a window in its own large write re-reads the file when it ends, before it hands its objects on (so another window's edit made meanwhile is kept)
-- small edits (`set_roi_values`, `set_roi_samples`, `set_roi_jobs`, `assign_target_to_roi`, `set_dataset_label`, `rename_model`) run inside `Project.writing_behind(queue)`: checked and mirrored at once, written by the process's write queue of the project file (`enginir._write_queue`, one per file, shared by the windows); every write to the file and every read of its objects waits for it first (`project_store`); a failed write emits `write_failed` after `reload()`; `wait_for_writes(window)` (closing, with a progress window after 0.4 s) and `pending_writes` (viewer contract, Small edits)
+- small edits (`set_roi_values`, `set_roi_samples`, `set_roi_jobs`, `assign_target_to_roi`, `set_dataset_label`, `rename_model`) run inside `Project.writing_behind(queue)`: checked and mirrored at once, written by the process's write queue of the project file (`enginir._write_queue`, one per file, shared by the windows); every write to the file and every read of its objects waits for it first (`project_store`); a failed write emits `write_failed` after `reload()`; `wait_for_writes(window)` (closing, with a progress window after 0.4 s) and `pending_writes` (viewer contract, Small edits); at exit `wait_for_all_queued_writes` writes every queue to its end and gives one up only when none of its edits ended for 60 s
 - a project on a network drive is backed up before the session's first write (`io._backups`, set up in `_set_project`): every writer asks `_require_project(action)`, which makes a due backup on a helper thread behind a progress window, except for small edits (`behind=True`), whose backup the write queue makes (viewer contract, Backups and the local cache)
 - `write_in_background(window=, text=, write=, on_done=, on_error=)` — a large write (storing ROIs, saving a fitted model, compacting) in a background job: `writing` is set, the writers' `_written` and change signals are kept and replayed on the UI thread when it ends (also after a failure), then `write_finished`; the checks and the Project ROIs reads wait for it (viewer contract, Large writes)
 - `locate_data_file(dataset_id, path)` — `Dataset.locate`: accept a moved file only if its pixels equal the stored ROI pixels, then update `source_path` and `relative_path`
@@ -432,7 +432,11 @@ lifetime):
   no "parent" window and no reference in `__main__`. A window that only
   Python's cyclic collector could free would be freed at a random moment,
   possibly while Qt paints another window (the crashes this replaced).
-- `HSIViewer.closeEvent` takes the window out of the project refresh
+- `HSIViewer.closeEvent` first asks to stop a running fit or prediction
+  (`_stop_running_jobs`: `ModelingView` and `PredictionView` report it with
+  `running_job()` and stop it with `cancel_running_job()`, the fit through
+  `fit_model_run(cancel=)` between its steps, a prediction after its chunk);
+  No ignores the close event. It then takes the window out of the project refresh
   (`ProjectState.close`: it leaves `_OPEN_STATES` and stops its refresh
   timer) and removes the log sink. The cube, the references and the caches
   are released when Qt has deleted the window (`ViewerState.release_data`,

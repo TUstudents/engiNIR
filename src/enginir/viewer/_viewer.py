@@ -2455,6 +2455,8 @@ class HSIViewer(QMainWindow):
             if form is not None and args.get("group_by"):
                 combo = form._group_by_combo
                 combo.setCurrentIndex(max(0, combo.findData(args["group_by"])))
+            if form is not None and args.get("n_components"):
+                form.set_components(int(args["n_components"]))
         elif action == "show_page":
             self.select_model(str(args["model_run_id"]))
             self._ensure_model_content_page()
@@ -3583,12 +3585,39 @@ class HSIViewer(QMainWindow):
         """Leave the project refresh and remove the log sink; Qt deletes the window next.
 
         The data are released when Qt deletes the window (:func:`keep_open`), not
-        here: a refresh already queued may still draw before the deletion.
+        here: a refresh already queued may still draw before the deletion. A fit or
+        prediction still running is stopped after a question (its result would not
+        be shown); answering No keeps the window open.
         """
+        if not self._stop_running_jobs():
+            if a0 is not None:
+                a0.ignore()
+            return
         self.project_state.wait_for_writes(self)  # the last small edits reach the file
         self.project_state.close()
         self._teardown_log_sink()
         super().closeEvent(a0)
+
+    def _stop_running_jobs(self) -> bool:
+        """Ask to stop the window's running fit or prediction; ``False`` keeps it open."""
+        views = [view for view in (self._modeling_view, self._prediction_view)
+                 if view.running_job() is not None]
+        if not views:
+            return True
+        first, *rest = (str(view.running_job()) for view in views)
+        running = " and ".join([first, *(text[0].lower() + text[1:] for text in rest)])
+        answer = QMessageBox.question(
+            self, "Close Window",
+            f"{running}. Stop {'it' if not rest else 'them'} and close the window?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No)
+        if answer != QMessageBox.StandardButton.Yes:
+            logger.info("Window kept open: {}", running)
+            return False
+        for view in views:
+            view.cancel_running_job()
+        logger.info("Closing the window stops: {}", running)
+        return True
 
     def refresh_theme(self) -> None:
         """Refresh non-Qt themed surfaces after one global theme switch."""

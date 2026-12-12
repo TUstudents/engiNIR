@@ -214,10 +214,16 @@ class FalseColorCanvas(QWidget):
         self._labels.append((text, bounds))
 
     def _place_labels(self) -> None:
-        self._labels = [(text, bounds) for text, bounds in self._labels
-                        if text.scene() is not None]
         for text, bounds in self._labels:
             text.setPos(*self._label_corner(*bounds))
+
+    def _remove_items(self, items: Sequence[Any]) -> None:
+        """Take items off the image, and forget the labels among them."""
+        removed = {id(item) for item in items}
+        for item in items:
+            self._plot.removeItem(item)
+        self._labels = [(text, bounds) for text, bounds in self._labels
+                        if id(text) not in removed]
 
     @property
     def view_box(self) -> ViewBox:
@@ -322,8 +328,7 @@ class FalseColorCanvas(QWidget):
 
     def clear_cells(self) -> None:
         """Remove the cells of :meth:`show_cells`."""
-        for item in self._cell_items:
-            self._plot.removeItem(item)
+        self._remove_items(self._cell_items)
         self._cell_items = []
         self._cell_bounds = []
         self._set_hovered_cell("")
@@ -367,8 +372,7 @@ class FalseColorCanvas(QWidget):
         return items
 
     def clear_grid_preview(self) -> None:
-        for item in self._grid_preview_items:
-            self._plot.removeItem(item)
+        self._remove_items(self._grid_preview_items)
         self._grid_preview_items = []
 
     @property
@@ -378,8 +382,7 @@ class FalseColorCanvas(QWidget):
 
     def clear_roi_rects(self) -> None:
         """Remove all ROI overlays."""
-        for item in self._roi_items:
-            self._plot.removeItem(item)
+        self._remove_items(self._roi_items)
         self._roi_items = []
         self._roi_item_map = {}
 

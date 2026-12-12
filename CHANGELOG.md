@@ -1,5 +1,76 @@
 # Changelog
 
+## 1.9.2 (2026-12-12)
+
+Fixes from the review of 1.9.1. No change of the file format (`enginir-1.7`);
+contract changes in sample-set-model-run (kernel PLS), prediction-runtime (frame
+selections), project-schema and project-dataset-attachment (removing a dataset),
+headless-workflow (a new check) and viewer-workspace-ui (closing a window, edits
+at exit, the fit mark). Existing projects open and predict as before; the calls
+that now refuse are listed under Compatibility.
+
+### Added
+
+- **Check `model.supported_components`:** a model with more components than its
+  data support (a component without score variance, e.g. SNV on few bands) has
+  T² and the prediction intervals NaN for every pixel, as the contract says.
+  `Model.checks()` and the Model workspace now say so, with the number the data
+  support and the fix **Refit with *n* Components**.
+- **`fit_model_run(..., cancel=)`** and `FitCancelledError`: a fit stops between
+  its steps (reading the spectra, the component curve, the cross-validation,
+  the final fit) once `cancel()` returns true.
+
+### Changed
+
+- **Viewer: closing a window while a fit or a map prediction runs asks first**
+  ("A model is being fitted. Stop it and close the window?"). No keeps the
+  window and the job; Yes stops the job and closes. The job used to keep
+  running after the window closed, with its result lost.
+
+### Fixed
+
+- **Kernel PLS (the default) no longer stops before NIPALS would.** Once y was
+  fitted to 1e-10 it left the remaining components zero, and a model with more
+  components had T² NaN for every pixel. It now continues along the largest X
+  variance left, as NIPALS does, and stops only where X itself is exhausted.
+  The extra components carry no y, so predictions are unchanged.
+- VIP scores were NaN for every band of a model with a zero component; zero
+  components are left out, with a warning.
+- **`predict_with_model_run(loader_kwargs={"frames": slice(...)})` with a
+  registered dataset** failed ("Prediction produced 24 spectra, expected 72"):
+  the selected frames are counted from the file's header (binned frames for a
+  binned dataset). A `frames` that is not a slice is refused with a clear
+  message.
+- **Removing a dataset while a prediction of it is being written** is refused.
+  The prediction was stored pointing to no dataset, and the project then no
+  longer opened. A prediction is staged and stored only while its dataset is in
+  the project.
+- Viewer, Model: **"● Changed since the last fit"** compares with the settings
+  the fit started with; a setting changed while the fit ran counted as fitted.
+- **Edits queued when a script exits** are written however long the queue
+  takes. engiNIR gave up after 60 s in all (about 75 edits on a slow share) and
+  lost the rest; it now gives up only when no edit ends for 60 s (a stalled
+  drive) and logs the edits not written.
+- The false-color image kept every label it had drawn (ROI names, grid cells,
+  the ROI grid dialog's preview), a list growing with every redraw.
+- On Windows the test suite wrote wavelength tables into the user's own
+  `%USERPROFILE%\.enginir\wavelength_tables`; it now redirects `USERPROFILE`
+  too. After running the suite of an earlier version on Windows, delete
+  `mine.csv`, `clash.csv` and `broken.csv` there.
+
+### Compatibility
+
+- Stored models are unchanged. A refit of a kernel PLS model whose fit logged
+  "the residual is exhausted" gets non-zero components where it had zero ones:
+  the same predictions, but T² is computed and DModX is smaller.
+- `predict_with_model_run(..., loader_kwargs={"frames": ...},
+  persist_artifacts=True)` is refused: a stored prediction covers its whole
+  dataset. Predict a selection in memory.
+- `remove_dataset` refuses while a prediction of the dataset is staged (one
+  left by a crash is removed with `discard_staged_predictions()`);
+  `initialize_prediction_run_artifacts` and `finalize_prediction_run_artifacts`
+  refuse a dataset that is not in the project.
+
 ## 1.9.1 (2026-12-10)
 
 What the display orientation of 1.9.0 missed, found when reviewing it. No
