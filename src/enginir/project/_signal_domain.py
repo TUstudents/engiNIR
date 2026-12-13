@@ -22,6 +22,7 @@ input that needs no conversion is returned without a copy.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from collections.abc import Callable
 from typing import Any, NoReturn
 
 import numpy as np
@@ -358,17 +359,21 @@ _REPORTED_CLIPS: set[tuple[str, tuple[int, ...], int, int]] = set()
 _MAX_REPORTED_CLIPS = 10_000
 
 
-def _counted(values: np.ndarray, valid_rows: np.ndarray | None) -> np.ndarray:
-    """The rows of ``values`` that count in the statistics: the valid pixels."""
-    return values if valid_rows is None else values[valid_rows]
+def _count_valid(values: np.ndarray, valid_rows: np.ndarray | None,
+                 test: Callable[[np.ndarray], np.ndarray]) -> int:
+    """How many values of the valid rows pass ``test``, without a copy of those rows: the
+    invalid ones (a few stand-ins for pixels that are not finite) are counted and taken off."""
+    n = int(np.count_nonzero(test(values)))
+    if valid_rows is not None and not valid_rows.all():
+        n -= int(np.count_nonzero(test(values[~valid_rows])))
+    return n
 
 
 def _clip_reflectance(out: np.ndarray, reference_correction: ReferenceCorrection,
                       stats: ReferenceCorrectionStats,
                       valid_rows: np.ndarray | None = None) -> None:
-    counted = _counted(out, valid_rows)
-    n_low = int(np.count_nonzero(counted < REFLECTANCE_MIN))
-    n_high = int(np.count_nonzero(counted > REFLECTANCE_MAX))
+    n_low = _count_valid(out, valid_rows, lambda values: values < REFLECTANCE_MIN)
+    n_high = _count_valid(out, valid_rows, lambda values: values > REFLECTANCE_MAX)
     stats.clip_low_count += n_low
     stats.clip_high_count += n_high
     if n_low or n_high:
@@ -388,7 +393,7 @@ def _reflectance_to_absorbance(reflectance: np.ndarray, reference_correction: Re
                                valid_rows: np.ndarray | None = None) -> None:
     # Clipped dark/white reflectance is already >= REFLECTANCE_MIN; already corrected
     # reflectance may not be, and log10 needs a positive floor.
-    n_low = int(np.count_nonzero(_counted(reflectance, valid_rows) < REFLECTANCE_MIN))
+    n_low = _count_valid(reflectance, valid_rows, lambda values: values < REFLECTANCE_MIN)
     if n_low:
         stats.clip_low_count += n_low
         logger.warning("Reference correction '{}': raised {} reflectance value(s) below {} to {} before "

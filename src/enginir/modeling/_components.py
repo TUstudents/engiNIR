@@ -393,10 +393,8 @@ def training_diagnostics(fitted: Any, X: np.ndarray, y: np.ndarray, kept: np.nda
                                ("roi_share_above_t2crit", t2, "t2_crit_095")):
         share = np.full(n_rois, np.nan)
         if np.isfinite(diagnostics[limit]):
-            defined = np.isfinite(values)
-            counts = np.bincount(roi_index, weights=defined, minlength=n_rois)
-            above = np.bincount(roi_index, weights=defined & (values > diagnostics[limit]),
-                                minlength=n_rois)
+            counts = np.bincount(roi_index[np.isfinite(values)], minlength=n_rois)
+            above = np.bincount(roi_index[values > diagnostics[limit]], minlength=n_rois)  # NaN: no
             np.divide(above, counts, out=share, where=counts > 0)
         diagnostics[key] = share.astype(np.float32)
     # ROI scores of the score plot: mean over each ROI's fitted pixels (§7.5).

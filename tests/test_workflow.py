@@ -442,3 +442,29 @@ def test_project_fit_works_in_the_unit_asked_for_as_the_viewer_does(tmp_path):
                                rtol=1e-4)
     with pytest.raises(ValueError, match=r"raw counts \(DN\) need datasets"):
         project.fit("API", n_components=2, unit="DN")
+
+
+def test_the_fit_rule_builds_one_input_contract_per_dataset_and_reference_correction(
+        tmp_path, monkeypatch):
+    """The viewer asks the fit rule for its readiness line: building a domain for every ROI
+    cost 38 ms at 406 ROIs on each update (review of 1.9.3)."""
+    from enginir._workflow import recipe_id_for, resolve_sample_set, training_signal_domain
+    from enginir.project import SignalDomainContract
+
+    project, _dataset = labelled_project(tmp_path)
+    ws = project.workspace
+    sample_set, _new = resolve_sample_set(
+        rois=ws.rois, target_assignments=ws.target_assignments,
+        target_id=next(iter(ws.targets)), recipe_id=recipe_id_for(PreprocessingRecipe()),
+        sample_sets=ws.sample_sets)
+    built: list[int] = []
+    real = SignalDomainContract.for_training_data.__func__
+
+    def counted(cls, **kwargs):
+        built.append(1)
+        return real(cls, **kwargs)
+
+    monkeypatch.setattr(SignalDomainContract, "for_training_data", classmethod(counted))
+    domain = training_signal_domain(sample_set, ws.rois, ws.datasets, ws.reference_corrections)
+    assert len(sample_set.roi_ids) == N_SAMPLES and built == [1]
+    assert domain.required_signal_unit == "Absorbance"

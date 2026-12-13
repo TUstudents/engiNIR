@@ -124,9 +124,11 @@ def _back_up(path: Path) -> Path:
         try:
             # In blocks, each counted as progress: the exit wait for queued edits must not
             # take a long copy (a large project on a slow share) for a stalled drive.
+            buffer = bytearray(_BLOCK)  # one buffer for every block
+            view = memoryview(buffer)
             with open(path, "rb") as source, open(partial, "wb") as copy:
-                while block := source.read(_BLOCK):
-                    copy.write(block)
+                while size := source.readinto(buffer):
+                    copy.write(view[:size])
                     note_progress()
             os.replace(partial, target)
         finally:

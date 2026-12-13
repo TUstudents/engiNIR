@@ -326,11 +326,9 @@ def preflight_prediction(
     # The model sees the recipe's output bands (fewer with sg_edges="drop" or a
     # band selection).
     model_bands = int(recipe.output_wavelengths(wavelengths).shape[0])
-    predictor = model_registry.get(model_run.model_run_id)
+    predictor = None if not load_model else model_registry.get(model_run.model_run_id)
     model_blob = None
-    if not load_model:
-        predictor = None
-    elif predictor is not None and prefer_saved_model:
+    if predictor is not None and prefer_saved_model:
         # The saved model with projection data replaces the in-memory
         # predictor: the same affine model, and its preprocessed spectra give
         # the applicability diagnostics.
@@ -340,14 +338,12 @@ def preflight_prediction(
             saved = None
         if projection_of(saved) is not None:
             predictor = None
-    if not load_model:
-        pass
-    elif predictor is not None:
+    if predictor is not None:
         if not hasattr(predictor, "predict"):
             log_and_raise("In-memory predictor of model '{}' has no predict()",
                           model_run.model_run_id)
         _check_recipe_aware(predictor, steps, model_run.model_run_id)
-    else:
+    elif load_model:  # False: the model is not read (load_model)
         model_blob = load_model_run_prediction_artifact(project_path, model_run.model_run_id,
                                                         active=True)
         _check_model_blob(model_blob, model_bands, model_run.model_run_id)

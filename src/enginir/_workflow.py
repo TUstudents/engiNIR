@@ -2839,10 +2839,15 @@ def _training_domain(sample_set, rois, datasets, reference_corrections, unit
     if unit is not None and unit not in SIGNAL_UNITS:
         return None, f"unit must be one of {', '.join(SIGNAL_UNITS)}, got {unit!r}"
     first: tuple[TrainingROI, SignalDomainContract] | None = None
+    checked: set[tuple[str, str]] = set()  # a domain depends on these two and the unit only
     for roi_id in sample_set.roi_ids:
         roi = rois.get(roi_id)
         if roi is None:
             return None, f"ROI '{roi_id}' of the calibration set is not in the project"
+        context = (roi.dataset_id, roi.reference_correction_id)
+        if context in checked:
+            continue
+        checked.add(context)
         reference_correction = reference_corrections.get(roi.reference_correction_id)
         dataset = datasets.get(roi.dataset_id)
         if reference_correction is None or dataset is None:
