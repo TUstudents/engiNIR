@@ -337,6 +337,31 @@ def test_a_model_without_its_msc_state_is_refused_when_the_project_is_read(tmp_p
         CoreSession().open_project(project_path)
 
 
+@pytest.mark.parametrize("mismatch", ["dataset", "recipe", "recipe_id"])
+def test_saved_prediction_rejects_a_foreign_correction_or_recipe_before_io(tmp_path, mismatch):
+    """Same band count, different signal. A wrong recipe id would also spoil the stored graph."""
+    project_path = str(tmp_path / "predict_contract.h5")
+    write_model_project(project_path)
+    state = _fit_model_with_recipe(project_path, recipe_id="recipe_msc", model_run_id="model")
+    context = state.build_prediction_job_context(model_run_id="model")
+    correction = context.reference_corrections["cal_train"]
+    if mismatch == "dataset":
+        correction = dataclasses.replace(correction, dataset_id="other_scan", white_level=60.0)
+    events = []
+    with pytest.raises(ValueError, match="other_scan" if mismatch == "dataset" else "recipe_msc"):
+        predict_with_model_run(
+            project_path=project_path, model_run=context.model_run,
+            signal_domain=context.signal_domain, dataset=context.datasets["dataset_train"],
+            reference_correction=correction, model_registry={},
+            recipe=PreprocessingRecipe() if mismatch == "recipe" else context.recipe,
+            preprocessing_recipe_id="recipe_none" if mismatch == "recipe_id" else "recipe_msc",
+            spectral_data=SpectralData(X=np.arange(48, dtype=np.uint16).reshape(4, 4, 3),
+                                       wavelengths=context.signal_domain.wavelengths, meta={}),
+            progress_callback=events.append, persist_artifacts=True)
+    assert [event.phase for event in events] == ["preflight"]
+    assert not load_project_store(project_path)["predictions"]
+
+
 @pytest.mark.parametrize(
     ("damage", "match"),
     [("wrong_length", "has 4 bands, the recipe needs 3")],

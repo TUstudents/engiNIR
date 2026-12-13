@@ -1,5 +1,34 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Custom cross-validation splitters now fail before fitting if indices are
+  invalid, calibration and test rows overlap, or supplied groups cross test
+  folds. Fits reject a fold with fewer than two calibration pixels up front.
+- Saved-model prediction checks the recipe against the model's calibration set.
+  Signal conversion rejects reference corrections from another dataset.
+- MSC now centers both spectra before computing slopes. This corrects large
+  errors on high-offset spectra with little variation, such as raw counts in
+  the viewer's DN view or `MSC` applied directly to counts in a script. Models
+  fit MSC on reflectance or absorbance, where the change is rounding: on
+  synthetic spectra of 224 bands, existing MSC models predict within about
+  3·10⁻⁵ of the target range of their earlier values (on counts with an offset
+  of 20,000 the old result was off by several percent). ROI means and fitted
+  MSC and EMSC references also use more precise sums.
+- Kernel PLS with multiple targets now tests the remaining cross-product
+  magnitude when extracting components. SIMCA preserves large unsigned
+  labels and counts rejected samples in its own accuracy score.
+
+### Performance
+
+- Fitting draws pixels before signal conversion. Fitting, ROI summaries and
+  ROI prediction read stored spectra in batches. Band selection shares
+  stateless spectra across folds and bounds its MSC and EMSC caches.
+- Component diagnostics and calculations on Gram matrices allocate fewer
+  temporary arrays. Project files retain the same format.
+
 ## 1.9.3 (2026-12-13)
 
 The rest of the review of 1.9.1, from its full text. No change of the file format

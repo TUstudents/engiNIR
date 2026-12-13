@@ -109,8 +109,10 @@ def cross_validate(
         * ``"logo"``: leave-one-group-out (requires ``groups``).
         * ``"loo"``: leave-one-sample-out (ignores ``groups`` with a warning).
         * a splitter object with ``split`` and ``get_n_splits``, e.g.
-          :class:`RoundRobinGroups`, whose test parts hold every sample
-          exactly once (refused otherwise, e.g. ``ShuffleSplit``).
+          :class:`RoundRobinGroups`. Each fold must give disjoint, nonempty
+          training and test sets as 1-D arrays of integer row indices.
+          The test sets must hold every sample exactly once and keep each
+          group together.
     groups:
         Group label of every sample, shape ``(n_samples,)``. Samples of one
         group (e.g. pixels of one ROI or replicate spectra of one physical
@@ -143,8 +145,7 @@ def cross_validate(
     ------
     ValueError
         If the inputs are inconsistent, the splitting strategy cannot be
-        applied to the data, or its test parts do not hold every sample
-        exactly once.
+        applied to the data, or its folds violate the requirements above.
     """
     X = as_float_matrix(X, "X")
     is_regression = not is_classifier(estimator)
@@ -178,6 +179,10 @@ def cross_validate(
     splits = _compact_splits(splitter.split(X, y, split_groups), X.shape[0])
     _require_partition(np.concatenate([test for _train, test in splits]) if splits
                        else np.empty(0, np.int64), X.shape[0], type(splitter).__name__)
+    # The grouped splitters used by project fits already guarantee intact groups.
+    # Check subclasses too, since they can override split().
+    if splitter is cv and type(splitter) not in (RoundRobinGroups, GroupKFold, LeaveOneGroupOut):
+        _check_custom_folds(splits, X.shape[0], split_groups)
     for stored_train, test_idx in splits:
         train_idx = stored_train if stored_train is not None \
             else _rest_of(test_idx, X.shape[0])
@@ -215,17 +220,48 @@ def cross_validate(
     return result
 
 
+def _fold_indices(indices: Any, n_samples: int, part: str, fold: int) -> np.ndarray:
+    """Check row indices before indexing or counting them. Negative indices alias other rows."""
+    rows = np.asarray(indices)
+    if (rows.ndim != 1 or rows.size == 0 or rows.dtype.kind not in "iu"
+            or rows.min() < 0 or rows.max() >= n_samples):
+        log_and_raise("Fold {} {} indices must be a nonempty 1-D array of integers "
+                      "from 0 to {}", fold, part, n_samples - 1)
+    return rows
+
+
 def _compact_splits(splits: Any, n_samples: int) -> list[tuple[np.ndarray | None, np.ndarray]]:
     """``(train, test)`` per fold, ``train`` ``None`` where it is exactly the sorted rest of
     ``test`` (KFold, GroupKFold, leave-one-group-out, ...): :func:`_rest_of` rebuilds it."""
     compact: list[tuple[np.ndarray | None, np.ndarray]] = []
-    for train, test in splits:
-        train, test = np.asarray(train), np.asarray(test)
+    for fold, (train, test) in enumerate(splits, start=1):
+        train = _fold_indices(train, n_samples, "calibration", fold)
+        test = _fold_indices(test, n_samples, "test", fold)
         is_rest = (train.size + test.size == n_samples
-                   and bool(np.all(np.diff(train) > 0))
                    and np.array_equal(train, _rest_of(test, n_samples)))
         compact.append((None if is_rest else train, test))
     return compact
+
+
+def _check_custom_folds(splits: list[tuple[np.ndarray | None, np.ndarray]],
+                        n_samples: int, groups: np.ndarray | None) -> None:
+    """A complete test partition alone cannot rule out leakage by a custom splitter."""
+    for fold, (train, test) in enumerate(splits, start=1):
+        if train is not None:  # the sorted complement is disjoint by construction
+            held_out = np.zeros(n_samples, dtype=bool)
+            held_out[test] = True
+            if held_out[train].any():
+                log_and_raise("Fold {} has overlapping calibration and test samples", fold)
+
+    if groups is not None:
+        labels, group_of_row = np.unique(groups, return_inverse=True)
+        tested = np.zeros(labels.size, dtype=bool)
+        for fold, (_train, test) in enumerate(splits, start=1):
+            held_out_groups = group_of_row[test]
+            if tested[held_out_groups].any():
+                log_and_raise("Fold {} splits a group across test folds. Hold out each group "
+                              "in one fold, e.g. with RoundRobinGroups.", fold)
+            tested[held_out_groups] = True
 
 
 def _rest_of(test: np.ndarray, n_samples: int) -> np.ndarray:
@@ -404,6 +440,25 @@ def aggregate_regression_predictions(
     if not (np.all(np.isfinite(y_true)) and np.all(np.isfinite(y_pred))):
         log_and_raise("y_true and y_pred must contain only finite values")
 
+    ids, group_index, counts = _group_indices(groups)
+    return (
+        ids,
+        np.bincount(group_index, weights=y_true) / counts,
+        np.bincount(group_index, weights=y_pred) / counts,
+    )
+
+
+def _group_indices(groups: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Labels in order of appearance, the group of each row and rows per group."""
+    # Calibration pixels arrive in contiguous ROI ranges numbered 0, 1, ...
+    # Bound the largest label before bincount so sparse ids cannot inflate the allocation.
+    if (groups.dtype.kind in "iu" and groups[0] == 0 and groups[-1] < groups.size
+            and np.all(groups[1:] >= groups[:-1])):
+        index = groups.astype(np.intp, copy=False)
+        counts = np.bincount(index)
+        if np.all(counts):
+            return np.arange(counts.size, dtype=object), index, counts
+
     unique_groups, first_index, group_of_sample = np.unique(
         groups, return_index=True, return_inverse=True
     )
@@ -411,12 +466,7 @@ def aggregate_regression_predictions(
     rank = np.empty_like(order)
     rank[order] = np.arange(order.size)
     group_index = rank[group_of_sample]
-    counts = np.bincount(group_index)
-    return (
-        np.asarray(unique_groups[order], dtype=object),
-        np.bincount(group_index, weights=y_true) / counts,
-        np.bincount(group_index, weights=y_pred) / counts,
-    )
+    return np.asarray(unique_groups[order], dtype=object), group_index, np.bincount(group_index)
 
 
 def kennard_stone(

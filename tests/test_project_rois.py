@@ -362,13 +362,85 @@ def test_the_summaries_read_small_rois_together_and_give_the_same_spectra(trays,
 
     together, skipped = summarize()
     assert calls == {"spectra": 1, "snapshots": 1} and not skipped
-    monkeypatch.setattr(_service, "_READ_BATCH_BYTES", 1)  # each ROI alone
+    monkeypatch.setattr("enginir.io.project_store._ROI_BATCH_BYTES", 1)  # each ROI alone
     calls.update(spectra=0, snapshots=0)
     alone, _skipped = summarize()
     assert calls == {"spectra": len(rois), "snapshots": len(rois)}
     for roi in rois:
         np.testing.assert_array_equal(together[roi.roi_id].mean, alone[roi.roi_id].mean)
         np.testing.assert_array_equal(together[roi.roi_id].p95, alone[roi.roi_id].p95)
+
+
+@pytest.mark.parametrize("scatter", ["snv", "msc", "emsc"])
+def test_summaries_release_pixels_between_batches_and_use_one_reference(trays, monkeypatch, scatter):
+    """Uncached pixels can be released without changing the reference learned across ROIs."""
+    import weakref
+
+    from enginir import PreprocessingRecipe
+    from enginir.modeling import _service, roi_spectrum_summaries
+
+    project, _paths = trays
+    ws = project.workspace
+    rois = list(ws.rois.values())
+    recipe = PreprocessingRecipe(**{scatter: True})
+
+    def summarize():
+        summaries, skipped = roi_spectrum_summaries(
+            project.path, rois, datasets=ws.datasets, reference_corrections=ws.reference_corrections,
+            signal_unit="Absorbance", recipe=recipe)
+        assert not skipped
+        return summaries
+
+    together = summarize()
+    monkeypatch.setattr("enginir.io.project_store._ROI_BATCH_BYTES", 1)
+    monkeypatch.setattr(_service, "_SCATTER_CACHE_BYTES", 0)
+    convert = _service.roi_to_signal_domain
+    signals = []
+
+    def track_pixels(*args, **kwargs):
+        pixels = convert(*args, **kwargs)
+        signals.append(weakref.ref(pixels))
+        if len(signals) >= 3:
+            assert signals[-3]() is None, "pixels from earlier batches are still in memory"
+        return pixels
+
+    monkeypatch.setattr(_service, "roi_to_signal_domain", track_pixels)
+    streamed = summarize()
+    assert len(signals) >= len(rois)
+    for roi_id, expected in together.items():
+        for field in ("mean", "p05", "median", "p95"):
+            np.testing.assert_array_equal(getattr(streamed[roi_id], field), getattr(expected, field))
+
+
+def test_cancelled_msc_summary_stops_before_reading_uncached_pixels_again(trays, monkeypatch):
+    from enginir import PreprocessingRecipe
+    from enginir.modeling import _service
+
+    project, _paths = trays
+    ws = project.workspace
+    rois = list(ws.rois.values())
+    first = rois[0]
+    monkeypatch.setattr(_service, "_SCATTER_CACHE_BYTES", first.n_pixels * len(first.wavelengths) * 4)
+    original = _service.load_roi_spectra_batch
+    reads = []
+
+    def load(path, keys):
+        stored = original(path, keys)
+        reads.extend(stored)
+        return stored
+
+    monkeypatch.setattr(_service, "load_roi_spectra_batch", load)
+    kwargs = dict(datasets=ws.datasets, reference_corrections=ws.reference_corrections,
+                  signal_unit="Absorbance", recipe=PreprocessingRecipe(msc=True))
+    summaries, _ = _service.roi_spectrum_summaries(
+        project.path, rois, **kwargs, cancelled=lambda: len(reads) >= len(rois))
+    assert not summaries
+    assert reads == [roi.spectra_storage_key for roi in rois]
+
+    reads.clear()
+    summaries, skipped = _service.roi_spectrum_summaries(project.path, rois, **kwargs)
+    assert not skipped and list(summaries) == [roi.roi_id for roi in rois]
+    assert reads == [roi.spectra_storage_key for roi in rois + rois[1:]]
 
 
 def test_the_tab_reads_only_rois_it_has_not_summarized_yet(qapp, trays, monkeypatch):

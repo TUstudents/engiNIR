@@ -223,6 +223,33 @@ def test_simca_rejection_label_matches_the_label_dtype():
     ], check)
 
 
+def test_simca_distinguishes_the_largest_unsigned_label_from_rejection():
+    label = np.iinfo(np.uint64).max
+    X = X_SEP[:20]
+    model = SIMCA(n_components=2).fit(X, np.full(len(X), label, dtype=np.uint64))
+    samples = np.vstack([X.mean(axis=0), np.full(P, 1e3)])
+    assert model.predict(samples).tolist() == [label, -1]
+
+
+@pytest.mark.parametrize("label", [np.iinfo(np.uint64).max, False, 0.5, "tablet"])
+def test_simca_accuracy_counts_rejected_members_with_their_sample_weight(label):
+    X = X_SEP[:20]
+    y = np.full(len(X), label)
+    model = SIMCA(n_components=2).fit(X, y)
+    samples = np.vstack([X.mean(axis=0), np.full(P, 1e3)])
+    assert model.score(samples, y[:2]) == 0.5
+    assert model.score(samples, y[:2], sample_weight=[1, 3]) == 0.25
+
+
+def test_simca_accuracy_checks_label_and_weight_alignment():
+    model = SIMCA(n_components=2).fit(X_SEP, Y_SEP)
+    with pytest.raises(ValueError, match="labels"):
+        model.score(X_SEP[:2], Y_SEP[:1])
+    for weights in ([1], [1, np.nan], [0, 0], [1, -0.5], [[1], [2]]):
+        with pytest.raises(ValueError, match="sample_weight"):
+            model.score(X_SEP[:2], Y_SEP[:2], sample_weight=weights)
+
+
 def test_simca_rejects_unusable_class_definitions():
     with pytest.raises(ValueError, match="at least 3"):
         SIMCA(n_components=2).fit(RNG.random((4, P)), np.array([0, 0, 0, 1]))

@@ -143,5 +143,12 @@ fit, and refitting it never searches again. The search costs about
 ``n_intervals`` × steps × (outer folds + 1) × inner folds fits; the viewer
 shows its progress and can cancel it.
 
+For recipes without MSC or EMSC, folds share the preprocessed spectra or
+use their summary statistics. With MSC or EMSC, each fold learns its own
+reference once. Each search caches up to 64 MiB of transformed fold
+spectra. For larger sets it reapplies the fitted steps to the original
+spectra as needed. This takes more time, particularly when trying many
+intervals. A pixel subsample can reduce both the time and memory needed.
+
 Not provided: genetic algorithms, CARS and other stochastic searches, and
 automatic elimination by VIP (use the VIP plot to decide by hand).

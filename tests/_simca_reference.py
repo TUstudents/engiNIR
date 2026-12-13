@@ -22,8 +22,8 @@ import numpy as np
 
 from enginir import Project
 from enginir._workflow import make_roi, read_frames
-from enginir.io import save_hdf5
-from enginir.modeling._service import _signal_domain_matrix, build_sample_set
+from enginir.io import iter_roi_reference_spectra, save_hdf5
+from enginir.modeling import roi_to_signal_domain
 from enginir.project import SignalDomainContract, TargetAssignment
 
 DATA_DIR = Path(__file__).parent / "data" / "simca_reference"
@@ -148,16 +148,16 @@ def draw(spectra: np.ndarray, n: int, seed: int) -> np.ndarray:
 def absorbance(reference: Reference, names: list[str]) -> dict[str, np.ndarray]:
     """Absorbance of every pixel of the ROIs ``names``, converted exactly as the fit does."""
     ws = reference.project.workspace
-    target_id = reference.project.target(TARGET).target_id
-    data = build_sample_set(project_path=reference.project.path, rois=ws.rois,
-                            target_assignments=ws.target_assignments, target_id=target_id,
-                            preprocessing_recipe_id="none", roi_ids=[roi_id(n) for n in names])
+    dataset = next(iter(ws.datasets.values()))
+    correction = next(iter(ws.reference_corrections.values()))
     domain = SignalDomainContract.for_training_data(
-        dataset=next(iter(ws.datasets.values())), reference_correction=next(iter(ws.reference_corrections.values())),
+        dataset=dataset, reference_correction=correction,
         required_signal_unit="Absorbance")
-    X = _signal_domain_matrix(reference.project.path, data, ws.datasets, ws.reference_corrections,
-                              ws.rois, domain)
-    return {name: X[data.roi_slices[roi_id(name)]] for name in names}
+    snapshots = dict(iter_roi_reference_spectra(reference.project.path, map(roi_id, names)))
+    return {name: roi_to_signal_domain(
+        reference.raw[name], roi=ws.rois[roi_id(name)], dataset=dataset,
+        reference_correction=correction, snapshot=snapshots[roi_id(name)], signal_domain=domain)
+        for name in names}
 
 
 def tables(reference: Reference) -> dict[str, tuple[list[str], list[str], np.ndarray, np.ndarray]]:

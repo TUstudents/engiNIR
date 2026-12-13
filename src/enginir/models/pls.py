@@ -297,7 +297,7 @@ class PLSRegression(RegressorMixin, EnginirEstimator):
         scores = np.empty((X.shape[0], n_components), dtype=dtype)
         with blas_threads(X.size):
             for lo in range(0, X.shape[0], CHUNK_ROWS):
-                block = np.asarray(X[lo:lo + CHUNK_ROWS], dtype=dtype) - mean
+                block = np.subtract(X[lo:lo + CHUNK_ROWS], mean, dtype=dtype)
                 block /= std
                 scores[lo:lo + CHUNK_ROWS] = block @ rotations
         return scores

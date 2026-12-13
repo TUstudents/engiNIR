@@ -177,6 +177,12 @@ software version; adding an ROI does not change the others' pixels. Every
 fold, the final model and the reported metrics use the drawn pixels; a refit
 draws again and reports a different sample.
 
+Fitting reads the stored spectra in batches. It reads every pixel to
+compute each ROI's SHA-256 digest, then converts only the selected pixels
+and their matching reference values. A smaller sample reduces the size of
+the calibration matrix. The largest ROI must still fit in memory. Choose
+enough pixels to leave at least two in the calibration part of every fold.
+
 Scaling
 -------
 

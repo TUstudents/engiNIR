@@ -66,12 +66,30 @@ def test_cv_and_a_fit_spec_with_folds_are_refused_together(tmp_path):
     assert model.record.cv_spec["requested"] == 3
 
 
-def test_exclusion_without_residual_degrees_of_freedom_blocks_the_fit(tmp_path):
-    """§7.2: K - A must be at least 1 (here A = K = 12 bands); nothing is stored."""
+@pytest.mark.parametrize(("params", "reason"), [
+    ({"n_components": N_BANDS, "fit_spec": {"exclusion": {"method": "dmodx"}}}, "K - A >= 1"),
+    ({"n_components": N_BANDS + 1}, "allow at most 12"),
+    ({"n_components": 1, "fit_spec": {"components": {"max": 13}}}, "allow at most 12"),
+    ({"n_components": 5, "cv": 2, "fit_spec": {"pixels": {"per_roi": 1}}}, "allow at most 3"),
+    ({"n_components": 2, "fit_spec": {"components": {"rule": "one_se"}}}, "a given number"),
+])
+def test_impossible_component_requests_stop_before_reading_spectra(
+        tmp_path, monkeypatch, params, reason):
+    """Rank, fold size and DModX degrees of freedom can be checked from metadata alone."""
     project = uneven_project(tmp_path)
-    with pytest.raises(ValueError, match="K - A >= 1"):
-        project.fit("API", n_components=N_BANDS, fit_spec={"exclusion": {"method": "dmodx"}})
+    monkeypatch.setattr("enginir.io.project_store.read_rows",
+                        lambda *a, **k: pytest.fail("spectra were read"))
+    with pytest.raises(ValueError, match=reason):
+        project.fit("API", **params)
     assert project.models == {}
+
+
+def test_a_fold_with_one_calibration_pixel_has_rank_zero(tmp_path, monkeypatch):
+    project = uneven_project(tmp_path, n_rois=2)
+    monkeypatch.setattr("enginir.io.project_store.read_rows",
+                        lambda *a, **k: pytest.fail("spectra were read"))
+    with pytest.raises(ValueError, match="at least 2 pixels"):
+        project.fit("API", n_components=1, fit_spec={"pixels": {"per_roi": 1}})
 
 
 @pytest.mark.parametrize("n_groups, n_splits", [(3, 3), (7, 7), (20, 7)])
@@ -157,11 +175,48 @@ def test_adding_an_roi_keeps_the_other_rois_pixels_and_metrics_repeat(tmp_path):
 
 def test_more_pixels_than_the_smallest_roi_are_refused_before_reading(tmp_path, monkeypatch):
     project = uneven_project(tmp_path)  # the smallest ROIs have 2 x 3 = 6 pixels
-    monkeypatch.setattr("enginir.modeling._service.load_roi_spectra_matrix",
+    monkeypatch.setattr("enginir.io.project_store.read_rows",
                         lambda *a, **k: pytest.fail("spectra were read"))
     with pytest.raises(ValueError, match="Cannot draw 7 pixels per ROI.*choose at most 6"):
         project.fit("API", n_components=1, fit_spec={"pixels": {"per_roi": 7}})
     assert project.models == {}
+
+
+@pytest.mark.parametrize("per_roi", [None, 5])
+def test_fitting_converts_each_batch_before_reading_more_pixels(tray, monkeypatch, per_roi):
+    """Keep the peak independent of the total raw pixels, including reference snapshots."""
+    project, _dataset, _path = tray
+    reads = []
+    converted = []
+    read = h5py.Dataset.__getitem__
+    convert = _service.roi_to_signal_domain
+
+    def record_read(dataset, selection):
+        if dataset.name.endswith("/spectra"):
+            reads.append(dataset.name)
+        return read(dataset, selection)
+
+    def record_conversion(raw, **kwargs):
+        roi = kwargs["roi"]
+        assert reads == [roi.spectra_storage_key]
+        reads.clear()
+        assert len(raw) == (per_roi or roi.n_pixels)
+        converted.append(roi.roi_id)
+        return convert(raw, **kwargs)
+
+    monkeypatch.setattr("enginir.io.project_store._ROI_BATCH_BYTES", 1)
+    monkeypatch.setattr(h5py.Dataset, "__getitem__", record_read)
+    monkeypatch.setattr(_service, "roi_to_signal_domain", record_conversion)
+    spec = None if per_roi is None else {"pixels": {"per_roi": per_roi, "seed": 26}}
+    run = project.fit("API", n_components=2, fit_spec=spec).record
+    assert converted == project.workspace.sample_sets[run.sample_set_id].roi_ids
+
+
+@pytest.mark.parametrize("n", [1, 50, 201, 202])
+def test_pixel_draw_matches_the_sorted_sha256_keys_for_strided_big_endian_spectra(n):
+    raw = np.arange(202 * 12, dtype=">u2").reshape(202, 12)[:, ::2]
+    np.testing.assert_array_equal(draw_pixels(raw, n, 4711), ref.draw(raw, n, 4711))
+    assert roi_digest(raw) == ref.roi_digest(raw)
 
 
 def test_a_refit_reports_a_different_pixel_sample(tmp_path):
@@ -298,8 +353,8 @@ def test_fewer_than_two_groups_are_refused_before_reading(tmp_path, monkeypatch)
     project, names = _blend_project(tmp_path)
     for name in names:
         project.set_sample(name, "one tablet")
-    monkeypatch.setattr(_service, "build_sample_set",
-                        lambda **_: pytest.fail("spectra were read"))
+    monkeypatch.setattr("enginir.io.project_store.read_rows",
+                        lambda *a, **k: pytest.fail("spectra were read"))
     with pytest.raises(ValueError, match="at least 2 fold groups"):
         project.fit("API", n_components=1, fit_spec={"folds": {"group_by": "sample"}})
 

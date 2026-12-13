@@ -134,6 +134,55 @@ def test_cross_validate_refuses_test_parts_that_are_no_partition_before_fitting(
         cross_validate(PLSRegression(n_components=1), X_DUMMY, Y_DUMMY, cv=Partial())
 
 
+class _FixedSplits:
+    def __init__(self, *folds):
+        self.folds = folds
+
+    def split(self, X, y=None, groups=None):
+        yield from self.folds
+
+    def get_n_splits(self, *args):
+        return len(self.folds)
+
+
+def test_cross_validate_refuses_training_leaks_before_fitting():
+    class Guard(PLSRegression):
+        def fit(self, X, y, **kwargs):
+            pytest.fail("The second fold leaks sample 5. No fold should be fitted.")
+
+    # Test parts cover every sample once, but sample 5 is in both parts of the last fold.
+    cv = _FixedSplits(([3, 4, 5], [0, 1, 2]), ([5, 1, 0], [3, 4, 5]))
+    with pytest.raises(ValueError, match="calibration and test"):
+        cross_validate(Guard(n_components=1), X_DUMMY[:6], Y_DUMMY[:6], cv=cv)
+
+
+def test_cross_validate_keeps_custom_splitter_groups_intact():
+    # Replicates of the same sample can give a perfect score if the splitter ignores groups.
+    from sklearn.neighbors import KNeighborsRegressor
+
+    y = np.tile(np.arange(4), 2)
+    X = y[:, None]
+    groups = y.astype(str)
+    model = KNeighborsRegressor(1)
+    leaking = _FixedSplits(([4, 5, 6, 7], [0, 1, 2, 3]), ([0, 1, 2, 3], [4, 5, 6, 7]))
+    with pytest.raises(ValueError, match="group"):
+        cross_validate(model, X, y, cv=leaking, groups=groups)
+
+    # A custom splitter may leave a gap in its training set and reorder the rows.
+    valid = _FixedSplits(([7, 3], [0, 1, 4, 5]), ([5, 1, 4, 0], [2, 3, 6, 7]))
+    result = cross_validate(model, X, y, cv=valid, groups=groups)
+    np.testing.assert_array_equal(result["y_pred"], [3, 3, 1, 1, 3, 3, 1, 1])
+
+
+@pytest.mark.parametrize("bad", [[], [-1, 1], [4, 1], [[0, 1]], [0.0, 1.0], [True, False]])
+@pytest.mark.parametrize("part", ["calibration", "test"])
+def test_cross_validate_rejects_malformed_indices(bad, part):
+    pair = (bad, [2, 3]) if part == "calibration" else ([2, 3], bad)
+    cv = _FixedSplits(pair, ([0, 1], [2, 3]) if part == "test" else ([2, 3], [0, 1]))
+    with pytest.raises(ValueError, match=rf"{part} indices"):
+        cross_validate(PLSRegression(n_components=1), X_DUMMY[:4], Y_DUMMY[:4], cv=cv)
+
+
 def test_cross_validate_keeps_no_training_part_per_fold_in_memory():
     """Leave-one-group-out over many ROIs: the folds are checked first, but a training part
     that is the rest of its test part is not held for every fold (n per fold, 400 MB for
@@ -198,6 +247,35 @@ def test_aggregation_averages_per_group_in_order_of_first_appearance():
         aggregate_regression_predictions(y_true, y_pred, ids, aggregation="median")
     with pytest.raises(ValueError, match="same length"):
         aggregate_regression_predictions(np.ones(2), np.ones(3), np.arange(2))
+
+
+def test_aggregation_of_contiguous_rois_matches_named_groups_without_a_sorting_buffer():
+    import tracemalloc
+
+    groups = np.repeat(np.arange(50), np.arange(4000, 4050))
+    labels = np.array([f"sample-{50 - i}" for i in range(50)], dtype=object)
+    y = np.linspace(0, 1, groups.size)
+    pred = np.square(y)
+    named, expected_y, expected_pred = aggregate_regression_predictions(y, pred, labels[groups])
+    tracemalloc.start()
+    try:
+        ids, true, predicted = aggregate_regression_predictions(y, pred, groups)
+        _held, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert peak < groups.nbytes  # less than a single index vector over the pixels
+    np.testing.assert_array_equal(labels[ids.astype(int)], named)
+    np.testing.assert_array_equal(true, expected_y)
+    np.testing.assert_array_equal(predicted, expected_pred)
+
+
+@pytest.mark.parametrize("groups", [[0, 2, 2, 2], [0, 1, 0, 1], [1, 1, 2, 2], [0, 2**63, 2, 0]])
+def test_integer_group_aggregation_preserves_gaps_and_first_appearance(groups):
+    values = np.arange(len(groups), dtype=float)
+    groups = np.asarray(groups, dtype=np.uint64)
+    ids, _true, predicted = aggregate_regression_predictions(values, values, groups)
+    assert ids.tolist() == list(dict.fromkeys(groups.tolist()))
+    np.testing.assert_array_equal(predicted, [values[groups == label].mean() for label in ids])
 
 
 # --- Kennard-Stone ------------------------------------------------------------------------------

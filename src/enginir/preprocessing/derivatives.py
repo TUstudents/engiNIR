@@ -139,6 +139,9 @@ class SavitzkyGolay(TransformerMixin, EnginirEstimator):
             deriv=deriv,
             delta=delta,
             axis=1,
+            # The retained windows use no padding. Skip fitting polynomials
+            # to the ends when those values will be discarded.
+            mode="nearest" if self.edges == "drop" else "interp",
         )
         if self.edges == "drop":
             half = window_length // 2

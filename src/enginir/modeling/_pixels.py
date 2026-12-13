@@ -9,6 +9,7 @@ and it depends on the ROI's spectra, never on its random id.
 from __future__ import annotations
 
 import hashlib
+import heapq
 from collections.abc import Iterable
 
 import numpy as np
@@ -31,7 +32,9 @@ def roi_digest(spectra: np.ndarray) -> bytes:
         log_and_raise("ROI spectra must be 2-D (n_pixels, n_bands), got shape {}", stored.shape)
     little = np.ascontiguousarray(stored, dtype=stored.dtype.newbyteorder("<"))
     header = f"{stored.dtype.name}:{stored.shape[0]}x{stored.shape[1]}:".encode("ascii")
-    return hashlib.sha256(header + little.tobytes(order="C")).digest()
+    hasher = hashlib.sha256(header)
+    hasher.update(little)
+    return hasher.digest()
 
 
 def draw_pixels(spectra: np.ndarray, n: int, seed: int, *,
@@ -52,11 +55,24 @@ def draw_pixels(spectra: np.ndarray, n: int, seed: int, *,
     n_pixels = int(np.shape(spectra)[0])
     if not 1 <= n <= n_pixels:
         log_and_raise("Cannot draw {} of {} pixels", n, n_pixels)
+    if n == n_pixels:
+        return np.arange(n_pixels, dtype=np.int64)
     digest = roi_digest(spectra) if digest is None else digest
-    prefix = int(seed).to_bytes(8, "little") + digest
-    keys = [hashlib.sha256(prefix + j.to_bytes(4, "little")).digest() for j in range(n_pixels)]
-    chosen = sorted(range(n_pixels), key=keys.__getitem__)[:n]
-    return np.array(sorted(chosen), dtype=np.int64)
+    prefix = hashlib.sha256(int(seed).to_bytes(8, "little") + digest)
+
+    def key(j: int) -> bytes:
+        hasher = prefix.copy()
+        hasher.update(j.to_bytes(4, "little"))
+        return hasher.digest()
+
+    # A small draw only needs the winning keys. For a large draw a full
+    # sort is faster than maintaining a heap of nearly every pixel.
+    if n * 10 < n_pixels:
+        chosen = heapq.nsmallest(n, range(n_pixels), key=key)
+    else:
+        chosen = sorted(range(n_pixels), key=key)[:n]
+    chosen.sort()
+    return np.asarray(chosen, dtype=np.int64)
 
 
 def sample_checksum(drawn: Iterable[tuple[bytes, np.ndarray]]) -> str:
@@ -64,7 +80,7 @@ def sample_checksum(drawn: Iterable[tuple[bytes, np.ndarray]]) -> str:
     hasher = hashlib.sha256()
     for digest, indices in drawn:
         hasher.update(digest)
-        hasher.update(np.asarray(indices, dtype="<u4").tobytes())
+        hasher.update(np.ascontiguousarray(indices, dtype="<u4"))
     return hasher.hexdigest()
 
 

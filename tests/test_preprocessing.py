@@ -59,6 +59,29 @@ def test_msc_maps_its_reference_onto_itself_and_rejects_a_constant_one():
         MSC(reference=np.ones(P)).fit(X_DUMMY)
 
 
+def test_msc_removes_scatter_from_counts_with_a_large_offset():
+    reference = (30_000 + np.random.default_rng(42).integers(-5, 6, 100)).astype(np.float32)
+    X = np.vstack([reference, 2 * reference + 10, np.full_like(reference, 0.3)])
+    corrected = MSC(reference=reference).fit_transform(X)
+    np.testing.assert_allclose(corrected[:2], np.stack([reference, reference]),
+                               rtol=0, atol=np.spacing(reference.max()))
+    np.testing.assert_array_equal(corrected[2], 0)
+
+
+def test_msc_rejects_a_reference_that_becomes_constant_in_the_working_dtype():
+    reference = 1.0 + np.arange(4) * 1e-9
+    msc = MSC(reference=reference).fit(reference[None])
+    with pytest.raises(ValueError, match="constant"):
+        msc.transform(np.ones((1, 4), dtype=np.float32))
+
+
+@pytest.mark.parametrize("transformer", [MSC(), EMSC()], ids=["MSC", "EMSC"])
+def test_mean_scatter_reference_preserves_small_variations_on_many_identical_rows(transformer):
+    reference = np.array([30_000, 30_001, 29_998, 30_002, 29_999], dtype=np.float32)
+    X = np.tile(reference, (4096, 1))
+    np.testing.assert_array_equal(transformer.fit(X).reference_, reference)
+
+
 @pytest.mark.parametrize("transformer", [MSC(), EMSC()], ids=["MSC", "EMSC"])
 def test_fitted_scatter_correction_rejects_a_different_band_count(transformer):
     transformer.fit(X_DUMMY)

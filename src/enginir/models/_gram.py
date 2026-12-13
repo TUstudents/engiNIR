@@ -183,8 +183,8 @@ class GramStats:
             x, y = x[keep], y[keep]
         if x.shape[0] == 0:
             return
-        xs = np.asarray(x, dtype=np.float64) - self.shift_x
-        ys = np.asarray(y, dtype=np.float64) - self.shift_y
+        xs = np.subtract(x, self.shift_x, dtype=np.float64)
+        ys = np.subtract(y, self.shift_y, dtype=np.float64)
         n = sign * xs.shape[0]
         sx, sy = sign * xs.sum(axis=0), sign * ys.sum(axis=0)
         self.n[block] += n
@@ -227,10 +227,21 @@ class GramStats:
             log_and_raise("No rows in the selected blocks")
         sx = self.sx[index].sum(axis=0)[cols]
         sy = self.sy[index].sum(axis=0)
-        sxx = self.sxx[index].sum(axis=0)
+        # Advanced indexing every selected block materializes a second
+        # (groups, bands, bands) array. Sum directly into one cross product.
+        if blocks is None and columns is None:
+            sxx = self.sxx.sum(axis=0)
+        elif columns is None:
+            sxx = np.zeros_like(self.sxx[0])
+            for block in index:
+                sxx += self.sxx[block]
+        else:
+            selection = np.ix_(columns, columns)
+            sxx = np.zeros((len(columns), len(columns)))
+            for block in index:
+                sxx += self.sxx[block][selection]
         sxy = self.sxy[index].sum(axis=0)
         if columns is not None:
-            sxx = sxx[np.ix_(cols, cols)]  # type: ignore[arg-type]
             sxy = sxy[cols]
         syy = self.syy[index].sum(axis=0)
         mx, my = sx / n, sy / n
@@ -343,10 +354,12 @@ def kernel_pls(moments: Moments, n_components: int, *, x_scaling: str,
     for a in range(a_max):
         if t == 1:
             w = xy[:, 0].copy()
+            norm = float(np.linalg.norm(w))
         else:
-            u, _s, _vt = np.linalg.svd(xy, full_matrices=False)
+            u, singular_values, _vt = np.linalg.svd(xy, full_matrices=False)
             w = u[:, 0].copy()
-        norm = float(np.linalg.norm(w))
+            # The singular vector always has unit norm, even when xy is zero.
+            norm = float(singular_values[0])
         if norm < _EPS * scale:
             if not y_fitted:
                 logger.info("Kernel PLS: y is fitted after {} of {} components; the rest "
@@ -355,7 +368,7 @@ def kernel_pls(moments: Moments, n_components: int, *, x_scaling: str,
             # Zₐᵀ Zₐ = ZᵀZ − Σ tⱼᵀtⱼ pⱼ pⱼᵀ: the X variance the components so far leave.
             _values, vectors = np.linalg.eigh(gram - (P[:, :a] * tt_all[:a]) @ P[:, :a].T)
             w = vectors[:, -1].copy()
-        else:
+        elif t == 1:
             w /= norm
         w *= _flip(w)
         r = w.copy()

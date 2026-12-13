@@ -45,7 +45,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import h5py
 import numpy as np
@@ -53,6 +53,7 @@ import numpy as np
 from enginir._checks import log_and_raise
 from enginir._logging import get_logger
 from enginir._write_queue import wait_for_queued_writes
+from enginir.preprocessing import PreprocessingRecipe
 
 from . import _backups, _block_cache, _file_access, _roi_cache
 from ._blocks import read_rows
@@ -71,6 +72,9 @@ from ._hdf5_groups import (
     vector_member,
     write_mapping,
 )
+
+if TYPE_CHECKING:
+    from ..project import TrainingROI
 
 logger = get_logger(__name__)
 
@@ -417,8 +421,6 @@ def save_preprocessing_recipe(
 
     Saving the same recipe again under its id is a no-op.
     """
-    from enginir.preprocessing import PreprocessingRecipe
-
     recipe_id = str(recipe_id).strip()
     if not recipe_id:
         log_and_raise("recipe_id must be a non-empty string")
@@ -1176,6 +1178,34 @@ def load_roi_spectra(path: PathLike, hdf5_key: str) -> np.ndarray:
     return load_roi_spectra_batch(path, [hdf5_key])[hdf5_key]
 
 
+#: Bytes of stored ROI spectra (uint16 estimated) read per file open by the fit, the ROI
+#: summaries and the ROI prediction: a 7 MB ROI is read alone, small ROIs together.
+_ROI_BATCH_BYTES = 4 << 20
+
+
+def _roi_batches(rois: Sequence[TrainingROI], *,
+                 max_bytes: int | None = None) -> Iterator[list[TrainingROI]]:
+    """Keep small ROIs together for network reads and process large ones individually.
+
+    Estimate the size from the metadata in uint16 counts. Corrected float32
+    data need twice this space, and dark and white snapshots are additional.
+    ``max_bytes`` defaults to ``_ROI_BATCH_BYTES``.
+    """
+    if max_bytes is None:
+        max_bytes = _ROI_BATCH_BYTES
+    batch: list[TrainingROI] = []
+    size = 0
+    for roi in rois:
+        roi_bytes = int(roi.n_pixels) * len(roi.wavelengths) * 2
+        if batch and size + roi_bytes > max_bytes:
+            yield batch
+            batch, size = [], 0
+        batch.append(roi)
+        size += roi_bytes
+    if batch:
+        yield batch
+
+
 def load_roi_spectra_batch(path: PathLike, hdf5_keys: Iterable[str]) -> dict[str, np.ndarray]:
     """Return ``{hdf5_key: spectra}`` for several ROIs, opening the file once.
 
@@ -1355,19 +1385,23 @@ def load_model_run_diagnostics(path: PathLike, model_run_id: str,
         return read_mapping(group, keys=set(map(str, keys)))
 
 
-def load_model_run_prediction_artifact(path: PathLike, model_run_id: str, *,
-                                       active: bool = False) -> dict[str, Any]:
+def load_model_run_prediction_artifact(
+    path: PathLike, model_run_id: str, *, active: bool = False,
+    recipe: PreprocessingRecipe | None = None, preprocessing_recipe_id: str | None = None,
+) -> dict[str, Any]:
     """Return the ``prediction_model`` artifact needed to apply a saved model run.
 
     ``active``: refuse a model the file records as retired, also when the caller's
     project handle has not seen the retirement yet (the same read, one attribute).
+    When supplied, ``recipe`` and ``preprocessing_recipe_id`` must agree with the
+    recipe of the stored model's calibration set.
 
     Raises
     ------
     KeyError
         If the model run has no ``prediction_model`` artifact.
     ValueError
-        If ``active`` and the model is retired in the file.
+        If ``active`` and the model is retired in the file, or the recipe differs.
     """
     with _open_project(path) as f:
         group = _object_group(f, "model_runs", model_run_id)
@@ -1375,6 +1409,8 @@ def load_model_run_prediction_artifact(path: PathLike, model_run_id: str, *,
             log_and_raise("Model '{}' was retired ({}) by another window or program; it does "
                           "not predict. Reload the project", model_run_id,
                           decode(group.attrs["retired_at"]))
+        if recipe is not None or preprocessing_recipe_id is not None:
+            _check_prediction_recipe(f, group, recipe, preprocessing_recipe_id)
         artifact_group = group.get("artifact_refs")
         artifact = {} if not isinstance(artifact_group, h5py.Group) else read_mapping(
             artifact_group, keys={"prediction_model"})
@@ -1383,6 +1419,26 @@ def load_model_run_prediction_artifact(path: PathLike, model_run_id: str, *,
         log_and_raise("ModelRun '{}' has no prediction_model artifact", model_run_id,
                       error=KeyError)
     return prediction_model
+
+
+def _check_prediction_recipe(f: h5py.File, model: h5py.Group, recipe: PreprocessingRecipe | None,
+                             recipe_id: str | None) -> None:
+    """Check both identity and content while the model file is already open."""
+    sample_id = decode(model.attrs.get("sample_set_id"))
+    sample = f["sample_sets"].get(sample_id) if sample_id else None
+    if not isinstance(sample, h5py.Group):
+        log_and_raise("Stored model '{}' has no calibration set '{}'", model.name, sample_id)
+    stored_id = decode(sample.attrs.get("preprocessing_recipe_id"))
+    if recipe_id is not None and recipe_id != stored_id:
+        log_and_raise("Stored model '{}' requires recipe '{}', received '{}'",
+                      model.name, stored_id, recipe_id)
+    stored = f["recipes"].get(stored_id) if stored_id else None
+    if not isinstance(stored, h5py.Group):
+        log_and_raise("Stored model '{}' has no recipe '{}'", model.name, stored_id)
+    if recipe is not None and recipe != PreprocessingRecipe.from_dict(
+            read_mapping(stored), location=str(stored.name)):
+        log_and_raise("The supplied preprocessing differs from recipe '{}' of stored model '{}'",
+                      stored_id, model.name)
 
 
 def load_prediction_run_artifact_refs(

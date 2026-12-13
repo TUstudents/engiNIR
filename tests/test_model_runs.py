@@ -638,6 +638,22 @@ def _summaries(project_obj, unit, recipe=None):
                                   reference_corrections=ws.reference_corrections, signal_unit=unit, recipe=recipe)
 
 
+@pytest.mark.parametrize("msc", [False, True])
+def test_large_roi_mean_preserves_small_band_differences(tmp_path, msc):
+    """Averaging identical pixels must recover their spectrum even at high DN offsets."""
+    spectrum = np.arange(30_000, 30_008, dtype=np.uint16)
+    cube = np.broadcast_to(spectrum, (250, 200, spectrum.size))
+    path = tmp_path / "steady.h5"
+    save_hdf5(path, cube, np.linspace(1000, 1100, spectrum.size))
+    project = Project.create(tmp_path / "large.h5")
+    scan = project.add_dataset(path, unit="DN")
+    roi = scan.add_roi("steady", frames=(0, 249), rows=(0, 199))
+    summaries, _ = _summaries(project, "DN", PreprocessingRecipe(msc=msc))
+    summary = summaries[roi.roi_id]
+    np.testing.assert_array_equal(summary.mean, spectrum)
+    np.testing.assert_array_equal(summary.median, spectrum)
+
+
 def test_the_fit_and_the_summaries_convert_identically(project):
     """The same function converts the ROIs for the fit and for the Project ROIs tab."""
     from enginir.modeling import _service
@@ -789,6 +805,26 @@ def _fit_again(project, model, cancel, **hyperparameters):
                signal_domains=ws.signal_domains, signal_domain_id=record.signal_domain_id,
                model_type="PLS", hyperparameters={"n_components": 2, **hyperparameters},
                cancel=cancel)
+
+
+def test_cancelled_fit_stops_before_reading_the_next_batch(tmp_path, monkeypatch):
+    from enginir.modeling import FitCancelledError, _service
+    from tests._scans import labelled_project
+
+    project, _dataset = labelled_project(tmp_path)
+    model = project.fit("API", n_components=2)
+    monkeypatch.setattr("enginir.io.project_store._ROI_BATCH_BYTES", 1)
+    original = _service.load_roi_spectra_batch
+    reads = []
+
+    def read_batch(*args, **kwargs):
+        reads.append(1)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(_service, "load_roi_spectra_batch", read_batch)
+    with pytest.raises(FitCancelledError):
+        _fit_again(project, model, lambda: bool(reads))
+    assert len(reads) == 1
 
 
 @pytest.mark.parametrize(("ends", "after"), [

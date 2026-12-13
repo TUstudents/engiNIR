@@ -86,6 +86,45 @@ def test_predicting_rois_reads_the_project_a_fixed_number_of_times(tray, monkeyp
     assert opens(rois) == opens(rois[:2]), "the reads do not grow with the ROIs"
 
 
+def test_cancelled_roi_prediction_does_not_read_later_batches(tray, monkeypatch):
+    from enginir.prediction import _rois
+
+    project, _dataset, _path = tray
+    model = project.fit("API", n_components=2)
+    ws = project.workspace
+    rois = [r for r in ws.rois.values() if r.job == "prediction"]
+    expected = model.roi_prediction(rois).pixels[rois[0].roi_id]
+    read = _rois.load_roi_spectra_batch
+    predict = _rois._predict_chunk
+    completed = False
+    seen = []
+
+    def record(path, keys):
+        stored = read(path, keys)
+        seen.extend(stored)
+        return stored
+
+    def finish_first(*args):
+        nonlocal completed
+        result = predict(*args)
+        completed = True
+        return result
+
+    monkeypatch.setattr("enginir.io.project_store._ROI_BATCH_BYTES", 1)
+    monkeypatch.setattr(_rois, "_predict_chunk", finish_first)
+    monkeypatch.setattr(_rois, "load_roi_spectra_batch", record)
+    prediction = _rois.predict_rois(
+        project_path=project.path, model_run=model.record, model_name=model.name,
+        rois=rois, datasets=ws.datasets, reference_corrections=ws.reference_corrections,
+        signal_domains=ws.signal_domains, recipes=ws.recipes, sample_sets=ws.sample_sets,
+        cancelled=lambda: completed)
+    assert seen == [rois[0].spectra_storage_key]
+    assert list(prediction.pixels) == [rois[0].roi_id]
+    for field in ("y", "dmodx", "t2", "scores"):
+        np.testing.assert_array_equal(getattr(prediction.pixels[rois[0].roi_id], field),
+                                      getattr(expected, field))
+
+
 def test_the_default_exclusion_is_the_models_own(tray):
     project, _scan, _path = tray
     plain = project.fit("API", n_components=2, cv=3)

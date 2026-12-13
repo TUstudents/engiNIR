@@ -28,6 +28,11 @@ _EPS = 1e-10
 _EMSC_METHODS = ("mean", "median")
 
 
+def _mean_reference(X: np.ndarray) -> np.ndarray:
+    """Keep small band differences over many pixels by accumulating only the sums in float64."""
+    return X.mean(axis=0, dtype=np.float64).astype(X.dtype, copy=False)
+
+
 def _clamp_near_zero(values: np.ndarray, label: str) -> np.ndarray:
     """Replace entries with ``|value| < _EPS`` by ``+/-_EPS`` (keeping the sign).
 
@@ -176,7 +181,7 @@ class MSC(TransformerMixin, EnginirEstimator):
         """
         X = as_float_matrix(X, "X")
         if self.reference is None:
-            reference = X.mean(axis=0)
+            reference = _mean_reference(X)
         else:
             reference = as_float_vector(self.reference, "reference", size=X.shape[1])
         if np.ptp(reference) < _EPS:
@@ -201,15 +206,19 @@ class MSC(TransformerMixin, EnginirEstimator):
         check_is_fitted(self, "reference_")
         X = as_float_matrix(X, "X")
         check_n_features(X, self.n_features_in_, "MSC")
-        # Closed-form simple linear regression of every row of X on r.
+        # Centre both sides. A tiny rounding error in the mean of r would otherwise
+        # be multiplied by the entire offset of X (often tens of thousands of counts).
         reference = self.reference_.astype(X.dtype, copy=False)
-        r_centred = reference - reference.mean()
-        b = (X @ r_centred) / np.dot(r_centred, r_centred)
-        a = X.mean(axis=1) - b * reference.mean()
-        b = _clamp_near_zero(b, "MSC")
-        out = X.copy()  # the single working copy; everything below is in place
-        out -= a[:, np.newaxis]
-        out /= b[:, np.newaxis]
+        if np.ptp(reference) < _EPS:
+            log_and_raise("MSC reference spectrum must not be constant in {}", X.dtype)
+        reference_mean = reference.mean(dtype=np.float64)
+        r_centred = (reference - reference_mean).astype(X.dtype, copy=False)
+        out = np.empty_like(X)
+        np.subtract(X, X.mean(axis=1, keepdims=True, dtype=np.float64), out=out)
+        b = (out @ r_centred) / np.dot(r_centred, r_centred)
+        # x - a = (x - mean(x)) + b * mean(r). Clamp only the divisor.
+        out += (b * reference_mean)[:, np.newaxis]
+        out /= _clamp_near_zero(b, "MSC")[:, np.newaxis]
         return out
 
 
@@ -314,7 +323,7 @@ class EMSC(TransformerMixin, EnginirEstimator):
         if self.reference is not None:
             self.reference_ = as_float_vector(self.reference, "reference", size=n_features)
         elif self.method == "mean":
-            self.reference_ = X.mean(axis=0)
+            self.reference_ = _mean_reference(X)
         else:
             self.reference_ = np.median(X, axis=0)
 

@@ -64,12 +64,14 @@ def projection_of(blob: dict[str, Any] | None) -> Projection | None:
     )
 
 
-def chunk_diagnostics(X: np.ndarray, projection: Projection) -> tuple[np.ndarray, np.ndarray]:
+def chunk_diagnostics(X: np.ndarray, projection: Projection, *,
+                      scores_out: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray]:
     """T²PS and DModXPS of every row of a preprocessed chunk, as float32.
 
     T²PS = Σₐ tₐ² / var(tₐ); DModXPS = √(Σₖ eₖ² / (K − A)) / s0 (no factor v,
     no modelling-power weighting), with z = (x − x_mean) / x_std, t = z R,
     e = z − t Pᵀ. DModXPS is NaN when the model has no usable ``s0``.
+    When requested, store t in ``scores_out`` for the ROI mean interval.
     """
     n_rows, n_bands = X.shape
     a = projection.n_components
@@ -81,24 +83,18 @@ def chunk_diagnostics(X: np.ndarray, projection: Projection) -> tuple[np.ndarray
         logger.warning("Calibration residual SD s0 = {} is below {}; DModXPS is not computed", s0, _EPS)
         s0 = None
     for start in range(0, n_rows, _BLOCK_ROWS):
-        z = (np.asarray(X[start:start + _BLOCK_ROWS], dtype=np.float64)
-             - projection.x_mean) / projection.x_std
+        z = np.subtract(X[start:start + _BLOCK_ROWS], projection.x_mean, dtype=np.float64)
+        z /= projection.x_std
         t = z @ projection.rotations
+        if scores_out is not None:
+            scores_out[start:start + len(z)] = t
         t2[start:start + len(z)] = (t ** 2 / projection.score_variances).sum(axis=1)
-        z -= t @ projection.loadings.T
-        distance[start:start + len(z)] = (np.nan if s0 is None
-                                          else np.sqrt(np.einsum("ij,ij->i", z, z) / dof) / s0)
+        if s0 is None or not np.isfinite(s0):
+            distance[start:start + len(z)] = np.nan
+        else:
+            z -= t @ projection.loadings.T
+            distance[start:start + len(z)] = np.sqrt(np.einsum("ij,ij->i", z, z) / dof) / s0
     return t2, distance
-
-
-def chunk_scores(X: np.ndarray, projection: Projection) -> np.ndarray:
-    """Scores t = z R of every row of a preprocessed chunk, ``(n_rows, A)`` float32."""
-    scores = np.empty((X.shape[0], projection.n_components), dtype=np.float32)
-    for start in range(0, X.shape[0], _BLOCK_ROWS):
-        z = (np.asarray(X[start:start + _BLOCK_ROWS], dtype=np.float64)
-             - projection.x_mean) / projection.x_std
-        scores[start:start + len(z)] = z @ projection.rotations
-    return scores
 
 
 @dataclass

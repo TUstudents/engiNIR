@@ -23,7 +23,7 @@ Classification
 --------------
 
 .. autoclass:: enginir.models.SIMCA
-   :members: fit, predict, q_residuals
+   :members: fit, predict, score, q_residuals
 
 .. autofunction:: enginir.models.classification.jackson_mudholkar_limit
 

@@ -252,7 +252,8 @@ def test_the_band_source_and_explore_follow_the_fit_dialog(tmp_path):
 FRAMES, HEIGHT = 3, 4
 
 
-def _project(tmp_path, *, informative: bool, seed: int = 0, n_rois: int = 16, n_bands: int = 60):
+def _project(tmp_path, *, informative: bool, seed: int = 0, n_rois: int = 16, n_bands: int = 60,
+             frames: int = FRAMES, height: int = HEIGHT):
     """ROIs whose content lies in bands 10-14 and 40-44 (or nowhere) under ROI interference."""
     rng = np.random.default_rng(seed)
     content = rng.uniform(0, 10, n_rois)
@@ -263,15 +264,15 @@ def _project(tmp_path, *, informative: bool, seed: int = 0, n_rois: int = 16, n_
     interference = rng.normal(0, 1, (n_rois, 6)) @ rng.normal(0, 1, (6, n_bands)) * 0.06
     interference[:, signal > 0] *= 0.05
     spectra = 0.5 + 0.01 * content[:, None] * signal + interference
-    cube = (np.repeat(spectra, FRAMES, axis=0)[:, None, :]
-            + rng.normal(0, 0.002, (n_rois * FRAMES, HEIGHT, n_bands)))
+    cube = (np.repeat(spectra, frames, axis=0)[:, None, :]
+            + rng.normal(0, 0.002, (n_rois * frames, height, n_bands)))
     save_hdf5(tmp_path / "scan.h5", cube.astype(np.float32), wavelengths)
     project = Project.create(tmp_path / "project.h5")
     scan = project.add_dataset(str(tmp_path / "scan.h5"), unit="Reflectance")
     project.add_target("API", unit="%")
     for i in range(n_rois):
-        scan.add_roi(f"r{i}", frames=(i * FRAMES, i * FRAMES + FRAMES - 1),
-                     rows=(0, HEIGHT - 1), values={"API": float(content[i])})
+        scan.add_roi(f"r{i}", frames=(i * frames, i * frames + frames - 1),
+                     rows=(0, height - 1), values={"API": float(content[i])})
     return project
 
 
@@ -311,6 +312,85 @@ def test_a_stateful_recipe_is_fitted_inside_the_folds(tmp_path):
     assert np.isfinite(proposal.nested_rmsecv) and np.isfinite(proposal.all_bands_rmsecv)
     if not proposal.ranges:
         assert proposal.nested_rmsecv == pytest.approx(proposal.steps[0].rmsecv, rel=0.25)
+
+
+def test_nested_proposal_fits_msc_once_per_training_set(tmp_path, monkeypatch):
+    """Every outer and inner fold learns its reference only from that fold's training pixels."""
+    from enginir.preprocessing import MSC
+
+    project = _project(tmp_path, informative=True, n_rois=8, n_bands=30)
+    original = MSC.fit
+    fitted = []
+
+    def record(self, X, *args, **kwargs):
+        fitted.append(X.copy())
+        return original(self, X, *args, **kwargs)
+
+    monkeypatch.setattr(MSC, "fit", record)
+    project.propose_bands("API", recipe=PreprocessingRecipe(msc=True), n_intervals=3,
+                          max_steps=1, fit_spec={"folds": {"n_folds": 4},
+                                                "components": {"rule": "q2_limit"}})
+    # Q² needs one fit on the whole set. All other references must be fold-specific.
+    full = max(fitted, key=len).reshape(8, FRAMES * HEIGHT, 30)
+    expected = [full]
+    for i in range(4):
+        outer = full[np.arange(8) % 4 != i]
+        expected.append(outer)
+        expected.extend(outer[np.arange(6) % 4 != j] for j in range(4))
+    assert sorted(x.tobytes() for x in fitted) == sorted(x.tobytes() for x in expected)
+
+
+def test_nested_proposal_replays_fitted_steps_when_fold_cache_is_full(tmp_path, monkeypatch):
+    from enginir.modeling import _bands
+
+    project = _project(tmp_path, informative=True, n_rois=8, n_bands=30)
+    recipe = PreprocessingRecipe(filter="sg_d1", sg_window=7, msc=True)
+    options = dict(recipe=recipe, n_intervals=3, max_steps=1, fit_spec={"folds": {"n_folds": 4}})
+    cached = project.propose_bands("API", **options)
+    monkeypatch.setattr(_bands, "_FOLD_CACHE_BYTES", 0)
+    assert project.propose_bands("API", **options) == cached
+
+
+@pytest.mark.parametrize(("algorithm", "msc"), [("kernel", False), ("nipals", False),
+                                                  ("kernel", True)])
+def test_band_proposal_limits_memory_across_folds(tmp_path, algorithm, msc, monkeypatch):
+    """With 36 leave-one-out folds, storing all training indices alone costs 6 MB."""
+    import tracemalloc
+    from enginir.modeling import _bands
+
+    monkeypatch.setattr(_bands, "_FOLD_CACHE_BYTES", 1)
+    project = _project(tmp_path, informative=True, n_bands=20, n_rois=36, frames=20, height=30)
+    held = []
+
+    def cancel():
+        arrays = tracemalloc.DomainFilter(True, np.lib.tracemalloc_domain)
+        snapshot = tracemalloc.take_snapshot().filter_traces((arrays,))
+        held.append(sum(t.size for t in snapshot.traces))
+        return True
+
+    tracemalloc.start()
+    try:
+        with pytest.raises(BandProposalCancelledError):
+            project.propose_bands("API", recipe=PreprocessingRecipe(msc=msc),
+                                  n_intervals=2, algorithm=algorithm, cancel=cancel,
+                                  fit_spec={"folds": {"rule": "leave_one_group_out"}})
+    finally:
+        tracemalloc.stop()
+    assert held[0] < 6_000_000  # includes the shared matrix (1.7 MB)
+
+
+@pytest.mark.parametrize("rule", ["group_kfold", "leave_one_group_out"])
+def test_nested_proposal_keeps_uneven_roi_folds(tmp_path, rule):
+    from tests._scans import uneven_project
+
+    project = uneven_project(tmp_path)
+    options = dict(n_intervals=3, max_steps=1, n_components=2,
+                   fit_spec={"folds": {"rule": rule, "n_folds": 4}})
+    proposal = project.propose_bands("API", **options)
+    reference = project.propose_bands("API", algorithm="nipals", **options)
+    assert proposal.ranges == reference.ranges
+    assert proposal.nested_rmsecv == pytest.approx(reference.nested_rmsecv, rel=1e-4)
+    assert proposal.all_bands_rmsecv == pytest.approx(reference.all_bands_rmsecv, rel=1e-4)
 
 
 def test_requests_that_cannot_be_met_are_refused(tmp_path):

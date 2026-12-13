@@ -163,6 +163,13 @@ whose order is reproducible (for example sample numbers, not random ids); models
 observation-level leave-one-out, but it ignores groups, logs that choice when
 groups are present, and is not the default.
 
+You can also pass a splitter object as ``cv``. Before fitting any model,
+:func:`~enginir.validation.cross_validate` checks that the calibration and test
+indices are disjoint in each fold, that every spectrum is tested once and
+that all spectra of one group are held out together. For example, an ordinary
+``KFold`` splitter that separates replicates of a sample raises ``ValueError``
+when you supply their sample labels as ``groups``.
+
 Coming from SIMCA: round-robin folds give the same partition as SIMCA's
 default "every Nth observation" groups when SIMCA's observations are ROI
 means (on pixels in ROI order, SIMCA's rule puts pixels of every ROI into

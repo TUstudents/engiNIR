@@ -14,7 +14,13 @@ from sklearn.discriminant_analysis import LinearDiscriminantAnalysis
 from sklearn.preprocessing import StandardScaler
 from sklearn.utils.validation import check_is_fitted
 
-from enginir._checks import as_float_matrix, check_n_features, check_real, log_and_raise
+from enginir._checks import (
+    as_float_matrix,
+    as_float_vector,
+    check_n_features,
+    check_real,
+    log_and_raise,
+)
 from enginir._logging import get_logger
 
 from ._common import as_class_labels, check_n_components
@@ -67,6 +73,8 @@ def _rejection_label(classes: np.ndarray) -> tuple[Any, np.dtype]:
     if kind == "i":
         return -1, np.result_type(classes.dtype, np.int8)
     if kind == "u":
+        if int(classes.max()) > np.iinfo(np.int64).max:
+            return -1, np.dtype(object)  # preserve uint64 labels and the negative sentinel
         return -1, np.dtype(np.int64)
     if kind == "O" and all(isinstance(label, str) for label in classes):
         kind = "U"
@@ -93,7 +101,7 @@ class SIMCA(ClassifierMixin, EnginirEstimator):
     The limit has no small-sample correction: with 20 to 30 training samples
     per class, fewer new samples of a class than ``1 - alpha`` are accepted by
     it (in simulations 66 to 86 % at a nominal 95 %); with 100 or more, about
-    ``1 - alpha``. A corrected limit is planned for engiNIR 1.9.
+    ``1 - alpha``. Check acceptance on independent samples of each class.
 
     Parameters
     ----------
@@ -270,6 +278,25 @@ class SIMCA(ClassifierMixin, EnginirEstimator):
         labels = self.classes_[best].astype(dtype)
         labels[rejected] = rejection_label
         return labels
+
+    def score(self, X: np.ndarray, y: np.ndarray, sample_weight: Any = None) -> float:
+        """Return the fraction of correct class assignments, optionally weighted.
+
+        For samples from the fitted classes, a rejection counts as an error.
+        ``y`` gives one label per spectrum. If supplied, ``sample_weight`` gives one
+        non-negative weight per spectrum, with at least one positive weight.
+        """
+        # Compare labels directly. sklearn's accuracy_score rejects NaN, None
+        # and object arrays containing both large unsigned labels and -1.
+        predicted = self.predict(X)
+        expected = as_class_labels(y, n_samples=predicted.size)
+        correct = predicted == expected
+        if sample_weight is None:
+            return float(correct.mean())
+        weights = as_float_vector(sample_weight, "sample_weight", size=predicted.size)
+        if np.any(weights < 0) or not np.any(weights > 0):
+            log_and_raise("sample_weight must be non-negative with at least one positive value")
+        return float(np.average(correct, weights=weights))
 
 
 def _covariance_eigenvalues(X: np.ndarray) -> np.ndarray:

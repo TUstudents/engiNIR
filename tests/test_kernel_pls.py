@@ -165,6 +165,24 @@ def test_kernel_pls2_is_the_ikpls_oracle(x_scaling):
     assert _rel(ours.coef_, nipals.coef_) < 1e-5
 
 
+def test_kernel_pls2_follows_both_targets_even_with_large_cross_products():
+    """The highest-variance band is unrelated to either target."""
+    bands = np.diag([3.0, 2.0, 1.0]) * 100_000
+    X = np.vstack([bands, -bands])
+    y = X[:, 1:]
+    model = PLSRegression(n_components=2, y_scaling="center").fit(X, y)
+    np.testing.assert_allclose(model.predict(X), y, atol=1e-10)
+
+
+def test_kernel_pls2_keeps_x_variance_after_both_targets_are_fitted():
+    bands = np.diag([3.0, 2.0, 1.0])
+    X = np.vstack([bands, -bands])
+    y = X[:, :2]
+    model = PLSRegression(n_components=3, y_scaling="center").fit(X, y)
+    np.testing.assert_allclose(model.transform(X)[:, 2], X[:, 2], atol=1e-10)
+    np.testing.assert_allclose(model.predict(X), y, atol=1e-10)
+
+
 def test_kernel_pls1_is_the_ikpls_oracle():
     from ikpls.numpy import PLS
 

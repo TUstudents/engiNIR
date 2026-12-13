@@ -253,6 +253,7 @@ def preflight_prediction(
     model_registry: dict[str, Any],
     chunk_size: int | None = None,
     prediction_run_id: str | None = None,
+    preprocessing_recipe_id: str | None = None,
     prefer_saved_model: bool = False,
     n_frames: int | None = None,
     load_model: bool = True,
@@ -279,6 +280,9 @@ def preflight_prediction(
         Frames per chunk; default ``min(n_frames, 512)``.
     prediction_run_id:
         Id the new prediction run will get; must not exist in the project.
+    preprocessing_recipe_id:
+        When replaying a saved model, the recipe and this id (if given) must
+        match the recipe of the stored calibration set.
     prefer_saved_model:
         Use the saved model instead of an in-memory predictor when the saved
         one has projection data, so that the prediction gets the
@@ -300,8 +304,9 @@ def preflight_prediction(
         If the dataset or reference correction does not fit the model.
     ValueError
         If ``chunk_size`` is not positive, the prediction run id is taken, an
-        in-memory predictor does not apply the recipe's preprocessing, or the
-        saved model artifact is incomplete or does not fit the band count.
+        in-memory predictor does not apply the recipe's preprocessing, the
+        supplied recipe differs from the stored model's, or the saved model
+        artifact is incomplete or does not fit the band count.
     KeyError
         If the saved model artifact is missing.
     """
@@ -326,26 +331,32 @@ def preflight_prediction(
     # The model sees the recipe's output bands (fewer with sg_edges="drop" or a
     # band selection).
     model_bands = int(recipe.output_wavelengths(wavelengths).shape[0])
+
+    def saved_model() -> dict[str, Any]:
+        return load_model_run_prediction_artifact(
+            project_path, model_run.model_run_id, active=True, recipe=recipe,
+            preprocessing_recipe_id=preprocessing_recipe_id)
+
     predictor = None if not load_model else model_registry.get(model_run.model_run_id)
     model_blob = None
-    if predictor is not None and prefer_saved_model:
+    if load_model and predictor is None:
+        model_blob = saved_model()
+    elif predictor is not None and prefer_saved_model:
         # The saved model with projection data replaces the in-memory
         # predictor: the same affine model, and its preprocessed spectra give
         # the applicability diagnostics.
         try:
-            saved = load_model_run_prediction_artifact(project_path, model_run.model_run_id)
+            saved = saved_model()
         except KeyError:
             saved = None
         if projection_of(saved) is not None:
-            predictor = None
+            predictor, model_blob = None, saved
     if predictor is not None:
         if not hasattr(predictor, "predict"):
             log_and_raise("In-memory predictor of model '{}' has no predict()",
                           model_run.model_run_id)
         _check_recipe_aware(predictor, steps, model_run.model_run_id)
-    elif load_model:  # False: the model is not read (load_model)
-        model_blob = load_model_run_prediction_artifact(project_path, model_run.model_run_id,
-                                                        active=True)
+    elif model_blob is not None:
         _check_model_blob(model_blob, model_bands, model_run.model_run_id)
         if recipe.requires_fitting:
             steps = restore_fitted_preprocessing_steps(
@@ -452,8 +463,7 @@ def finite_rows(raw: np.ndarray) -> tuple[np.ndarray, np.ndarray | None]:
     if not invalid.any():
         return raw, None
     filled = raw.copy()
-    valid = np.flatnonzero(~invalid)
-    filled[invalid] = raw[valid[0]] if valid.size else 1.0  # 1: a finite stand-in, discarded
+    filled[invalid] = 1.0 if invalid.all() else raw[invalid.argmin()]
     return filled, invalid
 
 
@@ -558,6 +568,7 @@ def predict_with_model_run(
         model_registry=model_registry,
         chunk_size=chunk_size,
         prediction_run_id=run_id if persist_artifacts else None,
+        preprocessing_recipe_id=preprocessing_recipe_id,
         prefer_saved_model=prefer_saved_model,
         n_frames=n_frames,
     )
@@ -605,7 +616,7 @@ def predict_with_model_run(
                 valid_rows=None if invalid is None else ~invalid,
             )
             row_start = chunk.row_start
-            del chunk  # the raw block is not needed after reference correction
+            del chunk, raw  # the raw block is not needed after reference correction
             progress.report("preprocessing", f"Preprocessing {step}")
             X_ready = _preprocess_chunk(signal, preflight)
             del signal  # one working chunk at a time (X_ready may be signal itself)
@@ -613,14 +624,13 @@ def predict_with_model_run(
             y_chunk = _predict_chunk(X_ready, preflight)
             diagnostics = (None if preflight.projection is None
                            else chunk_diagnostics(X_ready, preflight.projection))
-            del X_ready, raw
+            del X_ready
             if invalid is not None:  # not valid pixels: no prediction, no diagnostics
                 y_chunk = np.asarray(y_chunk, dtype=np.float32).copy()
                 y_chunk[invalid] = np.nan
                 if diagnostics is not None:
-                    t2, distance = diagnostics
-                    diagnostics = (np.where(invalid, np.nan, t2).astype(np.float32),
-                                   np.where(invalid, np.nan, distance).astype(np.float32))
+                    diagnostics[0][invalid] = np.nan
+                    diagnostics[1][invalid] = np.nan
             progress.report("writing", f"Writing {step}")
             outputs.add(row_start, y_chunk, diagnostics)
             progress.completed += 1

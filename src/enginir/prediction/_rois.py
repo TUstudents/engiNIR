@@ -13,7 +13,8 @@ written to the project.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections import Counter
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -22,6 +23,7 @@ import numpy as np
 from .._checks import log_and_raise
 from .._logging import get_logger
 from ..io.project_store import (
+    _roi_batches,
     iter_roi_reference_spectra,
     load_model_run_artifact_refs,
     load_model_run_diagnostics,
@@ -39,7 +41,7 @@ from ..project import (
     TrainingROI,
 )
 from ..validation.outliers import dmodx_limit
-from ._diagnostics import chunk_diagnostics, chunk_scores, projection_of
+from ._diagnostics import chunk_diagnostics, projection_of
 from ._service import _predict_chunk, _preprocess_chunk, finite_rows, preflight_prediction
 from ._uncertainty import DEFAULT_LEVEL, IntervalInputs, interval_inputs, mean_half_width
 
@@ -138,6 +140,25 @@ class RoiPredictionSummary:
     n_reference: int
 
 
+def _roi_inputs(project_path: str, rois: Sequence[TrainingROI], cancelled: Callable[[], bool]
+                ) -> Iterator[tuple[TrainingROI, np.ndarray | None,
+                                    tuple[np.ndarray, np.ndarray] | None]]:
+    """Read the next batch only as needed. A failed batch is retried per ROI by the caller."""
+    for batch in _roi_batches(rois):
+        if cancelled():
+            return
+        try:
+            stored = load_roi_spectra_batch(project_path, (r.spectra_storage_key for r in batch))
+            snapshots = dict(iter_roi_reference_spectra(project_path, (r.roi_id for r in batch)))
+        except (ValueError, KeyError):
+            stored, snapshots = {}, {}
+        for roi in batch:
+            if cancelled():
+                return
+            yield roi, stored.get(roi.spectra_storage_key), snapshots.get(roi.roi_id)
+        del stored, snapshots
+
+
 def predict_rois(
     *,
     project_path: str,
@@ -169,18 +190,7 @@ def predict_rois(
     training = _training_diagnostics(project_path, model_run)
     result = _empty_prediction(model_run, model_name, sample_set.target_id, training)
     preflights: dict[tuple[str, str], Any] = {}
-    # The pixels and reference snapshots of all ROIs in two reads, as a fit reads them (one
-    # open per ROI and kind cost seconds per tray on a network drive); an ROI that cannot be
-    # read in the batch is read alone below and refused with its own reason.
-    keys = {roi.roi_id: f"/rois/{roi.roi_id}/spectra" for roi in rois}
-    try:
-        stored = load_roi_spectra_batch(project_path, list(keys.values()))
-        snapshots = dict(iter_roi_reference_spectra(project_path, list(keys)))
-    except (ValueError, KeyError):
-        stored, snapshots = {}, {}
-    for roi in rois:
-        if cancelled():
-            break
+    for roi, raw, snapshot in _roi_inputs(project_path, rois, cancelled):
         key = (roi.dataset_id, roi.reference_correction_id)
         try:
             if key not in preflights:
@@ -192,11 +202,10 @@ def predict_rois(
                 if warning and roi.dataset_id not in result.wavelength_warnings:
                     result.wavelength_warnings[roi.dataset_id] = str(warning)
             preflight = preflights[key]
-            spectra_key = keys[roi.roi_id]
-            raw = stored[spectra_key] if spectra_key in stored else \
-                load_roi_spectra_batch(project_path, [spectra_key])[spectra_key]
-            snapshot = snapshots[roi.roi_id] if roi.roi_id in snapshots else \
-                next(iter(iter_roi_reference_spectra(project_path, [roi.roi_id])))[1]
+            if raw is None:  # isolate an unreadable ROI from the rest of its batch
+                spectra_key = roi.spectra_storage_key
+                raw = load_roi_spectra_batch(project_path, [spectra_key])[spectra_key]
+                snapshot = next(iter_roi_reference_spectra(project_path, [roi.roi_id]))[1]
             raw, invalid = finite_rows(raw)  # not valid pixels: NaN results, left out
             if invalid is not None and invalid.all():
                 log_and_raise("ROI '{}' has no valid pixel: every one holds a value that is "
@@ -212,24 +221,27 @@ def predict_rois(
             logger.warning("ROI '{}' not predicted with model '{}': {}", roi.name, model_name,
                            exc)
             continue
+        del raw, snapshot
         X = _preprocess_chunk(signal, preflight)
+        del signal
         y = np.asarray(_predict_chunk(X, preflight), dtype=np.float32).reshape(-1)
         if preflight.projection is not None:
-            t2, dmodx = chunk_diagnostics(X, preflight.projection)
-            scores = chunk_scores(X, preflight.projection)
             projection = preflight.projection
+            scores = np.empty((X.shape[0], projection.n_components), dtype=np.float32)
+            t2, dmodx = chunk_diagnostics(X, projection, scores_out=scores)
             result.limit_args = (int((preflight.model_blob or {}).get("n_train", 0)) or 1,
                                  int(projection.x_mean.size), projection.n_components)
             result.dcrit_095, result.t2_crit_095 = projection.dcrit, projection.t2_crit
         else:
             t2 = dmodx = np.full(y.shape, np.nan, dtype=np.float32)
             scores = None
+        del X
         if invalid is not None:
             y[invalid] = np.nan
-            t2 = np.where(invalid, np.nan, t2)
-            dmodx = np.where(invalid, np.nan, dmodx)
+            t2[invalid] = np.nan
+            dmodx[invalid] = np.nan
             if scores is not None:
-                scores = np.where(invalid[:, None], np.nan, scores)
+                scores[invalid] = np.nan
         if preflight.projection is not None and result.intervals is None:
             result.intervals = interval_inputs(model_run.metrics, preflight.model_blob,
                                                training.get("roi_scores"))
@@ -271,11 +283,11 @@ def layout_roi_prediction(
     if not cells:
         log_and_raise("The layout has no cells")
     names = [str(cell.name) for cell in cells]
-    repeated = sorted({name for name in names if names.count(name) > 1})
+    repeated = sorted(name for name, count in Counter(names).items() if count > 1)
     if repeated:
         log_and_raise("Cell names must be unique in a layout; repeated: {}", repeated)
     n_frames, height = values.shape
-    missing = np.full(values.shape, np.nan, dtype=np.float32)
+    missing = np.broadcast_to(np.float32(np.nan), values.shape)
     dmodx = missing if dmodx_map is None else np.asarray(dmodx_map, dtype=np.float32)
     t2 = missing if t2_map is None else np.asarray(t2_map, dtype=np.float32)
     result = scan_roi_prediction(project_path=project_path, model_run=model_run,
@@ -356,12 +368,14 @@ def excluded_mask(y: np.ndarray, dmodx: np.ndarray, limit: float | None) -> np.n
     have an output axis more than ``dmodx`` (all outputs finite); ``None``: none left out."""
     values = np.asarray(y)
     dmodx = np.asarray(dmodx)
+    if limit is None:
+        return np.zeros(dmodx.shape, dtype=bool)
     valid = np.isfinite(values)
     if valid.ndim > dmodx.ndim:
         valid = valid.all(axis=-1)
-    if limit is None:
-        return np.zeros(valid.shape, dtype=bool)
-    return valid & (np.nan_to_num(dmodx, nan=-np.inf) > limit)
+    # NaN distances compare false, so pixels without DModXPS stay in the ROI.
+    valid &= dmodx > limit
+    return valid
 
 
 def roi_prediction_statistics(

@@ -162,6 +162,19 @@ def test_compatibility_rejects_references_that_do_not_fit_the_dataset():
                                           signal_domain=_signal_domain(wavelengths=wavelengths))
 
 
+@pytest.mark.parametrize("wrong_id", ["dataset_id", "reference_correction_id"])
+def test_roi_conversion_requires_its_recorded_dataset_and_correction(wrong_id):
+    """A later correction on the same scan must not change the signal of an old ROI."""
+    from enginir.modeling import roi_to_signal_domain
+
+    roi = build.roi(WL, **{wrong_id: "original"})
+    with pytest.raises(ValueError, match="original"):
+        roi_to_signal_domain(
+            np.full((roi.n_pixels, len(WL)), 30, dtype=np.uint16),
+            roi=roi, dataset=_dataset(wavelengths=WL), reference_correction=_calibration(),
+            snapshot=None, signal_domain=_signal_domain(wavelengths=WL))
+
+
 def test_already_corrected_reflectance_floor_is_counted():
     wavelengths = np.linspace(1000.0, 1100.0, 4)
     reference_correction = _calibration(mode="already_corrected", output_signal_unit="Reflectance")

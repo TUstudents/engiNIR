@@ -55,15 +55,17 @@ def layout(roi_index: np.ndarray, cv_groups: np.ndarray) -> Layout:
     """The row ranges of the ROIs (each ROI is one contiguous range) and their blocks."""
     roi_index = np.asarray(roi_index)
     n = roi_index.size
-    change = np.flatnonzero(np.diff(roi_index)) + 1
+    change = np.flatnonzero(roi_index[1:] != roi_index[:-1]) + 1
     starts, stops = np.r_[0, change], np.r_[change, n]
-    _values, block_of_row = np.unique(np.asarray(cv_groups), return_inverse=True)
+    # FitSpec guarantees fold groups 0 ... G-1. Their indices are already
+    # the block numbers, including when several ROIs share one group.
+    block_of_row = np.asarray(cv_groups, dtype=np.int64)
     ranges = [(int(a), int(b), int(block_of_row[a]), int(roi_index[a]))
               for a, b in zip(starts, stops, strict=True)]
     if len({roi for *_rest, roi in ranges}) != len(ranges):
         log_and_raise("The pixels of an ROI are not one row range of the calibration set")
-    return Layout(ranges, block_of_row.astype(np.int64), roi_index,
-                  int(_values.size), int(roi_index.max()) + 1)
+    return Layout(ranges, block_of_row, roi_index,
+                  int(block_of_row.max()) + 1, int(roi_index.max()) + 1)
 
 
 def build_stats(X: np.ndarray, y: np.ndarray, lay: Layout) -> GramStats:

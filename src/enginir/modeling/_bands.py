@@ -10,7 +10,7 @@ estimate the error of the procedure (``nested_rmsecv``). Nothing is stored.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -20,7 +20,7 @@ from sklearn.model_selection import LeaveOneGroupOut
 from .._checks import check_integer, log_and_raise
 from .._logging import get_logger
 from ..preprocessing import PreprocessingRecipe
-from ..preprocessing._pipeline import apply_preprocessing_recipe
+from ..preprocessing._pipeline import apply_preprocessing_recipe, transform_preprocessing_steps
 from ..project import (
     ReferenceCorrection,
     DatasetRecord,
@@ -32,14 +32,23 @@ from ..project import (
 from ..project._fit_spec import FitSpec
 from ..models._gram import GramStats
 from ..validation import choose_components
+from ..validation.cross_val import _rest_of
 from . import _gram_fit
 from ._components import component_predictions, default_max, rank_limit
-from ._service import _ESTIMATORS, _model_type, _splitter, _training_data, _with_default_scaling
+from ._service import (
+    _ESTIMATORS,
+    _model_type,
+    _plan_training,
+    _signal_domain_matrix,
+    _splitter,
+    _with_default_scaling,
+)
 
 logger = get_logger(__name__)
 
 _EPS = 1e-10
 _WORKING_DTYPE = np.float32
+_FOLD_CACHE_BYTES = 64 * 1024**2  # per search, at most one outer and one inner search live
 
 
 class BandProposalCancelledError(RuntimeError):
@@ -90,45 +99,79 @@ class BandProposal:
 
 
 @dataclass
+class _Replay:
+    """Keep the shared spectra and fitted transformers when transformed rows won't fit."""
+
+    source: np.ndarray
+    steps: list[tuple[str, Any]]
+
+    def apply(self, rows: np.ndarray) -> np.ndarray:
+        return transform_preprocessing_steps(self.source[rows], self.steps)
+
+
+@dataclass
 class _Folds:
-    """Preprocessed training and test matrices of every fold, plus the whole set."""
+    """Keep only held-out indices and the spectra that depend on a particular fold."""
 
-    train: list[np.ndarray]          # row indices into the set
     test: list[np.ndarray]
-    X_train: list[np.ndarray]        # preprocessed, all bands after Savitzky-Golay
-    X_test: list[np.ndarray]
-    X_all: np.ndarray                # preprocessed on the whole set (for Q²)
+    X_all: np.ndarray
+    transformed: list[tuple[np.ndarray, np.ndarray] | _Replay]  # MSC/EMSC only
+
+    def split(self) -> Iterator[tuple[int, np.ndarray, np.ndarray]]:
+        for i, test in enumerate(self.test):
+            yield i, _rest_of(test, self.X_all.shape[0]), test
+
+    def selected(self, i: int, train: np.ndarray, test: np.ndarray, columns: np.ndarray
+                 ) -> tuple[np.ndarray, np.ndarray]:
+        if self.transformed:
+            fold = self.transformed[i]
+            if isinstance(fold, _Replay):
+                return fold.apply(train)[:, columns], fold.apply(test)[:, columns]
+            block, held = fold
+            return block[:, columns], held[:, columns]
+        return self.X_all[np.ix_(train, columns)], self.X_all[np.ix_(test, columns)]
+
+    def inner_spectra(self, i: int, train: np.ndarray) -> np.ndarray | None:
+        """Reuse the outer fit on the complete calibration part of an inner search."""
+        if not self.transformed:
+            return None
+        fold = self.transformed[i]
+        return fold.apply(train) if isinstance(fold, _Replay) else fold[0]
 
 
-def _split(splitter: Any, X: np.ndarray, groups: np.ndarray) -> list[tuple[np.ndarray, ...]]:
+def _split(splitter: Any, groups: np.ndarray) -> Iterator[tuple[np.ndarray, np.ndarray]]:
     folds = LeaveOneGroupOut() if isinstance(splitter, str) else splitter
-    return [(np.asarray(train), np.asarray(test)) for train, test in
-            folds.split(X, None, groups)]
+    yield from folds.split(np.empty((groups.size, 0), dtype=np.float32), None, groups)
 
 
-def _preprocessed_folds(X: np.ndarray, splits: list[tuple[np.ndarray, ...]],
+def _preprocessed_folds(X: np.ndarray, splits: Iterator[tuple[np.ndarray, np.ndarray]],
                         recipe: PreprocessingRecipe, wavelengths: np.ndarray,
-                        signal_unit: str | None) -> _Folds:
-    """Stateless recipes are applied once; MSC/EMSC are fitted per training part."""
+                        signal_unit: str | None, X_all: np.ndarray | None = None) -> _Folds:
+    """Stateless recipes were applied on read. Fit MSC/EMSC once per training part."""
     if not recipe.requires_fitting:
-        X_all = apply_preprocessing_recipe(X, recipe=recipe, wavelengths=wavelengths,
-                                           signal_unit=signal_unit)
-        return _Folds([s[0] for s in splits], [s[1] for s in splits],
-                      [X_all[s[0]] for s in splits], [X_all[s[1]] for s in splits], X_all)
-    X_train, X_test = [], []
+        return _Folds([test for _train, test in splits], X, [])
+    tests = []
+    transformed: list[tuple[np.ndarray, np.ndarray] | _Replay] = []
+    remaining = _FOLD_CACHE_BYTES
     for train, test in splits:
         steps = recipe.build_steps(wavelengths, signal_unit=signal_unit)
         block = np.asarray(X[train], dtype=_WORKING_DTYPE)
-        held = np.asarray(X[test], dtype=_WORKING_DTYPE)
         for _name, step in steps:
             transformer: Any = step
             block = np.asarray(transformer.fit_transform(block), dtype=_WORKING_DTYPE)
-            held = np.asarray(transformer.transform(held), dtype=_WORKING_DTYPE)
-        X_train.append(block)
-        X_test.append(held)
-    X_all = apply_preprocessing_recipe(X, recipe=recipe, wavelengths=wavelengths,
-                                       signal_unit=signal_unit)
-    return _Folds([s[0] for s in splits], [s[1] for s in splits], X_train, X_test, X_all)
+        tests.append(test)
+        # A cropped derivative can still hold its full input-width buffer.
+        if X.nbytes <= remaining:
+            transformed.append((block, transform_preprocessing_steps(X[test], steps)))
+            remaining -= X.nbytes
+        else:
+            transformed.append(_Replay(X, steps))
+        del block
+    # For inner searches the fit on all training rows is already the outer fold's fit.
+    if X_all is None:
+        X_all = apply_preprocessing_recipe(X, recipe=recipe, wavelengths=wavelengths,
+                                           signal_unit=signal_unit)
+    return _Folds(tests, X_all, transformed)
 
 
 def _roi_means(values: np.ndarray, roi_index: np.ndarray, n_rois: int) -> np.ndarray:
@@ -172,7 +215,7 @@ class _Search:
     def baseline(self) -> BandStep:
         """The step without bands: the cross-validated mean of y."""
         oof = np.empty(self.y.size)
-        for train, test in zip(self.folds.train, self.folds.test, strict=True):
+        for _i, train, test in self.folds.split():
             oof[test] = self.y[train].mean()
         rmsecv, se, _press = _curve_values(oof[:, None], self.y, self.roi_index)
         return BandStep((), float(rmsecv[0]), float(se[0]), 0)
@@ -180,7 +223,7 @@ class _Search:
     def evaluate(self, columns: np.ndarray) -> tuple[float, float, int]:
         """RMSECV, SE and number of components of a candidate (its band columns)."""
         self.tick()
-        sizes = [t.size for t in self.folds.train] + [self.y.size]
+        sizes = [self.y.size - t.size for t in self.folds.test] + [self.y.size]
         limit = rank_limit(sizes, columns.size)
         if self.fixed is not None:
             a_max = min(self.fixed, limit)
@@ -188,18 +231,16 @@ class _Search:
             a_max = min(self.a_max or default_max(0, self.n_groups, limit), limit)
         estimator = _ESTIMATORS[self.model_type]
         oof = np.empty((self.y.size, a_max))
-        for train, test, X_train, X_test in zip(self.folds.train, self.folds.test,
-                                                self.folds.X_train, self.folds.X_test,
-                                                strict=True):
-            model = estimator(n_components=a_max, **self.params).fit(X_train[:, columns],
-                                                                     self.y[train])
-            oof[test] = model.predict_components(X_test[:, columns])
+        for i, train, test in self.folds.split():
+            X_train, X_test = self.folds.selected(i, train, test, columns)
+            model = estimator(n_components=a_max, **self.params).fit(X_train, self.y[train])
+            oof[test] = model.predict_components(X_test)
         rmsecv, se, press = _curve_values(oof, self.y, self.roi_index)
         if self.fixed is not None:
             return float(rmsecv[-1]), float(se[-1]), a_max
-        full = estimator(n_components=a_max, **self.params).fit(self.folds.X_all[:, columns],
-                                                                self.y)
-        fitted = full.predict_components(self.folds.X_all[:, columns])
+        X_selected = self.folds.X_all[:, columns]
+        full = estimator(n_components=a_max, **self.params).fit(X_selected, self.y)
+        fitted = full.predict_components(X_selected)
         n_rois = int(self.roi_index.max()) + 1
         y_roi = _roi_means(self.y, self.roi_index, n_rois)
         rss_roi = ((_roi_means(fitted, self.roi_index, n_rois) - y_roi[:, None]) ** 2).sum(axis=0)
@@ -372,26 +413,19 @@ def propose_bands(
     """
     model_type = _model_type(model_type)
     params = _with_default_scaling(model_type, dict(hyperparameters or {}))
-    stored_recipe = recipes.get(sample_set.preprocessing_recipe_id)
-    recipe = (None if stored_recipe is None else
-              replace(PreprocessingRecipe.from_dict(stored_recipe), bands_keep=(),
-                      bands_exclude=()))
-    # On statistics: a recipe without MSC/EMSC and a kernel or
-    # gram model; PCR's "auto" fits gram here (the proposal stores nothing).
-    on_statistics = (recipe is not None and not recipe.requires_fitting
-                     and params.get("algorithm") in ("kernel", "gram", "auto"))
-    prepared = _training_data(
-        project_path=project_path, sample_set=sample_set, datasets=datasets,
-        reference_corrections=reference_corrections, rois=rois, target_assignments=target_assignments,
-        recipes=recipes, signal_domains=signal_domains, signal_domain_id=signal_domain_id,
-        cv=None, fit_spec=fit_spec, recipe=recipe if on_statistics else None)
-    spec = prepared.spec
-    if prepared.n_fold_groups < 3:
+    plan = _plan_training(
+        sample_set=sample_set, datasets=datasets, reference_corrections=reference_corrections,
+        rois=rois, target_assignments=target_assignments, recipes=recipes,
+        signal_domains=signal_domains, signal_domain_id=signal_domain_id, cv=None, fit_spec=fit_spec)
+    spec = plan.spec
+    if plan.n_fold_groups < 3:
         log_and_raise("Proposing bands needs at least 3 fold groups (nested validation), got {}",
-                      prepared.n_fold_groups)
-    stored = PreprocessingRecipe.from_dict(recipes[sample_set.preprocessing_recipe_id])
-    recipe = replace(stored, bands_keep=(), bands_exclude=())
-    wavelengths = np.asarray(prepared.data.wavelengths, dtype=np.float64)
+                      plan.n_fold_groups)
+    recipe = replace(plan.recipe, bands_keep=(), bands_exclude=())
+    # PCR's "auto" fits gram here (the proposal stores nothing).
+    on_statistics = (not recipe.requires_fitting
+                     and params.get("algorithm") in ("kernel", "gram", "auto"))
+    wavelengths = np.asarray(plan.wavelengths, dtype=np.float64)
     axis = recipe.output_wavelengths(wavelengths)
     n_intervals = check_integer(n_intervals, "n_intervals", minimum=2)
     if n_intervals > axis.size:
@@ -405,14 +439,16 @@ def propose_bands(
     if spec.components_rule == "fixed" and not isinstance(requested, str):
         fixed = check_integer(requested, "n_components", minimum=1)
     rule = "one_se" if spec.components_rule == "fixed" else spec.components_rule
-    signal_unit = prepared.signal_domain.required_signal_unit
-    X, y = prepared.X_signal, np.asarray(prepared.data.y, dtype=np.float64)
-    groups, roi_index = prepared.cv_groups, prepared.roi_index
-    outer = _split(prepared.splitter, X, groups)
+    signal_unit = plan.signal_domain.required_signal_unit
+    data, X, _checksum = _signal_domain_matrix(
+        project_path, replace(plan, recipe=recipe), target_assignments, datasets, reference_corrections)
+    y = np.asarray(data.y, dtype=np.float64)
+    groups, roi_index = plan.cv_groups, plan.roi_index
+    del data, plan
     per_search = sum(n_intervals - s for s in range(min(max_steps, n_intervals)))
-    total = per_search * (len(outer) + 1) + 1
     done = [0]
-    capped = [False]
+    if fixed is not None and fixed > axis.size:
+        logger.warning("n_components={} is capped at the band count of each candidate", fixed)
 
     def tick() -> None:
         if cancel is not None and cancel():
@@ -421,48 +457,33 @@ def propose_bands(
         if progress is not None:
             progress(done[0], total)
 
-    def search_on(rows: np.ndarray) -> _Search:
-        sub_groups = groups[rows]
-        n_groups = int(np.unique(sub_groups).size)
-        _positions, sub_roi = np.unique(roi_index[rows], return_inverse=True)
-        folds = _preprocessed_folds(
-            X[rows], _split(_splitter(spec, n_groups), X[rows], sub_groups), recipe,
-            wavelengths, signal_unit)
-        if fixed is not None and not capped[0] and fixed > axis.size:
-            capped[0] = True
-            logger.warning("n_components={} is capped at the band count of each candidate",
-                           fixed)
-        return _Search(folds, y[rows], sub_roi, n_groups, model_type, params, rule,
-                       spec.components_max, fixed, tick)
-
     if on_statistics:  # X holds the preprocessed spectra (all bands after Savitzky-Golay)
         lay = _gram_fit.layout(roi_index, groups)
         stats = _gram_fit.build_stats(X, y, lay)
+        del X, y, groups, roi_index, lay  # the entire nested search works on statistics
 
-        def stats_search_on(rows: np.ndarray) -> _StatsSearch:
-            sub_groups = groups[rows]
-            n_groups = int(np.unique(sub_groups).size)
-            folds = [(np.unique(lay.block_of_row[rows[train]]),
-                      np.unique(lay.roi_of_row[rows[test]]))
-                     for train, test in _split(_splitter(spec, n_groups),
-                                               np.empty((rows.size, 0), np.float32),
-                                               sub_groups)]
-            if fixed is not None and not capped[0] and fixed > axis.size:
-                capped[0] = True
-                logger.warning("n_components={} is capped at the band count of each candidate",
-                               fixed)
-            return _StatsSearch(stats, np.unique(lay.block_of_row[rows]),
-                                np.unique(lay.roi_of_row[rows]), folds, n_groups, model_type,
+        def stats_search_on(blocks: np.ndarray) -> _StatsSearch:
+            # Round-robin and leave-one-group-out only need one row per fold group.
+            # GroupKFold also needs each group's actual number of pixels.
+            labels = (np.repeat(blocks, stats.n[blocks].astype(np.intp))
+                      if spec.fold_rule == "group_kfold" else blocks)
+            folds = []
+            for _train, test in _split(_splitter(spec, blocks.size), labels):
+                held_blocks = np.unique(labels[test])
+                train_blocks = np.setdiff1d(blocks, held_blocks, assume_unique=True)
+                test_rois = np.flatnonzero(np.isin(stats.roi_block, held_blocks))
+                folds.append((train_blocks, test_rois))
+            rois = np.flatnonzero(np.isin(stats.roi_block, blocks))
+            return _StatsSearch(stats, blocks, rois, folds, blocks.size, model_type,
                                 params, rule, spec.components_max, fixed, tick)
 
-        whole = stats_search_on(np.arange(y.size))
+        whole = stats_search_on(np.arange(stats.n_blocks))
+        total = per_search * (len(whole.folds) + 1) + 1
         all_rmsecv, _se, _a = whole.evaluate(np.arange(axis.size))
         steps = _forward(whole, intervals, max_steps)
-        held_out_roi = np.empty(lay.n_rois)
-        for train, test in outer:
-            last = _forward(stats_search_on(train), intervals, max_steps)[-1]
-            train_blocks = np.unique(lay.block_of_row[train])
-            test_rois = np.unique(lay.roi_of_row[test])
+        held_out_roi = np.empty(stats.roi_n.size)
+        for train_blocks, test_rois in whole.folds:
+            last = _forward(stats_search_on(train_blocks), intervals, max_steps)[-1]
             if not last.intervals:  # no interval beat the mean: predict the training mean
                 held_out_roi[test_rois] = whole._mean_y(train_blocks)
                 continue
@@ -474,30 +495,35 @@ def propose_bands(
                                                        stats.roi_means()[1][:, 0])
         return _proposal(sample_set, steps, intervals, axis, nested, all_rmsecv)
 
-    everything = search_on(np.arange(y.size))
+    def search_on(rows: np.ndarray | slice, X_all: np.ndarray | None = None) -> _Search:
+        sub_groups = groups[rows]
+        n_groups = int(np.unique(sub_groups).size)
+        _positions, sub_roi = np.unique(roi_index[rows], return_inverse=True)
+        folds = _preprocessed_folds(
+            X[rows], _split(_splitter(spec, n_groups), sub_groups), recipe,
+            wavelengths, signal_unit, X_all)
+        return _Search(folds, y[rows], sub_roi, n_groups, model_type, params, rule,
+                       spec.components_max, fixed, tick)
+
+    everything = search_on(slice(None))
+    outer = everything.folds
+    total = per_search * (len(outer.test) + 1) + 1
     all_rmsecv, _se, _a = everything.evaluate(np.arange(axis.size))
     steps = _forward(everything, intervals, max_steps)
 
     # Nested: the whole search inside every outer fold, judged on its held-out ROIs.
     held_out = np.empty(y.size)
     estimator = _ESTIMATORS[model_type]
-    for train, test in outer:
-        inner = _forward(search_on(train), intervals, max_steps)
+    for i, train, test in outer.split():
+        inner = _forward(search_on(train, outer.inner_spectra(i, train)), intervals, max_steps)
         last = inner[-1]
         if not last.intervals:  # no interval beat the mean: predict the training mean
             held_out[test] = y[train].mean()
             continue
         columns = np.sort(np.concatenate([intervals[i] for i in last.intervals]))
-        fold = _preprocessed_folds(X, [(train, test)], recipe, wavelengths,
-                                   signal_unit) if recipe.requires_fitting else None
-        if fold is not None:
-            X_train, X_test = fold.X_train[0], fold.X_test[0]
-        else:
-            X_all = everything.folds.X_all
-            X_train, X_test = X_all[train], X_all[test]
-        model = estimator(n_components=last.n_components, **params).fit(X_train[:, columns],
-                                                                        y[train])
-        held_out[test] = np.asarray(model.predict(X_test[:, columns])).reshape(-1)
+        X_train, X_test = outer.selected(i, train, test, columns)
+        model = estimator(n_components=last.n_components, **params).fit(X_train, y[train])
+        held_out[test] = np.asarray(model.predict(X_test)).reshape(-1)
     nested, _nested_se, _press = _curve_values(held_out[:, None], y, roi_index)
     return _proposal(sample_set, steps, intervals, axis, nested, all_rmsecv)
 

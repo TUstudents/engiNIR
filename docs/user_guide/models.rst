@@ -116,12 +116,17 @@ sample for every class.
    model.fit(X_train, y_train)          # y_train: string or integer labels
    y_pred = model.predict(X_test)       # "unknown" or -1 = not assigned to any class
 
-Samples accepted by no class get a rejection label that fits the label dtype:
-``-1`` for integer labels (unsigned labels are returned as ``int64``),
+Samples accepted by no class get ``-1`` for integer labels,
 ``"unknown"`` for string labels (including object arrays such as a pandas
-Series), ``nan`` for float labels and ``None`` otherwise. Requested
+Series), ``nan`` for float labels and ``None`` otherwise. For unsigned labels,
+predictions use ``int64`` unless a label exceeds its range, in which case
+an object array preserves both the labels and ``-1``. Requested
 ``n_components`` are reduced, with a warning, for classes whose data have too
 few independent samples to leave a residual subspace.
+
+``model.score(X_test, y_test)`` reports accuracy. A sample from a fitted
+class counts as an error if the model rejects it. Pass ``sample_weight`` to
+weight the samples when computing the score.
 
 LDA classifier
 ~~~~~~~~~~~~~~

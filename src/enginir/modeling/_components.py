@@ -80,8 +80,13 @@ def _model_space(model: Any) -> tuple[Any, np.ndarray, np.ndarray]:
     """(scale-and-centre function, rotations R, loadings P) of a PLS or PCR model."""
     if isinstance(model, PLSRegression):
         mean, std = np.asarray(model.x_mean_), np.asarray(model.x_std_)
-        return ((lambda X: (np.asarray(X, dtype=np.float64) - mean) / std),
-                np.asarray(model.x_rotations_, dtype=np.float64),
+
+        def centre(X: np.ndarray) -> np.ndarray:
+            block = np.subtract(X, mean, dtype=np.float64)
+            block /= std
+            return block
+
+        return (centre, np.asarray(model.x_rotations_, dtype=np.float64),
                 np.asarray(model.x_loadings_, dtype=np.float64))
     if isinstance(model, PCR):
         components = np.asarray(model.pca_.components_, dtype=np.float64)
@@ -128,7 +133,9 @@ def _roi_means(values: np.ndarray, roi_index: np.ndarray, n_rois: int) -> np.nda
 
 def rank_limit(n_rows: list[int], n_variables: int) -> int:
     """The largest number of components every training set can fit: min(n - 1, K)."""
-    return max(1, min(min(n - 1 for n in n_rows), n_variables))
+    if min(n_rows) < 2:
+        log_and_raise("The calibration part of every fold needs at least 2 pixels")
+    return min(min(n_rows) - 1, n_variables)
 
 
 #: The default component curve ends here; a fit that asks for more gets more (contract §7).
@@ -298,12 +305,13 @@ def band_importance(fitted: Any, X: np.ndarray, kept: np.ndarray) -> dict[str, n
         logger.warning("Selectivity ratio undefined: the regression vector is zero")
         return result
     w = b / norm
-    rows = np.flatnonzero(kept)
+    rows = None if kept.all() else np.flatnonzero(kept)
     tt = 0.0
     zt = np.zeros(b.size)
     zz = np.zeros(b.size)
-    for start in range(0, rows.size, _CHUNK_ROWS):
-        block = X[rows[start:start + _CHUNK_ROWS]]
+    for start in range(0, len(X) if rows is None else rows.size, _CHUNK_ROWS):
+        part = slice(start, start + _CHUNK_ROWS)
+        block = X[part if rows is None else rows[part]]
         z = centre(steps.transform(block) if steps is not None else block)
         t = z @ w
         tt += float(t @ t)
@@ -341,13 +349,18 @@ def training_diagnostics(fitted: Any, X: np.ndarray, y: np.ndarray, kept: np.nda
     n = int(kept.sum())
     a = projection.scores.shape[1]
     k = projection.n_variables
-    variances = np.var(projection.scores[kept], axis=0, ddof=1)
+    # A boolean index copies even when every pixel is kept.
+    fitted_rows = slice(None) if n == X.shape[0] else kept
+    variances = np.var(projection.scores[fitted_rows], axis=0, ddof=1)
     # A component counts when its score variance is at least _EPS of the total variance
     # of the scaled X, the reference of kernel PLS's exhausted-residual stop; scale-free,
     # so small-scale data (e.g. a 2nd derivative) keep their components (engiNIR 1.9.3).
     cutoff = _EPS * projection.total_ss / max(X.shape[0] - 1, 1)
     variances = np.where(variances > cutoff, variances, np.nan)
-    t2 = (projection.scores ** 2 / variances).sum(axis=1)
+    t2 = np.empty(X.shape[0])
+    for start in range(0, X.shape[0], _CHUNK_ROWS):
+        part = slice(start, start + _CHUNK_ROWS)
+        t2[part] = (projection.scores[part] ** 2 / variances).sum(axis=1)
     diagnostics: dict[str, Any] = {"t2": t2.astype(np.float32)}
     projection_fields: dict[str, Any] = {**projection_data(model),
                                          "score_variances": np.asarray(variances),
@@ -376,11 +389,12 @@ def training_diagnostics(fitted: Any, X: np.ndarray, y: np.ndarray, kept: np.nda
         diagnostics["t2_crit_2_095"] = t2_crit(2, 0.95)
         diagnostics["t2_crit_2_099"] = t2_crit(2, 0.99)
     if k - a >= 1 and n - a - 1 >= 1:
-        s0 = float(np.sqrt(projection.residual_ss[kept].sum() / ((n - a - 1) * (k - a))))
+        s0 = float(np.sqrt(projection.residual_ss[fitted_rows].sum() / ((n - a - 1) * (k - a))))
         v = np.sqrt(n / (n - a - 1))
         distance = (np.sqrt(projection.residual_ss / (k - a)) * v / s0 if s0 >= _EPS
                     else np.zeros(X.shape[0]))
         diagnostics["dmodx"] = distance.astype(np.float32)
+        del distance
         diagnostics["dcrit_095"] = dmodx_limit(n, k, a, 0.95)
         diagnostics["dcrit_099"] = dmodx_limit(n, k, a, 0.99)
         projection_fields.update(s0=s0, dcrit_095=diagnostics["dcrit_095"],
@@ -398,8 +412,10 @@ def training_diagnostics(fitted: Any, X: np.ndarray, y: np.ndarray, kept: np.nda
             np.divide(above, counts, out=share, where=counts > 0)
         diagnostics[key] = share.astype(np.float32)
     # ROI scores of the score plot: mean over each ROI's fitted pixels (§7.5).
-    fitted_counts = np.bincount(roi_index[kept], minlength=n_rois)
-    sums = np.stack([np.bincount(roi_index[kept], weights=projection.scores[kept, c],
+    del t2, values
+    kept_index = roi_index[fitted_rows]
+    fitted_counts = np.bincount(kept_index, minlength=n_rois)
+    sums = np.stack([np.bincount(kept_index, weights=projection.scores[fitted_rows, c],
                                  minlength=n_rois) for c in range(a)], axis=1)
     with np.errstate(invalid="ignore", divide="ignore"):
         diagnostics["roi_scores"] = np.where(fitted_counts[:, None] > 0,
@@ -410,19 +426,18 @@ def training_diagnostics(fitted: Any, X: np.ndarray, y: np.ndarray, kept: np.nda
     diagnostics["coef_cs"] = (coef * np.asarray(model.x_std_) / y_divisor).astype(np.float32)
     diagnostics.update(band_importance(fitted, X, kept))
 
-    fitted_values = np.asarray(fitted.predict(X), dtype=np.float64).reshape(X.shape[0])
-    y = np.asarray(y, dtype=np.float64)
+    fitted_values = np.asarray(fitted.predict(X), dtype=np.float64).reshape(X.shape[0])[fitted_rows]
+    y = np.asarray(y[fitted_rows], dtype=np.float64)
     metrics: dict[str, Any] = {key: float("nan") for key in
                                ("pixel_rmsee", "pixel_r2_adj", "rmsee", "r2_adj")}
-    rss = float(((fitted_values[kept] - y[kept]) ** 2).sum())
-    tss = float(((y[kept] - y[kept].mean()) ** 2).sum())
+    rss = float(((fitted_values - y) ** 2).sum())
+    tss = float(((y - y.mean()) ** 2).sum())
     if n - 1 - a >= 1:
         metrics["pixel_rmsee"] = float(np.sqrt(rss / (n - 1 - a)))
         if tss >= _EPS:
             metrics["pixel_r2_adj"] = float(1 - (rss / (n - 1 - a)) / (tss / (n - 1)))
-    kept_index = roi_index[kept]
-    fitted_roi = _roi_means(fitted_values[kept], kept_index, n_rois)
-    y_roi = _roi_means(y[kept], kept_index, n_rois)
+    fitted_roi = _roi_means(fitted_values, kept_index, n_rois)
+    y_roi = _roi_means(y, kept_index, n_rois)
     if n_rois - 1 - a >= 1:
         rss_roi = float(((fitted_roi - y_roi) ** 2).sum())
         tss_roi = float(((y_roi - y_roi.mean()) ** 2).sum())

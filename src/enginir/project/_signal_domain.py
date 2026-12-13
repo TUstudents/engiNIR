@@ -77,7 +77,7 @@ def check_signal_domain_compatibility(
 ) -> None:
     """Check that ``dataset`` with ``reference_correction`` can produce ``signal_domain`` spectra.
 
-    The source format, modality and band count of the dataset must match the
+    The correction must belong to the dataset. Its source format, modality and band count must match the
     contract, embedded dark/white references must be one spectrum
     ``(n_bands,)`` or one per sensor pixel ``(height, n_bands)`` of the
     dataset, and the reference correction must pass
@@ -87,6 +87,10 @@ def check_signal_domain_compatibility(
     ------
     SignalDomainCompatibilityError
     """
+    if reference_correction.dataset_id != dataset.dataset_id:
+        _fail("Reference correction '{}' belongs to dataset '{}', but this scan is dataset '{}'",
+              reference_correction.reference_correction_id, reference_correction.dataset_id,
+              dataset.dataset_id)
     dataset_format = dataset.source_format.lower()
     domain_format = signal_domain.input_format.lower()
     if dataset_format != domain_format:
@@ -361,12 +365,11 @@ _MAX_REPORTED_CLIPS = 10_000
 
 def _count_valid(values: np.ndarray, valid_rows: np.ndarray | None,
                  test: Callable[[np.ndarray], np.ndarray]) -> int:
-    """How many values of the valid rows pass ``test``, without a copy of those rows: the
-    invalid ones (a few stand-ins for pixels that are not finite) are counted and taken off."""
-    n = int(np.count_nonzero(test(values)))
-    if valid_rows is not None and not valid_rows.all():
-        n -= int(np.count_nonzero(test(values[~valid_rows])))
-    return n
+    """Count in the comparison mask without copying any rows of the spectra."""
+    passed = test(values)
+    if valid_rows is not None:
+        passed[~valid_rows] = False
+    return int(np.count_nonzero(passed))
 
 
 def _clip_reflectance(out: np.ndarray, reference_correction: ReferenceCorrection,
@@ -393,13 +396,15 @@ def _reflectance_to_absorbance(reflectance: np.ndarray, reference_correction: Re
                                valid_rows: np.ndarray | None = None) -> None:
     # Clipped dark/white reflectance is already >= REFLECTANCE_MIN; already corrected
     # reflectance may not be, and log10 needs a positive floor.
-    n_low = _count_valid(reflectance, valid_rows, lambda values: values < REFLECTANCE_MIN)
-    if n_low:
-        stats.clip_low_count += n_low
-        logger.warning("Reference correction '{}': raised {} reflectance value(s) below {} to {} before "
-                       "converting to absorbance", reference_correction.reference_correction_id, n_low,
-                       float(REFLECTANCE_MIN), float(REFLECTANCE_MIN))
-    np.maximum(reflectance, REFLECTANCE_MIN, out=reflectance)
+    if reference_correction.mode != "dark_white_reference":
+        n_low = _count_valid(reflectance, valid_rows, lambda values: values < REFLECTANCE_MIN)
+        if n_low:
+            stats.clip_low_count += n_low
+            logger.warning("Reference correction '{}': raised {} reflectance value(s) below {} "
+                           "to {} before converting to absorbance",
+                           reference_correction.reference_correction_id, n_low,
+                           float(REFLECTANCE_MIN), float(REFLECTANCE_MIN))
+        np.maximum(reflectance, REFLECTANCE_MIN, out=reflectance)
     np.log10(reflectance, out=reflectance)
     np.negative(reflectance, out=reflectance)
 
