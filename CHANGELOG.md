@@ -70,6 +70,11 @@ behaves differently is listed under Compatibility.
   float64 copies of the pixels (about 4–5 GB at 500 000 × 224).
 - An EIFF scan of more than 65 535 frames (the header counts in 16 bits) is
   refused instead of loaded short.
+- SNV centres each spectrum to the rounding of its own values: the float32
+  rounding of a spectrum's mean (the same for every band, of the size
+  eps · |mean| / std) stayed in the direction SNV removes, and with the cutoff
+  above, an SNV model's last, exhausted component counted on macOS and Windows
+  but not on Linux.
 
 ### Compatibility
 

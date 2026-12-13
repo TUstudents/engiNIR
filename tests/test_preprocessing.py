@@ -321,6 +321,18 @@ def test_snv_uses_the_sample_std_and_zeroes_constant_spectra():
     assert out[1].std(ddof=1) == pytest.approx(1.0, rel=1e-5)
 
 
+def test_snv_centres_each_spectrum_to_its_own_rounding_whatever_its_offset():
+    """The float32 mean's rounding error is the same for every band of a spectrum, so it
+    stays in the one direction SNV removes, about eps * |mean| / std: with a large offset
+    it left the 'removed' dimension of an SNV model with a variance that counted as a
+    component on some platforms (CI of 1.9.3 on macOS and Windows) and not on others."""
+    rng = np.random.default_rng(0)
+    X = (1000.0 + 0.01 * rng.standard_normal((200, 64))).astype(np.float32)  # offset / std: 1e5
+    out = SNV().transform(X)
+    assert np.abs(out.mean(axis=1)).max() < 1e-6, "centred to its own rounding"
+    np.testing.assert_allclose(out.std(axis=1, ddof=1), 1.0, rtol=1e-4)
+
+
 @pytest.mark.parametrize("edges", ["drop", "interp"])
 @pytest.mark.parametrize("detrend", [False, True])
 @pytest.mark.parametrize("selection", [{"bands_keep": ((1100.0, 1300.0),)},

@@ -103,6 +103,11 @@ class SNV(TransformerMixin, EnginirEstimator):
             log_and_raise("SNV needs at least 2 wavelengths, got {}", X.shape[1])
         mean = X.mean(axis=1, keepdims=True)
         out = X - mean  # the single working copy; everything below is in place
+        # Again, on the centred values: the rounding error of the mean is the same for every
+        # band of a row, so it falls on the very direction SNV removes, of the size
+        # eps * |mean| / std and different with each platform's summation order. It made an
+        # exhausted last component count on some platforms and not on others (engiNIR 1.9.3).
+        out -= out.mean(axis=1, keepdims=True)
         # Sample standard deviation from the centred rows, without a second pass over X.
         std = np.sqrt(np.einsum("ij,ij->i", out, out) / (X.shape[1] - 1))[:, np.newaxis]
         # A constant spectrum has a computed std of the order of eps * |mean|, not 0.
