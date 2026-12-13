@@ -21,7 +21,7 @@ import zlib
 from collections.abc import Callable, Iterator, Sequence
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from pathlib import Path
-from typing import BinaryIO
+from typing import Any, BinaryIO
 
 import numpy as np
 
@@ -343,6 +343,8 @@ def _iter_frame_bodies(
     f: BinaryIO,
     end: int,
     wanted: Sequence[int],
+    n_counted: int | None = None,
+    path: Any = None,
 ) -> Iterator[tuple[int, bytes]]:
     """Yield ``(frame_index, BODY payload)`` for the ``wanted`` frames, in file order.
 
@@ -351,7 +353,9 @@ def _iter_frame_bodies(
     does not fit before ``end`` (truncated file). Payloads of unwanted frames
     are skipped without reading them. A complete ``FORM`` without a valid
     ``BODY`` raises :class:`EIFFError`: skipping it would shift every later
-    frame.
+    frame. A walk that reaches the last of the header's ``n_counted`` frames
+    looks on: another ``FORM`` means the header's 16-bit count wrapped (a
+    scan of more than 65 535 frames), which is refused rather than read short.
     """
     wanted_set = set(wanted)
     last_wanted = max(wanted, default=-1)
@@ -371,6 +375,19 @@ def _iter_frame_bodies(
                 yield index, f.read(body_size)
             index += 1
         f.seek(chunk_end)
+    if n_counted is not None and index == n_counted:
+        _refuse_frames_beyond_the_count(f, end, n_counted, path)
+
+
+def _refuse_frames_beyond_the_count(f: BinaryIO, end: int, n_counted: int, path: Any) -> None:
+    """Raise :class:`EIFFError` when a ``FORM`` follows the header's last counted frame."""
+    while f.tell() + _HEADER_LEN <= end:
+        name, size = _read_chunk_header(f)
+        if name == b"FORM":
+            log_and_raise("{} holds more frames than its header counts ({}): the count has 16 "
+                          "bits, so a scan of more than 65 535 frames cannot be read whole",
+                          path, n_counted, error=EIFFError)
+        f.seek(f.tell() + size)
 
 
 def _decode_frames(
@@ -489,7 +506,7 @@ def iter_eiff_frame_chunks(
     with open(path, "rb") as f:
         end, header, _ = _read_header(f, path)
         frame_indices = range(header["count"])[frames or slice(None)]
-        bodies = _iter_frame_bodies(f, end, frame_indices)
+        bodies = _iter_frame_bodies(f, end, frame_indices, header["count"], path)
         offsets = range(0, len(frame_indices), chunk_size)
         reverse = frame_indices.step < 0
         # The file is scanned forward once, so a reversed selection is read
@@ -508,6 +525,8 @@ def iter_eiff_frame_chunks(
                               error=EIFFTruncatedError)
             yield offset, block
             del block  # do not hold the previous block while decoding the next
+        for _rest in bodies:  # none is left; the walk's end checks the frame count
+            pass
 
 
 def load_eiff(
@@ -595,7 +614,7 @@ def load_eiff(
         cube = np.empty((len(frame_indices), height, width), dtype=np.uint16)
         workers = _DEFAULT_FRAME_WORKERS if frame_workers is None else max(1, int(frame_workers))
         filled = _decode_frames(
-            _iter_frame_bodies(f, end, frame_indices),
+            _iter_frame_bodies(f, end, frame_indices, n_frames_total, path),
             cube,
             {frame: position for position, frame in enumerate(frame_indices)},
             workers,

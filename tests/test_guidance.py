@@ -211,7 +211,7 @@ def _with_metrics(model, **metrics):
 
 
 def test_the_verdict_follows_its_thresholds_and_the_open_checks(tmp_path):
-    project, _scan_ = _project(tmp_path)
+    project, _scan_ = _project(tmp_path, contents=np.linspace(1, 6, 24))  # as E1655 asks
     model = project.fit("API", n_components=1)
     assert not [check for check in model.checks() if check.is_open], "a clean project"
 
@@ -425,3 +425,50 @@ def test_components_the_data_do_not_support_are_named_with_the_count_to_refit(tm
     assert check.fix.arguments == {"model_run_id": beyond.record.model_run_id,
                                    "n_components": N_BANDS - 1}
     assert np.isnan(beyond.diagnostics["t2"]).all(), "what the check explains"
+    assert np.isnan(beyond.diagnostics["roi_share_above_t2crit"]).all(), "not 0 %"
+
+
+def test_a_model_fitted_before_the_relative_cutoff_is_refit_with_its_own_components(
+        tmp_path, monkeypatch):
+    """Before 1.9.3 a score variance below an absolute 1e-10 was dropped, also a real one
+    of small-scale data: such a model is refit with the components it has, not fewer."""
+    from enginir import PreprocessingRecipe
+    from enginir.project._models import SOFTWARE_PACKAGES
+
+    monkeypatch.setattr("enginir.modeling._service.software_versions",
+                        lambda: dict.fromkeys(SOFTWARE_PACKAGES, "1.9.2"))
+    project, _scan = _project(tmp_path)
+    old = project.fit("API", recipe=PreprocessingRecipe(snv=True), n_components=N_BANDS)
+    [check] = _by_id(old.checks())["model.supported_components"]
+    assert check.is_open and "before 1.9.3" in check.message
+    assert check.fix is not None and check.fix.arguments == {
+        "model_run_id": old.record.model_run_id, "n_components": N_BANDS}
+
+
+def test_fewer_calibration_samples_than_astm_e1655_asks_are_named(tmp_path):
+    """ASTM E1655 §17.4 and §17.5: at least 24 calibration samples for up to three
+    components, 6 (A + 1) above; a sample is a sample label, else an ROI, never a pixel
+    (decided 2026-12-12). The fix refits with the components the samples allow."""
+
+    def checked(name, n_rois, n_components, *, pairs=False):
+        (tmp_path / name).mkdir()
+        project, _scan = _project(tmp_path / name, contents=np.linspace(1, 6, n_rois))
+        if pairs:  # two ROIs of each tablet
+            for i, roi in enumerate(sorted(project.workspace.rois.values(),
+                                           key=lambda roi: roi.name)):
+                project.set_sample(roi, f"T{i // 2}")
+        model = project.fit("API", n_components=n_components)
+        return model, _by_id(model.checks()).get("model.calibration_size", [])
+
+    model, [check] = checked("23", 23, 2)
+    assert check.is_open and "23 calibration samples" in check.message
+    assert "at least 24: add samples" in check.message and check.fix is None
+    assert checked("24", 24, 2)[1] == []
+    model, [check] = checked("29", 29, 4)
+    assert "at least 30." in check.message
+    assert check.fix is not None and check.fix.arguments == {
+        "model_run_id": model.record.model_run_id, "n_components": 3}
+    assert checked("30", 30, 4)[1] == []
+    model, [check] = checked("pairs", 24, 2, pairs=True)
+    assert "12 calibration samples" in check.message, "replicate ROIs are one sample"
+    assert model.verdict().level != "good", "an open check lowers the verdict"

@@ -857,3 +857,39 @@ def test_asking_whether_a_fit_is_possible_logs_nothing(qapp, edited_window):
     (text, ready), messages = warnings_during(edit)
     assert "The model uses 1 ROIs" in text
     assert not [m for m in messages if "plan_sample_set" in m or "Skipping" in m], messages
+
+
+def test_the_fit_follows_the_rule_of_project_fit_in_every_unit(qapp, tmp_path):
+    """Review of 1.9.1: the viewer built the fit's signal domain from its first ROI with its
+    own unit rule. ROIs of a reflectance and an absorbance reference correction: the viewer
+    fitted them in the unit chosen, Project.fit (no unit then) refused them. One rule now,
+    and Project.fit takes the unit too."""
+    from enginir._workflow import recipe_id_for, resolve_sample_set
+    from enginir._workflow import training_signal_domain_problem
+    from enginir.preprocessing import PreprocessingRecipe
+    from enginir.viewer._modeling import ModelingView
+    from enginir.viewer._state import ProjectState, ViewerState
+    from tests._scans import HEIGHT, N_BANDS, labelled_project, scan_file
+
+    project, _absorbance = labelled_project(tmp_path)
+    reflectance = project.add_dataset(scan_file(tmp_path / "other.h5", offset=5.0),
+                                      unit="Reflectance")
+    reflectance.add_roi("reflectance", frames=(3, 5), rows=(0, HEIGHT - 1),
+                        values={"API": 2.0})
+    with pytest.raises(ValueError, match="different signal"):
+        project.fit("API", n_components=1)  # each ROI in its own unit
+    assert project.fit("API", n_components=1, unit="Reflectance").record is not None
+    state = ProjectState()
+    state.open_project(str(project.path))
+    cube = np.zeros((3, HEIGHT, N_BANDS), np.uint16)
+    view = ModelingView(ViewerState(cube, np.linspace(1000, 1600, N_BANDS), {}), state)
+    sample_set, _new = resolve_sample_set(
+        rois=state.rois, target_assignments=state.target_assignments,
+        target_id=next(iter(state.targets)), recipe_id=recipe_id_for(PreprocessingRecipe()),
+        sample_sets=state.sample_sets)
+    for unit in ("Absorbance", "Reflectance", "DN"):
+        library = training_signal_domain_problem(sample_set, state.rois, state.datasets,
+                                                 state.reference_corrections, unit)
+        assert view._validate_signal_domain_preflight(
+            sample_set=sample_set, required_signal_unit=unit) == library
+        assert (library is None) == (unit != "DN")

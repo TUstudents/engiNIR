@@ -15,6 +15,7 @@ import re
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, fields, replace
+from functools import partial
 from typing import Any
 
 import numpy as np
@@ -84,12 +85,14 @@ from .prediction._rois import (
 logger = get_logger(__name__)
 
 __all__ = ["DEFAULT_BLACK_LEVEL", "DEFAULT_WHITE_LEVEL", "Dataset", "GridCell", "Model",
-           "Prediction", "Project", "StoredPrediction", "check_data_file_location", "data_file_labels",
+           "Prediction", "Project", "StoredPrediction", "calibration_file_unit",
+           "check_data_file_location", "data_file_labels",
            "file_wavelengths", "is_data_file_of",
            "make_reference_correction", "make_roi", "read_frames", "read_header",
            "recipe_id_for", "resolve_reference_correction", "resolve_dataset",
            "reference_levels_warning", "resolve_prediction_reference_correction",
-           "resolve_sample_set", "resolve_signal_domain", "roi_grid"]
+           "resolve_sample_set", "resolve_signal_domain", "roi_grid", "signal_unit_problem",
+           "training_signal_domain", "training_signal_domain_problem"]
 
 # Re-exported: the default levels live in a light module (Preferences reads them).
 from ._levels import DEFAULT_BLACK_LEVEL, DEFAULT_WHITE_LEVEL  # noqa: E402
@@ -431,6 +434,7 @@ class Project:
         fit_spec: FitSpec | Mapping[str, Any] | None = None,
         progress: Callable[[int, int], None] | None = None,
         cancel: Callable[[], bool] | None = None,
+        unit: str | None = None,
         **hyperparameters: Any,
     ) -> BandProposal:
         """Propose band ranges for ``target`` by forward interval PLS, validated nested.
@@ -485,7 +489,7 @@ class Project:
             rois=ws.rois, target_assignments=ws.target_assignments,
             target_id=target_ref.target_id, recipe_id=recipe_id, sample_sets=ws.sample_sets,
             target_name=target_ref.name)
-        domain = resolve_signal_domain(self._training_signal_domain(sample_set),
+        domain = resolve_signal_domain(self._training_signal_domain(sample_set, unit),
                                        ws.signal_domains)
         return propose_bands(
             project_path=self.path, sample_set=sample_set, datasets=ws.datasets,
@@ -505,6 +509,7 @@ class Project:
         name: str | None = None,
         cv: int | str | None = None,
         fit_spec: FitSpec | Mapping[str, Any] | None = None,
+        unit: str | None = None,
         **hyperparameters: Any,
     ) -> Model:
         """Fit and cross-validate a model of ``target`` on every ROI with a value for it.
@@ -532,6 +537,12 @@ class Project:
             defaults. Not combined with ``cv`` when it sets the folds;
             ``folds/groups`` is written by the fit and refused here. The
             complete specification is stored with the model.
+        unit:
+            The signal the model works in: ``"Absorbance"``, ``"Reflectance"``
+            or ``"DN"`` (raw counts, for data without reference correction).
+            Default: the unit of the data's reference corrections. Reflectance
+            and absorbance convert into each other (e.g. an absorbance model of
+            reflectance files); :func:`training_signal_domain`.
         **hyperparameters:
             Estimator parameters, e.g. ``n_components=2``.
 
@@ -558,7 +569,7 @@ class Project:
             rois=ws.rois, target_assignments=ws.target_assignments,
             target_id=target_ref.target_id, recipe_id=recipe_id, sample_sets=ws.sample_sets,
             target_name=target_ref.name)
-        domain = resolve_signal_domain(self._training_signal_domain(sample_set),
+        domain = resolve_signal_domain(self._training_signal_domain(sample_set, unit),
                                        ws.signal_domains)
         result = fit_model_run(
             project_path=self.path, sample_set=sample_set, datasets=ws.datasets,
@@ -1057,12 +1068,15 @@ class Project:
 
     def _resolve_dataset(self, path, *, dark, white, unit, dark_frames=None, white_frames=None,
                          references_from=None, black_level=None, white_level=None,
-                         wavelength_table=None, binning=None, model_axis=None):
+                         wavelength_table=None, binning=None, model_axis=None,
+                         corrected_unit: str | Callable[[], str] | None = None):
         """Return ``(dataset, reference_correction, dataset_is_new, reference_correction_is_new)``, writing nothing.
 
         ``model_axis`` (a :class:`~enginir.io.WavelengthTable` of a model's axis): a file
         that stores band numbers only gets it when no ``wavelength_table`` is given and
-        the band counts match.
+        the band counts match. ``corrected_unit`` is what an already corrected
+        (floating-point) file holds, instead of ``unit``: a unit, or a callable asked
+        only for such a file; a unit given for raw counts is refused.
         """
         ws = self.workspace
         levels_given = black_level is not None or white_level is not None
@@ -1082,6 +1096,13 @@ class Project:
         if wavelength_table is not None or model_axis is not None:
             hdf5_io.note_wavelength_table(abs_path)  # its band numbers are expected
         data = read_header(abs_path, k)
+        if corrected_unit is not None:
+            if np.dtype(data.X.dtype).kind == "f":
+                unit = corrected_unit() if callable(corrected_unit) else corrected_unit
+            elif not callable(corrected_unit):
+                log_and_raise("unit= names what an already corrected (floating-point) file "
+                              "holds; {} holds raw counts, which are converted to the "
+                              "model's unit", abs_path)
         _refuse_unused_references(abs_path, data, unit, dark=dark, white=white,
                                   dark_frames=dark_frames, white_frames=white_frames,
                                   references_from=references_from, black_level=black_level,
@@ -1176,22 +1197,12 @@ class Project:
                                != reference_correction.reference_correction_id):
             self.save_reference_correction(reference_correction)
 
-    def _training_signal_domain(self, sample_set: SampleSet) -> SignalDomainContract:
-        """The one signal domain of all training ROIs, refusing ROIs that need different ones."""
+    def _training_signal_domain(self, sample_set: SampleSet,
+                                unit: str | None = None) -> SignalDomainContract:
+        """The one signal domain of all training ROIs (:func:`training_signal_domain`)."""
         ws = self.workspace
-        domains: list[SignalDomainContract] = []
-        for roi_id in sample_set.roi_ids:
-            roi = ws.rois[roi_id]
-            reference_correction = ws.reference_corrections[roi.reference_correction_id]
-            domain = SignalDomainContract.for_training_data(
-                dataset=ws.datasets[roi.dataset_id], reference_correction=reference_correction,
-                required_signal_unit=reference_correction.output_signal_unit)
-            if domains and not _same_signal_domain(domains[0], domain):
-                log_and_raise("ROI '{}' was recorded with a different signal (format, unit, "
-                              "reference correction or wavelengths) than ROI '{}'; one model needs one "
-                              "input contract", roi.name, ws.rois[sample_set.roi_ids[0]].name)
-            domains.append(domain)
-        return domains[0]
+        return training_signal_domain(sample_set, ws.rois, ws.datasets, ws.reference_corrections,
+                                      unit)
 
     def _model_name(self, run: ModelRun) -> str:
         if run.name:
@@ -1820,6 +1831,7 @@ class Model:
                 black_level: float | None = None,
                 white_level: float | None = None,
                 wavelength_table: str | os.PathLike[str] | WavelengthTable | None = None,
+                unit: str | None = None,
                 checksum: bool = False) -> Prediction:
         """Predict the target for every spectrum of a data file, in memory.
 
@@ -1843,6 +1855,12 @@ class Model:
             For a new file that stores band numbers only, as for
             :meth:`Project.add_dataset`. Without one, such a file gets the
             model's own wavelength axis when the band counts match (logged).
+        unit:
+            What an already corrected (floating-point) file holds:
+            ``"Reflectance"`` or ``"Absorbance"``. Default: what the model's
+            calibration files held (:func:`calibration_file_unit`); a file is
+            refused without it when they disagree. Raw counts are converted to
+            the model's unit and take no ``unit``.
 
         Returns
         -------
@@ -1853,7 +1871,8 @@ class Model:
         self._require_active("predict")
         common, recipe_id, warning = self._prediction_inputs(
             path, dark=dark, white=white, dark_frames=dark_frames, white_frames=white_frames,
-            black_level=black_level, white_level=white_level, wavelength_table=wavelength_table)
+            black_level=black_level, white_level=white_level, wavelength_table=wavelength_table,
+            unit=unit)
         result: PredictionResult = predict_with_model_run(
             # The file the caller named (a registered dataset may be found there, e.g. at Z:).
             **common, data_path=_native_path(path), preprocessing_recipe_id=recipe_id,
@@ -1868,6 +1887,7 @@ class Model:
                    black_level: float | None = None,
                    white_level: float | None = None,
                    wavelength_table: str | os.PathLike[str] | WavelengthTable | None = None,
+                   unit: str | None = None,
                    ) -> str | None:
         """Why :meth:`predict` would refuse this file with these choices, or ``None``.
 
@@ -1890,7 +1910,7 @@ class Model:
             self._prediction_inputs(
                 path, dark=dark, white=white, dark_frames=dark_frames,
                 white_frames=white_frames, black_level=black_level, white_level=white_level,
-                wavelength_table=wavelength_table)
+                wavelength_table=wavelength_table, unit=unit)
         except (ValueError, OSError) as exc:
             # ValueError covers the refusals (SignalDomainCompatibilityError among them);
             # OSError a missing or unreadable file. Both are logged where they arise.
@@ -1899,8 +1919,8 @@ class Model:
         return None
 
     def _prediction_inputs(self, path: str | os.PathLike[str], *, dark, white, dark_frames,
-                           white_frames, black_level, white_level,
-                           wavelength_table) -> tuple[dict[str, Any], str, str | None]:
+                           white_frames, black_level, white_level, wavelength_table,
+                           unit=None) -> tuple[dict[str, Any], str, str | None]:
         """Resolve ``path`` and its reference correction for this model and run the preflight."""
         project, ws = self.project, self.project.workspace
         domain = ws.signal_domains[self.record.signal_domain_id]
@@ -1914,6 +1934,8 @@ class Model:
             if mismatch is not None:
                 log_and_raise("Not predicted: {}; add the file again under another path, or "
                               "locate the dataset's own file", mismatch)
+        if unit is not None:
+            unit = _corrected_unit(unit)
         references = dict(dark=dark, white=white, dark_frames=dark_frames,
                           white_frames=white_frames, black_level=black_level,
                           white_level=white_level)
@@ -1923,12 +1945,18 @@ class Model:
             # ROIs were recorded with (not a new one from the detector levels).
             dataset = registered
             reference_correction = ws.reference_corrections[ws.active_reference_correction_ids[registered.dataset_id]]
+            if unit is not None and reference_correction.mode == "already_corrected" \
+                    and unit != reference_correction.output_signal_unit:
+                log_and_raise("{} is registered as holding {}, not {}", _native_path(path),
+                              reference_correction.output_signal_unit.lower(), unit.lower())
         else:
             axis = np.asarray(domain.wavelengths, dtype=np.float32)
             model_axis = None if registered is not None or is_band_numbers(axis) else \
                 WavelengthTable(name=f"axis of model '{self.name}'", wavelengths=axis)
             dataset, reference_correction, _new_dataset, _new_reference_correction = project._resolve_dataset(
                 path, **references, unit=domain.required_signal_unit,
+                corrected_unit=unit if unit is not None else partial(
+                    self._calibration_unit_for, _native_path(path), domain),
                 wavelength_table=wavelength_table, model_axis=model_axis,
                 binning=None if registered is not None else domain.binning)
         common: dict[str, Any] = dict(project_path=project.path, model_run=self.record, signal_domain=domain,
@@ -1940,6 +1968,23 @@ class Model:
         if warning is not None:
             logger.warning("{}: {} (model '{}')", _native_path(path), warning, self.name)
         return common, recipe_id, warning
+
+    def _calibration_unit_for(self, path: str, domain: SignalDomainContract) -> str:
+        """The unit an already corrected file at ``path`` is taken to hold: that of the
+        model's calibration files; refused when they disagree (dataset-reference-correction
+        contract §2: ``output_signal_unit`` states what the file holds)."""
+        ws = self.project.workspace
+        if domain.required_correction_mode != "already_corrected":
+            return domain.required_signal_unit  # the reference correction check refuses the file
+        found = calibration_file_unit(self.record, ws.sample_sets, ws.rois,
+                                      ws.reference_corrections)
+        if found is None:
+            log_and_raise("{} holds already corrected values, and the calibration files of "
+                          "model '{}' do not tell which: give unit='Reflectance' or "
+                          "unit='Absorbance'", path, self.name)
+        logger.info("{} holds already corrected values; taken as {}, as the calibration "
+                    "files of model '{}'", path, found.lower(), self.name)
+        return found
 
 
 class Prediction:
@@ -2731,6 +2776,127 @@ def reference_levels_warning(
     return (f"the model was fitted on spectra corrected with measured dark and white "
             f"references; this file is corrected with detector levels {levels}"
             f"{' (the defaults)' if defaults else ''}, so its predictions can be biased")
+
+
+#: The signals a model can work in (``required_signal_unit``).
+SIGNAL_UNITS = ("Absorbance", "Reflectance", "DN")
+
+
+def signal_unit_problem(reference_correction: ReferenceCorrection, unit: str) -> str | None:
+    """Why data with ``reference_correction`` cannot be modelled in ``unit``, or ``None``.
+
+    A model in raw counts (DN) needs raw-count data; data with references,
+    detector levels or corrected values are modelled as reflectance or
+    absorbance (dataset-reference-correction contract). The viewer asks it
+    before building a domain, so a readiness check logs no refused domain.
+    """
+    if (unit == "DN") == (reference_correction.mode == "raw_dn"):
+        return None
+    if unit == "DN":
+        return ("models on raw counts (DN) need datasets without reference correction; "
+                "these ROIs have references, detector levels or corrected values, so "
+                "choose Reflectance or Absorbance")
+    return (f"these ROIs hold raw counts without references or detector levels, so a "
+            f"model in {unit} is not possible; choose Raw counts (DN)")
+
+
+def training_signal_domain(
+    sample_set: SampleSet,
+    rois: Mapping[str, TrainingROI],
+    datasets: Mapping[str, DatasetRecord],
+    reference_corrections: Mapping[str, ReferenceCorrection],
+    unit: str | None = None,
+) -> SignalDomainContract:
+    """The one signal domain of every training ROI of ``sample_set``, in ``unit``.
+
+    ``unit`` (``"Absorbance"``, ``"Reflectance"`` or ``"DN"``) defaults to the
+    unit of the ROIs' reference corrections. Every ROI is checked: one that
+    cannot give ``unit`` (:func:`signal_unit_problem`) or needs a different
+    domain (file format, reference correction mode, wavelengths, binning) is
+    refused with its name, since one model has one input contract. The rule
+    of :meth:`Project.fit` and of the viewer's fit. No spectra are read.
+    """
+    domain, problem = _training_domain(sample_set, rois, datasets, reference_corrections, unit)
+    if domain is None:
+        log_and_raise("{}", problem)
+    return domain
+
+
+def training_signal_domain_problem(
+    sample_set: SampleSet,
+    rois: Mapping[str, TrainingROI],
+    datasets: Mapping[str, DatasetRecord],
+    reference_corrections: Mapping[str, ReferenceCorrection],
+    unit: str | None = None,
+) -> str | None:
+    """Why :func:`training_signal_domain` would refuse, or ``None``; nothing is logged
+    (the viewer asks it for its readiness line)."""
+    return _training_domain(sample_set, rois, datasets, reference_corrections, unit)[1]
+
+
+def _training_domain(sample_set, rois, datasets, reference_corrections, unit
+                     ) -> tuple[SignalDomainContract | None, str | None]:
+    if unit is not None and unit not in SIGNAL_UNITS:
+        return None, f"unit must be one of {', '.join(SIGNAL_UNITS)}, got {unit!r}"
+    first: tuple[TrainingROI, SignalDomainContract] | None = None
+    for roi_id in sample_set.roi_ids:
+        roi = rois.get(roi_id)
+        if roi is None:
+            return None, f"ROI '{roi_id}' of the calibration set is not in the project"
+        reference_correction = reference_corrections.get(roi.reference_correction_id)
+        dataset = datasets.get(roi.dataset_id)
+        if reference_correction is None or dataset is None:
+            return None, (f"ROI '{roi.name}' has no dataset or reference correction in the "
+                          "project")
+        wanted = unit or reference_correction.output_signal_unit
+        problem = signal_unit_problem(reference_correction, wanted)
+        if problem is not None:
+            return None, f"{problem} (ROI '{roi.name}')"
+        domain = SignalDomainContract.for_training_data(
+            dataset=dataset, reference_correction=reference_correction,
+            required_signal_unit=wanted)
+        if first is None:
+            first = (roi, domain)
+        elif not _same_signal_domain(first[1], domain):
+            return None, (f"ROI '{roi.name}' was recorded with a different signal (format, "
+                          f"unit, reference correction or wavelengths) than ROI "
+                          f"'{first[0].name}'; one model needs one input contract")
+    if first is None:
+        return None, f"The calibration set '{sample_set.sample_set_id}' has no ROI"
+    return first[1], None
+
+
+def calibration_file_unit(
+    model_run: ModelRun,
+    sample_sets: Mapping[str, SampleSet],
+    rois: Mapping[str, TrainingROI],
+    reference_corrections: Mapping[str, ReferenceCorrection],
+) -> str | None:
+    """What the already corrected calibration files of ``model_run`` held, when they agree.
+
+    ``"Reflectance"`` or ``"Absorbance"``, from the reference corrections of the
+    model's calibration ROIs (no array is read); ``None`` when the model was
+    calibrated on raw counts, its files held different units, or none of its
+    ROIs is left. The default unit of an already corrected file predicted with
+    the model (dataset-reference-correction contract §2).
+    """
+    sample_set = sample_sets.get(model_run.sample_set_id)
+    if sample_set is None:
+        return None
+    units = {reference_corrections[roi.reference_correction_id].output_signal_unit
+             for roi_id in sample_set.roi_ids
+             if (roi := rois.get(roi_id)) is not None
+             and roi.reference_correction_id in reference_corrections
+             and reference_corrections[roi.reference_correction_id].mode == "already_corrected"}
+    return units.pop() if len(units) == 1 else None
+
+
+def _corrected_unit(unit: str) -> str:
+    """``unit`` of an already corrected file, ``"Reflectance"`` or ``"Absorbance"``."""
+    if unit not in ("Reflectance", "Absorbance"):
+        log_and_raise("unit must be 'Reflectance' or 'Absorbance' (what an already corrected "
+                      "file holds), got {!r}", unit, depth=2)
+    return unit
 
 
 def resolve_prediction_reference_correction(

@@ -27,6 +27,7 @@ from ..validation.components import (
     structure_ceiling,
 )
 from ..validation.outliers import dmodx_limit
+from ._cancel import stop_if_cancelled
 
 logger = get_logger(__name__)
 
@@ -53,7 +54,8 @@ class AllComponents(RegressorMixin, BaseEstimator):
         self.estimator = estimator
 
     def fit(self, X: np.ndarray, y: np.ndarray) -> AllComponents:
-        """Fit a clone of the estimator."""
+        """Fit a clone of the estimator (one fold of the component curve)."""
+        stop_if_cancelled("the component curve")
         model: Any = clone(self.estimator)
         self.estimator_ = model.fit(X, y)
         return self
@@ -340,7 +342,11 @@ def training_diagnostics(fitted: Any, X: np.ndarray, y: np.ndarray, kept: np.nda
     a = projection.scores.shape[1]
     k = projection.n_variables
     variances = np.var(projection.scores[kept], axis=0, ddof=1)
-    variances = np.where(variances < _EPS, np.nan, variances)
+    # A component counts when its score variance is at least _EPS of the total variance
+    # of the scaled X, the reference of kernel PLS's exhausted-residual stop; scale-free,
+    # so small-scale data (e.g. a 2nd derivative) keep their components (engiNIR 1.9.3).
+    cutoff = _EPS * projection.total_ss / max(X.shape[0] - 1, 1)
+    variances = np.where(variances > cutoff, variances, np.nan)
     t2 = (projection.scores ** 2 / variances).sum(axis=1)
     diagnostics: dict[str, Any] = {"t2": t2.astype(np.float32)}
     projection_fields: dict[str, Any] = {**projection_data(model),
@@ -381,16 +387,18 @@ def training_diagnostics(fitted: Any, X: np.ndarray, y: np.ndarray, kept: np.nda
                                  dcrit_099=diagnostics["dcrit_099"])
 
     n_rois = int(roi_index.max()) + 1
-    counts = np.bincount(roi_index, minlength=n_rois)
-    # Per ROI, the share of its fitted pixels above the limits in use (0.95).
+    # Per ROI, the share of its fitted pixels above the limits in use (0.95), of the pixels
+    # whose statistic is defined: none defined is NaN, not 0 % (prediction-runtime contract).
     for key, values, limit in (("roi_share_above_dcrit", diagnostics["dmodx"], "dcrit_095"),
                                ("roi_share_above_t2crit", t2, "t2_crit_095")):
+        share = np.full(n_rois, np.nan)
         if np.isfinite(diagnostics[limit]):
-            above = values > diagnostics[limit]
-            diagnostics[key] = (np.bincount(roi_index, weights=above, minlength=n_rois)
-                                / counts).astype(np.float32)
-        else:
-            diagnostics[key] = np.full(n_rois, np.nan, dtype=np.float32)
+            defined = np.isfinite(values)
+            counts = np.bincount(roi_index, weights=defined, minlength=n_rois)
+            above = np.bincount(roi_index, weights=defined & (values > diagnostics[limit]),
+                                minlength=n_rois)
+            np.divide(above, counts, out=share, where=counts > 0)
+        diagnostics[key] = share.astype(np.float32)
     # ROI scores of the score plot: mean over each ROI's fitted pixels (§7.5).
     fitted_counts = np.bincount(roi_index[kept], minlength=n_rois)
     sums = np.stack([np.bincount(roi_index[kept], weights=projection.scores[kept, c],

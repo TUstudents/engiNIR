@@ -37,7 +37,8 @@ _DTYPE_CODES = {dtype: code for code, dtype in _ENVI_DTYPES.items()}
 _DATA_SUFFIXES = (".img", ".dat", ".raw", ".bil", ".bsq", ".bip", "")
 #: ``wavelength units`` header value -> factor converting to nm
 _TO_NANOMETERS = {"nanometers": 1.0, "nm": 1.0, "micrometers": 1000.0, "um": 1000.0,
-                  "microns": 1000.0}
+                  "microns": 1000.0, "millimeters": 1e6, "mm": 1e6, "centimeters": 1e7,
+                  "cm": 1e7, "meters": 1e9, "m": 1e9, "angstroms": 0.1}
 _COMPUTED_KEYS = {"samples", "lines", "bands", "data type", "interleave", "byte order",
                   "header offset", "file type", "wavelength", "wavelength units",
                   # engiNIR metadata of the loaded file, not ENVI header fields
@@ -322,8 +323,11 @@ def _wavelengths_in_nm(header: dict[str, str], bands: int,
                        path: Path) -> tuple[np.ndarray, str]:
     """Return the wavelengths in nm and ``"nm"``, or unconverted and ``"unknown"``.
 
-    Values are kept unconverted (with a warning) when the header gives no
-    ``wavelength units`` or ``Unknown``; other unknown units raise.
+    Lengths (nm, µm, mm, cm, m, Å) are converted to nm. ``Index`` gives band
+    numbers, as a file without wavelengths. Other units (``Wavenumber``,
+    ``GHz``, ``Unknown``, none given) keep their values, with a warning, as
+    ``x_units='unknown'``: the file still loads (before engiNIR 1.9.3 they
+    were refused, and the file could not be read at all).
     """
     text = header.get("wavelength", "")
     try:
@@ -339,14 +343,15 @@ def _wavelengths_in_nm(header: dict[str, str], bands: int,
         log_and_raise("{} lists {} wavelengths for {} bands", path, values.size, bands,
                       error=ENVIError, depth=2)
     units = header.get("wavelength units", "unknown").strip().lower()
-    if units == "unknown":
-        logger.warning("{} does not state its wavelength units; the values are kept as they "
-                       "are (x_units='unknown')", path)
-        return values, "unknown"
+    if units == "index":
+        logger.info("{} numbers its bands (wavelength units = Index); they are numbered 0 to {}",
+                    path, bands - 1)
+        return np.arange(bands, dtype=np.float64), "band_index"
     factor = _TO_NANOMETERS.get(units)
     if factor is None:
-        log_and_raise("Unsupported ENVI wavelength units {!r} in {}", units, path,
-                      error=ENVIError, depth=2)
+        logger.warning("{} gives its wavelengths in {!r}, not a length; the values are kept as "
+                       "they are (x_units='unknown')", path, units)
+        return values, "unknown"
     return values * factor, "nm"
 
 

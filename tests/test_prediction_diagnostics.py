@@ -113,6 +113,41 @@ def test_a_stored_model_without_a_core_member_is_refused_at_open(tmp_path):
             Project.open(copy)
 
 
+def test_the_diagnostics_do_not_depend_on_the_scale_of_the_data(tmp_path):
+    """Small-scale data (e.g. a 2nd derivative) get T² and intervals as any other: a score
+    variance is compared with the data's own variance, not with an absolute 1e-10, which
+    made T² NaN for every pixel (review of 1.9.1)."""
+    from enginir.io import save_hdf5
+
+    rng = np.random.default_rng(0)
+    n_bands, height, frames = 40, 4, 3
+    bands = np.arange(n_bands)
+    peaks = np.array([np.exp(-((bands - c) / w) ** 2) for c, w in ((10, 4), (20, 6), (30, 3))])
+    contents = np.linspace(1, 6, 8)
+    mix = rng.uniform(0.5, 1.5, (len(contents) * frames, height, 3))
+    mix[..., 0] *= np.repeat(contents, frames)[:, None] / 6
+    cube = 0.4 + mix @ peaks + rng.normal(0, 1e-3, (len(contents) * frames, height, n_bands))
+    results = []
+    for scale in (1.0, 1e-5):
+        folder = tmp_path / f"scale {scale:g}"
+        folder.mkdir()
+        path = folder / "scan.h5"
+        save_hdf5(str(path), (cube * scale).astype(np.float32), np.linspace(1000, 1600, n_bands))
+        project = Project.create(folder / "project.h5")
+        project.add_target("API", unit="%")
+        dataset = project.add_dataset(path, unit="Absorbance")
+        for i, value in enumerate(contents):
+            dataset.add_roi(f"s{i}", frames=(frames * i, frames * i + frames - 1),
+                            rows=(0, height - 1), values={"API": float(value)})
+        model = project.fit("API", n_components=4)
+        prediction = model.predict(path)
+        results.append((model.diagnostics["t2"], prediction.t2_map, prediction.interval_map()))
+    for large, small in zip(*results, strict=True):
+        assert np.isfinite(large).any() and np.array_equal(np.isfinite(large),
+                                                           np.isfinite(small))
+        np.testing.assert_allclose(small, large, rtol=1e-3)
+
+
 def test_diagnostics_without_a_usable_s0_are_nan_and_not_counted():
     rng = np.random.default_rng(0)
     projection = _diagnostics.Projection(
@@ -431,3 +466,31 @@ def test_input_pixels_that_are_not_finite_are_not_valid_and_the_rest_is_predicte
     assert "has no valid pixel" in rois.refused[project.roi("edge").roi_id]
     part = rois.pixels[project.roi("part").roi_id]
     assert np.isnan(part.y).sum() == 1 and np.isfinite(part.y).sum() == 2 * HEIGHT - 1
+
+
+def test_pixels_that_are_not_finite_are_not_counted_as_clipped(tmp_path):
+    """Review of 1.9.1: a pixel that is not finite is converted as a stand-in (the first
+    valid pixel of its chunk) and then dropped; a stand-in with a value to raise or clip
+    was counted once more for every such pixel (contract: left out of every count)."""
+    from enginir import Project
+    from enginir.io import load_spectra, save_hdf5
+    from tests._scans import CONTENT, FRAMES_PER_SAMPLE, HEIGHT, N_BANDS, scan_file
+
+    project = Project.create(tmp_path / "p.h5")
+    project.add_target("API", unit="%")
+    clean = scan_file(tmp_path / "clean.h5", dtype=np.float32)
+    dataset = project.add_dataset(clean, unit="Reflectance")
+    for i, value in enumerate(CONTENT):
+        first = FRAMES_PER_SAMPLE * i
+        dataset.add_roi(f"s{i}", frames=(first, first + FRAMES_PER_SAMPLE - 1),
+                        rows=(0, HEIGHT - 1), values={"API": value})
+    model = project.fit("API", n_components=2, cv=3, unit="Absorbance")
+    masked = np.asarray(load_spectra(clean).X).copy()
+    masked[0, :, 3] = np.nan  # the first frame
+    masked[5, 2] = np.inf  # one pixel
+    masked[1, 0, 5] = -0.1  # the first valid pixel, the stand-in: one value raised to 1e-6
+    path = tmp_path / "masked.h5"
+    save_hdf5(str(path), masked, np.linspace(1000, 1600, N_BANDS))
+    prediction = model.predict(path)
+    assert prediction.provenance["invalid_input_pixels"] == HEIGHT + 1
+    assert prediction.provenance["clip_low_count"] == 1

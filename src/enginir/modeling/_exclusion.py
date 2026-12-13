@@ -18,7 +18,14 @@ from sklearn.pipeline import Pipeline
 from .._checks import log_and_raise
 from .._logging import get_logger
 from ..models import PCR, PLSRegression
-from ..validation.outliers import LIMIT_LEVEL, dmodx, dmodx_limit, modelling_power
+from ..models._gram import CHUNK_ROWS
+from ..validation.outliers import (
+    LIMIT_LEVEL,
+    dmodx_from_row_ss,
+    dmodx_limit,
+    modelling_power_from_sums,
+)
+from ._cancel import stop_if_cancelled
 
 logger = get_logger(__name__)
 
@@ -48,6 +55,43 @@ def x_residuals(model: Any, X: np.ndarray) -> tuple[np.ndarray, int, np.ndarray]
         residuals = centred - (centred @ components.T) @ components
         return residuals, int(components.shape[0]), centred
     log_and_raise("DModX exclusion supports PLS and PCR models, got {}", type(model).__name__)
+
+
+def residual_distances(model: Any, X: np.ndarray, rows: np.ndarray, formula: str
+                       ) -> tuple[np.ndarray, int, int]:
+    """DModX of the rows ``rows`` of ``X`` (normalised, as :func:`dmodx`), *A* and *K*.
+
+    The same values as :func:`x_residuals` with :func:`modelling_power` (``dmodx-2``) and
+    :func:`dmodx`, computed in row blocks: float64 only per block, never a copy of the
+    pixels (about 4–5 GB at 500 000 × 224 before engiNIR 1.9.3).
+    """
+    steps = model[:-1] if isinstance(model, Pipeline) else None
+    final = model[-1] if isinstance(model, Pipeline) else model
+
+    def blocks() -> Any:
+        for start in range(0, rows.size, CHUNK_ROWS):
+            block = X[rows[start:start + CHUNK_ROWS]]
+            yield x_residuals(final, steps.transform(block) if steps is not None else block)
+
+    n_components, n_bands = 0, 0
+    weights = None
+    if formula == "dmodx-2":
+        residual_ss = centred_ss = 0.0
+        for residuals, n_components, centred in blocks():
+            residual_ss = residual_ss + np.einsum("ik,ik->k", residuals, residuals)
+            centred_ss = centred_ss + np.einsum("ik,ik->k", centred, centred)
+        weights = modelling_power_from_sums(np.asarray(residual_ss), np.asarray(centred_ss),
+                                            rows.size, n_components)
+    row_ss = np.empty(rows.size)
+    start = 0
+    for residuals, n_components, _centred in blocks():
+        if weights is not None:
+            residuals *= weights
+        row_ss[start:start + residuals.shape[0]] = np.einsum("ik,ik->i", residuals, residuals)
+        start += residuals.shape[0]
+        n_bands = residuals.shape[1]
+    distance, _s0 = dmodx_from_row_ss(row_ss, n_bands, n_components)
+    return distance, n_components, n_bands
 
 
 class DModXExclusion(BaseEstimator):
@@ -116,11 +160,10 @@ class DModXExclusion(BaseEstimator):
         model.fit(X, y)
         dcrit = float("nan")
         for _round in range(int(self.rounds)):
-            residuals, n_components, centred = x_residuals(model, X[kept])
-            weights = (modelling_power(residuals, centred, n_components)
-                       if self.formula == "dmodx-2" else None)
-            distance, _s0 = dmodx(residuals, n_components, weights=weights)
-            dcrit = dmodx_limit(int(kept.sum()), residuals.shape[1], n_components, self.level)
+            stop_if_cancelled("the DModX exclusion")
+            distance, n_components, n_bands = residual_distances(
+                model, X, np.flatnonzero(kept), self.formula)
+            dcrit = dmodx_limit(int(kept.sum()), n_bands, n_components, self.level)
             kept_rows = np.flatnonzero(kept)
             above = distance > dcrit
             newly: list[np.ndarray] = []
@@ -151,4 +194,4 @@ class DModXExclusion(BaseEstimator):
         return self.estimator_.predict(X)
 
 
-__all__ = ["DModXExclusion", "x_residuals"]
+__all__ = ["DModXExclusion", "residual_distances", "x_residuals"]

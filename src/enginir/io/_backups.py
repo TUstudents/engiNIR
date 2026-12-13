@@ -3,8 +3,9 @@
 HDF5 has no journal: a write cut off by a lost network connection can damage
 the whole project file, not one object. Before a viewer session writes to a
 project on a network drive the first time, the file is copied to
-``~/.enginir/backups/<project id>/<name> <date and time>.h5`` (or
-``$ENGINIR_BACKUP_DIR``); the last :data:`KEEP` backups of a project are kept.
+``~/.enginir/backups/<project id>/<name> <path digest>/<name> <date and time>.h5``
+(or ``$ENGINIR_BACKUP_DIR``); the last :data:`KEEP` backups of each project
+file are kept (copies of a project share its id, engiNIR 1.9.3).
 Decided by the user 2026-11-29: only for projects on a network drive (about
 35 s for 70 MB on the user's share, once per session), at the first write;
 headless ``Project`` makes none unless asked (:func:`keep_backups`).
@@ -17,8 +18,8 @@ and the write goes on.
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import os
-import shutil
 import threading
 import time
 from pathlib import Path
@@ -26,6 +27,7 @@ from pathlib import Path
 import h5py
 
 from .._logging import get_logger
+from .._write_queue import note_progress
 from . import _drives, _file_access
 
 logger = get_logger(__name__)
@@ -34,6 +36,8 @@ logger = get_logger(__name__)
 KEEP = 3
 #: Overrides the backup folder.
 BACKUP_ENV = "ENGINIR_BACKUP_DIR"
+#: Bytes copied between two progress notes (:func:`enginir._write_queue.note_progress`).
+_BLOCK = 16 * 1024 * 1024
 
 _LOCK = threading.Lock()
 _WANTED: set[str] = set()
@@ -92,6 +96,12 @@ def back_up_before_write(path: str | os.PathLike[str]) -> Path | None:
         return backup
 
 
+def _file_folder(path: Path) -> str:
+    """The backup folder of one project file: its name and a digest of its full path."""
+    digest = hashlib.sha256(_key(path).encode("utf-8")).hexdigest()[:8]
+    return f"{path.stem} {digest}"
+
+
 def _back_up(path: Path) -> Path:
     started = time.monotonic()
     with _file_access.reading(path):  # no write of this process meanwhile
@@ -99,7 +109,10 @@ def _back_up(path: Path) -> Path:
             project_id = f["project_meta"].attrs.get("project_id", "")
         if isinstance(project_id, bytes):
             project_id = project_id.decode("utf-8")
-        folder = backup_root() / (str(project_id).replace("/", "_") or "unknown")
+        # One folder per project file: copies of a project share its id, and one file's
+        # sessions must not prune the other's backups (engiNIR 1.9.3).
+        folder = (backup_root() / (str(project_id).replace("/", "_") or "unknown")
+                  / _file_folder(path))
         folder.mkdir(parents=True, exist_ok=True)
         stamp = dt.datetime.now().strftime("%Y-%m-%d %H-%M-%S")
         target = folder / f"{path.stem} {stamp}.h5"
@@ -109,7 +122,12 @@ def _back_up(path: Path) -> Path:
             count += 1
         partial = target.with_name(target.name + ".part")
         try:
-            shutil.copyfile(path, partial)
+            # In blocks, each counted as progress: the exit wait for queued edits must not
+            # take a long copy (a large project on a slow share) for a stalled drive.
+            with open(path, "rb") as source, open(partial, "wb") as copy:
+                while block := source.read(_BLOCK):
+                    copy.write(block)
+                    note_progress()
             os.replace(partial, target)
         finally:
             partial.unlink(missing_ok=True)

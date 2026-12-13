@@ -93,6 +93,9 @@ class EDAView(QWidget):
         self._dataset_attached_provider = dataset_attached_provider
         self._current_target_provider = current_target_provider
         self._selected_roi_id_provider = selected_roi_id_provider
+        #: Asked before another project replaces the open one; ``False`` keeps it (the
+        #: window asks to stop its running fit or prediction).
+        self.before_project_change: Callable[[], bool] = lambda: True
 
         # One column of groups for the Settings dock.
         layout = QVBoxLayout(self)
@@ -457,7 +460,7 @@ class EDAView(QWidget):
         # The dialog (or ask_save_path, for an added extension) confirms replacing a file.
         path = ask_save_path(self, "New Project", PROJECT_SAVE_FILTER, ".h5", (".hdf5",),
                              directory=start_folder("project"))
-        if not path:
+        if not path or not self.before_project_change():
             return
         try:
             self.project_state.new_project(path)
@@ -475,6 +478,8 @@ class EDAView(QWidget):
         self.open_project_btn_clicked_with_path(path)
 
     def open_project_btn_clicked_with_path(self, path: str) -> None:
+        if not self.before_project_change():
+            return
         cube_path = self._cube_path_provider() if self._dataset_attached_provider() else None
         busy = ViewerBusyContext(f"Opening project: {path}")
         busy.begin()

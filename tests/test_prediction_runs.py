@@ -694,6 +694,47 @@ class _SumPredictor:
         return np.sum(X, axis=1, dtype=np.float32)
 
 
+def test_a_stored_prediction_does_not_hold_the_project_while_it_runs(tmp_path):
+    """Review of 1.9.1: a stored prediction kept the project open for writing from its first
+    chunk to its last, so every other read of the project waited for the run (minutes),
+    and a connection lost meanwhile left the file damaged."""
+    import threading
+
+    from enginir.io.project_store import has_prediction_run
+
+    X = np.ones((6, 2, 3), dtype=np.float32) * 10.0
+    context, spectral_data, dataset, reference_correction = _second_review_setup(
+        tmp_path, "held", X)
+    reads: list[bool] = []
+    chunks: list[int] = []
+
+    def read_meanwhile(event):
+        if event.phase == "predicting":
+            chunks.append(1)
+        if len(chunks) == 2 and not reads:  # the first chunk is stored by now
+            reader = threading.Thread(
+                target=lambda: has_prediction_run(context.project_path, "another"))
+            reader.start()
+            reader.join(3.0)
+            reads.append(not reader.is_alive())
+
+    result = predict_with_model_run(
+        project_path=context.project_path, model_run=context.model_run,
+        signal_domain=context.signal_domain, recipe=context.recipe, dataset=dataset,
+        reference_correction=reference_correction,
+        model_registry={context.model_run.model_run_id: _SumPredictor()},
+        spectral_data=spectral_data, preprocessing_recipe_id=context.preprocessing_recipe_id,
+        prediction_run_id="prediction_held", persist_artifacts=True, chunk_size=1,
+        progress_callback=read_meanwhile, return_arrays=True)
+    assert reads == [True], "another read did not wait for the run"
+    from enginir.io.project_store import load_prediction_run_artifact_refs
+
+    stored = load_prediction_run_artifact_refs(context.project_path, "prediction_held",
+                                               keys=("y_pred",))
+    np.testing.assert_allclose(np.asarray(stored["y_pred"]).reshape(-1),
+                               np.asarray(result.y_pred).reshape(-1))
+
+
 def test_prediction_never_replaces_an_existing_run(tmp_path):
     X = np.ones((2, 2, 3), dtype=np.float32) * 10.0
     context, spectral_data, dataset, reference_correction = _second_review_setup(tmp_path, "reuse", X)

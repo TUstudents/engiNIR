@@ -207,3 +207,22 @@ def test_at_exit_a_long_queue_is_written_and_only_a_stalled_one_is_given_up(tmp_
         release.set()
     assert not done
     assert any("not written: the label of s1" in message for message in messages), messages
+
+
+def test_at_exit_an_edit_whose_work_goes_on_is_not_given_up(tmp_path):
+    """A session's first write to a network project copies the project first (a backup); a
+    copy longer than the stall must not be taken for a stalled drive (review of 1.9.1)."""
+    from enginir import _write_queue
+
+    queue = _write_queue.write_queue(tmp_path / "backed up.h5")
+    written: list[str] = []
+
+    def backup_then_edit():
+        for _block in range(12):  # 0.6 s of copying, a block every 0.05 s
+            time.sleep(0.05)
+            _write_queue.note_progress()
+        written.append("edit")
+
+    queue.submit("the first edit", backup_then_edit)
+    assert _write_queue.wait_for_all_queued_writes(stall=0.3)
+    assert written == ["edit"]

@@ -238,6 +238,7 @@ class AddDataFileDialog(QDialog):
         trained_with: str | None = None,
         binning: int = 1,
         flips: tuple[bool, bool] | None = None,
+        corrected_unit: str | None = None,
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle("Add dataset")
@@ -308,6 +309,8 @@ class AddDataFileDialog(QDialog):
             reference_correction_layout.addWidget(QLabel(
                 "The file holds floating-point values: they are taken as already corrected."))
             self._unit.addItems(["Reflectance", "Absorbance"])
+            if corrected_unit is not None:  # from Predict: what the model's files held
+                self._unit.setCurrentText(corrected_unit)
         else:
             group = QButtonGroup(self)
             for key, text in ((REFERENCES, "Dark and white references"),

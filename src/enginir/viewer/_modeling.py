@@ -36,11 +36,17 @@ from PyQt6.QtWidgets import (
 from .._checks import log_and_raise
 from .._logging import get_logger
 from ..io.project_store import load_model_run_artifact_refs
-from .._workflow import preview_sample_set, recipe_id_for, resolve_sample_set, resolve_signal_domain
+from .._workflow import (
+    preview_sample_set,
+    recipe_id_for,
+    resolve_sample_set,
+    resolve_signal_domain,
+    training_signal_domain,
+    training_signal_domain_problem,
+)
 from ..modeling import fold_warning_text, stored_hyperparameters
 from ..preprocessing import PreprocessingRecipe
 from ..preprocessing.recipe import format_ranges, parse_ranges
-from ..project import check_signal_domain_compatibility
 from ..project import (
     FitSpec,
     ModelRun,
@@ -1828,6 +1834,7 @@ class ModelingView(QWidget):
 
         # The settings this fit uses: the form stays editable while it runs.
         fitted_key = None if self._fit_form is None else self._fit_form.settings_key()
+        job_project = self.project_state.project
         self._fit_cancel = cancel
         self._set_busy(True, "Fitting model...")
         self._job_thread, self._job_worker, self._job_relay = start_background_job(
@@ -1840,6 +1847,7 @@ class ModelingView(QWidget):
                 sample_set=sample_set if is_new else None,
                 recipe=recipe,
                 fitted_key=fitted_key,
+                job_project=job_project,
             ),
             on_error=lambda msg: self._on_job_error("Fit model failed", msg),
             on_finished=self._clear_job,
@@ -1956,36 +1964,9 @@ class ModelingView(QWidget):
         stale_message = self._stale_message(sample_set)
         if stale_message is not None:
             log_and_raise("{}", stale_message)
-        # Opening the project validated that every ROI's dataset and reference correction exist.
-        roi = self.project_state.rois[sample_set.roi_ids[0]]
-        return SignalDomainContract.for_training_data(
-            dataset=self.project_state.datasets[roi.dataset_id],
-            reference_correction=self.project_state.reference_corrections[roi.reference_correction_id],
-            required_signal_unit=required_signal_unit,
-        )
-
-    def _signal_unit_mismatch(self, sample_set: SampleSet, required_signal_unit: str
-                              ) -> str | None:
-        """Why the ROIs' reference correction cannot be modelled in ``required_signal_unit``, if so.
-
-        A model in raw counts (DN) needs raw-count data; data with references,
-        detector levels or calibrated values are modelled as reflectance or
-        absorbance (dataset-reference-correction contract). Asked before a signal domain
-        is built, so a readiness check does not log a refused domain as an error.
-        """
-        roi = self.project_state.rois.get(sample_set.roi_ids[0]) if sample_set.roi_ids else None
-        reference_correction = None if roi is None else self.project_state.reference_corrections.get(
-            roi.reference_correction_id)
-        if reference_correction is None:
-            return None
-        if (required_signal_unit == "DN") == (reference_correction.mode == "raw_dn"):
-            return None
-        if required_signal_unit == "DN":
-            return ("models on raw counts (DN) need datasets without reference correction; "
-                    "these ROIs have references or detector levels, so choose Reflectance "
-                    "or Absorbance")
-        return (f"these ROIs hold raw counts without references or detector levels, so a "
-                f"model in {required_signal_unit} is not possible; choose Raw counts (DN)")
+        state = self.project_state  # the rule of Project.fit: every ROI checked, one domain
+        return training_signal_domain(sample_set, state.rois, state.datasets,
+                                      state.reference_corrections, required_signal_unit)
 
     def fold_warnings_for(self, sample_set: SampleSet, *, fit_spec: Any) -> list[str]:
         """The fold warnings (in words) a fit of ``sample_set`` with ``fit_spec`` would record."""
@@ -2470,9 +2451,10 @@ class ModelingView(QWidget):
             self._readiness_status.setText(message)
             return
 
-    def _job_result_is_stale(self, project_path: str, *, what: str) -> bool:
-        """Return True (and inform the user) when the project changed mid-job."""
-        if self.project_state.project_path == project_path:
+    def _job_result_is_stale(self, project_path: str, *, what: str, job_project: Any) -> bool:
+        """Return True (and inform the user) when the project changed mid-job. Projects are
+        compared as objects: a new project created at the same path is another project."""
+        if job_project is self.project_state.project:
             return False
         msg = "Discarding {} computed for project '{}' because project '{}' is now open"
         logger.warning(msg, what, project_path, self.project_state.project_path)
@@ -2493,13 +2475,14 @@ class ModelingView(QWidget):
         sample_set: SampleSet | None = None,
         recipe: PreprocessingRecipe | None = None,
         fitted_key: tuple[Any, ...] | None = None,
+        job_project: Any = None,
     ) -> None:
         """Store the fitted run with its new sample set and recipe (``None``: already stored).
 
         ``fitted_key`` is the form's :meth:`settings_key` when the fit started, so a
         setting changed while it ran shows as changed since the fit.
         """
-        if self._job_result_is_stale(project_path, what="model"):
+        if self._job_result_is_stale(project_path, what="model", job_project=job_project):
             return
         if self._fit_form is not None:  # before the run is stored and selected
             self._fitted_key = (self._fit_form.settings_key() if fitted_key is None
@@ -2647,45 +2630,12 @@ class ModelingView(QWidget):
         sample_set: SampleSet,
         required_signal_unit: str,
     ) -> str | None:
-        sample_set_id = sample_set.sample_set_id
         stale_message = self._stale_message(sample_set)
         if stale_message is not None:
             return stale_message
-        mismatch = self._signal_unit_mismatch(sample_set, required_signal_unit)
-        if mismatch is not None:
-            return mismatch
-        try:
-            signal_domain = self._build_signal_domain_contract(
-                sample_set=sample_set,
-                required_signal_unit=required_signal_unit,
-            )
-        except ValueError as exc:
-            return str(exc)
-
-        checked_contexts: set[tuple[str, str]] = set()
-        for roi_id in sample_set.roi_ids:
-            if roi_id not in self.project_state.rois:
-                return f"SampleSet '{sample_set_id}' references missing roi_id '{roi_id}'"
-            roi = self.project_state.rois[roi_id]
-            context_key = (roi.dataset_id, roi.reference_correction_id)
-            if context_key in checked_contexts:
-                continue
-            checked_contexts.add(context_key)
-            if roi.dataset_id not in self.project_state.datasets:
-                return f"ROI '{roi.roi_id}' references unknown dataset_id '{roi.dataset_id}'"
-            if roi.reference_correction_id not in self.project_state.reference_corrections:
-                return (
-                    f"ROI '{roi.roi_id}' references unknown reference_correction_id '{roi.reference_correction_id}'"
-                )
-            try:
-                check_signal_domain_compatibility(
-                    dataset=self.project_state.datasets[roi.dataset_id],
-                    reference_correction=self.project_state.reference_corrections[roi.reference_correction_id],
-                    signal_domain=signal_domain,
-                )
-            except ValueError as exc:
-                return str(exc)
-        return None
+        state = self.project_state  # asked without logging: a readiness line, not an error
+        return training_signal_domain_problem(sample_set, state.rois, state.datasets,
+                                              state.reference_corrections, required_signal_unit)
 
 
 __all__ = [

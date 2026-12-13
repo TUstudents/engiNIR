@@ -32,6 +32,7 @@ from .._logging import get_logger
 from ..models import PCR, PLSRegression
 from ..models._gram import CHUNK_ROWS, GramStats, blas_threads
 from ..validation.outliers import dmodx_limit
+from ._cancel import stop_if_cancelled
 from ._components import _model_space, component_predictions, curve_from, projection_data
 
 logger = get_logger(__name__)
@@ -150,6 +151,7 @@ def component_curve(make: Callable[[int], Any], stats: GramStats, fold_list: lis
     oof = np.empty((stats.roi_n.size, a_max))
     fold_models = []
     for fold in fold_list:
+        stop_if_cancelled("the component curve")
         model = _fit(make, a_max, stats, fold.train_blocks)
         oof[fold.test_rois] = component_predictions(model, roi_x[fold.test_rois])
         fold_models.append(model)

@@ -435,8 +435,13 @@ lifetime):
 - `HSIViewer.closeEvent` first asks to stop a running fit or prediction
   (`_stop_running_jobs`: `ModelingView` and `PredictionView` report it with
   `running_job()` and stop it with `cancel_running_job()`, the fit through
-  `fit_model_run(cancel=)` between its steps, a prediction after its chunk);
-  No ignores the close event. It then takes the window out of the project refresh
+  `fit_model_run(cancel=)` between its steps and between its folds
+  (`modeling._cancel`: the folds run in cloned estimators, so the fit makes
+  its `cancel` visible to its thread with `cancellable` and each fold calls
+  `stop_if_cancelled`), a prediction after its chunk and between the ROIs of
+  its map job); No ignores the close event. Opening or creating another project
+  asks the same (`EDAView.before_project_change`, set by the window to
+  `_stop_running_jobs("open another project", "Open Project")`). It then takes the window out of the project refresh
   (`ProjectState.close`: it leaves `_OPEN_STATES` and stops its refresh
   timer) and removes the log sink. The cube, the references and the caches
   are released when Qt has deleted the window (`ViewerState.release_data`,
@@ -448,6 +453,10 @@ lifetime):
   a deferred call that holds another widget checks `sip.isdeleted` first
   (`_app.release_popup_surface`). Do not connect a lambda that holds a window
   to a signal of a longer-lived object.
+- A job's result is taken only by the `Project` object it was started in
+  (`ModelingView._job_result_is_stale`, `PredictionView._result_of_another_project`
+  compare `ProjectState.project` by identity): New Project at the same path
+  is another project.
 - `tests/test_window_lifetime.py` checks deletion, the released cube, no
   refresh after closing, the welcome window, and a job that ends after its
   window closed; the `conftest` fixture that destroys a test's windows is a
@@ -455,6 +464,12 @@ lifetime):
 
 ### Process exit
 
+- `_jobs.wait_for_running_jobs(stall=60)` (`atexit`, and after `app.exec()`)
+  waits for every running job as long as one of them ends every `stall`
+  seconds, all together (a job ending meanwhile restarts the clock); a job
+  that hangs is given up and logged. `_write_queue.wait_for_all_queued_writes`
+  does the same for queued edits, counting a backup's copied blocks
+  (`note_progress`) as progress.
 - At interpreter exit PyQt deletes the remaining top-level Qt objects while walking sip's wrapper table. Python code that runs during those deletions can reallocate the table and crash the process (a sip bug, unfixed in PyQt6-sip 13.13). `_app._remove_dialog_centering` therefore removes the application-wide event filter (dialog centering and the WSLg combo-popup release) in an `atexit` hook that runs before PyQt's cleanup. Do not add another Python event filter on the `QApplication` without removing it the same way; `tests/test_viewer_app.py` checks that a closed project viewer exits cleanly.
 
 ---

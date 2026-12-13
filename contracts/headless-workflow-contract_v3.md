@@ -125,8 +125,15 @@ and writes nothing they would reject.
 - `dataset.add_roi(name, *, frames, rows, values=None)` stores an ROI cut from
   the dataset, with its target values (`{target name: value}`)
 - `project.fit(target, *, recipe, model, name=None, cv=None, fit_spec=None,
-  **hyperparameters)` builds the calibration set, fits and cross-validates, and
-  returns a model handle. `fit_spec` (a `FitSpec` or a mapping with the keys
+  unit=None, **hyperparameters)` builds the calibration set, fits and cross-validates, and
+  returns a model handle. `unit` is the signal the model works in
+  (`"Absorbance"`, `"Reflectance"`, `"DN"`); default the unit of the ROIs'
+  reference corrections, so reflectance data fitted in absorbance are what the
+  viewer's Signal choice gives (decided 2026-12-12, engiNIR 1.9.3). The input
+  contract comes from one shared rule, `training_signal_domain`, used by the
+  viewer too: every ROI is checked, an ROI that cannot give `unit` or needs
+  another input contract is refused with its name (`propose_bands` takes
+  `unit` as well). `fit_spec` (a `FitSpec` or a mapping with the keys
   of `sample-set-model-run-contract_v3.md` §7) gives full control; keys it
   leaves out take their defaults. `cv` is the short form of the fold rule
   (`"auto"`, an integer fold count, `"logo"`; `None` means `"auto"` unless a
@@ -151,7 +158,7 @@ and writes nothing they would reject.
   (`sample-set-model-run-contract_v3.md` §4.1); `model.refit()` uses the
   groups stored with the run and warns when current labels or values would
   group differently
-- `model.predict(path, *, dark=None, white=None, checksum=False)` predicts a
+- `model.predict(path, *, dark=None, white=None, unit=None, checksum=False)` predicts a
   dataset and returns an in-memory `Prediction` (`enginir._workflow.Prediction`: `map`, `y_pred`,
   `dmodx_map`, `t2_map`, `diagnostics` with limits and summary,
   `limit_args` (the model's *N*, *K*, *A* of the DModX limits, `None`
@@ -162,7 +169,15 @@ and writes nothing they would reject.
   Intervals); it writes nothing to the project (the file is not
   registered, the prediction not stored) and logs one entry
   (`prediction-runtime-contract_v3.md`, Result handling). Persisting a
-  prediction is a low-level operation (`enginir.io.project_store`)
+  prediction is a low-level operation (`enginir.io.project_store`).
+  `unit` is what an already corrected (floating-point) file at an
+  unregistered path holds; default what the model's calibration files held
+  (`calibration_file_unit`, from their reference corrections; no array is
+  read); refused, naming `unit=`, when they held different units; refused for
+  raw counts, which are converted to the model's unit; at a registered path
+  it must agree with the registration. Before 1.9.3 such a file was taken to
+  hold the model's unit (dataset-reference-correction contract §2; review of
+  1.9.1). `model.check_file(path, ..., unit=None)` answers the same
 - `model.predict_rois(rois=None, *, exclude_dmodx=None)` predicts the
   prediction ROIs (all, or the given ones) from the project file alone and
   returns per-ROI results (`prediction-runtime-contract_v3.md`, Prediction
@@ -383,7 +398,8 @@ Checks (id, severity when not `ok`):
 | `model.rois_added` | calibration ROIs with a value that the model does not use | info | `fit` |
 | `model.distance` | share of calibration pixels above the DModX limit (0.95 level), weighted by pixels; attention above three times the expected share (15 % at 0.95; decided 2026-11-19), naming the datasets above the overall share | attention | `show_page` Distance |
 | `model.components` | components beyond the structure ceiling: attention; otherwise ok when the chosen number is the most suggested one of the selection rules, else info | attention or info | `show_page` Components |
-| `model.supported_components` | components without score variance: more than the data support (`sample-set-model-run-contract_v3.md` §7); T² and the prediction intervals are NaN for such a model; names the supported count (decided 2026-12-12, engiNIR 1.9.2) | attention | `refit` with `n_components` the supported count |
+| `model.supported_components` | components without score variance (below `1e-10` of the total X variance, prediction-runtime contract): more than the data support (`sample-set-model-run-contract_v3.md` §7); T² and the prediction intervals are NaN for such a model; names the supported count (decided 2026-12-12, engiNIR 1.9.2). A model fitted before 1.9.3 may have lost a real, small variance to the absolute cutoff of then: the check says so (1.9.3) | attention | `refit` with `n_components` the supported count; before 1.9.3, the model's own count |
+| `model.calibration_size` | fewer calibration samples than ASTM E1655 asks for the model's components: 24 for up to three (§17.4), 6 (A + 1) above (§17.5); a sample is a sample label, else an ROI, never a pixel (decided 2026-12-12, engiNIR 1.9.3). A designed calibration set can do with fewer (§17.6), so it is attention, not blocking; it lowers "Good" as every open check does | attention | `refit` with `n_components` = n ÷ 6 − 1 when at least 24 samples; none below (add samples) |
 | `model.calibration_set` | ROIs and pixels of the fit | | |
 | `predict.no_rois` / `predict.rois_ready` | models exist; no prediction ROI / the number the newest model can predict (none when it refuses them all); when predicted with the newest model and none is outside, "all lie within" it | info | `predict_rois` with the newest model |
 | `predict.rois_refused` | prediction ROIs the newest model refuses (another source format, a reference correction it cannot use), with the first one's reason; from the same cached prediction (decided 2026-12-01, review) | attention | `select_roi` (the first one named) |

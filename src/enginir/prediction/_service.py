@@ -13,7 +13,6 @@ matrix products differ in the last bits).
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator, Mapping
-from contextlib import ExitStack
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -33,7 +32,6 @@ from ..io import (
 )
 from ..io._binning import binned_frames, binned_shape
 from ..io.project_store import (
-    PredictionArtifactWriter,
     discard_prediction_run_artifacts,
     finalize_prediction_run_artifacts,
     has_prediction_run,
@@ -257,6 +255,7 @@ def preflight_prediction(
     prediction_run_id: str | None = None,
     prefer_saved_model: bool = False,
     n_frames: int | None = None,
+    load_model: bool = True,
 ) -> PredictionPreflight:
     """Check that a prediction can run and resolve the state shared by all chunks.
 
@@ -289,6 +288,11 @@ def preflight_prediction(
         The frames predicted, when they are a selection of the file's
         (``loader_kwargs={"frames": ...}`` of :func:`predict_with_model_run`);
         default the dataset's.
+    load_model:
+        ``False`` checks the inputs without reading the stored model (a
+        project's models are checked from their attributes when it opens):
+        for a check asked often, e.g. on every change of a dialog. The
+        returned preflight then has no predictor and cannot predict.
 
     Raises
     ------
@@ -324,7 +328,9 @@ def preflight_prediction(
     model_bands = int(recipe.output_wavelengths(wavelengths).shape[0])
     predictor = model_registry.get(model_run.model_run_id)
     model_blob = None
-    if predictor is not None and prefer_saved_model:
+    if not load_model:
+        predictor = None
+    elif predictor is not None and prefer_saved_model:
         # The saved model with projection data replaces the in-memory
         # predictor: the same affine model, and its preprocessed spectra give
         # the applicability diagnostics.
@@ -334,7 +340,9 @@ def preflight_prediction(
             saved = None
         if projection_of(saved) is not None:
             predictor = None
-    if predictor is not None:
+    if not load_model:
+        pass
+    elif predictor is not None:
         if not hasattr(predictor, "predict"):
             log_and_raise("In-memory predictor of model '{}' has no predict()",
                           model_run.model_run_id)
@@ -598,6 +606,7 @@ def predict_with_model_run(
                 spatial_shape=chunk.spatial_shape,
                 stats=stats,
                 check_compatibility=False,
+                valid_rows=None if invalid is None else ~invalid,
             )
             row_start = chunk.row_start
             del chunk  # the raw block is not needed after reference correction
@@ -890,8 +899,9 @@ class _PredictionOutputs:
         self._preflight = preflight
         self._keep_arrays = keep_arrays
         self._metadata = base_metadata
-        self._stack = ExitStack()
-        self._writer: PredictionArtifactWriter | None = None
+        #: The predictions to store, written in one short write at the end: the project is
+        #: not held open for writing while the run lasts (engiNIR 1.9.3).
+        self._to_store: np.ndarray | None = None
         self._staged = False
         self._rows_written = 0
         self._chunks = 0
@@ -909,7 +919,6 @@ class _PredictionOutputs:
         return self
 
     def __exit__(self, exc_type: Any, exc: Any, traceback: Any) -> None:
-        self._stack.close()
         if exc_type is not None and self._staged and self._project_path is not None:
             discard_prediction_run_artifacts(self._project_path, self._run_id)
 
@@ -930,8 +939,8 @@ class _PredictionOutputs:
                 self.dmodx[row_start:row_start + distance.shape[0]] = distance
             if self._summary is not None:
                 self._summary.add(np.asarray(y_chunk), t2, distance)
-        if self._writer is not None:
-            self._writer.write_chunk(row_start=row_start, y_pred_chunk=y_chunk)
+        if self._to_store is not None and self._to_store is not self.y_pred:
+            self._to_store[row_start:row_start + y_chunk.shape[0]] = y_chunk
         finite = y_chunk[np.isfinite(y_chunk)]
         if finite.size:
             self._min = min(self._min, float(finite.min()))
@@ -966,9 +975,8 @@ class _PredictionOutputs:
                 y_pred_shape=y_shape,
             )
             self._staged = True
-            self._writer = self._stack.enter_context(
-                open_prediction_run_artifact_writer(self._project_path, self._run_id)
-            )
+            self._to_store = (self.y_pred if self.y_pred is not None
+                              else np.empty(y_shape, dtype=_WORKING_DTYPE))
 
     def diagnostics_summary(self) -> dict[str, Any] | None:
         """Limits and summary of the applicability diagnostics, or ``None``."""
@@ -979,8 +987,9 @@ class _PredictionOutputs:
         if self._rows_written != self._preflight.n_rows:
             log_and_raise("Prediction produced {} spectra, expected {}", self._rows_written,
                           self._preflight.n_rows)
-        self._stack.close()
-        self._writer = None
+        if self._to_store is not None and self._project_path is not None:
+            with open_prediction_run_artifact_writer(self._project_path, self._run_id) as writer:
+                writer.write_chunk(row_start=0, y_pred_chunk=self._to_store)
         metadata = dict(self._metadata)
         metadata.update(
             completed_chunks=self._chunks,

@@ -372,3 +372,73 @@ def test_previewing_the_sample_set_logs_nothing_and_says_what_a_fit_would_refuse
         rois=ws.rois, target_assignments=ws.target_assignments, target_id=target.target_id,
         recipe_id="r", sample_sets={}, target_name="API"))
     assert any("Skipping 1 ROI(s) without a value" in m for m in messages), "a fit still says so"
+
+
+def _corrected_project(tmp_path, units=("Reflectance",)):
+    """Already corrected files, one per unit, each with one ROI per sample; a model of
+    them in absorbance (what the viewer offers for reflectance data)."""
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    project = Project.create(tmp_path / "project.h5")
+    project.add_target("API", unit="%")
+    paths = []
+    for unit in units:
+        path = scan_file(tmp_path / f"{unit.lower()}.h5", dtype=np.float32)  # about 0.7
+        if unit == "Absorbance":  # the same samples, as absorbance
+            from enginir.io import load_spectra
+            data = load_spectra(path)
+            save_hdf5(path, -np.log10(np.asarray(data.X, np.float64)).astype(np.float32),
+                      data.wavelengths)
+        dataset = project.add_dataset(path, unit=unit)
+        for i, value in enumerate(CONTENT):
+            first = FRAMES_PER_SAMPLE * i
+            dataset.add_roi(f"{unit} s{i}", frames=(first, first + FRAMES_PER_SAMPLE - 1),
+                            rows=(0, HEIGHT - 1), values={"API": float(value)})
+        paths.append(path)
+    return project, project.fit("API", n_components=2, unit="Absorbance"), paths
+
+
+def test_a_corrected_file_at_a_new_path_holds_what_the_calibration_files_held(tmp_path):
+    """Review of 1.9.1: a byte-identical copy of a reflectance calibration file predicted
+    [66.99 ...] instead of [1.02 ... 6.02]: it was taken to hold the model's unit."""
+    import shutil
+
+    project, model, [path] = _corrected_project(tmp_path)
+    copy = tmp_path / "elsewhere" / "copy.h5"
+    copy.parent.mkdir()
+    shutil.copyfile(path, copy)
+    registered = model.predict(path).map
+    np.testing.assert_allclose(model.predict(copy).map, registered, rtol=1e-5)
+    np.testing.assert_allclose(model.predict(copy, unit="Reflectance").map, registered,
+                               rtol=1e-5)
+    assert not np.allclose(model.predict(copy, unit="Absorbance").map, registered, rtol=0.1)
+    assert model.check_file(copy) is None
+    with pytest.raises(ValueError, match="must be 'Reflectance' or 'Absorbance'"):
+        model.predict(copy, unit="DN")
+    with pytest.raises(ValueError, match="registered as holding reflectance"):
+        model.predict(path, unit="Absorbance")
+
+
+def test_a_corrected_file_needs_its_unit_when_the_calibration_files_disagree(tmp_path):
+    project, model, [reflectance, _absorbance] = _corrected_project(
+        tmp_path, units=("Reflectance", "Absorbance"))
+    copy = tmp_path / "copy.h5"
+    copy.write_bytes(open(reflectance, "rb").read())
+    assert "give unit=" in (model.check_file(copy) or "")
+    np.testing.assert_allclose(model.predict(copy, unit="Reflectance").map,
+                               model.predict(reflectance).map, rtol=1e-5)
+    counts = scan_file(tmp_path / "counts.h5")
+    with pytest.raises(ValueError, match="holds raw counts"):
+        model.predict(counts, unit="Reflectance")
+
+
+def test_project_fit_works_in_the_unit_asked_for_as_the_viewer_does(tmp_path):
+    """Reflectance files fitted in absorbance predict as the same samples stored as
+    absorbance; raw counts (DN) are not a unit of corrected data."""
+    project, model, [path] = _corrected_project(tmp_path)
+    assert project.workspace.signal_domains[model.record.signal_domain_id] \
+        .required_signal_unit == "Absorbance"
+    other, same, [absorbance] = _corrected_project(tmp_path / "abs", units=("Absorbance",))
+    np.testing.assert_allclose(model.predict(path).map, same.predict(absorbance).map,
+                               rtol=1e-4)
+    with pytest.raises(ValueError, match=r"raw counts \(DN\) need datasets"):
+        project.fit("API", n_components=2, unit="DN")

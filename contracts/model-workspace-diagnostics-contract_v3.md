@@ -477,6 +477,12 @@ Q² (`r2`).
 - An open check lowers `good` to `usable_with_care`; it never makes a model
   `not_usable`.
 - A model without these figures of merit is judged by its checks alone.
+- The size of the calibration set enters as a check, not as a rule of this
+  table: `model.calibration_size` (headless-workflow, Guidance) is open when
+  the calibration set has fewer samples than ASTM E1655 asks for the model's
+  components (24 for up to three, 6 (A + 1) above; a sample is a sample
+  label, else an ROI), so such a model is at best `usable_with_care` (decided
+  2026-12-12, engiNIR 1.9.3). The example project has 24 calibration tablets.
 - The summary is "<Level>. RMSECV <value> <unit>, Q² <value>, RPD <value>."
   followed by one sentence: for `not_usable` the figure rule that failed,
   otherwise the first open check, or else the first reason.

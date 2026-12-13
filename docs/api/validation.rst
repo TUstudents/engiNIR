@@ -52,3 +52,5 @@ Outlier detection
 .. autofunction:: enginir.validation.outliers.dmodx_level
 .. autodata:: enginir.validation.LIMIT_LEVEL
 .. autofunction:: enginir.validation.outliers.modelling_power
+.. autofunction:: enginir.validation.outliers.modelling_power_from_sums
+.. autofunction:: enginir.validation.outliers.dmodx_from_row_ss

@@ -9,6 +9,7 @@ Pixel-level metrics are kept as secondary diagnostics.
 
 from __future__ import annotations
 
+import functools
 from collections import Counter
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -51,6 +52,7 @@ from ..project import (
 )
 from ..project._fit_spec import FitSpec, fold_groups_problem
 from . import _gram_fit
+from ._cancel import FitCancelledError, cancellable, stop_if_cancelled
 from ._components import component_curve, default_max, rank_limit, training_diagnostics
 from ._exclusion import DModXExclusion
 from ..project._ids import new_id, now_iso
@@ -74,14 +76,19 @@ _WORKING_DTYPE = np.float32
 _ESTIMATORS = {"PLS": PLSRegression, "PCR": PCR}
 
 
-class FitCancelledError(RuntimeError):
-    """A fit stopped because its ``cancel`` callable returned ``True``."""
-
-
 def _stop_if_cancelled(cancel: Callable[[], bool] | None, after: str) -> None:
     if cancel is not None and cancel():
         logger.info("Fit canceled after {}", after)
         raise FitCancelledError(f"The fit was canceled after {after}")
+
+
+def _cancellable_fit(fit: Callable[..., Any]) -> Callable[..., Any]:
+    """Poll ``cancel`` in the fold loops of ``fit`` too, not only between its steps."""
+    @functools.wraps(fit)
+    def wrapper(*args: Any, cancel: Callable[[], bool] | None = None, **kwargs: Any) -> Any:
+        with cancellable(cancel):
+            return fit(*args, cancel=cancel, **kwargs)
+    return wrapper
 
 
 @dataclass(slots=True)
@@ -463,6 +470,7 @@ def _relabelled_by_a_table(signal_domain: SignalDomainContract, wavelengths: np.
                     for dataset_id in sample_set.dataset_ids))
 
 
+@_cancellable_fit
 def fit_model_run(
     *,
     project_path: str,
@@ -643,8 +651,11 @@ def fit_model_run(
     if on_statistics and curve_result is not None:
         if spec.exclusion == "dmodx":
             # Inside every fold, on that fold's training pixels only (contract §7.2).
-            coefficients = [_gram_fit.model_coefficients(
-                excluding_on_statistics(fold.train_blocks).estimator_) for fold in fold_list]
+            coefficients = []
+            for fold in fold_list:
+                stop_if_cancelled("the cross-validation")
+                coefficients.append(_gram_fit.model_coefficients(
+                    excluding_on_statistics(fold.train_blocks).estimator_))
         else:  # without exclusion the fold models of the curve, cut to A components
             coefficients = [_gram_fit.model_coefficients(model, n_chosen)
                             for model in curve_result.fold_models]

@@ -110,6 +110,14 @@ band-interleaved-by-pixel (BIP) files, which matches the in-memory layout and
 needs no copy. Point-spectrum readers (CSV, SPC, SPA, JCAMP-DX) return
 ``float64``.
 
+An ENVI header's ``wavelength units`` in nanometers, micrometers, millimeters,
+centimeters, meters or angstroms is converted to nm; ``Index`` gives band
+numbers (``meta["x_units"] == "band_index"``), as a file without wavelengths;
+any other unit (``Wavenumber``, ``GHz``, ``Unknown``) keeps its values with a
+warning (``"unknown"``). An EIFF header counts its frames in 16 bits: a scan of
+more than 65 535 frames is refused when it is read to its end, rather than
+read short.
+
 Raw HDF5 spectral cubes
 -----------------------
 

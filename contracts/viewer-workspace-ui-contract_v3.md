@@ -300,7 +300,20 @@ Decided 2026-11-18:
   being fitted. Stop it and close the window?"); No keeps the window and the
   job, Yes stops the job after its current step (a fit between its steps, a
   prediction after its chunk) and closes; nothing of it is stored (decided
-  2026-12-12, engiNIR 1.9.2)
+  2026-12-12, engiNIR 1.9.2). Since 1.9.3 a fit also stops between the folds
+  of its component curve and cross-validation (and between the rounds of its
+  DModX exclusion), and a map prediction between the ROIs it predicts after
+  its map
+- opening or creating another project in the window asks the same ("… Stop
+  it and open another project?"); No keeps the project and the job (decided
+  2026-12-12, engiNIR 1.9.3)
+- a job's result is shown only in the project object it was started in: a
+  project opened or created meanwhile, even at the same path (New Project
+  replaces the file), drops it with a message (1.9.3; before, compared by
+  path)
+- at exit, running jobs are waited for as long as one of them ends every
+  60 s; one that hangs (a read on a network drive) is given up and logged
+  (1.9.3; before, 10 s in all)
 - closing a window never closes another one, and every open window stays
   alive until it is closed (no window depends on another to stay alive)
 
@@ -365,7 +378,9 @@ each small edit opened, wrote and closed the project on the UI thread, about
 - when the process exits (a script), every queue is written to its end; a
   queue is given up only when none of its edits ended for 60 s (a drive that
   hangs), and its edits not written are named in the log (decided 2026-12-12,
-  engiNIR 1.9.2; before, 60 s in all)
+  engiNIR 1.9.2; before, 60 s in all). The backup a session's first write
+  makes first (Backups) is copied in blocks, and each block counts as
+  progress, so a long copy is not taken for a drive that hangs (1.9.3)
 - a batch of edits (a pasted column, several rows) is one write
 - other writes (adding datasets, targets, removals, retiring a model) are
   written at once, after the queued edits
@@ -378,9 +393,11 @@ project file; and every session read the ROI pixels of a network project again.
 
 - a project on a network drive (Windows: a UNC path or a network drive;
   Linux and macOS: an SMB, NFS, AFP, WebDAV or SSH mount; WSL's `/mnt/*`
-  counts as local) is copied to `~/.enginir/backups/<project id>/` before the
-  viewer's first write of a session; the last 3 backups of a project are
-  kept; a project on a local disk is not backed up
+  counts as local) is copied to `~/.enginir/backups/<project id>/<file
+  name> <path digest>/` before the viewer's first write of a session; the
+  last 3 backups of each project file are kept (copies of a project share its
+  id; before 1.9.3 one file's sessions could delete the other's last good
+  backup); a project on a local disk is not backed up
 - the backup is a consistent project (no write of the process meanwhile); a
   small edit's backup is made by the write queue, a large write's by its job,
   any other write's on a helper thread behind a progress window ("Backing up
@@ -604,7 +621,9 @@ Required controls:
   that changed there and in no other (opening a dataset, which switches
   the preview's signal unit, leaves a shown model's preprocessing), never
   the reverse: a fit takes its preprocessing and signal unit from the settings
-  alone, also when it shows its bands in Explore) with target, signal unit,
+  alone, also when it shows its bands in Explore; its input contract comes
+  from the rule of `Project.fit`, `training_signal_domain`, which checks
+  every ROI, not only the first, since 1.9.3) with target, signal unit,
   preprocessing, model,
   components (a number, or **Auto** with a rule, the noise guard (on by
   default) and a maximum: `sample-set-model-run-contract_v3.md` §7.4; the
@@ -732,7 +751,11 @@ Required controls:
 - the dataset is a project dataset; **Add Dataset...** opens the Add
   dataset dialog (reference correction chosen there, never copied silently
   from the calibration datasets; the dialog shows the reference correction
-  the model was fitted with). There is no
+  the model was fitted with, and for an already corrected file starts its
+  unit at what the calibration files held, 1.9.3). The dialog checks each
+  choice of model and file without reading the model (its stored artifact
+  is checked when the project opens; before 1.9.3 every change read it, on
+  the UI thread). There is no
   free path, dataset id or reference correction field in the prediction dialog
 - the dialog shows the chain read-only, from the model: the dataset's
   reference correction, the model's signal unit, its recipe and the model; an

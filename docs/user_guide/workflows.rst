@@ -80,7 +80,12 @@ predicts them from the project file alone, each ROI with its own reference corre
 ``model.roi_prediction()`` returns the pixel predictions, and
 :func:`~enginir.prediction.roi_prediction_statistics` recalculates the
 statistics for another exclusion without predicting again. ``model.predict(path)``
-of a registered dataset uses the file's own reference correction.
+of a registered dataset uses the file's own reference correction. An already
+corrected (floating-point) file that is not registered is taken to hold what
+the model's calibration files held; ``model.predict(path, unit="Reflectance")``
+says it, and a model of files in different units asks for it. A model works in
+the unit of its data unless ``project.fit(..., unit="Absorbance")`` (or
+``"Reflectance"``) chooses another, as the viewer's Fit settings do.
 
 A tray of samples becomes one ROI per cell with :func:`~enginir.roi_grid`
 and ``dataset.add_rois``, all stored or none:

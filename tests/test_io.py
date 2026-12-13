@@ -569,10 +569,29 @@ def test_envi_converts_micrometers_and_validates_wavelengths(tmp_path):
     with pytest.raises(ENVIError, match="2 wavelengths for 4 bands"):
         load_envi(hdr)
 
-    hdr = _write_envi_raw(tmp_path, data, wavelength="{1, 2, 3, 4}",
-                          **{"wavelength units": "Furlongs"})
-    with pytest.raises(ENVIError, match="units"):
-        load_envi(hdr)
+
+
+@pytest.mark.parametrize(("units", "values", "x_units", "warned"), [
+    ("Millimeters", [0.001, 0.0011, 0.0012, 0.0013], "nm", False),
+    ("Index", [0.0, 1.0, 2.0, 3.0], "band_index", False),
+    ("Wavenumber", [10000.0, 9090.9, 8333.3, 7692.3], "unknown", True),
+    ("Furlongs", [1.0, 2.0, 3.0, 4.0], "unknown", True),
+])
+def test_envi_files_in_other_wavelength_units_load(tmp_path, units, values, x_units, warned):
+    """Review of 1.9.1: ``wavelength units = Index`` (or Wavenumber) made the file
+    unloadable; lengths are converted to nm, Index gives band numbers, the rest is kept."""
+    from enginir.io import load_envi
+    from tests._scans import warnings_during
+
+    listed = "{" + ", ".join(f"{value:g}" for value in (
+        [1, 2, 3, 4] if units == "Index" else values)) + "}"
+    hdr = _write_envi_raw(tmp_path, np.zeros(24, "<u2").tobytes(), wavelength=listed,
+                          **{"wavelength units": units})
+    data, logged = warnings_during(lambda: load_envi(hdr))
+    expected = np.asarray(values) * (1e6 if units == "Millimeters" else 1.0)
+    np.testing.assert_allclose(data.wavelengths, expected, rtol=1e-6)
+    assert data.meta["x_units"] == x_units
+    assert any(f"{units.lower()!r}" in line for line in logged) == warned
 
 
 def test_envi_checks_header_values_and_data_size(tmp_path):
@@ -626,6 +645,25 @@ def test_eiff_truncated_file_returns_complete_frames_with_flag(tmp_path):
     np.testing.assert_array_equal(data.X, cube[:2])
     assert data.meta["truncated"] is True and data.meta["frames_loaded"] == 2
     assert any("truncated" in record["message"] for record in records)
+
+
+def test_an_eiff_scan_with_more_frames_than_its_16_bit_count_is_refused(tmp_path):
+    """Review of 1.9.1: the header counts frames in 16 bits, so a scan of more than 65 535
+    frames loaded short without an error; frames past the count are now refused."""
+    from enginir.io import EIFFError, iter_eiff_frame_chunks, load_eiff
+
+    cube = np.random.default_rng(3).integers(0, 4096, size=(3, 4, 8), dtype=np.uint16)
+    wrapped = tmp_path / "wrapped.eiff"
+    wrapped.write_bytes(eiff_bytes(8, 4, list(cube), np.linspace(1000, 1700, 8), count=2))
+    with pytest.raises(EIFFError, match="more frames than its header counts"):
+        load_eiff(wrapped)
+    with pytest.raises(EIFFError, match="more frames than its header counts"):
+        list(iter_eiff_frame_chunks(wrapped, chunk_size=1))
+    np.testing.assert_array_equal(load_eiff(wrapped, frames=slice(0, 1)).X, cube[:1])
+    whole = tmp_path / "whole.eiff"
+    whole.write_bytes(eiff_bytes(8, 4, list(cube), np.linspace(1000, 1700, 8)))
+    np.testing.assert_array_equal(load_eiff(whole).X, cube)
+    assert sum(len(block) for _offset, block in iter_eiff_frame_chunks(whole, chunk_size=2)) == 3
 
 
 def test_eiff_keeps_the_full_wavelength_table_and_warns_on_band_mismatch(tmp_path):

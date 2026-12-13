@@ -54,9 +54,12 @@ def eiff_bytes(
     height: int,
     frames: list[np.ndarray],
     wavelengths_nm: np.ndarray | None = None,
+    count: int | None = None,
 ) -> bytes:
+    """An EIFF file of ``frames``; ``count`` overrides the header's frame count."""
     prop_stnrd = group(
-        "PROP", "EVKSTNRD", chunk("EVKSTNRD", build_stnrd(width, height, len(frames)))
+        "PROP", "EVKSTNRD",
+        chunk("EVKSTNRD", build_stnrd(width, height, len(frames) if count is None else count)),
     )
     prop_wavtb = b""
     if wavelengths_nm is not None:

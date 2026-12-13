@@ -1,5 +1,88 @@
 # Changelog
 
+## 1.9.3 (2026-12-13)
+
+The rest of the review of 1.9.1, from its full text. No change of the file format
+(`enginir-1.7`); contract changes in prediction-runtime (the T² cutoff, stored
+predictions), dataset-reference-correction (the unit of a corrected file),
+headless-workflow (`unit=`, two checks), model-workspace-diagnostics (the size of
+the calibration set) and viewer-workspace-ui (jobs and projects, the Predict
+dialog, backups). Existing projects open and predict as before; what now
+behaves differently is listed under Compatibility.
+
+### Added
+
+- **`Model.predict(..., unit=)`** and `check_file(..., unit=)`: what an already
+  corrected (floating-point) file holds, `"Reflectance"` or `"Absorbance"`.
+  Default: what the model's calibration files held (`calibration_file_unit`).
+- **`Project.fit(..., unit=)`** (and `propose_bands`): the signal a model works
+  in, as the viewer's Fit settings choose it (e.g. absorbance from reflectance
+  files). One rule, `training_signal_domain`, builds the input contract for
+  scripts and the viewer.
+- **Check `model.calibration_size`:** fewer calibration samples than ASTM E1655
+  asks for the model's components (24 for up to three, 6 (A + 1) above; §17.4,
+  §17.5). A sample is a sample label, or an ROI without one, never a pixel. Its
+  fix refits with the components the samples allow. An open check, so such a
+  model is at best "Usable with care"; a designed calibration set can need fewer
+  (§17.6).
+
+### Changed
+
+- **The example project has 24 calibration tablets** (four scans of six), the
+  least E1655 asks; an older example is created again on its next use.
+- Viewer: **opening or creating another project** while a fit or a map
+  prediction runs asks first, as closing the window does.
+- ENVI files with `wavelength units` other than nm and µm load: lengths are
+  converted to nm, `Index` gives band numbers, any other unit keeps its values
+  with a warning. Before, such a file could not be read at all.
+
+### Fixed
+
+- **T² was NaN for every pixel of small-scale data** (e.g. a 2nd derivative):
+  a score variance below an absolute 1e-10 was dropped. It now counts against
+  1e-10 of the data's own total variance, so the diagnostics of X and of c · X
+  are the same. 1.9.2's `model.supported_components` named such models as
+  having too many components; for a model fitted before 1.9.3 it now advises
+  refitting with its own components.
+- The per-ROI shares above T²Crit and DCrit stored with a fit read 0 % when the
+  statistic was not defined; they are NaN ("not defined").
+- **An absorbance model of reflectance files read a copy of its calibration
+  file as absorbance** (66.99 instead of 1.02): a corrected file at a new path
+  was taken to hold the model's unit.
+- The viewer built a fit's input contract from its first ROI, with its own unit
+  rule.
+- A fit stops within its cross-validation when cancelled (between folds), and a
+  map prediction between the ROIs it predicts after its map.
+- A fit's or prediction's result is taken only by the project it was started
+  in; a new project created at the same path took the old project's fit.
+- At exit, running jobs and queued edits are given up only when nothing
+  progresses for 60 s; a cancelled job inside a slow read was given up after
+  10 s, and a long backup copy counted as a stalled queue.
+- The Predict dialog no longer reads the model on every change of its choices.
+- A stored prediction (`predict_with_model_run(persist_artifacts=True)`) no
+  longer holds the project open for writing while it runs: the map is written
+  once at the end.
+- Copies of a project no longer delete each other's backups: three are kept per
+  project file.
+- Pixels that are not finite are left out of the clipping counts, as of every
+  other count.
+- The DModX exclusion computes its distances in row blocks instead of 4–5
+  float64 copies of the pixels (about 4–5 GB at 500 000 × 224).
+- An EIFF scan of more than 65 535 frames (the header counts in 16 bits) is
+  refused instead of loaded short.
+
+### Compatibility
+
+- Stored models are unchanged. A refit of a model whose small score variances
+  were dropped computes T², DModX limits and intervals as before for others.
+- `Model.predict` of a corrected file at a new path, for a model whose
+  calibration files held another unit than the model works in, now predicts
+  differently (correctly); with calibration files of different units it asks
+  for `unit=`. `unit=` for raw counts is refused.
+- A model with fewer calibration samples than E1655 asks now has an open check
+  and reads "Usable with care" (the thresholds of the verdict are unchanged).
+- `wait_for_running_jobs(stall=)` replaces its `timeout=` (in all) parameter.
+
 ## 1.9.2 (2026-12-12)
 
 Fixes from the review of 1.9.1. No change of the file format (`enginir-1.7`);

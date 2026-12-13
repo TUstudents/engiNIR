@@ -94,7 +94,11 @@ From top to bottom:
   names, sorted; the id of an object is in its tooltip and in Properties.
 - **Middle:** the pages of the step. In Model the fit summary starts with
   the **verdict** of the shown model (good, usable with care, not usable);
-  its tooltip gives the reason, and the Checks tab lists what to act on.
+  its tooltip gives the reason, and the Checks tab lists what to act on,
+  e.g. fewer calibration samples than ASTM E1655 asks for the model's
+  components (24 for up to three, 6 (A + 1) above; ROIs with one sample label
+  are one sample). A designed calibration set can need fewer (E1655 §17.6);
+  the model then stays at "usable with care" with that reason.
   The summary also names the signal and preprocessing of the model and the
   number of datasets its ROIs come from.
 - **Right:** the **settings** of the step, every option in one column: View
@@ -520,7 +524,9 @@ the model was trained with), and refuses a file that cannot give the model's
 signal, with the reason: another instrument format, number of bands,
 reference correction mode or signal unit. **Add dataset...** in the dialog opens the
 Add dataset dialog, which says how the model's calibration scans were
-corrected but never reuses their references. Wavelength values never block
+corrected but never reuses their references; for an already corrected file it
+starts with the unit the calibration files held. Choosing a model and a file
+in the dialog reads nothing of the model. Wavelength values never block
 a prediction; when they differ from the model's, the **Wavelengths** row
 warns with the largest difference. Models with MSC or EMSC apply the
 preprocessing state stored at calibration.
@@ -645,7 +651,8 @@ edits were not stored and the window shows the project as it is on disk.
 Closing the window waits until the last edits are written. While a model is
 fitted or a prediction runs, closing the window asks first: **Yes** stops it
 (its result is not stored) and closes, **No** keeps the window and lets it
-finish.
+finish. Opening or creating another project in the window asks the same, and
+a result never reaches another project than the one it was started in.
 
 For a project on a network drive, engiNIR keeps a copy of the ROI pixels it
 reads on this computer (in ``~/.enginir/cache``, at most 400 MB, the oldest
@@ -656,8 +663,8 @@ clearing loses nothing.
 
 Before the first change of a session to a project on a network drive, engiNIR
 copies the project to ``~/.enginir/backups`` and keeps the last three copies of
-each project (on a slow drive this takes about half a minute; a progress window
-says so). If a lost connection ever damages the project, open the newest
+each project file, also of copies of a project (on a slow drive this takes
+about half a minute; a progress window says so). If a lost connection ever damages the project, open the newest
 backup and save it under the project's name. A project and its scans on a slow network drive
 (1-2 MB/s) are much faster on a local disk: copy them there (engiNIR finds
 moved data files next to the project) and copy the project back when done.

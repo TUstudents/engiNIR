@@ -70,6 +70,7 @@ project and change nothing.
 
 .. autofunction:: enginir._guidance.figure_text
 .. autofunction:: enginir._guidance.model_verdict
+.. autofunction:: enginir._guidance.e1655_minimum
 
 Shared rules
 ------------
@@ -95,6 +96,14 @@ in the viewer follow the same rules.
 .. autofunction:: enginir._workflow.preview_sample_set
 
 .. autofunction:: enginir._workflow.resolve_signal_domain
+
+.. autofunction:: enginir._workflow.training_signal_domain
+
+.. autofunction:: enginir._workflow.training_signal_domain_problem
+
+.. autofunction:: enginir._workflow.signal_unit_problem
+
+.. autofunction:: enginir._workflow.calibration_file_unit
 
 .. autofunction:: enginir._workflow.recipe_id_for
 

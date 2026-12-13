@@ -234,34 +234,49 @@ def start_background_job_soon(
     QTimer.singleShot(0, start)
 
 
-def wait_for_running_jobs(timeout: float = 10.0) -> bool:
-    """Let running jobs finish (up to ``timeout`` seconds); ``True`` if none is left.
+def wait_for_running_jobs(stall: float = 60.0) -> bool:
+    """Let running jobs finish; ``True`` if none is left.
 
     Called before the interpreter exits: a job thread that still reads a project
     file while Python shuts down crashes or hangs the process (h5py, Qt). Waits
     for each job's function to return, then ends its thread with the thread-safe
     ``quit``/``wait``; no Qt events are processed, so windows half torn down at
     exit are not touched. Results are delivered if the event loop runs again.
+
+    Gives up only when no job ends for ``stall`` seconds (a read that hangs on a
+    network drive): a canceled job ends at its next poll, a chunk or a fold
+    later, which on a slow share can take longer than any fixed total
+    (engiNIR 1.9.3; before, 10 s in all).
     """
-    deadline = time.monotonic() + timeout
-    left = 0
-    for thread, worker, _relay in list(_RUNNING_JOBS):
-        # The job stays in _RUNNING_JOBS: its thread's queued ``finished`` handlers
-        # remove it when the event loop runs; dropping the last reference here
-        # would delete the QThread under those handlers.
-        if not worker.done.wait(max(0.0, deadline - time.monotonic())):
-            left += 1
+    # The jobs stay in _RUNNING_JOBS: their threads' queued ``finished`` handlers remove
+    # them when the event loop runs; dropping the last reference here would delete a
+    # QThread under those handlers.
+    jobs = list(_RUNNING_JOBS)
+    running = [worker for _thread, worker, _relay in jobs]
+    last_end = time.monotonic()
+    while running:
+        still = [worker for worker in running if not worker.done.is_set()]
+        if len(still) < len(running):
+            last_end = time.monotonic()  # a job ended: the clock starts again
+        running = still
+        if running and time.monotonic() - last_end > stall:
+            break
+        if running:
+            running[0].done.wait(0.05)
+    left = len(running)
+    for thread, worker, _relay in jobs:
+        if not worker.done.is_set():
             continue
         try:
             thread.quit()
-            if not thread.wait(max(0, int((deadline - time.monotonic()) * 1000))):
+            if not thread.wait(int(stall * 1000)):
                 left += 1
         except RuntimeError:  # the C++ thread object is gone already
             pass
     if left:
-        logger.warning("{} background job(s) still running at exit", left)
+        logger.warning("{} background job(s) still running at exit: none ended for {} s",
+                       left, stall)
     return not left
-
 
 atexit.register(wait_for_running_jobs)
 

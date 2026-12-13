@@ -241,11 +241,19 @@ def modelling_power(residuals: np.ndarray, centred_x: np.ndarray, n_components: 
     Xc = _as_float64_matrix(centred_x, "centred_x")
     if Xc.shape != E.shape:
         log_and_raise("centred_x has shape {}, residuals {}", Xc.shape, E.shape)
-    n, a0, a = E.shape[0], 1 if centred else 0, int(n_components)
+    return modelling_power_from_sums((E ** 2).sum(axis=0), (Xc ** 2).sum(axis=0), E.shape[0],
+                                     n_components, centred=centred)
+
+
+def modelling_power_from_sums(residual_ss: np.ndarray, centred_ss: np.ndarray, n: int,
+                              n_components: int, *, centred: bool = True) -> np.ndarray:
+    """:func:`modelling_power` from the column sums of the squared residuals and of the
+    squared centred X over the ``n`` observations (summed block by block over many pixels)."""
+    a0, a = 1 if centred else 0, int(n_components)
     if n - a - a0 < 1:
         log_and_raise("MPow needs N - A - A0 >= 1, got N={}, A={}, A0={}", n, a, a0)
-    residual_sd = np.sqrt((E ** 2).sum(axis=0) / (n - a - a0))
-    initial_sd = np.sqrt((Xc ** 2).sum(axis=0) / (n - 1))
+    residual_sd = np.sqrt(np.asarray(residual_ss, dtype=np.float64) / (n - a - a0))
+    initial_sd = np.sqrt(np.asarray(centred_ss, dtype=np.float64) / (n - 1))
     constant = initial_sd < _EPS
     if np.any(constant):
         logger.warning("MPow: {} constant band(s) get modeling power 0",
@@ -300,12 +308,20 @@ def dmodx(residuals: np.ndarray, n_components: int, *, centred: bool = True,
         if w.shape != (k,):
             log_and_raise("weights must have shape ({},), got {}", k, w.shape)
         E = E * w
+    return dmodx_from_row_ss(np.einsum("ik,ik->i", E, E), k, n_components, centred=centred)
+
+
+def dmodx_from_row_ss(row_ss: np.ndarray, n_variables: int, n_components: int, *,
+                      centred: bool = True) -> tuple[np.ndarray, float]:
+    """:func:`dmodx` from every observation's sum of squared (weighted) residuals, shape
+    ``(N,)`` (computed block by block over many pixels)."""
+    ss = np.asarray(row_ss, dtype=np.float64)
+    n, k = ss.shape[0], int(n_variables)
     a0 = 1 if centred else 0
     a = int(n_components)
     if n - a - a0 < 1 or k - a < 1:
         log_and_raise("DModX needs N - A - A0 >= 1 and K - A >= 1, got N={}, K={}, A={}, A0={}",
                       n, k, a, a0)
-    ss = np.einsum("ik,ik->i", E, E)
     s0 = float(np.sqrt(ss.sum() / ((n - a - a0) * (k - a))))
     if s0 < _EPS:
         logger.warning("DModX: the residuals are (almost) zero (s0={}); DModX is set to 0", s0)

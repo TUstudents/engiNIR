@@ -389,7 +389,8 @@ Signal units of a reference correction:
   ROI stores the corrected values it was imported with
 - for `dark_white_reference`, `output_signal_unit` is the working signal: the
   signal Explore starts with and the one `Project.fit` fits in when no other
-  is chosen. It is not asked when a dataset is added; it is `Absorbance`.
+  is chosen (`Project.fit(..., unit=)`, since 1.9.3). It is not asked when a
+  dataset is added; it is `Absorbance`.
   Reflectance and absorbance can both be produced from the counts at any
   time; the shown signal is chosen in Explore and in the Fit settings
 - for `raw_dn`, `output_signal_unit` is `DN`: without references or levels,
@@ -397,6 +398,15 @@ Signal units of a reference correction:
 - for `already_corrected`, `output_signal_unit` states what the file holds
   (`Reflectance` or `Absorbance`); this is the only case in which the UI asks
   for it, and Raw counts (DN) are unavailable because there are no counts
+- predicting an already corrected file at an unregistered path, what it holds
+  is `Model.predict(..., unit=)`, by default what the model's calibration
+  files held (`calibration_file_unit`: the `output_signal_unit` of the
+  calibration ROIs' reference corrections, when they agree), never the
+  model's own unit; without a default the file is refused, naming `unit=`.
+  The viewer's Add Dataset from Predict starts its unit at the same default
+  (decided 2026-12-12, engiNIR 1.9.3; before, an absorbance model of
+  reflectance files read a copy of its own calibration file as absorbance,
+  review of 1.9.1)
 - `viewable_signal_units` gives these signals per reference correction; Explore offers
   only them for the shown dataset
 - a floating-point file is `already_corrected`, and `raw_dn` keeps the counts:

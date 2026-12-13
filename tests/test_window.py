@@ -231,13 +231,24 @@ def test_the_example_project_is_created_once_and_opens_with_a_model(qapp, tmp_pa
     project = Project.open(path)
     assert len(project.workspace.datasets) == 5 and len(project.models) == 1
     jobs = [roi.job for roi in project.workspace.rois.values()]
-    assert jobs.count("prediction") == 5 and jobs.count("calibration") == 20
+    assert jobs.count("prediction") == 5 and jobs.count("calibration") == 24
     assert all(roi.sample for roi in project.workspace.rois.values())
     model = next(iter(project.models.values()))
     assert model.verdict().level in ("good", "usable_with_care")
+    assert model.verdict().level == "good" and not [
+        check for check in model.checks() if check.is_open], "E1655's 24 samples (1.9.3)"
     stamp = path.stat().st_mtime_ns
     assert create_example_project(tmp_path) == path and path.stat().st_mtime_ns == stamp, \
         "reused, not written again"
+    from enginir import _example
+
+    older = tmp_path / "older"  # the example of 1.6 to 1.9.2: 20 calibration tablets
+    monkeypatch.setattr(_example, "_SCANS", tuple(layers[:5] for layers in _example._SCANS))
+    monkeypatch.setattr(_example, "_CALIBRATION_TABLETS", 20)
+    create_example_project(older)
+    monkeypatch.undo()
+    renewed = Project.open(create_example_project(older))
+    assert sum(roi.job == "calibration" for roi in renewed.workspace.rois.values()) == 24
     (tmp_path / "tablets_to_predict.h5").rename(tmp_path / "tablets_05_layers.h5")
     assert create_example_project(tmp_path) == path and path.stat().st_mtime_ns != stamp, \
         "the example of 1.6.0rc3 (one layer count per scan) is created again"
@@ -750,7 +761,7 @@ def test_the_status_strip_follows_the_step(qapp, window):
     window.show_step("model")
     qapp.processEvents()
     assert window._status_label.text() == ("Project: engiNIR example.h5 | Model: PLS 2 LV"
-                                           " | Target: Layers | Calibration set: 20 ROIs")
+                                           " | Target: Layers | Calibration set: 24 ROIs")
 
 
 # -- Opening a dataset from the project tree -------------------------------------------

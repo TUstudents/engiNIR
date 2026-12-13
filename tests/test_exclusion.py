@@ -134,3 +134,35 @@ def test_a_refit_repeats_the_exclusion_and_reports_a_different_one(tmp_path):
     assert any("excluded other pixels" in message for message in messages)
 
 
+
+
+@pytest.mark.parametrize("formula", ["dmodx-1", "dmodx-2"])
+def test_exclusion_distances_come_from_row_blocks_without_a_copy_of_the_pixels(
+        monkeypatch, formula):
+    """Review of 1.9.1: each round of the DModX exclusion made 4–5 float64 copies of the
+    pixels (about 4–5 GB at 500 000 × 224); the distances are now summed in row blocks."""
+    import tracemalloc
+
+    from enginir.models import PLSRegression
+
+    rng = np.random.default_rng(0)
+    X = rng.normal(size=(60_000, 50)).astype(np.float32)  # 12 MB
+    X[:, :5] += 3 * rng.normal(size=(60_000, 1)).astype(np.float32)
+    y = 2 * X[:, 0] + 0.1 * rng.normal(size=60_000).astype(np.float32)
+    model = PLSRegression(n_components=3).fit(X, y)
+    rows = np.flatnonzero(rng.random(60_000) > 0.1)  # the pixels kept so far
+    residuals, a, centred = _exclusion.x_residuals(model, X[rows])
+    weights = modelling_power(residuals, centred, a) if formula == "dmodx-2" else None
+    expected, _s0 = dmodx(residuals, a, weights=weights)
+    del residuals, centred
+
+    monkeypatch.setattr(_exclusion, "CHUNK_ROWS", 4096)
+    tracemalloc.start()
+    try:
+        distance, n_components, n_bands = _exclusion.residual_distances(model, X, rows, formula)
+        _size, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    np.testing.assert_allclose(distance, expected, rtol=1e-10)
+    assert (n_components, n_bands) == (3, 50)
+    assert peak < X.nbytes, f"{peak / 1e6:.0f} MB for {X.nbytes / 1e6:.0f} MB of pixels"

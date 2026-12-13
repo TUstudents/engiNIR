@@ -12,6 +12,7 @@ project.
 
 from __future__ import annotations
 
+import itertools
 from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -135,7 +136,8 @@ def model_checks(model: Model) -> list[Check]:
     distance = _distance_check(model)
     if distance is not None:
         checks.append(distance)
-    for check in (_components_check(model), _supported_components_check(model)):
+    for check in (_components_check(model), _supported_components_check(model),
+                  _calibration_size_check(model)):
         if check is not None:
             checks.append(check)
     metrics = model.metrics
@@ -581,11 +583,29 @@ def _components_check(model: Model) -> Check | None:
         model_run_id=run_id)
 
 
+#: The first engiNIR whose score-variance cutoff is relative to the data (prediction-runtime
+#: contract); before it, small-scale data lost real components to an absolute 1e-10.
+RELATIVE_VARIANCE_CUTOFF_SINCE = (1, 9, 3)
+
+
+def _version(text: str) -> tuple[int, ...] | None:
+    """``"1.9.2"`` → ``(1, 9, 2)``; ``None`` for a version that does not start with numbers."""
+    parts = []
+    for part in str(text).split(".")[:3]:
+        digits = "".join(itertools.takewhile(str.isdigit, part))
+        if not digits:
+            break
+        parts.append(int(digits))
+    return tuple(parts) if parts else None
+
+
 def _supported_components_check(model: Model) -> Check | None:
     """Components without score variance: more components than the data support.
 
     Their score variance is stored as NaN, which makes T² (and with it the
     prediction intervals) NaN for every pixel (prediction-runtime contract).
+    A model fitted before engiNIR 1.9.3 may have lost real but small
+    variances to the absolute cutoff of then: refit with the same components.
     Reads one attribute of the stored model, no array.
     """
     stored = _stored(model, "prediction_model", ("score_variances",))
@@ -596,8 +616,18 @@ def _supported_components_check(model: Model) -> Check | None:
         return None
     supported, chosen = int(np.argmin(finite)), int(finite.size)  # the leading ones count
     run_id = model.record.model_run_id
-    logger.debug("Model '{}': {} of {} components have score variance", model.name,
-                 supported, chosen)
+    fitted_with = _version((model.record.software or {}).get("enginir", ""))
+    logger.debug("Model '{}' (engiNIR {}): {} of {} components have score variance",
+                 model.name, fitted_with, supported, chosen)
+    if fitted_with is None or fitted_with < RELATIVE_VARIANCE_CUTOFF_SINCE:
+        return Check(
+            "model.supported_components", "model", "attention",
+            f"'{model.name}' has no T² and no prediction intervals: engiNIR before 1.9.3 "
+            f"dropped the score variance of components {supported + 1} to {chosen} as too "
+            "small for its fixed cutoff; a refit keeps a small variance.",
+            model_run_id=run_id,
+            fix=Fix("refit", f"Refit with {chosen} Components",
+                    {"model_run_id": run_id, "n_components": chosen}))
     return Check(
         "model.supported_components", "model", "attention",
         f"'{model.name}' has {chosen} components, but its data support {supported}: the "
@@ -606,6 +636,51 @@ def _supported_components_check(model: Model) -> Check | None:
         fix=None if supported < 1 else Fix(
             "refit", f"Refit with {supported} Components",
             {"model_run_id": run_id, "n_components": supported}))
+
+
+#: ASTM E1655 §17.4: a model of three or fewer variables (components) needs at least
+#: this many calibration samples, after the outliers are removed.
+E1655_MINIMUM = 24
+
+
+def e1655_minimum(n_components: int) -> int:
+    """The calibration samples ASTM E1655 asks for a mean-centred model of ``n_components``:
+    24 up to three (§17.4), 6 (A + 1) above (§17.5)."""
+    return max(E1655_MINIMUM, 6 * (int(n_components) + 1))
+
+
+def _calibration_size_check(model: Model) -> Check | None:
+    """Fewer calibration samples than ASTM E1655 asks for the model's components (§17.4,
+    §17.5; decided 2026-12-12). A sample is a sample label (:meth:`Project.set_sample`), or
+    an ROI without one; never a pixel, since the pixels of a sample share its value
+    (E1655 Note 22: enough degrees of freedom for the statistics). A designed calibration
+    set can do with fewer (§17.6): the check is "attention", not "blocking"."""
+    n_components = model.record.hyperparameters.get("n_components")
+    if not isinstance(n_components, int) or isinstance(n_components, bool) or n_components < 1:
+        return None
+    ws = model.project.workspace
+    sample_set = ws.sample_sets.get(model.record.sample_set_id)
+    if sample_set is None:
+        return None
+    samples = {(roi.sample if (roi := ws.rois.get(roi_id)) is not None and roi.sample
+                else roi_id) for roi_id in sample_set.roi_ids}
+    minimum = e1655_minimum(n_components)
+    if len(samples) >= minimum:
+        return None
+    run_id = model.record.model_run_id
+    supported = len(samples) // 6 - 1  # the most components 6 (A + 1) allows
+    fix = None
+    if len(samples) >= E1655_MINIMUM and 1 <= supported < n_components:
+        fix = Fix("refit", f"Refit with {supported} Components",
+                  {"model_run_id": run_id, "n_components": supported})
+    logger.debug("Model '{}': {} calibration samples for {} components, E1655 asks {}",
+                 model.name, len(samples), n_components, minimum)
+    return Check(
+        "model.calibration_size", "model", "attention",
+        f"'{model.name}' has {n_components} component{'s' if n_components > 1 else ''} and "
+        f"{len(samples)} calibration samples; ASTM E1655 asks at least {minimum}"
+        + ("." if fix is not None else ": add samples."),
+        model_run_id=run_id, fix=fix)
 
 
 # --- helpers ---------------------------------------------------------------------------

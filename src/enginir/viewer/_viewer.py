@@ -46,7 +46,7 @@ from PyQt6.QtGui import (QAction, QActionGroup, QCloseEvent, QDesktopServices,
                          QFontDatabase, QKeySequence, QShortcut)
 
 from .._checks import log_and_raise
-from .._workflow import own_reference_frames, read_header
+from .._workflow import calibration_file_unit, own_reference_frames, read_header
 from ..project import ReferenceCorrection, viewable_signal_units
 from .._logging import add_log_sink, get_logger, log_file_path, remove_log_sink
 from ..io import load_spectra
@@ -1084,7 +1084,10 @@ class HSIViewer(QMainWindow):
             selected_roi_id_provider=self._selected_roi_id,
             parent=self,
         )
-
+        # Another project replaces this one: a running fit or prediction is asked about,
+        # its result would be dropped anyway (viewer-workspace-ui, Window lifetime).
+        self._eda_view.before_project_change = lambda: self._stop_running_jobs(
+            "open another project", "Open Project")
 
         # The workspaces: Explore, Model, Predict. The workflow strip switches
         # them, so the tab bar is hidden.
@@ -2571,11 +2574,14 @@ class HSIViewer(QMainWindow):
 
     def add_data_file(self, path: str | None = None, *,
                       trained_with: str | None = None, binning: int = 1,
-                      flips: tuple[bool, bool] | None = None) -> str | None:
+                      flips: tuple[bool, bool] | None = None,
+                      corrected_unit: str | None = None) -> str | None:
         """Add a data file to the project with its reference correction, then show it.
 
         A file that is already registered is shown directly. Returns the
-        dataset id, or ``None`` when nothing was added.
+        dataset id, or ``None`` when nothing was added. ``corrected_unit``
+        starts the unit an already corrected file holds (from Predict: what the
+        model's calibration files held).
         """
         if self.project_state.project_path is None:
             QMessageBox.warning(self, "No project open",
@@ -2602,7 +2608,8 @@ class HSIViewer(QMainWindow):
             path, header, state.datasets,
             {dataset_id: reference_correction for dataset_id in state.datasets
              if (reference_correction := state.active_reference_correction(dataset_id)) is not None},
-            trained_with=trained_with, binning=binning, flips=flips, parent=self)
+            trained_with=trained_with, binning=binning, flips=flips,
+            corrected_unit=corrected_unit, parent=self)
         if dialog.exec() != QDialog.DialogCode.Accepted or dialog.request is None:
             return None
         request = dialog.request
@@ -3520,9 +3527,13 @@ class HSIViewer(QMainWindow):
         model_run = self.project_state.model_runs[model_run_id]
         note = self._prediction_view._training_reference_correction(model_run)
         domain = self.project_state.signal_domains.get(model_run.signal_domain_id)
+        state = self.project_state
         return self.add_data_file(trained_with=note,
                                   binning=1 if domain is None else domain.binning,
-                                  flips=self._calibration_flips(model_run.sample_set_id))
+                                  flips=self._calibration_flips(model_run.sample_set_id),
+                                  corrected_unit=calibration_file_unit(
+                                      model_run, state.sample_sets, state.rois,
+                                      state.reference_corrections))
 
     def _calibration_flips(self, sample_set_id: str) -> tuple[bool, bool] | None:
         """How the model's calibration datasets are shown, when they all agree; else
@@ -3598,8 +3609,10 @@ class HSIViewer(QMainWindow):
         self._teardown_log_sink()
         super().closeEvent(a0)
 
-    def _stop_running_jobs(self) -> bool:
-        """Ask to stop the window's running fit or prediction; ``False`` keeps it open."""
+    def _stop_running_jobs(self, action: str = "close the window",
+                           title: str = "Close Window") -> bool:
+        """Ask to stop the window's running fit or prediction before ``action``; ``False``
+        keeps the window, its project and the job as they are."""
         views = [view for view in (self._modeling_view, self._prediction_view)
                  if view.running_job() is not None]
         if not views:
@@ -3607,16 +3620,15 @@ class HSIViewer(QMainWindow):
         first, *rest = (str(view.running_job()) for view in views)
         running = " and ".join([first, *(text[0].lower() + text[1:] for text in rest)])
         answer = QMessageBox.question(
-            self, "Close Window",
-            f"{running}. Stop {'it' if not rest else 'them'} and close the window?",
+            self, title, f"{running}. Stop {'it' if not rest else 'them'} and {action}?",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No)
         if answer != QMessageBox.StandardButton.Yes:
-            logger.info("Window kept open: {}", running)
+            logger.info("Not done ({}): {}", action, running)
             return False
         for view in views:
             view.cancel_running_job()
-        logger.info("Closing the window stops: {}", running)
+        logger.info("Stopped to {}: {}", action, running)
         return True
 
     def refresh_theme(self) -> None:

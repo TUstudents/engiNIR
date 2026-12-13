@@ -423,6 +423,18 @@ components, N kept calibration pixels, i.e. after DModX exclusion):
   undefined (NaN) limit means no pixel is counted above it.
   `score_variances` may be NaN (a component without variance), and then
   T²PS is NaN; with `s0` below `1e-10` DModXPS is not computed (NaN)
+- a score variance counts when it is at least `1e-10` of the total variance
+  of the model's scaled input over the calibration pixels (Σₖ var zₖ, the
+  reference kernel PLS uses for an exhausted X residual); a smaller one is
+  stored as NaN. Scale-free: the diagnostics of X and of c · X are the same
+  (decided 2026-12-12, engiNIR 1.9.3; before, an absolute `1e-10` dropped real
+  components of small-scale data, e.g. after a 2nd derivative, and made T²PS
+  NaN for every pixel). `Model.checks()` names such a model
+  (`model.supported_components`); one fitted before 1.9.3 is refit with its
+  own number of components
+- the per-ROI shares above the limits stored with a fit (`roi_share_above_*`)
+  follow the same rule: of the pixels whose statistic is defined; an ROI
+  without one has a NaN share, not 0 % (1.9.3)
 - the arithmetic is `float64` per row block; results are `float32`, and
   tests compare with an independent `float64` computation at rtol `1e-5`
 
@@ -480,8 +492,9 @@ The half-width
 q · s · √(1 + h) is NaN when the prediction or T²PS is not finite, when
 T²PS > T²Crit, or when DModXPS > DCrit (an undefined limit is not checked; a
 NaN DModXPS with DCrit present is not checked either, as in Applicability
-Diagnostics). A score variance below `1e-10` is stored as NaN and makes
-every T²PS NaN, so such a run has no pixel interval. The leverage formula
+Diagnostics). A score variance below `1e-10` of the total X variance is
+stored as NaN (Applicability diagnostics) and makes every T²PS NaN, so such a
+run has no pixel interval. The leverage formula
 assumes the spectrum resembles the
 calibration spectra; beyond the limits a number would mislead. Reported with
 the map: the median half-width over the pixels that have one and the share
@@ -663,8 +676,13 @@ Required behavior:
   (relationship validation)
 
 - stage the run under `/staging/{prediction_run_id}/`
-  (`project-schema-contract_v3.md` §7): initialize its artifact datasets
-  before chunk writes, and write chunks directly into them
+  (`project-schema-contract_v3.md` §7): initialize its artifact datasets at
+  the first chunk, collect the predictions in memory (`float32`, 26 MB for
+  6.4 M pixels) and write them in one short write at the end, before the
+  finalize: the project is not held open for writing while the run lasts,
+  so other reads do not wait for it and a connection lost meanwhile cannot
+  damage the file (decided 2026-12-12, engiNIR 1.9.3; before, the writer
+  kept the file open `r+` from the first chunk to the last)
 - store enough artifact metadata to interpret shape, dtype, target, and spatial
   orientation without loading the arrays
 - for multi-output predictions, store output-axis metadata sufficient to select

@@ -38,6 +38,7 @@ from .._checks import log_and_raise
 from .._logging import get_logger
 from .._workflow import reference_levels_warning
 from ..prediction import (
+    PredictionCancelledError,
     PredictionProgressEvent,
     PredictionResult,
     RoiPrediction,
@@ -1208,6 +1209,9 @@ class PredictionView(QWidget):
         self._job_progress_relay: _PredictionProgressRelay | None = None
         self._job_cancel_event: Event | None = None
         self._job_project_path: str | None = None
+        #: The project a job was started in: its result is shown only while that project
+        #: object is open (a new project at the same path is another one).
+        self._job_project: Any = None
         self._last_prediction_phase: str | None = None
         self._cached_workspace_visual_token: Any = None
         self._cached_workspace_visual_payload: dict[str, Any] | None = None
@@ -1499,6 +1503,8 @@ class PredictionView(QWidget):
         runs = [(state.model_runs[model_id], self._model_name(model_id))
                 for model_id in model_ids]
 
+        job_project = state.project
+
         def job() -> list[RoiPrediction]:
             return [predict_rois(project_path=project_path, model_run=run, model_name=name,
                                  rois=rois, cancelled=cancel_event.is_set, **snapshot)
@@ -1508,7 +1514,8 @@ class PredictionView(QWidget):
             if cancel_event.is_set():
                 self._service_status.set_idle("Service: ROI prediction canceled")
                 return
-            if self._result_of_another_project(project_path, "ROI prediction"):
+            if self._result_of_another_project(project_path, "ROI prediction",
+                                               job_project=job_project):
                 return
             self._set_roi_predictions(predictions, scope=scope)
             refused = sum(len(prediction.refused) for prediction in predictions)
@@ -1521,6 +1528,7 @@ class PredictionView(QWidget):
                             prediction.model_run_id, len(prediction.refused))
 
         self._job_project_path = project_path
+        self._job_project = job_project
         self._set_busy(True, f"Predicting {len(rois)} ROI(s)...")
         self._job_thread, self._job_worker, self._job_relay = start_background_job(
             owner=self, fn=job, on_success=done,
@@ -1738,10 +1746,12 @@ class PredictionView(QWidget):
             return f"{dataset.source_path} was not found (Locate file... in Explore)"
         try:
             context = state.build_prediction_job_context(model_run_id=model_run_id)
+            # Asked on every change of the dialog, on the UI thread: the model is not read
+            # (its stored artifact was checked when the project opened).
             preflight_prediction(project_path=context.project_path, model_run=context.model_run,
                                  signal_domain=context.signal_domain, recipe=context.recipe,
                                  dataset=dataset, reference_correction=reference_correction,
-                                 model_registry=context.model_registry, prefer_saved_model=True)
+                                 model_registry=context.model_registry, load_model=False)
         except Exception as exc:  # every refusal is shown, not raised
             return str(exc)
         return None
@@ -1818,7 +1828,10 @@ class PredictionView(QWidget):
             # The ROI results come from the ROIs' stored pixels, as with Predict ROIs.
             roi_prediction = None if not rois else predict_rois(
                 project_path=context.project_path, model_run=context.model_run,
-                model_name=name, rois=rois, **snapshot)
+                model_name=name, rois=rois, cancelled=cancel_event.is_set, **snapshot)
+            if cancel_event.is_set():  # the ROI phase stops between ROIs
+                logger.info("Prediction of {} canceled during its ROIs", data_path)
+                raise PredictionCancelledError("Prediction canceled during its ROIs")
             return result, roi_prediction
 
         def done(outcome: tuple[PredictionResult, RoiPrediction | None]) -> None:
@@ -1838,6 +1851,7 @@ class PredictionView(QWidget):
                 self._recompute_roi_results()
 
         self._job_project_path = context.project_path
+        self._job_project = state.project
         self._set_busy(True, "Running prediction...")
         self._job_thread, self._job_worker, self._job_relay = start_background_job(
             owner=self, fn=job, on_success=done,
@@ -2126,22 +2140,26 @@ class PredictionView(QWidget):
         self._prediction_status.setText(f"Prediction: {name or prediction_run_id}")
         self._readiness_status.setText("Ready: run another prediction or inspect results.")
 
-    def _result_of_another_project(self, job_project: str | None, what: str) -> bool:
-        """Whether a job of ``job_project`` ended after another project was opened here; then
-        its result is dropped with a message (it would show one project's results in another)."""
+    def _result_of_another_project(self, job_path: str | None, what: str, *,
+                                   job_project: Any) -> bool:
+        """Whether a job of the project at ``job_path`` ended after another project was opened
+        here; then its result is dropped with a message (it would show one project's results
+        in another). Projects are compared as objects: a new project created at the same
+        path is another project."""
         current = self.project_state.project_path
-        if str(job_project) == str(current):
+        if job_project is self.project_state.project:
             return False
         msg = ("{} finished for project '{}', but project '{}' is now open. The result is not "
                "shown; predict again in this project.")
-        logger.warning(msg, what, job_project, current)
+        logger.warning(msg, what, job_path, current)
         self._service_status.set_idle("Service: idle")
-        QMessageBox.information(self, "Prediction discarded", msg.format(what, job_project, current))
+        QMessageBox.information(self, "Prediction discarded", msg.format(what, job_path, current))
         return True
 
     def _on_prediction_success(self, result: PredictionResult) -> bool:
         """Show a map prediction; ``False`` when it belongs to a project no longer open."""
-        if self._result_of_another_project(self._job_project_path, "Prediction"):
+        if self._result_of_another_project(self._job_project_path, "Prediction",
+                                           job_project=self._job_project):
             return False
         self.project_state.add_prediction(result)
         self._service_status.set_idle(

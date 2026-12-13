@@ -779,28 +779,70 @@ def test_fit_model_run_rejects_a_signal_domain_the_training_data_cannot_produce(
                                     signal_domain_id="signal_domain_swir"))
 
 
-@pytest.mark.parametrize(("stop_at", "after"), [
-    (1, "reading the spectra"), (2, "the component curve"), (3, "the cross-validation"),
-    (4, "the final fit")])
-def test_a_fit_stops_between_its_steps_when_cancelled(tmp_path, stop_at, after):
-    """Closing a window cancels its fit (viewer-workspace-ui, Window lifetime); the fit
-    polls ``cancel`` between its steps and stops without a result."""
-    from enginir.modeling import FitCancelledError
+def _fit_again(project, model, cancel, **hyperparameters):
     from enginir.modeling import fit_model_run as fit
+
+    ws, record = project.workspace, model.record
+    return fit(project_path=project.path, sample_set=ws.sample_sets[record.sample_set_id],
+               datasets=ws.datasets, reference_corrections=ws.reference_corrections,
+               rois=ws.rois, target_assignments=ws.target_assignments, recipes=ws.recipes,
+               signal_domains=ws.signal_domains, signal_domain_id=record.signal_domain_id,
+               model_type="PLS", hyperparameters={"n_components": 2, **hyperparameters},
+               cancel=cancel)
+
+
+@pytest.mark.parametrize(("ends", "after"), [
+    (None, "reading the spectra"), ("_chosen_components", "the component curve"),
+    ("aggregate_regression_predictions", "the cross-validation"),
+    ("_StatelessRecipePredictor", "the final fit")])
+def test_a_fit_stops_between_its_steps_when_cancelled(tmp_path, monkeypatch, ends, after):
+    """Closing a window cancels its fit (viewer-workspace-ui, Window lifetime); the fit
+    polls ``cancel`` between its steps and stops without a result. Here ``cancel`` turns
+    true when the step before ``after`` ends."""
+    from enginir.modeling import FitCancelledError
+    from enginir.modeling import _service
     from tests._scans import labelled_project
 
     project, _dataset = labelled_project(tmp_path)
     model = project.fit("API", n_components=2)
-    ws, record = project.workspace, model.record
+    cancelled = [ends is None]
+    if ends is not None:
+        real = getattr(_service, ends)
+
+        def ended(*args, **kwargs):
+            result = real(*args, **kwargs)
+            cancelled[0] = True
+            return result
+
+        monkeypatch.setattr(_service, ends, ended)
+    with pytest.raises(FitCancelledError, match=f"after {after}"):
+        _fit_again(project, model, lambda: cancelled[0])
+
+
+@pytest.mark.parametrize(("hyperparameters", "fit_spec_exclusion"), [
+    ({}, False), ({"algorithm": "nipals"}, False), ({}, True)])
+def test_a_fit_stops_within_its_cross_validation_when_cancelled(
+        tmp_path, monkeypatch, hyperparameters, fit_spec_exclusion):
+    """Review of 1.9.1: a fit was cancelled only between its steps, and its
+    cross-validation can take minutes; the folds poll ``cancel`` too (kernel PLS on
+    statistics, NIPALS on the pixels, and with DModX exclusion)."""
+    from enginir.modeling import FitCancelledError
+    from enginir.modeling import _service
+    from tests._scans import EXCLUSION, labelled_project
+
+    project, _dataset = labelled_project(tmp_path)
+    model = project.fit("API", n_components=2,
+                        **({"fit_spec": EXCLUSION} if fit_spec_exclusion else {}))
+    curve_ended = []
+    real = _service._chosen_components
+    monkeypatch.setattr(_service, "_chosen_components",
+                        lambda *args, **kwargs: curve_ended.append(1) or real(*args, **kwargs))
     polls: list[int] = []
 
-    def cancel() -> bool:
+    def cancel() -> bool:  # true at the first poll after reading the spectra
         polls.append(1)
-        return len(polls) >= stop_at
+        return len(polls) >= 2
 
-    with pytest.raises(FitCancelledError, match=f"after {after}"):
-        fit(project_path=project.path, sample_set=ws.sample_sets[record.sample_set_id],
-            datasets=ws.datasets, reference_corrections=ws.reference_corrections,
-            rois=ws.rois, target_assignments=ws.target_assignments, recipes=ws.recipes,
-            signal_domains=ws.signal_domains, signal_domain_id=record.signal_domain_id,
-            model_type="PLS", hyperparameters={"n_components": 2}, cancel=cancel)
+    with pytest.raises(FitCancelledError, match="during the (component curve|DModX)"):
+        _fit_again(project, model, cancel, **hyperparameters)
+    assert curve_ended == [], "stopped within the component curve"

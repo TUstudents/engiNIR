@@ -158,6 +158,7 @@ def transform_spectra_to_signal_domain(
     stats: ReferenceCorrectionStats | None = None,
     check_compatibility: bool = True,
     per_spectrum_references: bool = False,
+    valid_rows: np.ndarray | None = None,
 ) -> np.ndarray:
     """Correct raw spectra and convert them to the model's signal unit.
 
@@ -184,6 +185,10 @@ def transform_spectra_to_signal_domain(
         ROI) and must have its shape. Combine with
         ``check_compatibility=False`` after checking the dataset reference correction
         itself.
+    valid_rows:
+        Boolean mask of the rows that are valid pixels; only they are counted
+        in ``stats`` (the others hold a stand-in for pixels that are not finite,
+        which are left out of every count: prediction-runtime contract).
 
     Returns
     -------
@@ -205,7 +210,8 @@ def transform_spectra_to_signal_domain(
     stats = ReferenceCorrectionStats() if stats is None else stats
 
     if reference_correction.mode == "dark_white_reference":
-        signal = _reflectance(raw, reference_correction, spatial_shape, stats, per_spectrum_references)
+        signal = _reflectance(raw, reference_correction, spatial_shape, stats, per_spectrum_references,
+                              valid_rows)
         unit = "Reflectance"
     else:
         # Raw counts are converted to float32 here, once; float32 input is not copied.
@@ -215,7 +221,7 @@ def transform_spectra_to_signal_domain(
     if unit != target and np.shares_memory(signal, raw):
         signal = signal.copy()  # the unit conversion below works in place
     if unit == "Reflectance" and target == "Absorbance":
-        _reflectance_to_absorbance(signal, reference_correction, stats)
+        _reflectance_to_absorbance(signal, reference_correction, stats, valid_rows)
     elif unit == "Absorbance" and target == "Reflectance":
         np.negative(signal, out=signal)
         np.power(_WORKING_DTYPE(10.0), signal, out=signal)
@@ -270,6 +276,7 @@ def _reflectance(
     spatial_shape: tuple[int, int] | None,
     stats: ReferenceCorrectionStats,
     per_spectrum_references: bool,
+    valid_rows: np.ndarray | None = None,
 ) -> np.ndarray:
     """Return clipped reflectance ``(raw - d) / (w - d)`` as float32."""
     out = np.empty(raw.shape, dtype=_WORKING_DTYPE)
@@ -295,7 +302,7 @@ def _reflectance(
         np.divide(out, denominator, out=out)
     else:
         _fail("Reference correction '{}' has no dark/white reference", reference_correction.reference_correction_id)
-    _clip_reflectance(out, reference_correction, stats)
+    _clip_reflectance(out, reference_correction, stats, valid_rows)
     return out
 
 
@@ -351,10 +358,17 @@ _REPORTED_CLIPS: set[tuple[str, tuple[int, ...], int, int]] = set()
 _MAX_REPORTED_CLIPS = 10_000
 
 
+def _counted(values: np.ndarray, valid_rows: np.ndarray | None) -> np.ndarray:
+    """The rows of ``values`` that count in the statistics: the valid pixels."""
+    return values if valid_rows is None else values[valid_rows]
+
+
 def _clip_reflectance(out: np.ndarray, reference_correction: ReferenceCorrection,
-                      stats: ReferenceCorrectionStats) -> None:
-    n_low = int(np.count_nonzero(out < REFLECTANCE_MIN))
-    n_high = int(np.count_nonzero(out > REFLECTANCE_MAX))
+                      stats: ReferenceCorrectionStats,
+                      valid_rows: np.ndarray | None = None) -> None:
+    counted = _counted(out, valid_rows)
+    n_low = int(np.count_nonzero(counted < REFLECTANCE_MIN))
+    n_high = int(np.count_nonzero(counted > REFLECTANCE_MAX))
     stats.clip_low_count += n_low
     stats.clip_high_count += n_high
     if n_low or n_high:
@@ -370,10 +384,11 @@ def _clip_reflectance(out: np.ndarray, reference_correction: ReferenceCorrection
 
 
 def _reflectance_to_absorbance(reflectance: np.ndarray, reference_correction: ReferenceCorrection,
-                               stats: ReferenceCorrectionStats) -> None:
+                               stats: ReferenceCorrectionStats,
+                               valid_rows: np.ndarray | None = None) -> None:
     # Clipped dark/white reflectance is already >= REFLECTANCE_MIN; already corrected
     # reflectance may not be, and log10 needs a positive floor.
-    n_low = int(np.count_nonzero(reflectance < REFLECTANCE_MIN))
+    n_low = int(np.count_nonzero(_counted(reflectance, valid_rows) < REFLECTANCE_MIN))
     if n_low:
         stats.clip_low_count += n_low
         logger.warning("Reference correction '{}': raised {} reflectance value(s) below {} to {} before "

@@ -78,14 +78,16 @@ class WriteQueue:
                                             timeout=timeout)
 
     def wait_while_writing(self, stall: float) -> bool:
-        """Block until every submitted edit is written, as long as one ends every ``stall``
-        seconds; ``False`` when the queue stalled (e.g. a network drive that hangs)."""
+        """Block until every submitted edit is written, as long as one ends, or the work of
+        one goes on (:func:`note_progress`, e.g. a backup copy), every ``stall`` seconds;
+        ``False`` when the queue stalled (e.g. a network drive that hangs)."""
         with self._condition:
             while self._items or self._busy:
-                finished = self._finished
+                finished, steps = self._finished, _PROGRESS[0]
                 if not self._condition.wait_for(
                         lambda: self._finished != finished
-                        or not (self._items or self._busy), timeout=stall):
+                        or not (self._items or self._busy), timeout=stall) \
+                        and _PROGRESS[0] == steps:
                     return False
             return True
 
@@ -146,15 +148,26 @@ def wait_for_queued_writes(path: str | os.PathLike[str]) -> None:
         queue.wait()
 
 
+#: Steps of work done for edits that are not edits themselves (blocks of a backup copy):
+#: the exit wait counts them as progress, so a long copy is not taken for a stalled drive.
+_PROGRESS = [0]
+
+
+def note_progress() -> None:
+    """Count a step of work done for a queued edit, e.g. a block of a backup copy (the
+    first write of a session to a network project, engiNIR 1.9.3)."""
+    _PROGRESS[0] += 1
+
+
 def wait_for_all_queued_writes(stall: float = 60.0) -> bool:
     """Let every queue write its edits; ``True`` if all were written.
 
     Registered with :mod:`atexit`: the queues' threads are daemons, and an edit
     still queued when Python exits would be lost. There is no limit in all (a
     long queue on a slow drive is written to its end, about 0.8 s per edit on
-    the user's share); a queue is given up only when no edit of it ended for
-    ``stall`` seconds, and its edits not written are named in the log (before
-    1.9.2: 60 s in all).
+    the user's share); a queue is given up only when no edit of it ended, and no
+    work for one went on (a backup copy), for ``stall`` seconds, and its edits
+    not written are named in the log (before 1.9.2: 60 s in all).
     """
     with _QUEUES_LOCK:
         queues = list(_QUEUES.values())
