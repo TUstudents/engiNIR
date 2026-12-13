@@ -75,6 +75,9 @@ behaves differently is listed under Compatibility.
   eps · |mean| / std) stayed in the direction SNV removes, and with the cutoff
   above, an SNV model's last, exhausted component counted on macOS and Windows
   but not on Linux.
+- Closing a window no longer builds its Predict page to ask whether a
+  prediction runs (since 1.9.2); building it inside the close could hang on
+  macOS.
 
 ### Compatibility
 

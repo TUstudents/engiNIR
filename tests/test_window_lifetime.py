@@ -346,3 +346,16 @@ def test_at_exit_jobs_ending_one_after_another_are_waited_for_and_a_stalled_one_
     assert wait_for_running_jobs(stall=5.0)
     owner.deleteLater()
     _deleted_later(qapp)
+
+
+def test_asking_about_running_jobs_builds_no_page(qapp, example):
+    """Closing a window asked the Predict page whether it ran a job, and so built it, a
+    whole page, inside closeEvent; on macOS that hung (CI of 1.9.3)."""
+    from enginir.viewer import open_project
+
+    window = open_project(example)
+    assert window._prediction_page is None, "built on first use"
+    assert window._stop_running_jobs()
+    assert window._prediction_page is None
+    window.close()
+    _deleted_later(qapp)

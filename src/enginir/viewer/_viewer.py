@@ -3613,8 +3613,10 @@ class HSIViewer(QMainWindow):
                            title: str = "Close Window") -> bool:
         """Ask to stop the window's running fit or prediction before ``action``; ``False``
         keeps the window, its project and the job as they are."""
-        views = [view for view in (self._modeling_view, self._prediction_view)
-                 if view.running_job() is not None]
+        # The Predict page as built, not built here: a page never shown runs no job, and
+        # building it inside closeEvent hung on macOS (CI of 1.9.3).
+        views = [view for view in (self._modeling_view, self._prediction_page)
+                 if view is not None and view.running_job() is not None]
         if not views:
             return True
         first, *rest = (str(view.running_job()) for view in views)
