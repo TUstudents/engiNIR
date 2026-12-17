@@ -20,7 +20,8 @@ from ._logging import disable_logging, enable_logging
 
 if TYPE_CHECKING:  # the names below load on first use (PEP 562), see __getattr__
     from ._false_color import false_color_image
-    from ._workflow import GridCell, Project, read_frames, read_header, roi_grid
+    from ._grid import GridCell, roi_grid
+    from ._workflow import Project, read_frames, read_header
     from .io import load_spectra
     from .models import LDAClassifier, PCR, PLSRegression, SIMCA
     from .preprocessing import (Detrend, EMSC, MSC, PreprocessingRecipe, SNV, SavitzkyGolay,
@@ -31,8 +32,8 @@ if TYPE_CHECKING:  # the names below load on first use (PEP 562), see __getattr_
 #: program that only needs a few (the viewer's launcher) does not load scikit-learn,
 #: SciPy, pandas or h5py before it needs them.
 _LAZY = {
-    **{name: "._workflow" for name in ("GridCell", "Project", "read_frames",
-                                         "read_header", "roi_grid")},
+    **{name: "._grid" for name in ("GridCell", "roi_grid")},
+    **{name: "._workflow" for name in ("Project", "read_frames", "read_header")},
     "false_color_image": "._false_color",
     "load_spectra": ".io",
     **{name: ".models" for name in ("LDAClassifier", "PCR", "PLSRegression", "SIMCA")},

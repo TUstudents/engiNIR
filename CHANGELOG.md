@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.9.5 (2026-12-17)
+
+For engiNIR-PRINT's request after 1.9.1. No change of the file format
+(`enginir-1.7`); the project-dataset-attachment contract names the rule below.
+
+### Added
+
+- **`Model.calibration_orientation`** (and the shared rule
+  `calibration_orientation`): `(flip_frames, flip_rows)` of the model's
+  calibration datasets when they are all shown alike, else `None`. Read from
+  the calibration set's datasets, not its ROIs, so a model copied with
+  `copy_model(rois=False)` keeps it. The viewer's Predict starts a new scan in
+  it, now also for such a copy (before, it started from Preferences).
+
+### Changed
+
+- **`from enginir import GridCell, roi_grid`** no longer loads scikit-learn,
+  scipy, pandas or h5py: both moved to `enginir._grid` (0.1 s instead of 0.9 to
+  1.7 s on Linux). `from enginir._workflow import roi_grid` keeps working.
+
 ## 1.9.4 (2026-12-17)
 
 A pipeline audit of calibration, validation and prediction. No change of the file

@@ -46,7 +46,12 @@ from PyQt6.QtGui import (QAction, QActionGroup, QCloseEvent, QDesktopServices,
                          QFontDatabase, QKeySequence, QShortcut)
 
 from .._checks import log_and_raise
-from .._workflow import calibration_file_unit, own_reference_frames, read_header
+from .._workflow import (
+    calibration_file_unit,
+    calibration_orientation,
+    own_reference_frames,
+    read_header,
+)
 from ..project import ReferenceCorrection, viewable_signal_units
 from .._logging import add_log_sink, get_logger, log_file_path, remove_log_sink
 from ..io import load_spectra
@@ -3530,23 +3535,11 @@ class HSIViewer(QMainWindow):
         state = self.project_state
         return self.add_data_file(trained_with=note,
                                   binning=1 if domain is None else domain.binning,
-                                  flips=self._calibration_flips(model_run.sample_set_id),
+                                  flips=calibration_orientation(model_run, state.sample_sets,
+                                                                state.datasets),
                                   corrected_unit=calibration_file_unit(
                                       model_run, state.sample_sets, state.rois,
                                       state.reference_corrections))
-
-    def _calibration_flips(self, sample_set_id: str) -> tuple[bool, bool] | None:
-        """How the model's calibration datasets are shown, when they all agree; else
-        ``None`` (Add Dataset then starts from Preferences)."""
-        state = self.project_state
-        sample_set = state.sample_sets.get(sample_set_id)
-        if sample_set is None:
-            return None
-        flips = {(dataset.flip_frames, dataset.flip_rows)
-                 for roi_id in sample_set.roi_ids
-                 if (roi := state.rois.get(roi_id)) is not None
-                 and (dataset := state.datasets.get(roi.dataset_id)) is not None}
-        return flips.pop() if len(flips) == 1 else None
 
     def _release_minimum_size(self) -> None:
         """Let the compositor choose the window size, whatever the docks' minimums.

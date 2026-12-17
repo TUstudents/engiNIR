@@ -9,7 +9,14 @@ from PyQt6.QtCore import QPointF
 
 from enginir import Project, roi_grid
 from enginir.io import project_store as store
-from tests._scans import labelled_project, scan_file, tray_project
+from tests._scans import (
+    CONTENT,
+    FRAMES_PER_SAMPLE,
+    HEIGHT,
+    labelled_project,
+    scan_file,
+    tray_project,
+)
 
 
 def _dataset_attrs(path, dataset_id) -> dict:
@@ -85,6 +92,50 @@ def test_a_copied_model_meets_its_dataset_shown_otherwise(tmp_path):
     project.copy_model(model, target, rois=False)
     copied = Project.open(target)
     assert not copied.dataset(dataset.record.source_path).flip_frames, "the target's own"
+
+
+
+def _two_scan_project(tmp_path):
+    """Two datasets of :func:`scan_file`, each with ROIs of every sample."""
+    project = Project.create(tmp_path / "two.h5")
+    project.add_target("API", unit="%")
+    datasets = []
+    for k in range(2):
+        dataset = project.add_dataset(scan_file(tmp_path / f"scan{k}.h5", offset=5.0 * k))
+        for i, value in enumerate(CONTENT):
+            first = FRAMES_PER_SAMPLE * i
+            dataset.add_roi(f"d{k}s{i}", frames=(first, first + FRAMES_PER_SAMPLE - 1),
+                            rows=(0, HEIGHT - 1), values={"API": value})
+        datasets.append(dataset)
+    return project, datasets
+
+
+def test_the_calibration_orientation_is_that_of_its_datasets_when_they_agree(tmp_path):
+    project, (first, second) = _two_scan_project(tmp_path)
+    model = project.fit("API", n_components=2)
+    assert model.calibration_orientation == (False, False)
+    first.set_orientation(flip_frames=True, flip_rows=False)
+    assert model.calibration_orientation is None, "shown differently: no default"
+    second.set_orientation(flip_frames=True, flip_rows=False)
+    assert model.calibration_orientation == (True, False)
+    # A model copied without ROIs (as engiNIR-PRINT copies one) keeps it.
+    target = tmp_path / "job.h5"
+    project.copy_model(model, target, rois=False)
+    copied = Project.open(target).model(model.name)
+    assert not Project.open(target).workspace.rois
+    assert copied.calibration_orientation == (True, False)
+
+
+def test_the_calibration_orientation_skips_datasets_no_longer_known(tmp_path):
+    from enginir._workflow import calibration_orientation
+
+    project, (first, second) = _two_scan_project(tmp_path)
+    model = project.fit("API", n_components=2)
+    second.set_orientation(flip_frames=False, flip_rows=True)
+    ws = project.workspace
+    known = {first.record.dataset_id: first.record}  # the other one is not in the mapping
+    assert calibration_orientation(model.record, ws.sample_sets, known) == (False, False)
+    assert calibration_orientation(model.record, ws.sample_sets, {}) is None
 
 
 # -- the ROI grid -----------------------------------------------------------------------
@@ -284,7 +335,10 @@ def test_the_window_shows_a_dataset_as_set_and_defaults_from_preferences(qapp, t
         assert window._canvas.orientation == (True, False), "shown at once"
         assert Project.open(project.path).dataset(dataset.record.source_path).flip_frames
         # Predict: a scan to predict starts as the calibration was shown, the map is shown so.
-        assert window._calibration_flips(model.record.sample_set_id) == (True, False)
+        given = {}
+        monkeypatch.setattr(window, "add_data_file", lambda **kwargs: given.update(kwargs))
+        window._add_prediction_data_file(model.id)
+        assert given["flips"] == (True, False)
         extras = window._prediction_view._map_extras(model.id, dataset.record.dataset_id)
         assert extras["flips"] == (True, False)
 

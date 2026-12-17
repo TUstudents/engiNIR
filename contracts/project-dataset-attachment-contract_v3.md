@@ -333,7 +333,10 @@ its data stay as recorded.
   frames stay on x and rows on y
 - chosen in `Add Dataset...` (Display: Flip left/right, Flip top/bottom),
   which starts from the Preferences ("New datasets"), or, opened from Predict,
-  from the model's calibration datasets when they are all shown alike;
+  from the model's calibration datasets when they are all shown alike
+  (`calibration_orientation`, `Model.calibration_orientation`: the datasets of
+  the calibration set, not its ROIs, so a model copied without ROIs keeps it;
+  `None` when they differ or none is left; 1.9.5);
   `Project.add_dataset(path, flip_frames=, flip_rows=)`; changed later with
   Project > `Dataset Orientation...` or `Dataset.set_orientation`
 - display only: the file, ROI bounds and pixels, references, models,

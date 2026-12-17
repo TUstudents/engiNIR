@@ -280,6 +280,10 @@ MODEL_CALIBRATION_NAMES = {
         "the range of the reference values the model was calibrated (fitted) on",
     "enginir.calibration_file_unit":
         "the unit the files of a model's calibration (training) ROIs held",
+    "enginir.calibration_orientation":
+        "how the datasets of a model's calibration set are shown",
+    "enginir.Model.calibration_orientation":
+        "how the datasets of the model's calibration set are shown",
 }
 #: Stored values that contain "calibrat": the ROI set (roi-target contract, `job`).
 MODEL_CALIBRATION_VALUES = {"job": {"calibration"}}

@@ -105,6 +105,8 @@ in the viewer follow the same rules.
 
 .. autofunction:: enginir._workflow.calibration_file_unit
 
+.. autofunction:: enginir._workflow.calibration_orientation
+
 .. autofunction:: enginir._workflow.recipe_id_for
 
 .. autofunction:: enginir._workflow.check_data_file_location

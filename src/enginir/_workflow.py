@@ -14,13 +14,14 @@ import os
 import re
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass, fields, replace
+from dataclasses import fields, replace
 from functools import partial
 from typing import Any
 
 import numpy as np
 
 from ._checks import log_and_raise
+from ._grid import GridCell, roi_grid
 from ._guidance import Check, Verdict, model_checks, model_verdict, project_checks
 from ._logging import get_logger
 from ._write_queue import WriteQueue, wait_for_queued_writes
@@ -85,7 +86,7 @@ from .prediction._rois import (
 logger = get_logger(__name__)
 
 __all__ = ["DEFAULT_BLACK_LEVEL", "DEFAULT_WHITE_LEVEL", "Dataset", "GridCell", "Model",
-           "Prediction", "Project", "StoredPrediction", "calibration_file_unit",
+           "Prediction", "Project", "StoredPrediction", "calibration_file_unit", "calibration_orientation",
            "check_data_file_location", "data_file_labels",
            "file_wavelengths", "is_data_file_of",
            "make_reference_correction", "make_roi", "read_frames", "read_header",
@@ -1546,6 +1547,17 @@ class Model:
                           else "", action, depth=2)
 
     @property
+    def calibration_orientation(self) -> tuple[bool, bool] | None:
+        """``(flip_frames, flip_rows)`` of the model's calibration datasets when they are
+        all shown alike, else ``None`` (:func:`calibration_orientation`).
+
+        The orientation the viewer starts a scan to predict in; also kept by a model
+        copied without ROIs.
+        """
+        ws = self.project.workspace
+        return calibration_orientation(self.record, ws.sample_sets, ws.datasets)
+
+    @property
     def calibration_range(self) -> tuple[float, float] | None:
         """The lowest and highest reference value the model was fitted on (per ROI), or
         ``None`` without them.
@@ -2378,180 +2390,6 @@ def _data_file_mismatch(project_path: str | os.PathLike[str], dataset: DatasetRe
     return None
 
 
-@dataclass(frozen=True)
-class GridCell:
-    """One cell of an ROI grid: its grid position, pixel ranges and ROI name."""
-
-    row: int
-    column: int
-    frames: tuple[int, int]
-    rows: tuple[int, int]
-    name: str
-    #: How the grid was laid out, recorded in the ROI's provenance.
-    grid: str = ""
-
-    @property
-    def position(self) -> str:
-        """The cell's place in the tray, e.g. ``B4``."""
-        return f"{_row_letters(self.row)}{self.column + 1}"
-
-
-def roi_grid(
-    *,
-    n_rows: int,
-    n_columns: int,
-    size: tuple[int, int],
-    origin: tuple[int, int] = (0, 0),
-    spacing: tuple[int, int] = (0, 0),
-    skip: Iterable[tuple[int, int]] = (),
-    order: str = "rows",
-    name_pattern: str = "{row}{column:02d}",
-    file: str = "",
-    name: str = "",
-    folder: str = "",
-    image_size: tuple[int, int] | None = None,
-    flip_frames: bool = False,
-    flip_rows: bool = False,
-) -> list[GridCell]:
-    """Lay out a grid of equal ROIs (a tray of samples) in pixels.
-
-    ``x`` runs along frames (the image's horizontal, scan axis) and ``y``
-    along rows (across the sensor). Columns step along ``x``, rows along
-    ``y``. Cell ``(r, c)`` covers frames ``origin_x + c * (width + spacing_x)``
-    onwards for ``width`` frames, and rows ``origin_y + r * (height +
-    spacing_y)`` onwards for ``height`` rows.
-
-    With ``flip_frames`` or ``flip_rows`` (a dataset shown mirrored,
-    :meth:`Dataset.set_orientation`), the grid covers the same pixels, but its
-    rows and columns are counted as shown: cell ``(0, 0)``, ``A01``, is the
-    top-left one on screen, i.e. the one at the largest frames with
-    ``flip_frames`` and at the largest rows with ``flip_rows``. ``skip`` and
-    ``order`` follow the shown positions too.
-
-    Parameters
-    ----------
-    n_rows, n_columns:
-        Grid size.
-    size:
-        ``(width, height)`` of every ROI, in frames and rows.
-    origin:
-        ``(x, y)``, the smallest frame and row of the grid (the first ROI's
-        top-left pixel when the dataset is not flipped).
-    spacing:
-        ``(x, y)`` gap between neighbouring ROIs; ``0`` makes them touch.
-    skip:
-        ``(row, column)`` positions (0-based) without a sample.
-    order:
-        ``"rows"`` (row by row) or ``"columns"``: the order of the cells and
-        of ``{n}``.
-    name_pattern:
-        Format string with ``{row}`` (``A``, ``B``, ..., ``AA``),
-        ``{column}`` (1-based), ``{n}`` (1-based running number in ``order``),
-        ``{name}``, ``{file}`` and ``{folder}``.
-    file:
-        Value of ``{file}``, e.g. the data file's name without extension.
-    name:
-        Value of ``{name}``: the dataset's name ("Layer 7"); ``""`` gives ``file``.
-        Files of one instrument often share a file name (every Kestreleye scan
-        is ``stream_hsi.h5``), so ``{name}`` tells the scans apart.
-    folder:
-        Value of ``{folder}``: the name of the data file's folder.
-    image_size:
-        ``(n_frames, height)`` of the image; every created cell must lie
-        inside it.
-    flip_frames, flip_rows:
-        Count columns from the largest frame, rows from the largest row: the
-        dataset's display orientation (:attr:`Dataset.flip_frames`,
-        :attr:`Dataset.flip_rows`), so names read as the samples are seen.
-
-    Returns
-    -------
-    list of GridCell
-    """
-    cells, problem = _plan_roi_grid(
-        n_rows=n_rows, n_columns=n_columns, size=size, origin=origin, spacing=spacing,
-        skip=skip, order=order, name_pattern=name_pattern, file=file, name=name,
-        folder=folder, image_size=image_size, flip_frames=flip_frames, flip_rows=flip_rows)
-    if problem is not None:
-        log_and_raise("{}", problem)
-    return cells
-
-
-def _plan_roi_grid(
-    *, n_rows: int, n_columns: int, size: tuple[int, int], origin: tuple[int, int],
-    spacing: tuple[int, int], skip: Iterable[tuple[int, int]], order: str,
-    name_pattern: str, file: str, name: str, folder: str,
-    image_size: tuple[int, int] | None, flip_frames: bool = False, flip_rows: bool = False,
-) -> tuple[list[GridCell], str | None]:
-    """The cells of :func:`roi_grid`, or why there are none; logs nothing.
-
-    For a dialog that shows the grid while its pattern is typed: a half-typed
-    pattern is not an error worth a log line (:func:`roi_grid` logs it when
-    the grid is made).
-    """
-    n_rows, n_columns = int(n_rows), int(n_columns)
-    width, height = (int(v) for v in size)
-    x0, y0 = (int(v) for v in origin)
-    gap_x, gap_y = (int(v) for v in spacing)
-    if n_rows < 1 or n_columns < 1:
-        return [], f"An ROI grid needs at least one row and column, got {n_rows} x {n_columns}"
-    if width < 1 or height < 1:
-        return [], f"ROIs need a size of at least 1 x 1 pixel, got {width} x {height}"
-    if x0 < 0 or y0 < 0:
-        return [], f"The grid origin must not be negative, got ({x0}, {y0})"
-    if gap_x < 0 or gap_y < 0:
-        return [], ("The spacing must not be negative (ROIs would overlap), got "
-                    f"({gap_x}, {gap_y})")
-    if order not in ("rows", "columns"):
-        return [], f"order must be 'rows' or 'columns', got {order!r}"
-    grid = (f"{n_rows} x {n_columns}, size {width} x {height}, origin ({x0}, {y0}), "
-            f"spacing ({gap_x}, {gap_y})")
-    shown = [label for label, flag in (("frames flipped", flip_frames),
-                                       ("rows flipped", flip_rows)) if flag]
-    if shown:  # named as shown: the same pixels, other names
-        grid += ", " + " and ".join(shown)
-    skipped = {(int(r), int(c)) for r, c in skip}
-    positions = [(r, c) for r in range(n_rows) for c in range(n_columns)]
-    if order == "columns":
-        positions.sort(key=lambda rc: (rc[1], rc[0]))
-    cells: list[GridCell] = []
-    for r, c in positions:
-        if (r, c) in skipped:
-            continue
-        # (r, c) is the position as shown; the pixels count from the recorded corner.
-        pc = n_columns - 1 - c if flip_frames else c
-        pr = n_rows - 1 - r if flip_rows else r
-        f0, r0 = x0 + pc * (width + gap_x), y0 + pr * (height + gap_y)
-        try:
-            cell_name = name_pattern.format(row=_row_letters(r), column=c + 1,
-                                            n=len(cells) + 1, file=file,
-                                            name=name or file, folder=folder)
-        except (KeyError, IndexError, ValueError, AttributeError, TypeError) as exc:
-            # {row.x} raises AttributeError, {n[0]} TypeError, {n!z} ValueError
-            return [], f"Name pattern {name_pattern!r} is not valid: {exc}"
-        cell = GridCell(row=r, column=c, frames=(f0, f0 + width - 1),
-                        rows=(r0, r0 + height - 1), name=cell_name, grid=grid)
-        if image_size is not None and (cell.frames[1] >= image_size[0]
-                                       or cell.rows[1] >= image_size[1]):
-            return [], (f"ROI {cell.position} ({cell_name}) lies outside the image of "
-                        f"{image_size[0]} frames x {image_size[1]} rows")
-        cells.append(cell)
-    names = [cell.name for cell in cells]
-    if len(set(names)) != len(names):
-        return [], (f"Name pattern {name_pattern!r} gives repeated names; use {{row}} and "
-                    "{column} or {n}")
-    return cells, None
-
-
-def _row_letters(index: int) -> str:
-    letters = ""
-    index += 1
-    while index:
-        index, remainder = divmod(index - 1, 26)
-        letters = chr(ord("A") + remainder) + letters
-    return letters
-
-
 def recipe_id_for(recipe: PreprocessingRecipe | Mapping[str, Any] | None) -> str:
     """The content-derived id of a preprocessing recipe: the same steps give the same id."""
     return _recipe_id(_as_recipe(recipe))
@@ -2894,6 +2732,29 @@ def calibration_file_unit(
              and roi.reference_correction_id in reference_corrections
              and reference_corrections[roi.reference_correction_id].mode == "already_corrected"}
     return units.pop() if len(units) == 1 else None
+
+
+def calibration_orientation(
+    model_run: ModelRun,
+    sample_sets: Mapping[str, SampleSet],
+    datasets: Mapping[str, DatasetRecord],
+) -> tuple[bool, bool] | None:
+    """How the calibration datasets of ``model_run`` are shown, when they all agree.
+
+    ``(flip_frames, flip_rows)`` of the datasets of the model's calibration set
+    (:meth:`Dataset.set_orientation`); ``None`` when they are shown differently or
+    none of them is left in the project. Read from the calibration set's datasets,
+    not its ROIs, so a model copied without ROIs (``Project.copy_model(rois=False)``)
+    keeps it. No array is read. The orientation a scan to predict with the model
+    starts in (project-dataset-attachment contract, display orientation).
+    """
+    sample_set = sample_sets.get(model_run.sample_set_id)
+    if sample_set is None:
+        return None
+    flips = {(dataset.flip_frames, dataset.flip_rows)
+             for dataset_id in sample_set.dataset_ids
+             if (dataset := datasets.get(dataset_id)) is not None}
+    return flips.pop() if len(flips) == 1 else None
 
 
 def _corrected_unit(unit: str) -> str:

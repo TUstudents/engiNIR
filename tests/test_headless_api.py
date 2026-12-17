@@ -35,6 +35,29 @@ def test_headless_packages_do_not_import_qt():
     assert result.returncode == 0, f"stdout={result.stdout!r} stderr={result.stderr!r}"
 
 
+_GRID_IMPORT_PROBE = """
+import sys
+
+from enginir import GridCell, roi_grid
+
+cells = roi_grid(n_rows=2, n_columns=3, size=(4, 4), flip_frames=True)
+assert isinstance(cells[0], GridCell) and cells[0].name == "A01"
+heavy = sorted({name.split(".")[0] for name in sys.modules}
+               & {"sklearn", "scipy", "pandas", "h5py", "PyQt6", "matplotlib"})
+if heavy:
+    print("loaded:", heavy)
+    raise SystemExit(1)
+"""
+
+
+def test_the_roi_grid_imports_without_the_science_stack():
+    """``GridCell`` and ``roi_grid`` are pure geometry: an application naming a tray's cells
+    before its window shows (engiNIR-PRINT) must not wait for scikit-learn and friends."""
+    result = subprocess.run([sys.executable, "-c", _GRID_IMPORT_PROBE],
+                            capture_output=True, text=True, timeout=120)
+    assert result.returncode == 0, f"stdout={result.stdout!r} stderr={result.stderr!r}"
+
+
 def test_viewer_writes_projects_only_through_project():
     """ProjectState delegates to enginir.Project; the viewer calls no writer itself, and a
     prediction writes nothing (prediction-runtime contract, Result handling)."""

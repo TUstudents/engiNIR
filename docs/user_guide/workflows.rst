@@ -154,6 +154,11 @@ another project file, keeping its id:
 predicts exactly as the original, but cannot be refitted there. With the ROIs
 (the default) it keeps its whole provenance.
 
+``model.calibration_orientation`` tells how the model's calibration datasets
+are shown, ``(flip_frames, flip_rows)``, when they all agree (``None`` when they
+differ), also in a copy without ROIs: the orientation in which a new scan to
+predict with the model starts, as the viewer's Predict starts one.
+
 To check a layout by eye, :func:`~enginir.false_color_image` gives the
 viewer's false-color image of a scan (three raw bands, read in blocks of
 frames; for a file without wavelengths its axis, ``wavelengths=``, e.g. a

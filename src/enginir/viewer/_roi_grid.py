@@ -1,6 +1,6 @@
 """ROI grid dialogs: a tray of equal ROIs laid out by number, size, origin and spacing.
 
-The cells come from :func:`enginir._workflow.roi_grid`, the same rule scripts
+The cells come from :func:`enginir.roi_grid`, the same rule scripts
 use. :class:`RoiGridDialog` starts from the defaults of Tools > ROI Grid
 Defaults (:class:`GridDefaultsDialog`); its changes apply to that grid only.
 Every change is reported through :attr:`RoiGridDialog.preview_changed`, so
@@ -32,7 +32,7 @@ from PyQt6.QtWidgets import (
 )
 
 from .._logging import get_logger
-from .._workflow import GridCell, _plan_roi_grid, roi_grid
+from .._grid import GridCell, _plan_roi_grid, roi_grid
 from ._grid_settings import NAME_PATTERNS, PLACEHOLDERS, GridDefaults, save_grid_defaults
 from ._theme import secondary_text_style
 from ._ui_helpers import wrap_tooltip

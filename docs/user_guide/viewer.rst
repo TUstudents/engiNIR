@@ -633,7 +633,8 @@ top-left sample on screen; a grid drawn before its dataset was flipped keeps
 its names, and the mosaic places its tiles as shown. New datasets start from
 **Edit > Preferences** (Data and paths, "New datasets"); a scan added from
 **Predict** starts as the model's calibration datasets are shown, when they
-agree.
+agree (``Model.calibration_orientation``; also for a model copied without its
+ROIs).
 
 While a dataset is read, the status bar shows how much of an HDF5 file is
 read ("Loading dataset: stream_hsi.h5 (40 %)"); on a slow network drive a
