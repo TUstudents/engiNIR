@@ -1,6 +1,11 @@
 # Changelog
 
-## Unreleased
+## 1.9.4 (2026-12-17)
+
+A pipeline audit of calibration, validation and prediction. No change of the file
+format (`enginir-1.7`) or of the v3 contracts. Existing projects open and predict
+as before; existing MSC models change only by rounding (see Fixed). In function
+mode, `cross_validate` now refuses custom splitters that leak (gap `G41`).
 
 ### Fixed
 
