@@ -293,12 +293,13 @@ def save_dataset_ref(
 ) -> None:
     """Save a dataset reference to ``/datasets/{dataset_id}``."""
     _save_object(path, "datasets", dataset_id, dataset_dict, "DatasetRecord", compression,
-                 mutable_fields=_DATASET_FLIPS,
+                 mutable_fields=_DATASET_DISPLAY,
                  child_members=frozenset({"reference_corrections", "active_reference_correction_id"}))
 
 
-#: A dataset's display orientation: labels, not content (project-schema contract §5).
-_DATASET_FLIPS = frozenset({"flip_frames", "flip_rows"})
+#: How a dataset is shown, its orientation and pixel size: labels, not content
+#: (project-schema contract §5).
+_DATASET_DISPLAY = frozenset({"flip_frames", "flip_rows", "frame_size_mm", "row_size_mm"})
 
 
 def save_reference_correction(
@@ -719,6 +720,26 @@ def save_dataset_orientation(path: PathLike, dataset_id: str, *, flip_frames: bo
                 bool(flip_frames), bool(flip_rows), path)
 
 
+def save_dataset_pixel_size(path: PathLike, dataset_id: str, frame_mm: float,
+                            row_mm: float) -> None:
+    """Set the size of a stored dataset's pixels in mm, or remove it (two zeros).
+
+    Display data like the orientation (``project-schema-contract_v3.md`` §5): only these
+    two attributes change.
+    """
+    with _open_project(path, writable=True) as f:
+        group = f["datasets"].get(dataset_id)
+        if not isinstance(group, h5py.Group):
+            log_and_raise("Unknown dataset '{}' in {}", dataset_id, path, error=KeyError)
+        for key, value in (("frame_size_mm", frame_mm), ("row_size_mm", row_mm)):
+            if value:
+                group.attrs[key] = float(value)
+            elif key in group.attrs:
+                del group.attrs[key]
+    logger.info("Dataset '{}' has pixels of {:g} x {:g} mm in {}", dataset_id, frame_mm, row_mm,
+                path)
+
+
 def save_model_run_name(path: PathLike, model_run_id: str, name: str) -> None:
     """Rename a stored model run; a name is a mutable label, not identity (§5)."""
     with _open_project(path, writable=True) as f:
@@ -807,8 +828,8 @@ _COPY_ORDER = ("targets", "recipes", "signal_domains", "datasets", "rois", "samp
 #: Fields that may differ between two stored copies of one object (labels, locations, the
 #: Set Wavelengths identity exception, a model's retirement): not compared by a copy.
 _COPY_MUTABLE = {
-    "datasets": frozenset({"label", "flip_frames", "flip_rows", "relative_path",
-                           "source_path", "wavelength_table", "wavelength_table_id",
+    "datasets": frozenset({"label", *_DATASET_DISPLAY, "relative_path", "source_path",
+                           "wavelength_table", "wavelength_table_id",
                            "wavelengths",
                            "active_reference_correction_id", "reference_corrections"}),
     "rois": frozenset({"name", "sample", "job", "wavelengths"}),
@@ -2037,5 +2058,6 @@ __all__ = [
     "save_target_definition",
     "save_training_roi",
     "replace_dataset_reference_correction",
+    "save_dataset_pixel_size",
     "set_dataset_wavelengths",
 ]

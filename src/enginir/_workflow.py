@@ -68,6 +68,7 @@ from .project import (
     transform_spectra_to_signal_domain,
     validate_project_relationships,
 )
+from .project._models import pixel_size
 from .project._data_paths import (
     STORED,
     DataFileCandidate,
@@ -1446,6 +1447,22 @@ class Dataset:
                        flip_rows=bool(flip_rows))
         self.record = replace(self.record, flip_frames=bool(flip_frames),
                               flip_rows=bool(flip_rows))
+        ws.datasets[self.record.dataset_id] = self.record
+        return self
+
+    def set_pixel_size(self, *, frame_mm: float | None, row_mm: float | None) -> Dataset:
+        """Set the size of a pixel, so images are shown in mm and true proportions.
+
+        ``frame_mm`` is the distance from frame to frame along the scan (belt speed over
+        frame rate), ``row_mm`` from row to row across it; of a binned dataset, of its
+        binned pixels. ``None`` for both removes the size. Display data like a name:
+        pixels, ROI bounds and models stay as they are.
+        """
+        size = pixel_size(frame_mm, row_mm)
+        project, ws = self.project, self.project.workspace
+        project._write("The dataset's pixel size", store.save_dataset_pixel_size, project.path,
+                       self.record.dataset_id, *size)
+        self.record = replace(self.record, frame_size_mm=size[0], row_size_mm=size[1])
         ws.datasets[self.record.dataset_id] = self.record
         return self
 

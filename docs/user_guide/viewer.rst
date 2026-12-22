@@ -218,6 +218,12 @@ told apart. MSC and EMSC use one reference for the whole image, while the Sensor
 Frame uses one per frame, so their values can differ. In Python:
 ``dataset.image(area=(1180, 1240))`` or ``dataset.image(wavelength=1210, recipe=...)``.
 
+**Axis > mm** shows the scan in mm and in true proportions, so a round tablet looks round.
+Enter two sizes: **Frame size** is the distance from frame to frame (belt speed over frame
+rate), **Row size** the distance from row to row (the width the camera sees over its number of
+rows). They are stored with the dataset and also used by the prediction map and the exported
+images. With **pixel** the image fills its panel.
+
 Every plot has a header with its title, a maximize button and a ⋯ menu that
 saves the current view as PNG or SVG, exports the plotted values as CSV, or
 copies the image. The Spatial Image and the Spectral Profile maximize within

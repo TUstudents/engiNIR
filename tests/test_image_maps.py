@@ -127,3 +127,83 @@ def test_the_spatial_image_shows_what_a_script_calculates(qapp, scan):
         assert model.columnCount() == 5, "no image columns with the false colors"
     finally:
         window.close()
+
+
+# -- Pixel size: images in mm and true proportions (attachment contract, Pixel size) -----------
+
+
+def _pixels_per_mm(view_box, size) -> tuple[float, float]:
+    (x0, x1), (y0, y1) = view_box.viewRange()
+    screen = view_box.screenGeometry()
+    return screen.width() / ((x1 - x0) * size[0]), screen.height() / ((y1 - y0) * size[1])
+
+
+def test_the_pixel_size_is_stored_with_the_dataset_and_removed_again(scan):
+    dataset, _absorbance = scan
+    path, dataset_id = dataset.project.path, dataset.record.dataset_id
+
+    def stored():
+        record = Project.open(path).workspace.datasets[dataset_id]
+        return record.frame_size_mm, record.row_size_mm
+
+    dataset.set_pixel_size(frame_mm=0.0548, row_mm=0.2)
+    assert stored() == (0.0548, 0.2)
+    with pytest.raises(ValueError, match="two lengths above 0"):
+        dataset.set_pixel_size(frame_mm=0.1, row_mm=None)
+    assert stored() == (0.0548, 0.2)
+    dataset.set_pixel_size(frame_mm=None, row_mm=None)
+    assert stored() == (0.0, 0.0)
+
+
+def test_images_have_true_proportions_with_the_entered_pixel_size(qapp, scan):
+    from enginir.viewer import open_project
+
+    dataset, _absorbance = scan
+    path, dataset_id, size = dataset.project.path, dataset.record.dataset_id, (0.05, 0.4)
+
+    def shown():
+        window = open_project(path)
+        window.resize(1200, 800)
+        window.show_dataset(dataset_id)
+        window.wait_for_data_file()
+        for _ in range(5):
+            qapp.processEvents()
+        return window
+
+    window = shown()
+    try:
+        settings = window._eda_view
+        settings._rb_mm.click()
+        for spin, value in zip(settings._pixel_spins, size):
+            spin.setValue(value)
+        qapp.processEvents()
+        along, across = _pixels_per_mm(window._canvas.view_box, size)
+        assert along == pytest.approx(across, rel=0.02)
+        window.project_state.wait_for_writes()
+    finally:
+        window.close()
+
+    window = shown()  # opened again: in mm, without entering the size again
+    try:
+        assert window._eda_view._rb_mm.isChecked()
+        along, across = _pixels_per_mm(window._canvas.view_box, size)
+        assert along == pytest.approx(across, rel=0.02)
+        window._eda_view._rb_px.click()  # stretched to the panel again
+        along, across = _pixels_per_mm(window._canvas.view_box, size)
+        assert along != pytest.approx(across, rel=0.02)
+    finally:
+        window.close()
+
+
+def test_a_prediction_map_has_the_proportions_of_its_dataset(qapp):
+    from enginir.viewer import PredictionMapWidget
+
+    widget = PredictionMapWidget()
+    size = (0.5, 1.0)
+    widget.update_data({"spatial_map": np.ones((80, 30), np.float32), "pixel_size": size})
+    widget._fig.canvas.draw()
+    box, (x0, x1), (y0, y1) = (widget._ax.get_window_extent(), widget._ax.get_xlim(),
+                               widget._ax.get_ylim())
+    assert box.width / ((x1 - x0) * size[0]) == pytest.approx(
+        box.height / (abs(y1 - y0) * size[1]), rel=0.01)
+    assert widget._ax.get_xlabel() == "Frame (mm)"

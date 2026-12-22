@@ -736,7 +736,7 @@ def test_showing_another_dataset_keeps_the_preprocessing_and_the_axes(qapp, tmp_
         eda._cb_snv.click()
         eda._rb_band.click()
         eda._rb_mm.click()
-        eda._spin_px.setValue(0.061)
+        eda._pixel_spins[1].setValue(0.061)
         qapp.processEvents()
         chosen, fitted = state.recipe, form.recipe
         assert (chosen.filter, chosen.sg_window, chosen.snv) == ("sg_d1", 7, True)
@@ -749,7 +749,7 @@ def test_showing_another_dataset_keeps_the_preprocessing_and_the_axes(qapp, tmp_
         assert np.isnan(state.current_frame_image()[:, 0]).all(), "drawn with the SG filter"
         assert form.recipe == fitted, "the Fit settings keep it too"
         assert (state.x_spectral_unit, state.x_spatial_unit, state.pixel_size_mm) \
-            == ("band", "mm", 0.061)
+            == ("band", "mm", (1.0, 0.061))
         assert eda._rb_band.isChecked() and eda._rb_mm.isChecked()
         # What belongs to the file is the file's: back on the first one, the same frame.
         assert not np.array_equal(state.current_frame_image(), frame, equal_nan=True)

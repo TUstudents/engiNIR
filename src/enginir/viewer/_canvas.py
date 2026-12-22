@@ -29,7 +29,7 @@ from PyQt6.QtWidgets import QGraphicsRectItem, QGraphicsSceneMouseEvent
 
 from .._checks import log_and_raise
 from .._logging import get_logger
-from ._plot_panel import PlotColumn, PlotTable
+from ._plot_panel import PlotColumn, PlotTable, show_in_mm
 from ._theme import panel_colors, print_colors, series_colors, tokens, value_colormap
 from ._ui_helpers import style_axes
 
@@ -123,6 +123,8 @@ class FalseColorCanvas(QWidget):
         #: The display orientation (a dataset's flip_frames, flip_rows): axes run reversed,
         #: coordinates stay recorded frame and row.
         self._flips = (False, False)
+        #: Size of a pixel in mm (frame to frame, row to row), or ``None`` for pixels.
+        self._pixel_size: tuple[float, float] | None = None
         #: Every label with the bounds it names, placed at the shown top-left corner.
         self._labels: list[tuple[pg.TextItem, tuple[int, int, int, int]]] = []
 
@@ -272,6 +274,20 @@ class FalseColorCanvas(QWidget):
         self._view.invertX(flips[0])
         self._view.invertY(not flips[1])  # rows run down unless flipped
         self._place_labels()
+
+    def set_pixel_size(self, size: tuple[float, float] | None) -> None:
+        """Show the image in true proportions with axes in mm (``size``: frame to frame,
+        row to row), or stretched to the view with axes in pixels (``None``)."""
+        if size == self._pixel_size:
+            return
+        self._pixel_size = size
+        frame, row = size or (1.0, 1.0)
+        view: Any = self._view  # its stub takes whole ratios only
+        view.setAspectLocked(size is not None, ratio=frame / row)
+        self._plot.getAxis("bottom").setScale(frame)
+        self._plot.getAxis("left").setScale(row)
+        self.restyle_theme()  # the axis labels
+        self.reset_view()
 
     @property
     def orientation(self) -> tuple[bool, bool]:
@@ -526,6 +542,8 @@ class FalseColorCanvas(QWidget):
         ax.set_ylim((y0, y1) if self._flips[1] else (y1, y0))
         ax.set_xlabel("Frame", color=colors["fg"])
         ax.set_ylabel("Row", color=colors["fg"])
+        if self._pixel_size is not None:
+            show_in_mm(ax, self._pixel_size)
         fig.tight_layout()
         return fig
 
@@ -537,8 +555,9 @@ class FalseColorCanvas(QWidget):
             entry.text.setColor(self._roi_color(selected=roi_id == self._selected_roi_id))
         self._gw.setBackground(colors["bg"])
         self._empty.setStyleSheet(f"color: {colors['fg']}; background: transparent;")
-        self._plot.getAxis("bottom").setLabel("Frame", color=colors["fg"])
-        self._plot.getAxis("left").setLabel("Row", color=colors["fg"])  # PlotItem.setLabel shows the axis
+        unit = "" if self._pixel_size is None else " (mm)"
+        self._plot.getAxis("bottom").setLabel(f"Frame{unit}", color=colors["fg"])
+        self._plot.getAxis("left").setLabel(f"Row{unit}", color=colors["fg"])  # PlotItem.setLabel shows the axis
         axis_color = QColor(colors["fg"])
         axis_color.setAlpha(160)
         axis_pen = pg.mkPen(axis_color)

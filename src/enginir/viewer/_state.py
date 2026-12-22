@@ -414,6 +414,16 @@ class ProjectState(QObject):
         self.datasets_changed.emit()
         self.saved.emit(f"Orientation of {self.data_file_label(dataset_id)} saved")
 
+    def set_dataset_pixel_size(self, dataset_id: str, frame_mm: float, row_mm: float) -> None:
+        """Store the size of a dataset's pixels (display only; written behind like a name)."""
+        project = self._require_project("set_dataset_pixel_size", behind=True)
+        with self._behind(project):
+            Dataset(project, project.workspace.datasets[dataset_id]).set_pixel_size(
+                frame_mm=frame_mm, row_mm=row_mm)
+        self._written()
+        self.datasets_changed.emit()
+        self.saved.emit(f"Pixel size of {self.data_file_label(dataset_id)} saved")
+
     def set_dataset_wavelengths(self, dataset_ids: tuple[str, ...] | list[str],
                                 table: str) -> None:
         """Give datasets with band numbers, and their ROIs, the wavelengths of a table.
@@ -1090,7 +1100,8 @@ class ViewerState(QObject):
         # How the user looks at the data. The controls show these values, so they stay when
         # another dataset is shown; _reset_dataset_state sets only what belongs to the file.
         self.x_spatial_unit = "pixel"
-        self.pixel_size_mm = 1.0
+        #: Size of a pixel in mm: from frame to frame, and from row to row.
+        self.pixel_size_mm = (1.0, 1.0)
         self.x_spectral_unit = "nm"
         self.preprocess_filter = "none"
         self.sg_window = 11
@@ -1321,9 +1332,9 @@ class ViewerState(QObject):
             self.x_spectral_unit = unit
             self.units_changed.emit()
 
-    def set_pixel_size_mm(self, mm: float) -> None:
-        """Set the pixel size used by the axis in mm."""
-        self.pixel_size_mm = float(mm)
+    def set_pixel_size_mm(self, frame_mm: float, row_mm: float) -> None:
+        """Set the size of a pixel along the scan (frame to frame) and across it (row to row)."""
+        self.pixel_size_mm = (float(frame_mm), float(row_mm))
         if self.x_spatial_unit == "mm":
             self.units_changed.emit()
 
@@ -1659,7 +1670,7 @@ class ViewerState(QObject):
             return np.zeros((0,), dtype=_WORKING_DTYPE)
         rows = np.arange(self.height, dtype=_WORKING_DTYPE)
         if self.x_spatial_unit == "mm":
-            return rows * self.pixel_size_mm
+            return rows * _WORKING_DTYPE(self.pixel_size_mm[1])
         return rows
 
     @property

@@ -112,6 +112,15 @@ def _text_list(value: Any, name: str) -> list[str]:
     return [_text(item, f"{name} entry") for item in value]
 
 
+def pixel_size(frame_mm: Any, row_mm: Any) -> tuple[float, float]:
+    """A pixel size in mm along and across the scan: both above 0, or both 0 (not known)."""
+    size = (float(frame_mm or 0.0), float(row_mm or 0.0))
+    if size != (0.0, 0.0) and not (all(np.isfinite(size)) and min(size) > 0):
+        log_and_raise("A pixel size needs two lengths above 0 mm, got {} and {}", frame_mm, row_mm,
+                      depth=2)
+    return size
+
+
 def _flag(value: Any, name: str) -> bool:
     if not isinstance(value, (bool, np.bool_)):
         log_and_raise("{} must be a bool, got {!r}", name, value, depth=2)
@@ -243,6 +252,10 @@ class DatasetRecord(SerializableModel):
         sees the samples. Display data, a mutable label like ``label``: pixels,
         ROI bounds and every array stay in recorded order. Stored only when
         set (engiNIR 1.9).
+    frame_size_mm, row_size_mm : float
+        Size of a pixel of the dataset along the scan (from frame to frame) and across
+        it (from row to row), so that images show true proportions and mm; 0 when not
+        known. Display data, a mutable label like the flips (engiNIR 1.10.1).
     """
 
     dataset_id: str
@@ -261,6 +274,8 @@ class DatasetRecord(SerializableModel):
     binning: int = 1
     flip_frames: bool = False
     flip_rows: bool = False
+    frame_size_mm: float = 0.0
+    row_size_mm: float = 0.0
 
     def __post_init__(self) -> None:
         self.dataset_id = _text(self.dataset_id, "dataset_id")
@@ -269,6 +284,7 @@ class DatasetRecord(SerializableModel):
         self.flip_frames = False if self.flip_frames is None else _flag(self.flip_frames,
                                                                          "flip_frames")
         self.flip_rows = False if self.flip_rows is None else _flag(self.flip_rows, "flip_rows")
+        self.frame_size_mm, self.row_size_mm = pixel_size(self.frame_size_mm, self.row_size_mm)
         self.source_path = _text(self.source_path, "source_path")
         # Display data: None (not stored) is "not defined", an empty string.
         self.relative_path = ("" if self.relative_path is None
@@ -297,13 +313,13 @@ class DatasetRecord(SerializableModel):
     def to_dict(self) -> dict[str, Any]:
         """The fields; ``binning`` only when there is one, so unbinned datasets keep the
         content they had before binning existed (a stored object never changes), and the
-        flips only when set."""
+        flips and the pixel size only when set."""
         payload = SerializableModel.to_dict(self)
         if self.binning == 1:
             payload["binning"] = None
-        for flag in ("flip_frames", "flip_rows"):
-            if not payload[flag]:
-                payload[flag] = None
+        for key in ("flip_frames", "flip_rows", "frame_size_mm", "row_size_mm"):
+            if not payload[key]:
+                payload[key] = None
         return payload
 
 

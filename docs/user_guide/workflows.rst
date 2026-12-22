@@ -215,6 +215,7 @@ so ``A01`` is the top-left sample as shown:
 
    scan = project.add_dataset("tray.h5", flip_frames=True)     # or later:
    scan.set_orientation(flip_frames=True, flip_rows=False)
+   scan.set_pixel_size(frame_mm=0.055, row_mm=0.2)   # images in mm and true proportions
    cells = roi_grid(n_rows=4, n_columns=5, size=(60, 40), origin=(20, 10),
                     flip_frames=scan.flip_frames, flip_rows=scan.flip_rows)
 

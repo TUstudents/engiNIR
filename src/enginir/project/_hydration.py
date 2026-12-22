@@ -22,6 +22,7 @@ from ._models import (
     TargetAssignment,
     TargetDefinition,
     TrainingROI,
+    pixel_size,
     validate_project_meta,
 )
 from ._validation import validate_project_relationships
@@ -38,6 +39,8 @@ _MODEL_DISPLAY_FIELDS = ("cv_spec", "metrics")
 _DATASET_DISPLAY_FIELDS = ("relative_path", "label", "wavelength_table", "wavelength_table_id")
 #: A dataset's display orientation (engiNIR 1.9): missing or malformed read as not flipped.
 _DATASET_FLIPS = ("flip_frames", "flip_rows")
+#: A dataset's pixel size (engiNIR 1.10.1): missing or malformed read as not known.
+_DATASET_PIXEL_SIZE = ("frame_size_mm", "row_size_mm")
 _REFERENCE_FIELDS = ("dark_ref_source", "white_ref_source", "dark_ref_data",
                                  "white_ref_data", "black_level", "white_level")
 
@@ -254,8 +257,14 @@ def _dataset_ref(location: str, payload: dict[str, Any], dataset_id: str) -> Dat
                            location, key, value)
             value = False
         flips[key] = bool(value)
+    try:
+        size = pixel_size(*(payload.get(key) for key in _DATASET_PIXEL_SIZE))
+    except (TypeError, ValueError):
+        logger.warning("{}: its pixel size is not usable; the dataset is shown in pixels", location)
+        size = (0.0, 0.0)
     # binning is stored only when a dataset has one (engiNIR 1.7.5): absent means none
     return _build(DatasetRecord, location, {**payload, **display, **flips,
+                                            **dict(zip(_DATASET_PIXEL_SIZE, size)),
                                             "binning": payload.get("binning", 1)},
                   {"dataset_id": dataset_id}, ignored={"reference_corrections", "active_reference_correction_id"})
 
@@ -342,7 +351,8 @@ _WRITABLE_MODELS: dict[str, type] = {
 }
 _WRITE_OPTIONS: dict[str, dict[str, Any]] = {
     "DatasetRecord": {"ignored": {"reference_corrections", "active_reference_correction_id"},
-                   "optional": (*_DATASET_DISPLAY_FIELDS, *_DATASET_FLIPS, "binning")},
+                   "optional": (*_DATASET_DISPLAY_FIELDS, *_DATASET_FLIPS, *_DATASET_PIXEL_SIZE,
+                                   "binning")},
     "ReferenceCorrection": {"optional": _REFERENCE_FIELDS},
     "TrainingROI": {"ignored": {"spectra", "reference_spectra"}, "optional": ("sample",)},
     "ModelRun": {"optional": ("name", *_RETIREMENT_FIELDS)},

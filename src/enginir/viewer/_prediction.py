@@ -58,7 +58,7 @@ from ._loading import LoadingProgressEvent
 from ._state import ProjectState
 from ._theme import (GUIDE_COLOR, SERIES, heat_colormap, panel_colors, secondary_text_style,
                      value_colormap)
-from ._plot_panel import PlotColumn, PlotSpec, PlotTable, draw_placeholder, print_copy
+from ._plot_panel import PlotColumn, PlotSpec, PlotTable, show_in_mm, draw_placeholder, print_copy
 from ._plot_registry import register_plot
 from ._ui_helpers import (FlowLayout, LayoutState, NumberSpin, maybe_tight_layout, style_axes,
                           wrap_tooltip)
@@ -488,6 +488,8 @@ class PredictionMapWidget(QWidget):
                         if layer == "Prediction interval" else f"{layer} map{unit_suffix}")
         self._ax.set_xlabel("Frame", color=colors["fg"])
         self._ax.set_ylabel("Row", color=colors["fg"])
+        if payload.get("pixel_size"):
+            show_in_mm(self._ax, payload["pixel_size"])
         self._show_colorbar(view)
 
         shown = arr if inside is None else arr[inside]
@@ -2037,6 +2039,8 @@ class PredictionView(QWidget):
         dataset = state.datasets.get(dataset_id)
         if dataset is not None:  # shown as the dataset is (display orientation)
             extras["flips"] = (dataset.flip_frames, dataset.flip_rows)
+            if dataset.frame_size_mm:
+                extras["pixel_size"] = (dataset.frame_size_mm, dataset.row_size_mm)
         run = state.model_runs.get(model_run_id)
         if run is not None and state.project is not None:
             from .._workflow import Model

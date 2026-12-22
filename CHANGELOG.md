@@ -7,6 +7,14 @@
 - **The Spatial Image shows a band or a band area** (View settings > Image), with a
   color bar and the value under the cursor; the CSV holds every pixel. The ROI table
   gives mean, SD, min and max of each ROI in it. In Python: `Dataset.image`.
+- **Pixel size along and across the scan** (View settings > Axis > mm,
+  `Dataset.set_pixel_size`), stored with the dataset.
+
+### Fixed
+
+- **The Spatial Image ignored the pixel size** and was always stretched to its panel. In
+  mm it now has true proportions and axes in mm, and so have the prediction map and the
+  exported images. Only one size could be entered, for the rows.
 
 ## 1.10.0 (2026-12-22)
 

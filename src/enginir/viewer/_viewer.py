@@ -1374,6 +1374,7 @@ class HSIViewer(QMainWindow):
         s.row_changed.connect(self._update_status_strip)
         s.band_changed.connect(self._update_status_strip)
         s.units_changed.connect(self._update_status_strip)
+        s.units_changed.connect(self._apply_pixel_size)
         self.project_state.project_loaded.connect(self._update_status_strip)
         self.project_state.project_loaded.connect(self.schedule_workspace_content_refresh)
         self.project_state.rois_changed.connect(self.schedule_workspace_content_refresh)
@@ -3299,6 +3300,13 @@ class HSIViewer(QMainWindow):
         self._canvas.set_orientation(
             flip_frames=dataset is not None and dataset.flip_frames,
             flip_rows=dataset is not None and dataset.flip_rows)
+        if eda is not None:
+            eda.follow_pixel_size()
+
+    def _apply_pixel_size(self) -> None:
+        """The image in mm and true proportions, or stretched to its panel in pixels."""
+        self._canvas.set_pixel_size(self.state.pixel_size_mm
+                                    if self.state.x_spatial_unit == "mm" else None)
 
     def name_dataset(self, dataset_id: str | None = None) -> bool:
         """Project > Rename Dataset: give a dataset a short display name ("Layer 7")."""

@@ -273,20 +273,32 @@ class EDAView(QWidget):
         layout.addWidget(self._rb_px, 1, 1)
         layout.addWidget(self._rb_mm, 1, 2)
 
-        layout.addWidget(QLabel("px (mm):"), 2, 0)
-        self._spin_px = QDoubleSpinBox()
-        self._spin_px.setRange(0.001, 100.0)
-        self._spin_px.setSingleStep(0.01)
-        self._spin_px.setDecimals(3)
-        self._spin_px.setValue(1.0)
-        self._spin_px.setEnabled(False)
-        layout.addWidget(self._spin_px, 2, 1, 1, 2)
+        #: Size of a pixel in mm: from frame to frame, and from row to row.
+        self._pixel_spins = (QDoubleSpinBox(), QDoubleSpinBox())
+        for row, (text, spin, tip) in enumerate(zip(
+                ("Frame size:", "Row size:"), self._pixel_spins,
+                ("Distance from frame to frame, along the scan: the belt speed over the frame "
+                 "rate.", "Distance from row to row, across the scan: the width seen by the "
+                 "camera over its number of rows.")), start=2):
+            layout.addWidget(QLabel(text), row, 0)
+            spin.setRange(0.0001, 100.0)
+            spin.setSingleStep(0.01)
+            spin.setDecimals(4)
+            spin.setSuffix(" mm")
+            spin.setValue(1.0)
+            spin.setKeyboardTracking(False)  # stored once the number is finished
+            spin.setEnabled(False)
+            spin.setToolTip(wrap_tooltip(f"{tip} The images show true proportions; the size is "
+                                         "stored with the dataset."))
+            spin.valueChanged.connect(self._on_pixel_size_changed)
+            layout.addWidget(spin, row, 1, 1, 2)
+        #: The dataset and size last taken over (:meth:`follow_pixel_size`).
+        self._followed_size: tuple[str, float, float] | None = None
 
         self._spectral_bg.buttonClicked.connect(self._on_spectral_axis_changed)
         self.state.units_changed.connect(self._sync_spectral_axis)
         self._sync_spectral_axis()
         self._spatial_bg.buttonClicked.connect(self._on_spatial_axis_changed)
-        self._spin_px.valueChanged.connect(self.state.set_pixel_size_mm)
         return box
 
     def _roi_group(self) -> QGroupBox:
@@ -414,9 +426,44 @@ class EDAView(QWidget):
         self.state.set_x_spectral_unit(unit)
 
     def _on_spatial_axis_changed(self, button) -> None:
-        mm = button is self._rb_mm
-        self._spin_px.setEnabled(mm)
+        self._use_mm(button is self._rb_mm)
+
+    def _use_mm(self, mm: bool) -> None:
+        (self._rb_mm if mm else self._rb_px).setChecked(True)
+        for spin in self._pixel_spins:
+            spin.setEnabled(mm)
         self.state.set_x_spatial_unit("mm" if mm else "pixel")
+
+    def _on_pixel_size_changed(self, *_args: Any) -> None:
+        """Show the entered size and keep it with the shown dataset."""
+        size = (self._pixel_spins[0].value(), self._pixel_spins[1].value())
+        self.state.set_pixel_size_mm(*size)
+        dataset_id = self.shown_dataset_id()
+        if dataset_id is not None:
+            self._followed_size = (dataset_id, *size)
+            self.project_state.set_dataset_pixel_size(dataset_id, *size)
+
+    def follow_pixel_size(self) -> None:
+        """Show a dataset that has a pixel size in mm with it; one without keeps the entries.
+
+        Only when the dataset or its size is another one, so "pixel" stays chosen.
+        """
+        dataset = self.project_state.datasets.get(self.shown_dataset_id() or "")
+        if dataset is None:
+            return
+        size = (dataset.frame_size_mm, dataset.row_size_mm)
+        followed = (dataset.dataset_id, *size)
+        if followed == self._followed_size:
+            return
+        self._followed_size = followed
+        if not all(size):
+            return
+        for spin, value in zip(self._pixel_spins, size):
+            spin.blockSignals(True)
+            spin.setValue(value)
+            spin.blockSignals(False)
+        self.state.set_pixel_size_mm(*size)
+        self._use_mm(True)
 
     def export_csv_btn_clicked(self) -> None:
         path = ask_save_path(self, "Export ROI spectra (CSV)", "CSV (*.csv)", ".csv")

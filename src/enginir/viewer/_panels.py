@@ -26,7 +26,7 @@ from PyQt6.QtWidgets import QLabel, QSizePolicy, QStackedLayout, QVBoxLayout, QW
 
 from .._checks import log_and_raise
 from .._logging import get_logger
-from ._plot_panel import PlotColumn, PlotTable, print_copy
+from ._plot_panel import axis_in_mm, PlotColumn, PlotTable, print_copy
 from ._state import ViewerState, signal_label
 from ._theme import HEAT_STOPS, heat_colormap, panel_colors, print_colors, tokens
 from ._ui_helpers import LayoutState, maybe_tight_layout, style_axes
@@ -389,6 +389,8 @@ class _ImagePanel(_PanelBase):
             ax.set_ylim((y1, y0) if self._view.yInverted() else (y0, y1))
         ax.set_xlabel(self._x_label, color=colors["fg"])
         ax.set_ylabel(self._y_label, color=colors["fg"])
+        if self._state.x_spatial_unit == "mm":
+            axis_in_mm(ax.yaxis, "Row", self._state.pixel_size_mm[1])
         fig.tight_layout()
         return fig
 
@@ -501,7 +503,10 @@ class SensorPanel(_ImagePanel):
             return
         # Wavelengths along x when the Spectral axis is nm, as in the Spectral profile.
         label = self._state.spectral_axis_label()
-        self._set_labels(label, "Row")
+        in_mm = self._state.x_spatial_unit == "mm"
+        # Rows stay in pixels (shared with the image); in mm only the labels scale.
+        self._plot.getAxis("left").setScale(self._state.pixel_size_mm[1] if in_mm else 1.0)
+        self._set_labels(label, "Row (mm)" if in_mm else "Row")
         x_values = None if label == "Band" else self._state.spectral_x_axis()
         self._set_image(self._state.current_frame_image(), (self._state.band, self._state.row),
                         x_values)
@@ -615,7 +620,7 @@ class SpatialProfilePanel(_PanelBase):
         self._marker.blockSignals(False)
         # Rows stay in pixels (shared with the images); in mm only the labels scale.
         left = self._plot.getAxis("left")
-        left.setScale(self._state.pixel_size_mm if self._state.x_spatial_unit == "mm" else 1.0)
+        left.setScale(self._state.pixel_size_mm[1] if self._state.x_spatial_unit == "mm" else 1.0)
         self.restyle_theme()
         finite = values[np.isfinite(values)]
         if finite.size:

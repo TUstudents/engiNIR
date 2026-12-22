@@ -360,6 +360,11 @@ Explicit exceptions, each already governed by its own contract rule:
   by a re-save or a copy, and nothing else of the dataset, its ROIs or models
   changes with them (decided 2026-12-09, 1.9.0; `project-dataset-attachment`,
   Display orientation)
+- `DatasetRecord.frame_size_mm`, `row_size_mm`: the size of a pixel along and across the
+  scan, display data like the flips: both stored or neither, a missing or malformed size
+  reads as not known; changed in place only by `save_dataset_pixel_size`
+  (`Dataset.set_pixel_size`), never compared by a re-save or a copy (1.10.1;
+  `project-dataset-attachment`, Pixel size)
 - `DatasetRecord.label`: a short display name the user gives a dataset
   ("Layer 7"); a mutable name like every name, set by `Dataset.set_label`,
   shown instead of the file name where datasets are listed (engiNIR 1.6)

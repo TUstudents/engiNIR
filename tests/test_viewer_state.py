@@ -107,7 +107,7 @@ def test_profile_and_axis_helpers_follow_current_units(state):
     np.testing.assert_array_equal(state.get_spatial_profile(-1), image[:, 0])
 
     state.set_x_spatial_unit("mm")
-    state.set_pixel_size_mm(0.25)
+    state.set_pixel_size_mm(0.5, 0.25)
     np.testing.assert_allclose(
         state.spatial_x_axis(),
         np.arange(state.height, dtype=np.float32) * 0.25,

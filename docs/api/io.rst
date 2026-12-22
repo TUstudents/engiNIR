@@ -234,6 +234,8 @@ Saving objects
 
 .. autofunction:: enginir.io.project_store.replace_dataset_reference_correction
 
+.. autofunction:: enginir.io.project_store.save_dataset_pixel_size
+
 Writing large predictions incrementally
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 

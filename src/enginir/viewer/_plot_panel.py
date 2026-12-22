@@ -27,6 +27,7 @@ from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from matplotlib.colors import to_hex
 from matplotlib.figure import Figure
+from matplotlib.ticker import FuncFormatter, MaxNLocator
 from PyQt6.QtCore import QEvent, QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QAction, QGuiApplication, QImage, QMouseEvent, QShowEvent
 from PyQt6.QtWidgets import (
@@ -144,6 +145,32 @@ class PlotTable:
             writer.writerow([column.header for column in self.columns])
             columns = [_format_values(np.ravel(column.values)) for column in self.columns]
             writer.writerows(zip(*columns, strict=True))
+
+
+class _MmLocator(MaxNLocator):
+    """Ticks at round mm on an axis that counts pixels."""
+
+    def __init__(self, mm: float) -> None:
+        super().__init__(nbins="auto", steps=[1, 2, 2.5, 5, 10])
+        self._mm = mm
+
+    def tick_values(self, vmin: float, vmax: float) -> Any:
+        return np.asarray(super().tick_values(vmin * self._mm, vmax * self._mm)) / self._mm
+
+
+def axis_in_mm(axis: Any, name: str, mm: float) -> None:
+    """Label a matplotlib axis that counts pixels of ``mm`` in mm."""
+    axis.set_major_locator(_MmLocator(mm))
+    axis.set_major_formatter(FuncFormatter(lambda pixel, _position: f"{round(pixel * mm, 6):g}"))
+    axis.set_label_text(f"{name} (mm)")
+
+
+def show_in_mm(ax: Any, size: tuple[float, float]) -> None:
+    """True proportions and mm on an image of frames (x) and rows (y) with pixels of
+    ``size`` (frame to frame, row to row, in mm)."""
+    ax.set_aspect(size[1] / size[0])
+    axis_in_mm(ax.xaxis, "Frame", size[0])
+    axis_in_mm(ax.yaxis, "Row", size[1])
 
 
 def _format_values(values: np.ndarray) -> list[str]:

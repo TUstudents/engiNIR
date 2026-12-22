@@ -350,6 +350,20 @@ its data stay as recorded.
 - the Preferences hold only the default for new datasets; a project opened
   elsewhere shows its datasets as they say
 
+### Pixel size
+
+A dataset may have the size of its pixels in mm: from frame to frame along the scan, and
+from row to row across it (of a binned dataset, of its binned pixels). Entered in the view
+settings (Axis, mm) or with `Dataset.set_pixel_size` (engiNIR 1.10.1).
+
+- display only, like the orientation: ROI bounds, readouts, CSV files, models and
+  predictions keep frames and rows
+- with a size, the spatial image, the sensor frame's and spatial profile's rows, the
+  prediction map and their PNG/SVG exports have axes in mm, and the images true
+  proportions; without one, or with "pixel" chosen in the view settings, the spatial
+  image is stretched to its panel
+- a dataset with a size opens in mm; one without keeps the entries of the view settings
+
 ### Binned datasets
 
 A dataset may average `k × k` blocks of frames and rows of its file, k in
