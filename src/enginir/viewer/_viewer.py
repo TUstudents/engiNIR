@@ -453,7 +453,9 @@ class HSIViewer(QMainWindow):
         from ._canvas import FalseColorCanvas
 
         self._canvas = FalseColorCanvas()
-        self._spatial_image = SpatialImage(self.state, self._canvas, self)
+        self._spatial_image = SpatialImage(
+            self.state, self.project_state, self._canvas,
+            lambda: self._eda_view.shown_dataset_id(), self)
         self._spectrum = SpectrumPanel(self.state)
         self._data_file_page = QWidget()
         central_layout = QVBoxLayout(self._data_file_page)
@@ -893,12 +895,15 @@ class HSIViewer(QMainWindow):
         self._update_predict_histogram()
 
     def _update_image_values(self) -> None:
-        """The ROI table's columns with each ROI's values in the shown band or band area."""
+        """The shown image in the ROI table (each ROI's values) and the spectral profile (the
+        spectrum compared with, or the loading)."""
         image, shown = self._spatial_image, self._eda_view.shown_dataset_id()
-        values = {} if image.values is None or shown is None else {
-            roi.roi_id: roi_values(image.values, roi.spatial_bounds)
+        values = {} if image.shown is None or shown is None else {
+            roi.roi_id: roi_values(image.shown.values, roi.spatial_bounds)
             for roi in self.project_state.rois.values() if roi.dataset_id == shown}
-        self.project_state.set_image_values(image.values_label, values)
+        self.project_state.set_image_values(image.label, values)
+        self._spectrum.set_reference(None if image.shown is None else image.shown.curve,
+                                     image.curve_label)
 
     def _update_predict_histogram(self) -> None:
         """The ROI pixels with ROI results (following the exclusion), else the shown map."""

@@ -23,7 +23,7 @@ import numpy as np
 from ._checks import log_and_raise
 from ._grid import GridCell, roi_grid
 from ._guidance import Check, Verdict, model_checks, model_verdict, project_checks
-from ._image_maps import scan_image
+from ._image_maps import Band, BandArea, PcaScore, Similarity, scan_image
 from ._logging import get_logger
 from ._write_queue import WriteQueue, wait_for_queued_writes
 from .io import bin_rows, file_format, load_spectra
@@ -41,6 +41,7 @@ from .modeling import (
     fit_model_run,
     plan_sample_set,
     propose_bands,
+    roi_spectrum_summaries,
     stored_hyperparameters,
 )
 from .modeling._service import _plan_sample_set, fold_groups
@@ -1514,11 +1515,14 @@ class Dataset:
         return self
 
     def image(self, *, wavelength: float | None = None,
-              area: tuple[float, float] | None = None, unit: str | None = None,
+              area: tuple[float, float] | None = None,
+              similar_to: str | TrainingROI | None = None, component: int | None = None,
+              rois: Sequence[str | TrainingROI] = (), unit: str | None = None,
               recipe: PreprocessingRecipe | Mapping[str, Any] | None = None) -> np.ndarray:
         """One value per pixel of the scan, to see where a substance is.
 
-        The viewer's Spatial Image shows the same values. They are relative: two
+        Give one of ``wavelength``, ``area``, ``similar_to`` and ``component``. The
+        viewer's Spatial Image shows the same values. They are relative: two
         substances with bands at the same place cannot be told apart this way.
 
         Parameters
@@ -1529,6 +1533,16 @@ class Dataset:
         area:
             Instead, the area of the signal between two wavelengths above the straight
             line that joins them, without preprocessing.
+        similar_to:
+            The correlation, -1 to 1, of each pixel's spectrum with the mean spectrum of
+            an ROI of the project (also of another scan with the same wavelengths), both
+            after ``recipe``. It compares the shape of the spectra, not their size.
+        component:
+            The score of this component (from 1) of a PCA of the spectra after
+            ``recipe``: of the pixels of ``rois``, ROIs of this dataset, or without them
+            of the whole scan.
+        rois:
+            See ``component``.
         unit:
             ``"Absorbance"``, ``"Reflectance"`` or ``"DN"``; by default the working
             signal of the dataset's reference correction.
@@ -1572,10 +1586,24 @@ class Dataset:
             return signal if bands is None else signal[..., bands]
 
         axis = np.asarray(record.wavelengths, dtype=np.float64)
-        return scan_image(
-            corrected, n_frames, height, axis,
-            band=None if wavelength is None else int(np.argmin(np.abs(axis - wavelength))),
-            area=area, recipe=_as_recipe(recipe), signal_unit=unit)
+        asked: list[Band | BandArea | Similarity | PcaScore] = []
+        if wavelength is not None:
+            asked.append(Band(int(np.argmin(np.abs(axis - wavelength)))))
+        if area is not None:
+            asked.append(BandArea(*area))
+        if similar_to is not None:
+            asked.append(Similarity(roi_mean_spectrum(
+                self.project, self.project._roi_of(similar_to), unit, axis)))
+        if component is not None:
+            chosen = [self.project._roi_of(roi) for roi in rois]
+            other = [roi.name for roi in chosen if roi.dataset_id != record.dataset_id]
+            if other:
+                log_and_raise("The PCA takes ROIs of this dataset; {} are of another one", other)
+            asked.append(PcaScore(component, tuple(roi.spatial_bounds for roi in chosen)))
+        if len(asked) != 1:
+            log_and_raise("Give one of wavelength, area, similar_to and component")
+        return scan_image(corrected, n_frames, height, axis, asked[0],
+                          recipe=_as_recipe(recipe), signal_unit=unit).values
 
     def reference_correction_users(self) -> list[str]:
         """What keeps the reference correction of this dataset: the models, calibration
@@ -3144,6 +3172,23 @@ def _source(reference) -> str | None:
 
 #: Provenance of a reference taken from frames of a data file (``_one_reference``).
 _FRAMES_SOURCE = re.compile(r"^(?P<path>.+) frames (?P<first>\d+)-(?P<last>\d+)$")
+
+
+def roi_mean_spectrum(project: Project, roi: TrainingROI, unit: str,
+                      wavelengths: np.ndarray) -> np.ndarray:
+    """The mean spectrum of an ROI in ``unit``, corrected with its own references, to be
+    compared with spectra on ``wavelengths``; refused when it cannot give them."""
+    axis = np.asarray(roi.wavelengths, dtype=np.float64)
+    if axis.shape != np.shape(wavelengths) or not np.allclose(axis, wavelengths, atol=1e-6,
+                                                              rtol=0.0):
+        log_and_raise("ROI '{}' has other wavelengths than the image", roi.name)
+    ws = project.workspace
+    summaries, skipped = roi_spectrum_summaries(
+        project.path, [roi], datasets=ws.datasets,
+        reference_corrections=ws.reference_corrections, signal_unit=unit)
+    if roi.roi_id not in summaries:
+        log_and_raise("ROI '{}' cannot be compared: {}", roi.name, skipped[roi.roi_id])
+    return summaries[roi.roi_id].mean
 
 
 def reference_source(source: str | None) -> tuple[str | None, tuple[int, int] | None]:

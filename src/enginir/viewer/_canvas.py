@@ -154,7 +154,8 @@ class FalseColorCanvas(QWidget):
     # Public API
     # ------------------------------------------------------------------
 
-    def set_values(self, values: np.ndarray, label: str) -> None:
+    def set_values(self, values: np.ndarray, label: str,
+                   frames: np.ndarray | None = None) -> None:
         """Show one value per pixel in colors, with a color bar, keeping zoom and orientation.
 
         Parameters
@@ -164,9 +165,12 @@ class FalseColorCanvas(QWidget):
             shown as background. The colors span the 2nd to the 98th percentile.
         label : str
             What the values are, for the color bar and the readout.
+        frames : ndarray of bool, optional
+            The frames that count for the colors, e.g. all but the reference frames.
         """
         values = np.asarray(values, dtype=np.float32)
-        finite = values[np.isfinite(values)]
+        counted = values if frames is None or not frames.any() else values[:, frames]
+        finite = counted[np.isfinite(counted)]
         low, high = np.percentile(finite, [2, 98]) if finite.size else (0.0, 1.0)
         self._values_range = (float(low), float(max(high, low + 1e-9)))
         self.set_image(self._colored(values, panel_colors()), keep_view=True)

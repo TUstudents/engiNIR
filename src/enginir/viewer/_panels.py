@@ -13,6 +13,8 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
+from typing import Any
+
 import numpy as np
 import pyqtgraph as pg
 from pyqtgraph.GraphicsScene import GraphicsScene
@@ -28,7 +30,7 @@ from .._checks import log_and_raise
 from .._logging import get_logger
 from ._plot_panel import axis_in_mm, PlotColumn, PlotTable, print_copy
 from ._state import ViewerState, signal_label
-from ._theme import HEAT_STOPS, heat_colormap, panel_colors, print_colors, tokens
+from ._theme import GUIDE_COLOR, HEAT_STOPS, heat_colormap, panel_colors, print_colors, tokens
 from ._ui_helpers import LayoutState, maybe_tight_layout, style_axes
 
 logger = get_logger(__name__)
@@ -723,6 +725,10 @@ class SpectrumPanel(_BasePanelWidget):
         super().__init__(state, defer_initial_hidden_refresh=False)
         self._line = None
         self._marker = None
+        #: The curve of the shown Spatial Image (:meth:`set_reference`), on its own axis.
+        self._reference: np.ndarray | None = None
+        self._reference_label = ""
+        self._reference_ax: Any = None
         self._drag_cid: int | None = None
 
         self._build()
@@ -746,6 +752,7 @@ class SpectrumPanel(_BasePanelWidget):
         colors = panel_colors()
         self._ax.clear()
         self._style_ax()
+        self._draw_reference()
 
         x = self._state.spectral_x_axis()
         y = self._state.get_spectrum(self._state.row)
@@ -758,6 +765,31 @@ class SpectrumPanel(_BasePanelWidget):
         self._ax.set_xlabel(xlabel, color=colors["fg"], fontsize=8)
         self._ax.set_ylabel(signal_label(self._state.y_unit_effective), color=colors["fg"], fontsize=8)
         self._draw_idle()
+
+    def set_reference(self, curve: np.ndarray | None, label: str = "") -> None:
+        """Draw a second curve, one value per band, with its own scale at the right: the
+        spectrum the Spatial Image compares with, or a loading; ``None`` removes it."""
+        if curve is not None or self._reference is not None:
+            self._reference, self._reference_label = curve, label
+            self._build()
+
+    def _draw_reference(self) -> None:
+        if self._reference_ax is not None:
+            self._reference_ax.remove()
+            self._reference_ax = None
+        x = self._state.spectral_x_axis()
+        shown = self._reference is not None and self._reference.shape == x.shape
+        self._ax.patch.set_visible(not shown)
+        if self._reference is None or not shown:
+            return
+        colors = panel_colors()
+        self._reference_ax = self._ax.twinx()
+        style_axes(self._reference_ax, colors)
+        # Behind the spectrum, so a click on the plot still reaches it.
+        self._ax.set_zorder(self._reference_ax.get_zorder() + 1)
+        self._reference_ax.plot(x, self._reference, color=GUIDE_COLOR, linestyle="--",
+                                linewidth=1.2)
+        self._reference_ax.set_ylabel(self._reference_label, color=colors["fg"], fontsize=8)
 
     def _refresh_spectrum(self, *_) -> None:
         if self._defer_until_visible(self._refresh_spectrum):
@@ -790,7 +822,9 @@ class SpectrumPanel(_BasePanelWidget):
                     else ("band", ""))
         return PlotTable(columns=(PlotColumn(position[0], np.asarray(x), position[1]),
                                   PlotColumn("value", np.asarray(y),
-                                             self._state.y_unit_effective)),
+                                             self._state.y_unit_effective),
+                                  *(() if self._reference_ax is None or self._reference is None
+                                    else (PlotColumn(self._reference_label, self._reference),))),
                          metadata=self._metadata("frame", "row"))
 
     def _on_band_changed(self, b: int) -> None:

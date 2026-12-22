@@ -1539,6 +1539,13 @@ class ViewerState(QObject):
         """
         return self.y_unit
 
+    def sample_frames(self) -> np.ndarray:
+        """Which frames show the scan itself, not the dark or white reference in it."""
+        sample = np.ones(self.n_frames, dtype=bool)
+        for first, last in self.reference_frames:
+            sample[max(first, 0):last + 1] = False
+        return sample
+
     def reflectance_clip_share(self) -> float | None:
         """The share of the shown file's values above white, clipped to reflectance 1.
 
@@ -1557,9 +1564,7 @@ class ViewerState(QObject):
         if cached is not None and cached[0] == key:
             return cached[1]
         limit = np.asarray(white if white is not None else self.white_level)
-        sample = np.ones(self.n_frames, dtype=bool)
-        for first, last in self.reference_frames:
-            sample[max(first, 0):last + 1] = False
+        sample = self.sample_frames()
         above = counted = 0
         for start in range(0, self.n_frames, 64):
             chunk = self.cube[start:start + 64][sample[start:start + 64]]

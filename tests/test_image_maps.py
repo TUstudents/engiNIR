@@ -55,6 +55,38 @@ def test_a_band_area_lies_above_the_line_between_its_ends(scan):
         dataset.image(area=(1200.0, 1210.0))
 
 
+def test_similarity_is_the_correlation_with_the_mean_spectrum_of_an_roi(scan):
+    dataset, absorbance = scan
+    dataset.add_roi("coated", frames=(120, 140), rows=(1, 3))
+    reference = absorbance[120:141, 1:4].reshape(-1, WAVELENGTHS.size).mean(axis=0)
+    spectra = absorbance.reshape(-1, WAVELENGTHS.size)
+    expected = np.array([np.corrcoef(spectrum, reference)[0, 1] for spectrum in spectra])
+    image = dataset.image(similar_to="coated")
+    np.testing.assert_allclose(image, expected.reshape(300, 6).T, atol=1e-4)
+    assert image[:, 100:200].min() > image[:, :100].max(), "the coated frames are the similar ones"
+
+
+def test_a_component_image_is_the_score_of_a_pca_of_the_roi_pixels(scan):
+    from sklearn.decomposition import PCA
+
+    dataset, absorbance = scan
+    dataset.add_roi("coated", frames=(120, 140), rows=(1, 3))
+    dataset.add_roi("bare", frames=(20, 40), rows=(1, 3))
+    learned = np.concatenate([absorbance[120:141, 1:4], absorbance[20:41, 1:4]])
+    recipe = PreprocessingRecipe(snv=True)
+
+    def snv(spectra):
+        spectra = spectra.reshape(-1, WAVELENGTHS.size)
+        return ((spectra - spectra.mean(axis=1, keepdims=True))
+                / spectra.std(axis=1, ddof=1, keepdims=True))
+
+    expected = PCA(2, svd_solver="full").fit(snv(learned)).transform(snv(absorbance))[:, 0]
+    image = dataset.image(component=1, rois=["coated", "bare"], recipe=recipe)
+    np.testing.assert_allclose(image, expected.reshape(300, 6).T, atol=2e-3)
+    with pytest.raises(ValueError, match="Give one of"):
+        dataset.image(component=1, wavelength=1210.0)
+
+
 def test_a_decreasing_axis_gives_the_same_area():
     spectrum = np.exp(-0.5 * ((WAVELENGTHS - 1210.0) / 25.0) ** 2)
     bands, weights = area_weights(WAVELENGTHS, 1140.0, 1280.0)
@@ -119,6 +151,18 @@ def test_the_spatial_image_shows_what_a_script_calculates(qapp, scan):
             rtol=1e-3, atol=1e-4)
         np.testing.assert_allclose(canvas.view_box.viewRange(), zoomed, rtol=1e-6)
 
+        window.state.set_preprocess_snv(False)
+        settings.kind.setCurrentText("Similarity to ROI")
+        np.testing.assert_allclose(shown("Similarity to coated (Absorbance)"),
+                                   dataset.image(similar_to="coated"), atol=1e-4)
+        assert "Mean spectrum of coated" in [
+            column.header for column in window._spectrum.plot_table().columns]
+        settings.kind.setCurrentText("PCA score")
+        np.testing.assert_allclose(shown("PC 1 score (Absorbance)"),
+                                   dataset.image(component=1, rois=["coated"]), atol=1e-3)
+        assert "of the spectral variance" in settings._note.text()
+
+        settings.kind.setCurrentText("Band")
         window.state.set_preprocess_filter("sg_d1")
         window.state.set_band(0)  # the filter drops the first bands
         wait_until(qapp, lambda: "leaves out the band" in settings._note.text())
