@@ -15,6 +15,8 @@ from typing import Any
 import numpy as np
 import pyqtgraph as pg
 from matplotlib.backends.backend_agg import FigureCanvasAgg
+from matplotlib.cm import ScalarMappable
+from matplotlib.colors import Normalize, to_rgb
 from matplotlib.figure import Figure
 from matplotlib.patches import Rectangle
 from pyqtgraph.GraphicsScene import GraphicsScene
@@ -28,7 +30,7 @@ from PyQt6.QtWidgets import QGraphicsRectItem, QGraphicsSceneMouseEvent
 from .._checks import log_and_raise
 from .._logging import get_logger
 from ._plot_panel import PlotColumn, PlotTable
-from ._theme import panel_colors, print_colors, series_colors, tokens
+from ._theme import panel_colors, print_colors, series_colors, tokens, value_colormap
 from ._ui_helpers import style_axes
 
 # Use numpy (row, col) axis convention for ImageItem data.
@@ -63,6 +65,9 @@ class FalseColorCanvas(QWidget):
     roi_selection_cleared = pyqtSignal()
     #: The name of the cell (:meth:`show_cells`) under the cursor; ``""`` when none.
     cell_hovered = pyqtSignal(str)
+    #: The value under the cursor of an image shown by :meth:`set_values`, e.g.
+    #: ``"Frame 12 | Row 3 | Absorbance at 1210 nm: 0.42"``; ``""`` when none.
+    value_hovered = pyqtSignal(str)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -101,6 +106,11 @@ class FalseColorCanvas(QWidget):
         # Stored as (height, width) to match the row-major ImageItem convention.
         self._image_shape: tuple[int, int] | None = None
         self._rgb: np.ndarray | None = None  # the shown image, (height, width, 3) in [0, 1]
+        #: The values behind the colors (rows, frames), what they are and the colored range.
+        self._values: np.ndarray | None = None
+        self._values_label = ""
+        self._values_range = (0.0, 1.0)
+        self._color_bar: pg.ColorBarItem | None = None
         self._crosshair: tuple[int, int] | None = None
         self._interaction_mode = "navigate"
         self._roi_draw_start: tuple[int, int] | None = None
@@ -142,8 +152,47 @@ class FalseColorCanvas(QWidget):
     # Public API
     # ------------------------------------------------------------------
 
+    def set_values(self, values: np.ndarray, label: str) -> None:
+        """Show one value per pixel in colors, with a color bar, keeping zoom and orientation.
+
+        Parameters
+        ----------
+        values : ndarray, shape (height, width)
+            Rows by frames, in recorded order (as :meth:`enginir.Dataset.image`). NaN is
+            shown as background. The colors span the 2nd to the 98th percentile.
+        label : str
+            What the values are, for the color bar and the readout.
+        """
+        values = np.asarray(values, dtype=np.float32)
+        finite = values[np.isfinite(values)]
+        low, high = np.percentile(finite, [2, 98]) if finite.size else (0.0, 1.0)
+        self._values_range = (float(low), float(max(high, low + 1e-9)))
+        self.set_image(self._colored(values, panel_colors()), keep_view=True)
+        self._values, self._values_label = values, label
+        colors = (value_colormap()(np.linspace(0.0, 1.0, 64)) * 255).astype(np.uint8)
+        self._color_bar = pg.ColorBarItem(
+            values=self._values_range, interactive=False, width=12, label=label,
+            colorMap=pg.ColorMap(np.linspace(0.0, 1.0, 64), colors))
+        self._color_bar.setImageItem([], insert_in=self._plot)
+
+    def _colored(self, values: np.ndarray, colors: Mapping[str, str]) -> np.ndarray:
+        """``values`` as RGB for the screen or print ``colors``; NaN as their background."""
+        low, high = self._values_range
+        rgb = value_colormap(colors)(np.clip(np.nan_to_num((values - low) / (high - low)),
+                                             0.0, 1.0))[..., :3]
+        rgb[~np.isfinite(values)] = to_rgb(colors["bg"])
+        return rgb
+
+    def _remove_color_bar(self) -> None:
+        if self._color_bar is not None:
+            layout: Any = self._plot.layout
+            layout.removeItem(self._color_bar)
+            self._color_bar.setParentItem(None)
+            self._scene.removeItem(self._color_bar)
+            self._color_bar = None
+
     def set_image(self, rgb: np.ndarray, *, flip_frames: bool | None = None,
-                  flip_rows: bool | None = None) -> None:
+                  flip_rows: bool | None = None, keep_view: bool = False) -> None:
         """Display an RGB image.
 
         Parameters
@@ -153,6 +202,8 @@ class FalseColorCanvas(QWidget):
         flip_frames, flip_rows : bool, optional
             Show the frames right to left, the rows bottom to top (see
             :meth:`set_orientation`); ``None`` keeps the current orientation.
+        keep_view : bool, optional
+            Keep the zoom when the image has the size of the one it replaces.
         """
         if flip_frames is not None or flip_rows is not None:
             self.set_orientation(
@@ -166,15 +217,23 @@ class FalseColorCanvas(QWidget):
             log_and_raise("FalseColorCanvas.set_image expects RGB shape (height, width, 3), "
                           "got {}", rgb_arr.shape)
         self._rgb = np.clip(rgb_arr, 0.0, 1.0)
+        self._forget_values()
         img = (self._rgb * 255).astype(np.uint8)
+        same_size = self._image_shape == img.shape[:2]
         self._image_item.setImage(img)
         self._image_shape = (int(img.shape[0]), int(img.shape[1]))
         self._show_axes(True)
-        self.reset_view()
+        if not (keep_view and same_size):
+            self.reset_view()
+
+    def _forget_values(self) -> None:
+        self._values = None
+        self._remove_color_bar()
 
     def clear_image(self) -> None:
         """Clear the current image and disable image-space interaction."""
         self._show_axes(False)
+        self._forget_values()
         self._image_item.clear()
         self._image_shape = None
         self._rgb = None
@@ -416,9 +475,13 @@ class FalseColorCanvas(QWidget):
         return self._interaction_mode == "draw_roi"
 
     def plot_table(self) -> PlotTable | None:
-        """The shown false-colour image, one row per pixel (frame, row, RGB in [0, 1])."""
+        """The shown image: its values as a matrix (row x frame), or the false colors, one
+        row per pixel (frame, row, RGB in [0, 1])."""
         if self._rgb is None:
             return None
+        if self._values is not None:
+            return PlotTable(matrix=self._values, row_label="row", column_label="frame",
+                             metadata={"values": self._values_label})
         height, width = self._rgb.shape[:2]
         rows, frames = np.indices((height, width))
         return PlotTable(columns=(
@@ -439,8 +502,14 @@ class FalseColorCanvas(QWidget):
         if self._rgb is not None:
             height, width = self._rgb.shape[:2]
             # pyqtgraph puts pixel (row, frame) on [frame, frame + 1] x [row, row + 1].
-            ax.imshow(self._rgb, aspect="auto", origin="upper", interpolation="nearest",
+            image = self._rgb if self._values is None else self._colored(self._values, colors)
+            ax.imshow(image, aspect="auto", origin="upper", interpolation="nearest",
                       extent=(0, width, height, 0))
+        if self._values is not None:
+            bar = fig.colorbar(ScalarMappable(Normalize(*self._values_range), value_colormap(colors)),
+                               ax=ax)
+            bar.set_label(self._values_label, color=colors["fg"])
+            bar.ax.tick_params(colors=colors["fg"])
         for roi_id, entry in self._roi_item_map.items():
             f0, f1, r0, r1 = entry.bounds
             color = self._roi_color(selected=roi_id == self._selected_roi_id)
@@ -555,6 +624,11 @@ class FalseColorCanvas(QWidget):
         self.clicked.emit(frame, row)
 
     def _on_mouse_moved(self, pos: Any) -> None:
+        if self._values is not None:
+            point = self._scene_pos_to_image(pos)
+            self.value_hovered.emit("" if point is None else (
+                f"Frame {point[0]} | Row {point[1]} | {self._values_label}: "
+                f"{self._values[point[1], point[0]]:.4g}"))
         if not self._cell_bounds:
             return
         name = ""

@@ -537,6 +537,20 @@ Required controls:
   file names repeat; no column is pinned)
 - ROI export
 
+The spatial image shows one of these, chosen in the view settings (decided 2026-12-22,
+engiNIR 1.10.1); the choice is kept when another dataset is shown:
+
+- false color (the default): three raw bands
+- a band: the selected band in the chosen signal and preprocessing. MSC and EMSC learn one
+  reference for the whole image (the sensor frame: one per frame)
+- a band area: the area of the chosen signal between two wavelengths above the straight
+  line that joins them, without preprocessing
+- a band and a band area have a color bar, a readout under the cursor, all values in the
+  CSV, and per ROI of the dataset mean, SD, min and max as read-only columns of the ROI
+  table, never stored. `Dataset.image` gives the same values. They are calculated in a
+  background job; a newer choice replaces an older one. A choice the
+  data cannot give keeps the false colors and says why
+
 Required behavior:
 
 - a project with ROIs opens on `Project ROIs`; that tab works in project-only

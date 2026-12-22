@@ -98,7 +98,7 @@ class EDAView(QWidget):
         self.before_project_change: Callable[[], bool] = lambda: True
 
         # One column of groups for the Settings dock.
-        layout = QVBoxLayout(self)
+        layout = self._groups = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(6)
         layout.addWidget(self._signal_group())
@@ -116,6 +116,10 @@ class EDAView(QWidget):
         self._canvas.roi_draw_finished.connect(self._on_canvas_roi_draw_finished)
         self._canvas.roi_draw_canceled.connect(self._on_canvas_roi_draw_canceled)
         self.refresh_attachment_state()
+
+    def add_settings(self, group: QGroupBox, position: int) -> None:
+        """Put another group into the settings column."""
+        self._groups.insertWidget(position, group)
 
     def _signal_group(self) -> QGroupBox:
         box = QGroupBox("Signal")

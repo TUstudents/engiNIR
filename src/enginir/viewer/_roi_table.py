@@ -1,9 +1,10 @@
 """ROI table: the target values of all ROIs, one column per target (ROI/target contract).
 
 One row per ROI with its data file, name and pixel count, then one column per
-target, then, while the session has per-ROI prediction results, read-only
-columns per model (mean, SD, % removed, % above DCrit, residual; viewer
-contract §3). A header click sorts the rows. Values are edited in place:
+target. Read-only columns follow, never stored: the ROI's values in the shown
+Spatial Image (mean, SD, min, max), and, while the session has per-ROI
+prediction results, per model mean, SD, % removed, % above DCrit and residual
+(viewer contract §3). A header click sorts the rows. Values are edited in place:
 
 - typing a value and pressing Enter stores it and moves to the next row;
 - clearing a cell removes the value (the ROI becomes unlabeled for it);
@@ -46,6 +47,7 @@ from PyQt6.QtWidgets import (
 )
 
 from .._logging import get_logger
+from ..prediction import RoiStatistics
 from ._ui_helpers import natural_key, with_unit, wrap_tooltip
 from ._state import ProjectState
 from ._theme import secondary_text_style
@@ -60,6 +62,10 @@ _SET_COLUMN = _FIXED.index("Set")
 #: Stored ``job`` -> the label of the Set column, in the drop-down's order.
 SET_LABELS = {"calibration": "Calibration", "prediction": "Prediction"}
 _ALL_FILES = "__all__"
+#: The source of the columns with the ROI's values in the shown Spatial Image.
+_IMAGE = "image"
+_IMAGE_COLUMNS = (("mean", "mean", ".3g"), ("sd", "SD", ".2g"), ("min", "min", ".3g"),
+                  ("max", "max", ".3g"))
 #: Per-ROI prediction result columns per model: (key, header, decimals as format).
 _RESULT_COLUMNS = (("mean", "mean", ".3g"), ("sd", "SD", ".2g"),
                    ("removed", "% excluded", ".0f"), ("dcrit", "% above DCrit", ".0f"),
@@ -105,6 +111,17 @@ def number_text(value: float) -> str:
     return repr(float(value)).removesuffix(".0")
 
 
+def _header_and_format(column: tuple[str, str, str]) -> tuple[str, str]:
+    columns = _IMAGE_COLUMNS if column[0] == _IMAGE else _RESULT_COLUMNS
+    return next((header, fmt) for key, header, fmt in columns if key == column[2])
+
+
+def _prediction_values(row: RoiStatistics) -> dict[str, float | None]:
+    return {"mean": row.mean, "sd": row.sd,
+            "removed": 100.0 * row.n_removed / max(row.n_pixels, 1),
+            "dcrit": 100.0 * row.share_above_dcrit, "residual": row.residual}
+
+
 class RoiTableModel(QAbstractTableModel):
     """Rows: ROIs (filtered by data file); columns: data file, ROI, pixels, sample, targets."""
 
@@ -118,9 +135,10 @@ class RoiTableModel(QAbstractTableModel):
         self._missing_target: str | None = None
         self._roi_ids: list[str] = []
         self._target_ids: list[str] = []
-        #: (model run id, model name, key) per result column.
+        #: (source, its name, key) per result column; the source is a model run id or the image.
         self._result_columns: list[tuple[str, str, str]] = []
-        self._results: dict[tuple[str, str], Any] = {}  # (model run id, roi id) -> statistics
+        #: (source, roi id) -> the values by key.
+        self._results: dict[tuple[str, str], dict[str, float | None]] = {}
         self._sort: tuple[int, Qt.SortOrder] | None = None
         for signal in (project_state.project_loaded, project_state.rois_changed,
                        project_state.targets_changed, project_state.target_assignments_changed,
@@ -158,10 +176,13 @@ class RoiTableModel(QAbstractTableModel):
         rois.sort(key=lambda roi: (natural_key(self._file_key(roi.dataset_id)),
                                    natural_key(roi.name or roi.roi_id)))
         roi_ids = [roi.roi_id for roi in rois]
-        self._results = {(summary.model_run_id, row.roi_id): row
-                         for summary in state.roi_results for row in summary.rois}
-        result_columns = [(summary.model_run_id, summary.model_name, key)
-                          for summary in state.roi_results for key, _h, _f in _RESULT_COLUMNS]
+        label, image_values = state.image_values
+        self._results = {(_IMAGE, roi_id): dict(values) for roi_id, values in image_values.items()}
+        self._results |= {(summary.model_run_id, row.roi_id): _prediction_values(row)
+                          for summary in state.roi_results for row in summary.rois}
+        result_columns = [(_IMAGE, label, key) for key, _h, _f in _IMAGE_COLUMNS if image_values]
+        result_columns += [(summary.model_run_id, summary.model_name, key)
+                           for summary in state.roi_results for key, _h, _f in _RESULT_COLUMNS]
         if (set(roi_ids) == set(self._roi_ids) and target_ids == self._target_ids
                 and result_columns == self._result_columns):
             # Same rows: keep their order (an edit never moves the row being edited).
@@ -229,17 +250,12 @@ class RoiTableModel(QAbstractTableModel):
         result = self.result_column(column)
         if result is None:
             return None
-        model_run_id, _name, key = result
-        row = self._results.get((model_run_id, roi_id))
-        if row is None:
-            return None
-        value = {"mean": row.mean, "sd": row.sd,
-                 "removed": 100.0 * row.n_removed / max(row.n_pixels, 1),
-                 "dcrit": 100.0 * row.share_above_dcrit, "residual": row.residual}[key]
+        source, _name, key = result
+        value = self._results.get((source, roi_id), {}).get(key)
         return None if value is None or not math.isfinite(value) else float(value)
 
     def result_column(self, column: int) -> tuple[str, str, str] | None:
-        """(model run id, model name, key) of a prediction result column, else ``None``."""
+        """(source, its name, key) of an image or prediction result column, else ``None``."""
         index = column - len(_FIXED) - len(self._target_ids)
         return self._result_columns[index] if 0 <= index < len(self._result_columns) else None
 
@@ -285,8 +301,8 @@ class RoiTableModel(QAbstractTableModel):
             return _FIXED[section]
         result = self.result_column(section)
         if result is not None:
-            header = next(h for key, h, _f in _RESULT_COLUMNS if key == result[2])
-            return f"{result[1]}: {header}"
+            header, _format = _header_and_format(result)
+            return f"{'Image' if result[0] == _IMAGE else result[1]}: {header}"
         target = self.project_state.targets.get(self.target_id(section) or "")
         if target is None:
             return None
@@ -311,13 +327,14 @@ class RoiTableModel(QAbstractTableModel):
             if role == Qt.ItemDataRole.TextAlignmentRole:
                 return Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
             if role == Qt.ItemDataRole.ToolTipRole:
-                return (f"Predicted by '{result[1]}' in this session (not stored); "
+                return (f"{result[1]}, in the shown Spatial Image (not stored)"
+                        if result[0] == _IMAGE else
+                        f"Predicted by '{result[1]}' in this session (not stored); "
                         "follows the pixel exclusion of Predict")
             if role != Qt.ItemDataRole.DisplayRole:
                 return None
             number = self._number(roi.roi_id, column)
-            fmt = next(f for key, _h, f in _RESULT_COLUMNS if key == result[2])
-            return "" if number is None else format(number, fmt)
+            return "" if number is None else format(number, _header_and_format(result)[1])
         if role == Qt.ItemDataRole.ToolTipRole and column in (0, 1):
             # The Dataset column shows the file name only: the full label; the ROI's id.
             return (state.data_file_full_label(roi.dataset_id) if column == 0

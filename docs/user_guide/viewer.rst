@@ -200,6 +200,24 @@ cursor:
      - the spectrum at the selected row, with a draggable band
      - Dataset page, below
 
+**Image**, in the settings, chooses what the Spatial Image shows:
+
+- **False color:** three raw bands, for finding the samples;
+- **Band:** the band selected in the Spectral Profile, in the chosen signal and
+  preprocessing;
+- **Band area:** the area of the signal between two wavelengths above the straight line
+  that joins them, without preprocessing, for example around an absorption band
+  of a coating.
+
+A color bar gives the values, the status line the value under the cursor, and the ⋯ menu
+exports all of them as CSV. The ROI table shows the mean, SD, smallest and largest value of
+each ROI, so you see whether the empty tray scores like the product. The colors span the
+2nd to the 98th percentile. The image is relative: it shows where a
+substance is, not how much, and two substances with bands at the same place cannot be
+told apart. MSC and EMSC use one reference for the whole image, while the Sensor
+Frame uses one per frame, so their values can differ. In Python:
+``dataset.image(area=(1180, 1240))`` or ``dataset.image(wavelength=1210, recipe=...)``.
+
 Every plot has a header with its title, a maximize button and a ⋯ menu that
 saves the current view as PNG or SVG, exports the plotted values as CSV, or
 copies the image. The Spatial Image and the Spectral Profile maximize within

@@ -47,6 +47,7 @@ from PyQt6.QtGui import (QAction, QActionGroup, QCloseEvent, QDesktopServices,
                          QFontDatabase, QKeySequence, QShortcut)
 
 from .._checks import log_and_raise
+from .._image_maps import roi_values
 from .._workflow import (
     Dataset,
     calibration_file_unit,
@@ -68,6 +69,7 @@ from ..prediction import spectral_axis_in_nm
 from ._inspector import ProjectInspector, binning_text
 from ._data_files import AddDataFileDialog, DatasetOrientationDialog, SetWavelengthsDialog
 from ._project_rois import ProjectRoisView
+from ._spatial_image import ImageSettings, SpatialImage
 from ._roi_table import RoiTableWidget, number_text, parse_limits
 from ._bottom_panels import ChecksPanel, ModelsPanel, verdict_mark
 from ._icons import icon
@@ -451,6 +453,7 @@ class HSIViewer(QMainWindow):
         from ._canvas import FalseColorCanvas
 
         self._canvas = FalseColorCanvas()
+        self._spatial_image = SpatialImage(self.state, self._canvas, self)
         self._spectrum = SpectrumPanel(self.state)
         self._data_file_page = QWidget()
         central_layout = QVBoxLayout(self._data_file_page)
@@ -889,6 +892,14 @@ class HSIViewer(QMainWindow):
         self._predict_shown_map = shown
         self._update_predict_histogram()
 
+    def _update_image_values(self) -> None:
+        """The ROI table's columns with each ROI's values in the shown band or band area."""
+        image, shown = self._spatial_image, self._eda_view.shown_dataset_id()
+        values = {} if image.values is None or shown is None else {
+            roi.roi_id: roi_values(image.values, roi.spatial_bounds)
+            for roi in self.project_state.rois.values() if roi.dataset_id == shown}
+        self.project_state.set_image_values(image.values_label, values)
+
     def _update_predict_histogram(self) -> None:
         """The ROI pixels with ROI results (following the exclusion), else the shown map."""
         if self._predict_map_widget is None:
@@ -900,10 +911,6 @@ class HSIViewer(QMainWindow):
     def _reset_image_view(self) -> None:
         """Reset the central image view to the full image bounds."""
         self._canvas.reset_view()
-
-    def _false_colour_rgb(self) -> np.ndarray:
-        """Return the current false-color preview image as float RGB."""
-        return self.state.raw_false_colour_rgb()
 
     def _build_dock_widgets(self) -> None:
         s = self.state
@@ -1108,6 +1115,7 @@ class HSIViewer(QMainWindow):
             selected_roi_id_provider=self._selected_roi_id,
             parent=self,
         )
+        self._eda_view.add_settings(ImageSettings(self._spatial_image), 1)  # after Signal
         # Another project replaces this one: a running fit or prediction is asked about,
         # its result would be dropped anyway (viewer-workspace-ui, Window lifetime).
         self._eda_view.before_project_change = lambda: self._stop_running_jobs(
@@ -1355,6 +1363,9 @@ class HSIViewer(QMainWindow):
 
         # Canvas -> state
         self._canvas.clicked.connect(self._on_canvas_click)
+        self._canvas.value_hovered.connect(self._show_hover_status)
+        self._spatial_image.values_changed.connect(self._update_image_values)
+        self.project_state.rois_changed.connect(self._update_image_values)
 
         # State -> canvas crosshair
         s.frame_changed.connect(self._on_crosshair_update)
@@ -3320,7 +3331,7 @@ class HSIViewer(QMainWindow):
             return
         try:
             self._apply_canvas_orientation()
-            self._canvas.set_image(self._false_colour_rgb())
+            self._spatial_image.show_dataset()
         except Exception:
             # The rest of the viewer stays usable; the log keeps the reason the canvas is empty.
             logger.opt(exception=True).warning("False-color preview could not be drawn")
@@ -3715,6 +3726,7 @@ class HSIViewer(QMainWindow):
             if a0 is not None:
                 a0.ignore()
             return
+        self._spatial_image.stop()
         self.project_state.wait_for_writes(self)  # the last small edits reach the file
         self.project_state.close()
         self._teardown_log_sink()

@@ -23,12 +23,13 @@ import numpy as np
 from ._checks import log_and_raise
 from ._grid import GridCell, roi_grid
 from ._guidance import Check, Verdict, model_checks, model_verdict, project_checks
+from ._image_maps import scan_image
 from ._logging import get_logger
 from ._write_queue import WriteQueue, wait_for_queued_writes
 from .io import bin_rows, file_format, load_spectra
 from .io._binning import check_binning
 from .io.envi_io import WAVENUMBER_UNITS, reflectance_scale_factor
-from .io._no_data import check_calibration_pixels, ignore_value
+from .io._no_data import check_calibration_pixels, ignore_value, pixels_without_data
 from .io import project_store as store
 # Through the package, never a submodule first: a thread importing a submodule while
 # another runs the package's __init__ deadlocks Python's import locks.
@@ -64,6 +65,7 @@ from .project import (
     TargetDefinition,
     TrainingROI,
     hydrate_project_store,
+    transform_spectra_to_signal_domain,
     validate_project_relationships,
 )
 from .project._data_paths import (
@@ -1493,6 +1495,70 @@ class Dataset:
         for roi in new_rois:
             ws.rois[roi.roi_id] = roi
         return self
+
+    def image(self, *, wavelength: float | None = None,
+              area: tuple[float, float] | None = None, unit: str | None = None,
+              recipe: PreprocessingRecipe | Mapping[str, Any] | None = None) -> np.ndarray:
+        """One value per pixel of the scan, to see where a substance is.
+
+        The viewer's Spatial Image shows the same values. They are relative: two
+        substances with bands at the same place cannot be told apart this way.
+
+        Parameters
+        ----------
+        wavelength:
+            The signal at the band nearest this wavelength (nm; the band number for a
+            file without wavelengths), after ``recipe``.
+        area:
+            Instead, the area of the signal between two wavelengths above the straight
+            line that joins them, without preprocessing.
+        unit:
+            ``"Absorbance"``, ``"Reflectance"`` or ``"DN"``; by default the working
+            signal of the dataset's reference correction.
+        recipe:
+            Preprocessing of the spectra; MSC and EMSC use one reference for the scan.
+
+        Returns
+        -------
+        numpy.ndarray
+            ``(rows, frames)`` float32 in recorded order, NaN for pixels without data.
+        """
+        record, correction = self.record, self.reference_correction
+        unit = correction.output_signal_unit if unit is None else unit
+        domain = None
+        if unit != "DN":
+            domain = SignalDomainContract.for_training_data(
+                dataset=record, reference_correction=correction, required_signal_unit=unit)
+        elif correction.mode == "already_corrected":
+            log_and_raise("{} holds corrected values, no raw counts (DN)", self.path)
+        path, ignore = self.path, ignore_value(record.loader_metadata)
+        n_frames, height, n_bands = record.cube_shape
+
+        # Other formats are read completely by every read_frames call: read them once.
+        whole = (None if file_format(path) in _FRAME_FORMATS
+                 else read_frames(path, 0, n_frames - 1, record.binning))
+
+        def corrected(first: int, stop: int, bands: np.ndarray | None) -> np.ndarray:
+            raw = (read_frames(path, first, stop - 1, record.binning) if whole is None
+                   else whole[first:stop])
+            spectra = raw.reshape(-1, n_bands)
+            empty = pixels_without_data(spectra, ignore)
+            if empty is not None:
+                spectra = np.where(empty[:, np.newaxis], 1, spectra).astype(raw.dtype)
+            signal = (spectra.astype(np.float32) if domain is None else
+                      transform_spectra_to_signal_domain(
+                          spectra, dataset=record, reference_correction=correction,
+                          signal_domain=domain, spatial_shape=(stop - first, height)))
+            if empty is not None:
+                signal[empty] = np.nan
+            signal = signal.reshape(stop - first, height, n_bands)
+            return signal if bands is None else signal[..., bands]
+
+        axis = np.asarray(record.wavelengths, dtype=np.float64)
+        return scan_image(
+            corrected, n_frames, height, axis,
+            band=None if wavelength is None else int(np.argmin(np.abs(axis - wavelength))),
+            area=area, recipe=_as_recipe(recipe), signal_unit=unit)
 
     def reference_correction_users(self) -> list[str]:
         """What keeps the reference correction of this dataset: the models, calibration

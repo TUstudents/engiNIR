@@ -42,6 +42,7 @@ from .._checks import log_and_raise
 from .._logging import get_logger
 from .._write_queue import WriteQueue, write_queue
 from ..io._backups import back_up_before_write, keep_backups, needs_backup
+from ..io._no_data import ignore_value, ignored_pixels
 from ..io.project_store import as_roi_storage_array
 from ..project._data_paths import DataFileCandidate, moved_path
 from ..project._ids import now_iso
@@ -165,6 +166,8 @@ class ProjectState(QObject):
         #: Per-ROI prediction statistics of this session, one summary per model (never
         #: stored); the ROI table shows them. Set by the Predict workspace.
         self.roi_results: list[RoiPredictionSummary] = []
+        #: What the Spatial Image shows and, per ROI of its dataset, the values there.
+        self.image_values: tuple[str, dict[str, dict[str, float]]] = ("", {})
         #: Display label per dataset id: the file name, with its folder when names repeat.
         self.data_file_labels: dict[str, str] = {}
         #: :attr:`data_file_labels` with the folders in full (asked per table cell).
@@ -739,6 +742,12 @@ class ProjectState(QObject):
         self.roi_results = list(summaries)
         self.roi_results_changed.emit()
 
+    def set_image_values(self, label: str, values: dict[str, dict[str, float]]) -> None:
+        """Show each ROI's values in the Spatial Image (``label``; nothing is written)."""
+        if values or self.image_values[1]:
+            self.image_values = (label, values)
+            self.roi_results_changed.emit()
+
     def add_prediction(self, result: PredictionResult) -> None:
         """Keep a computed prediction for this session and show it (nothing is written)."""
         run_id = result.prediction_run.prediction_run_id
@@ -973,6 +982,70 @@ class ProjectState(QObject):
         self.sample_sets_changed.emit()
         self.model_runs_changed.emit()
         self.predictions_changed.emit()
+
+
+@dataclass(frozen=True)
+class ShownSignal:
+    """The shown cube with what converts it to the chosen signal.
+
+    A snapshot without Qt: a background job goes on with it while the user changes the
+    settings. The conversion matches
+    :func:`enginir.project.transform_spectra_to_signal_domain` for the reference
+    correction the viewer stores with an ROI; reflectance is clipped to ``[1e-6, 1]``.
+    """
+
+    cube: np.ndarray
+    unit: str
+    corrected_unit: str
+    dark: np.ndarray | None
+    white: np.ndarray | None
+    black_level: float
+    white_level: float
+    ignore: float | None = None
+
+    def read(self, first: int, stop: int, bands: np.ndarray | None) -> np.ndarray:
+        """Frames ``first`` to ``stop - 1`` as an image reads them
+        (:data:`enginir._image_maps.SignalReader`)."""
+        raw = self.cube[first:stop]
+        signal = self.convert(raw if bands is None else raw[..., bands], bands)
+        empty = ignored_pixels(raw, self.ignore)
+        if empty is not None:
+            signal = np.where(empty[..., np.newaxis], np.float32(np.nan), signal)
+        return signal
+
+    def convert(self, raw: np.ndarray, bands: np.ndarray | None = None) -> np.ndarray:
+        """``(..., rows, bands)`` as stored in the chosen signal, float32; ``bands`` says
+        which bands ``raw`` holds (``None``: all)."""
+        raw = raw.astype(_WORKING_DTYPE, copy=False)
+        if self.unit == "DN":
+            return raw
+        if self.cube.dtype.kind == "f":  # already corrected
+            if self.corrected_unit == "Absorbance":
+                # As a fit converts it, not as if the file held reflectance.
+                return raw if self.unit == "Absorbance" else np.power(
+                    _WORKING_DTYPE(10.0), -raw).astype(_WORKING_DTYPE, copy=False)
+            reflectance = raw
+        else:
+            reflectance = self._reflectance(raw, bands)
+        if self.unit == "Reflectance":
+            return reflectance
+        return -np.log10(np.clip(reflectance, 1e-6, None), dtype=_WORKING_DTYPE)
+
+    def _reflectance(self, raw: np.ndarray, bands: np.ndarray | None) -> np.ndarray:
+        if self.dark is not None and self.white is not None:
+            dark, white = self.dark, self.white
+            if bands is not None:
+                dark, white = dark[:, bands], white[:, bands]
+        else:
+            dark = np.asarray(self.black_level, dtype=_WORKING_DTYPE)
+            white = np.asarray(self.white_level, dtype=_WORKING_DTYPE)
+        span = white - dark
+        small = np.abs(span) < _EPS
+        if small.any():
+            logger.warning("Reflectance: white and dark differ by less than {} in {} value(s); "
+                           "clamping", _EPS, int(small.sum()))
+            span = np.where(small, np.where(span >= 0.0, _EPS, -_EPS), span)
+        return np.clip((raw - dark) / span, 1e-6, 1.0).astype(_WORKING_DTYPE, copy=False)
 
 
 class ViewerState(QObject):
@@ -1485,56 +1558,6 @@ class ViewerState(QObject):
         self._clip_share_cache = (key, share)
         return share
 
-    def _to_reflectance(self, raw: np.ndarray) -> np.ndarray:
-        """Convert one ``(height, n_bands)`` frame to reflectance like model fitting does.
-
-        The conversion matches :func:`enginir.project.transform_spectra_to_signal_domain`
-        for the reference_correction the viewer persists with an ROI:
-
-        1. Already corrected (floating) cubes are used as they are.
-        2. Raw counts with dark/white reference spectra: ``(raw - d) / (w - d)``.
-        3. Raw counts with the scalar black/white levels.
-
-        Converted counts are clipped to ``[1e-6, 1]``.
-        """
-        if self.calibrated:
-            return raw.astype(_WORKING_DTYPE, copy=False)
-
-        if self.dark_ref is not None and self.white_ref is not None:
-            logger.debug("Reflectance: explicit dark/white refs")
-            denom = self.white_ref - self.dark_ref
-            small = np.abs(denom) < _EPS
-            n_small = int(np.sum(small))
-            if n_small:
-                logger.warning(
-                    "Reflectance: {} explicit reference denominator element(s) are < {}; clamping",
-                    n_small,
-                    _EPS,
-                )
-                signs = np.where(denom >= 0.0, 1.0, -1.0)
-                denom = np.where(small, signs * _EPS, denom)
-            return np.clip((raw - self.dark_ref) / denom, 1e-6, 1.0).astype(
-                _WORKING_DTYPE, copy=False
-            )
-
-        # Default: standard EVK black / white levels
-        logger.debug(
-            "Reflectance: default levels (black={}, white={})", self.black_level, self.white_level
-        )
-        denom = self._guard_scalar_denom(
-            self.white_level - self.black_level,
-            "Reflectance: white_level - black_level ({}) is near zero; clamping to {}",
-        )
-        return np.clip((raw - self.black_level) / denom, 1e-6, 1.0).astype(
-            _WORKING_DTYPE, copy=False
-        )
-
-    def _guard_scalar_denom(self, denom: float, warning_template: str) -> float:
-        if abs(denom) < _EPS:
-            logger.warning(warning_template, denom, _EPS)
-            return _EPS if denom >= 0.0 else -_EPS
-        return denom
-
     def _apply_preprocessing(self, img: np.ndarray) -> np.ndarray:
         """Apply the current recipe to one frame, fitting MSC/EMSC on that frame.
 
@@ -1552,6 +1575,13 @@ class ViewerState(QObject):
             img = padded
         return img
 
+    def shown_signal(self) -> ShownSignal:
+        """The conversion of the shown file to the chosen signal, as it is now."""
+        return ShownSignal(cube=self.cube, unit=self.y_unit, corrected_unit=self.corrected_unit,
+                           dark=self.dark_ref, white=self.white_ref,
+                           black_level=self.black_level, white_level=self.white_level,
+                           ignore=ignore_value(self.meta))
+
     def current_frame_image(self) -> np.ndarray:
         """Return (height, n_bands) float32 for the current frame, fully processed."""
         if not self.has_dataset:
@@ -1559,26 +1589,9 @@ class ViewerState(QObject):
         if self._image_cache is not None:
             return self._image_cache
 
-        raw = self.cube[self._frame].astype(_WORKING_DTYPE, copy=False)
+        img = self.shown_signal().convert(self.cube[self._frame])
 
-        # 1. Signal unit
-        if self.y_unit == "DN":
-            img = raw
-        elif self.calibrated and self.corrected_unit == "Absorbance":
-            # Converted as transform_spectra_to_signal_domain converts it for a fit, not as
-            # if the file held reflectance (it showed -log10(A), review 2026-11-29).
-            img = raw if self.y_unit == "Absorbance" else np.power(
-                _WORKING_DTYPE(10.0), -raw).astype(_WORKING_DTYPE, copy=False)
-        else:
-            R = self._to_reflectance(raw)
-            if self.y_unit == "Reflectance":
-                img = R
-            else:
-                img = np.asarray(np.clip(R, 1e-6, None), dtype=_WORKING_DTYPE, copy=False)
-                np.log10(img, out=img)
-                img *= -1.0
-
-        # 2. Preprocessing recipe (SG filter, scatter correction, detrend). A recipe that
+        # Preprocessing recipe (SG filter, scatter correction, detrend). A recipe that
         # does not fit this dataset (a window longer than its bands, a band selection
         # outside its axis) leaves the frame without it and says why.
         try:
@@ -1602,7 +1615,6 @@ class ViewerState(QObject):
             return np.zeros((0, 0, 3), dtype=np.float32)
 
         from .._false_color import stretch_rgb
-        from ..io._no_data import ignore_value
 
         band_indices = [
             int(np.argmin(np.abs(self.wavelengths - red_nm))),

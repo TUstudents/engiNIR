@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.10.1 (unreleased)
+
+### Added
+
+- **The Spatial Image shows a band or a band area** (View settings > Image), with a
+  color bar and the value under the cursor; the CSV holds every pixel. The ROI table
+  gives mean, SD, min and max of each ROI in it. In Python: `Dataset.image`.
+
 ## 1.10.0 (2026-12-22)
 
 White and dark references: only the frames that show them, checked per camera row,
