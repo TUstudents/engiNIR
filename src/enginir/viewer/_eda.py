@@ -104,6 +104,7 @@ class EDAView(QWidget):
         layout.addWidget(self._signal_group())
         layout.addWidget(self._filtering_group())
         layout.addWidget(self._normalisation_group())
+        layout.addWidget(self._baseline_group())
         layout.addWidget(self._axis_group())
         layout.addWidget(self._roi_group())
         layout.addStretch(1)
@@ -147,9 +148,9 @@ class EDAView(QWidget):
         layout.setSpacing(2)
 
         self._rb_filt_none = QRadioButton("None")
-        self._rb_filt_sg0 = QRadioButton("SG Smooth")
-        self._rb_filt_sg1 = QRadioButton("SG 1st deriv")
-        self._rb_filt_sg2 = QRadioButton("SG 2nd deriv")
+        self._rb_filt_sg0 = QRadioButton("SG smooth")
+        self._rb_filt_sg1 = QRadioButton("SG 1st derivative")
+        self._rb_filt_sg2 = QRadioButton("SG 2nd derivative")
         self._rb_filt_none.setChecked(True)
 
         self._filt_bg = QButtonGroup()
@@ -172,9 +173,10 @@ class EDAView(QWidget):
         self._spin_win.setEnabled(False)
         layout.addWidget(self._spin_win, 2, 1)
 
-        layout.addWidget(QLabel("Poly:"), 2, 2)
+        layout.addWidget(QLabel("Order:"), 2, 2)
         self._spin_pol = QSpinBox()
         self._spin_pol.setRange(1, 9)
+        self._spin_pol.setToolTip("Polynomial order")
         self._spin_pol.setValue(2)
         self._spin_pol.setEnabled(False)
         layout.addWidget(self._spin_pol, 2, 3)
@@ -215,23 +217,29 @@ class EDAView(QWidget):
         self._cb_snv = QCheckBox("SNV")
         self._cb_msc = QCheckBox("MSC")
         self._cb_emsc = QCheckBox("EMSC")
-        self._cb_det = QCheckBox("Detrend")
-
-        layout.addWidget(self._cb_snv, 0, 0)
-        layout.addWidget(self._cb_msc, 0, 1)
-        layout.addWidget(self._cb_emsc, 1, 0)
-        layout.addWidget(self._cb_det, 1, 1)
-
-        layout.addWidget(QLabel("order:"), 2, 0)
-        self._spin_det = QSpinBox()
-        self._spin_det.setRange(1, 5)
-        self._spin_det.setValue(1)
-        self._spin_det.setEnabled(False)
-        layout.addWidget(self._spin_det, 2, 1)
+        for column, check in enumerate((self._cb_snv, self._cb_msc, self._cb_emsc)):
+            layout.addWidget(check, 0, column)
 
         self._cb_snv.toggled.connect(self.state.set_preprocess_snv)
         self._cb_msc.toggled.connect(self.state.set_preprocess_msc)
         self._cb_emsc.toggled.connect(self.state.set_preprocess_emsc)
+        return box
+
+    def _baseline_group(self) -> QGroupBox:
+        """Detrend, in a group of its own as in the Fit settings."""
+        box = QGroupBox("Baseline")
+        layout = QGridLayout(box)
+        layout.setSpacing(2)
+        self._cb_det = QCheckBox("Detrend")
+        self._spin_det = QSpinBox()
+        self._spin_det.setRange(1, 5)
+        self._spin_det.setToolTip("Polynomial order")
+        self._spin_det.setValue(1)
+        self._spin_det.setEnabled(False)
+        layout.addWidget(self._cb_det, 0, 0)
+        layout.addWidget(QLabel("Order:"), 0, 1)
+        layout.addWidget(self._spin_det, 0, 2)
+        layout.setColumnStretch(2, 1)
         self._cb_det.toggled.connect(self._on_detrend_toggled)
         self._spin_det.valueChanged.connect(self.state.set_detrend_order)
         return box
@@ -318,7 +326,8 @@ class EDAView(QWidget):
         btn_export = QToolButton()
         btn_export.setText("Export ROI Spectra (CSV)...")
         btn_export.clicked.connect(self.export_csv_btn_clicked)
-        place(btn_export)
+        btn_export.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        buttons.addWidget(btn_export, buttons.rowCount(), 0, 1, 2)  # its text needs both columns
 
         self._roi_hint_label = QLabel()
         self._roi_hint_label.setStyleSheet(secondary_text_style())

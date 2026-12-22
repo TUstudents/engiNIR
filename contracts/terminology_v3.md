@@ -151,7 +151,8 @@ same quantity), and the words it replaces.
   *transformations*, *pretreatments*; PLS_Toolbox *preprocessing*.
 
 **Scatter correction**
-: The group of SNV, MSC, EMSC and Detrend (Rinnan et al., 2009).
+: The group of SNV, MSC and EMSC. Rinnan et al. (2009) count Detrend here
+  too; engiNIR shows it under Baseline, with AsLS (engiNIR 1.9.8).
 : Replaces: "Normalisation" / "Normalization" as the group name.
   "Normalization" remains for scaling to a unit norm and for the normalized
   DModX (SIMCA's term).
@@ -325,7 +326,7 @@ gives each with its words elsewhere.
 
 **SNV**, **MSC**, **EMSC**, **Savitzky-Golay**, **Detrend**
 : The preprocessing steps by name (Scatter correction, Smoothing and
-  derivatives); MSC and EMSC are fitted inside every cross-validation fold.
+  derivatives, Baseline); MSC and EMSC are fitted inside every cross-validation fold.
 
 **R²**, **Q²**, **RMSEC**, **RMSECV**, **RMSEP**, **Bias**
 : The figures of merit: R² and RMSEC of the fitted values, Q² and RMSECV of

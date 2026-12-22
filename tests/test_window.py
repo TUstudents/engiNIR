@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import QApplication, QTreeWidget
+from PyQt6.QtWidgets import QAbstractButton, QApplication, QTreeWidget
 import numpy as np
 import pytest
 from enginir import Project
@@ -947,3 +947,97 @@ def test_every_menu_shortcut_is_unique(qapp, window):
     values.trigger()
     qapp.processEvents()
     assert window._roi_table_dock.isVisible()
+
+
+# -- Display at 1536 x 864 ----------------------------------------------------------------
+
+
+def test_the_legends_of_the_components_page_are_complete_and_cover_no_data(qapp, window):
+    window.show_step("model")
+    grid = window._model_diagnostics_widget.grid
+    grid.set_current_page("Components")
+    qapp.processEvents()
+    for plot_id in ("model.components", "model.r2_q2", "model.per_component", "model.r2_pixels"):
+        fig = grid.all_panels()[plot_id].figure
+        fig.canvas.draw()
+        renderer = fig.canvas.get_renderer()
+        ax = fig.axes[0]
+        legend = ax.get_legend().get_window_extent(renderer)
+        assert legend.x0 >= 0 and legend.x1 <= fig.bbox.width, f"{plot_id}: cut at the side"
+        assert legend.y1 <= fig.bbox.height, f"{plot_id}: cut at the top"
+        assert legend.y0 >= ax.get_window_extent(renderer).y1 - 1, f"{plot_id}: over the curves"
+
+
+def test_no_error_bar_lies_under_the_list_of_rules(qapp, window):
+    window.show_step("model")
+    grid = window._model_diagnostics_widget.grid
+    grid.set_current_page("Components")
+    qapp.processEvents()
+    fig = grid.all_panels()["model.components"].figure
+    fig.canvas.draw()
+    ax = fig.axes[0]
+    (rules,) = ax.texts
+    box = rules.get_window_extent(fig.canvas.get_renderer())
+    (bars,) = ax.collections
+    tops = np.array([segment.max(axis=0) for segment in bars.get_segments()])
+    ends = ax.transData.transform(tops)
+    assert not [end for end in ends if box.x0 <= end[0] <= box.x1 and end[1] >= box.y0]
+
+
+def test_long_values_beside_the_plots_scroll_and_are_not_cut(qapp, window):
+    window.show_step("predict")
+    window._predict_page_stack.setCurrentWidget(window._predict_workspace_splitter)
+    label = window._predict_diagnostics_value
+    label.setText("95 % interval: median ± 0.536; no interval for 1 890 pixels. " * 8)
+    for _ in range(3):
+        qapp.processEvents()
+    assert label.height() >= label.heightForWidth(label.width())
+
+
+def test_the_export_button_shows_its_whole_text(qapp, window):
+    window.show_step("data")
+    qapp.processEvents()
+    (button,) = [button for button in window._eda_view.findChildren(QAbstractButton)
+                 if button.text() == "Export ROI Spectra (CSV)..."]
+    assert button.width() >= button.sizeHint().width()
+
+
+# -- Properties ----------------------------------------------------------------------------
+
+
+def test_properties_give_names_first_and_the_ids_last_and_complete(qapp, window):
+    inspector, state = window._inspector, window.project_state
+    roi_id, roi = next(iter(state.rois.items()))
+    inspector.show_item({"kind": "roi", "id": roi_id})
+    lines = inspector.body_label.text().split("\n")
+    assert lines[0] == f"Name: {roi.name}"
+    ids = [f"ID: {roi_id}", f"Dataset ID: {roi.dataset_id}",
+           f"Reference correction ID: {roi.reference_correction_id}"]
+    assert lines[-3:] == ids and inspector.body_label.toolTip().split("\n") == ids
+
+    sample_set_id, sample_set = next(iter(state.sample_sets.items()))
+    inspector.show_item({"kind": "sample_set", "id": sample_set_id})
+    text = inspector.body_label.text()
+    assert "Target: Layers" in text and "tablets_1.h5" in text
+    assert not [d for d in sample_set.dataset_ids if d in text], "datasets by name"
+
+    inspector.show_default()
+    assert inspector.body_label.toolTip() == "", "no ids of the object before"
+
+
+def test_properties_count_retired_models_as_the_project_tree_does(qapp, layers):
+    window = _open(qapp, layers)
+    try:
+        run = _fit(qapp, window)
+        window.project_state.retire_model(run.model_run_id, "superseded")
+        qapp.processEvents()
+        show, body = window._inspector.show_item, window._inspector.body_label
+        show({"kind": "section", "id": "model_runs", "label": "Models"})
+        assert body.text().startswith("Count: 0")
+        show({"kind": "section", "id": "retired_models", "label": "Retired models"})
+        assert body.text().startswith("Count: 1") and run.name in body.text()
+        show({"kind": "model_run", "id": run.model_run_id})
+        (retired,) = [line for line in body.text().split("\n") if line.startswith("Retired: ")]
+        assert " UTC (engiNIR" in retired
+    finally:
+        window.close()

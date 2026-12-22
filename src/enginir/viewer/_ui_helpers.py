@@ -265,6 +265,28 @@ def maybe_tight_layout(
     return state
 
 
+def legend_above(ax: Any, colors: Mapping[str, str], *, handles: list[Any] | None = None,
+                 labels: list[str] | None = None, ncols: int = 2) -> None:
+    """The legend over the axes, where it covers no data; the margins leave room for it.
+
+    ``ncols`` columns, or fewer when they are wider than the figure leaves.
+    """
+    if handles is None or labels is None:
+        handles, labels = ax.get_legend_handles_labels()
+    for columns in range(ncols if handles else 0, 0, -1):
+        legend = ax.legend(handles, labels, fontsize=7, loc="lower left",
+                           bbox_to_anchor=(0.0, 1.0), ncols=columns, frameon=False,
+                           borderaxespad=0.2, borderpad=0.0, handlelength=1.8,
+                           columnspacing=1.2, labelspacing=0.3, labelcolor=colors["fg"])
+        try:
+            width = legend.get_window_extent(ax.figure.canvas.get_renderer()).width
+        except AttributeError:  # a canvas without a renderer: keep the columns asked for
+            break
+        # The y label and the ticks left of the axes take about a fifth of a narrow figure.
+        if width <= 0.78 * ax.figure.bbox.width:
+            break
+
+
 def reveal_in_file_manager(path: Path) -> bool:
     """Open the folder of ``path`` in the file manager; return ``False`` on failure.
 
@@ -287,6 +309,7 @@ def reveal_in_file_manager(path: Path) -> bool:
 
 __all__ = [
     "is_band_index_axis",
+    "legend_above",
     "maybe_tight_layout",
     "reveal_in_file_manager",
     "spectral_axis_label",

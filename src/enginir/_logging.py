@@ -47,7 +47,9 @@ _STDERR_FORMAT = (
     "<cyan>{name}</cyan>:<cyan>{function}</cyan>:<cyan>{line}</cyan> | "
     "{message}"
 )
-_FILE_FORMAT = "{time:YYYY-MM-DD HH:mm:ss.SSS} | {level:<7} | {name}:{function}:{line} | {message}"
+#: Log files give the time in UTC, as the viewer and the project file do.
+_FILE_FORMAT = ("{time:YYYY-MM-DD HH:mm:ss.SSS!UTC}Z | {level:<7} | {name}:{function}:{line} | "
+                "{message}")
 
 # Library code must never log at import time without opt-in.
 logger.disable(_PACKAGE)

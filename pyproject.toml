@@ -4,7 +4,7 @@ build-backend = "uv_build"
 
 [project]
 name = "enginir"
-version = "1.9.7"
+version = "1.9.8"
 description = "engiNIR: chemometric tools and project-backed workflows for NIR spectra and hyperspectral imaging"
 readme = "README.md"
 authors = [{ name = "Johannes Poms" }]
@@ -21,7 +21,6 @@ dependencies = [
     "pyqtgraph>=0.13",
     "pyqt6>=6.10.2",
     "loguru>=0.7",
-    "qt-material>=2.17",
     "hdf5plugin>=7.0.0",
 ]
 
@@ -63,7 +62,7 @@ enginir-viewer = "enginir.viewer.__main__:main"
 constraint-dependencies = ["pyqt6<6.12"]
 
 [tool.uv-build]
-include = ["src/enginir/_resources/*.ico", "src/enginir/_resources/*.svg", "src/enginir/_resources/icons/*", "src/enginir/_resources/wavelength_tables/*.csv", "src/enginir/viewer/themes/*.xml"]
+include = ["src/enginir/_resources/*.ico", "src/enginir/_resources/*.svg", "src/enginir/_resources/icons/*", "src/enginir/_resources/wavelength_tables/*.csv"]
 
 [tool.ruff]
 line-length = 100
@@ -77,10 +76,7 @@ include = ["src/enginir"]
 exclude = [
     "tests",
     "docs/_build",
-    "docs/superpowers",
-    "notebooks",
     "data",
-    "plan",
     ".venv",
 ]
 # Check against the oldest supported Python, so newer standard-library APIs

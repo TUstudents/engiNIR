@@ -951,3 +951,39 @@ def test_the_settings_of_a_scripted_model_are_shown_and_fitted_unchanged(tmp_pat
     level.setValue(0.905)
     level.stepBy(-3)
     assert level.value() == 0.9
+
+
+def test_auto_says_which_folds_it_makes_for_the_calibration_set(qapp):
+    from enginir import PreprocessingRecipe
+    from enginir.viewer._modeling import FitModelRunDialog
+
+    groups = {"roi": 12, "sample": 7, "target": 4}
+    dlg = FitModelRunDialog([("t1", "Layer")], default_target_id="t1",
+                            recipe=PreprocessingRecipe(), default_signal_unit="Absorbance",
+                            readiness=lambda _t: ("Ready.", True),
+                            fold_counter=lambda _t, group_by: groups[group_by])
+    try:
+        shown = {}
+        for group_by in groups:
+            dlg._group_by_combo.setCurrentIndex(dlg._group_by_combo.findData(group_by))
+            shown[group_by] = dlg._cv_combo.currentText()
+        assert shown == {"roi": "Auto (7 folds)", "sample": "Auto (7 folds)",
+                         "target": "Auto (leave one out, 4 folds)"}
+        assert dlg.cv == "auto"
+    finally:
+        dlg.close()
+
+
+def test_explore_and_fit_name_the_preprocessing_alike(qapp, window):
+    from PyQt6.QtWidgets import QCheckBox, QRadioButton
+
+    window.show_step("model")
+    form = window._modeling_view.fit_form
+    explore = window._eda_view
+    combo = form._filter_combo
+    radio = [button.text() for button in explore._filt_bg.buttons()]
+    assert all(isinstance(button, QRadioButton) for button in explore._filt_bg.buttons())
+    assert radio == [combo.itemText(i) for i in range(combo.count())]
+    assert explore._cb_det.parentWidget().title() == "Baseline"
+    assert {box.text() for box in explore._cb_snv.parentWidget().findChildren(QCheckBox)} == {
+        "SNV", "MSC", "EMSC"}

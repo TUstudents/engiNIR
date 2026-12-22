@@ -1,5 +1,74 @@
 # Changelog
 
+## 1.9.8 (2026-12-22)
+
+The other bugs of the review, the display on small screens and the wording. No
+change of the file format (`enginir-1.7`); stored models predict as before. Two
+contracts name the new rules (`G43`).
+
+**Please check**
+
+- Scripts that call `cross_validate` with `groups`: with groups of unequal size the
+  folds differ from before, and so does the RMSECV (3.7 % in the median of 60
+  synthetic sets, at most 23 %). Pass `cv=GroupKFold(7)` for the former folds.
+- SIMCA and LDA models fitted again on more than 500 spectra: their numbers can
+  differ by about 1e-5 from the first fit, and from now on they repeat exactly.
+- ROIs drawn by hand: their edges are the pixels under the cursor, half a pixel
+  from where earlier versions put them. Stored ROIs do not change.
+
+### Changed
+
+- **`cross_validate` with groups makes the folds of `Project.fit`** (round-robin
+  over the groups), for `cv="auto"` and for a number such as `cv=7`. Both took
+  scikit-learn's `GroupKFold`.
+- Detrend has its own group, Baseline, in Explore as in the Fit settings, and the
+  preprocessing has the same names in both.
+- Properties shows names first and ids last, complete in the tooltip, and times in
+  UTC. It lists retired models.
+- "Auto" in Validation says which folds it makes, for example "Auto (7 folds)".
+- Log files give the time in UTC, marked with a Z.
+- `qt-material` is no longer installed; nothing used it.
+
+### Fixed
+
+- **A click in the right or lower half of a pixel selected the next pixel.** The
+  sensor frame and the spatial profile showed their rows half a pixel off.
+- **Select on plot averaged prediction ROIs too** when they had a value; the fit does
+  not use them.
+- SIMCA and LDA: two equal fits on more than 500 spectra differed slightly
+  (randomized PCA). The PCA is now exact.
+- Project ROIs: with the drive gone, the images were requested without end. An ROI
+  deleted while its image loads no longer raises an error.
+- A name such as "A1²" stopped the ROI table and the project tree with an error.
+- ROI table: with **Only ROIs without a value**, Enter ended the editing. It now
+  opens the next ROI.
+- False-color images of reflectance data had little contrast.
+- Find ROI says when a name does not exist and lists ROIs that share a name with
+  their dataset. It took the first one.
+- The theme chosen under View > Theme was undone by OK in Preferences, and "Follow
+  the system" was ignored at the start. Preferences keeps values it does not list.
+- Propose bands: Esc and closing the window stop the search, like Cancel.
+- Water bands did nothing, without a message, while Exclude held an invalid text.
+- Target value distribution: small values such as 0.01 to 0.05 were one block.
+- After a dataset could not be loaded, the selector named it above the old image.
+- A maximized sensor frame or spatial profile comes back maximized.
+- Predict says when every model is retired, instead of opening the dialog.
+- A damaged part of the viewer's project settings counts as empty; the others stay.
+- `Model.check_file` returns the reason for an unknown wavelength table; it raised
+  `KeyError`.
+- JCAMP-DX: `;` between numbers and numbers packed with `+` and `-` are read.
+- Spectra of negative integers are refused with the reason and what to do.
+- On small screens: legends lay over the data on the Components page and in
+  Prediction per ROI, long values beside the prediction map and the text of the
+  export button were cut, and an empty Explore page showed axes with numbers.
+- The help of the component plot named the wrong color.
+
+### Documentation
+
+- How SIMCA assigns a sample that several classes accept, and that the class models
+  have not been compared with SIMCA 18.
+- "Corrected" instead of "calibrated" where a reference correction is meant.
+
 ## 1.9.7 (2026-12-22)
 
 Bugs found in a review of the whole repository. No change of the file format

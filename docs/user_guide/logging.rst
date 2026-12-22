@@ -72,7 +72,7 @@ Enabling log output
     environment variable is set), ``~/.enginir/enginir.log`` and
     ``enginir/enginir.log`` in the system temporary folder (``/tmp`` on
     Linux and macOS, ``%TEMP%`` on Windows). Files rotate at 10 MB; three old
-    files are kept.
+    files are kept. Times are UTC (``2026-12-22 14:05:07.123Z``).
 ``file_level``
     Minimum level written to the file (default ``"INFO"``).
 ``catch_uncaught``

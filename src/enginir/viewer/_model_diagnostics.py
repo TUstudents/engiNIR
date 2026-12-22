@@ -28,7 +28,7 @@ from ._plot_help import MODEL_PLOT_HELP
 from ._plot_panel import PlotColumn, PlotSpec, PlotTable, RoiPoints, draw_placeholder
 from ._plot_registry import PLOT_SPECS, WORKSPACE_PAGES, register_pages, register_plot
 from ._theme import GUIDE_COLOR, value_colormap
-from ._ui_helpers import is_band_index_axis, style_axes
+from ._ui_helpers import is_band_index_axis, legend_above, style_axes
 
 _EMPTY = "No fitted model diagnostics yet."
 _WORKSPACE = "Model"
@@ -509,13 +509,26 @@ def _render_components(fig: Figure, payload: Any, colors: Mapping[str, str]) -> 
         lines.append(f"noise guard: {_RULE_LABEL_OF.get(str(choice.get('rule')), 'rule')} "
                      f"{rule_choice} → {chosen}")
     lines += _rule_reasons(curve, _n_groups(payload))
+    _headroom(ax, curve, len(lines), fig)
     ax.text(0.97, 0.97, "\n".join(lines), transform=ax.transAxes, ha="right", va="top",
             fontsize=7.5, color=colors["fg"], zorder=5,
             bbox={"facecolor": colors.get("ax_bg", colors["bg"]), "alpha": 0.85,
                   "edgecolor": "none", "pad": 2})
     ax.set_xticks(a)
-    _legend(ax, colors, loc="lower left")
+    legend_above(ax, colors)
     _label(ax, "Number of components", f"Error per ROI{_suffix(_unit(payload))}", colors)
+
+
+def _headroom(ax: Any, curve: Mapping[str, Any], n_lines: int, fig: Figure) -> None:
+    """Raise the upper end until the error bars right of the first components stay below the
+    list of rules (``n_lines``, in the upper right corner)."""
+    top = curve["rmsecv"] + np.nan_to_num(curve.get("rmsecv_se", 0.0))
+    under = top[top.size // 4:]
+    low, high = ax.get_ylim()
+    # The axes take about 0.6 of the figure's height; a line of 7.5 pt needs 9.5 pt.
+    share = min(0.03 + n_lines * 9.5 / (0.6 * 72 * fig.get_figheight()), 0.6)
+    if np.isfinite(under).any():
+        ax.set_ylim(low, max(high, low + (float(np.nanmax(under)) - low) / (1 - share)))
 
 
 _RULE_LABEL_OF = {"one_se": "one SE", "min_rmsecv": "lowest RMSECV (per ROI)", "q2_limit": "Q² limit",
@@ -561,13 +574,13 @@ def _render_r2_q2(fig: Figure, payload: Any, colors: Mapping[str, str]) -> None:
         ax.plot(a, r2y, marker="o", markersize=3, color=colors["accent"], label="R²Y(cum), fit")
     if q2 is not None:
         ax.plot(a, q2, marker="o", markersize=3, linestyle="--", color=colors["series1"],
-                label="Q²(cum), cross-validated")
+                label="Q²(cum), CV")
     if r2y is not None and q2 is not None:  # the gap: what the fit gains over prediction
         ax.fill_between(a, q2, r2y, color=GUIDE_COLOR, alpha=0.18, linewidth=0,
-                        label="gap (over-fit)")
+                        label="gap: over-fit")
     ax.set_xticks(a)
-    _legend(ax, colors, loc="lower right")
-    _label(ax, "Number of components", "Fraction of the target, per ROI", colors)
+    legend_above(ax, colors, ncols=3)
+    _label(ax, "Number of components", "Fraction, per ROI", colors)
 
 
 def _per_component(payload: Mapping[str, Any]) -> dict[str, np.ndarray] | None:
@@ -607,20 +620,16 @@ def _render_per_component(fig: Figure, payload: Any, colors: Mapping[str, str]) 
     if "dw" in each:
         rough = ax.twinx()
         rough.plot(a, each["dw"], color=colors["series3"], marker="o", markersize=3, linewidth=1.0,
-                   label="Durbin–Watson of the weights")
-        rough.set_ylabel("Durbin–Watson (0 smooth, 2 noise)", color=colors["fg"], fontsize=8)
+                   label="Durbin–Watson")  # its meaning is in the plot help
+        rough.set_ylabel("Durbin–Watson", color=colors["fg"], fontsize=8)
         rough.tick_params(colors=colors["fg"], labelsize=7)
         for side in ("top", "left", "bottom"):
             rough.spines[side].set_visible(False)
         handles, labels = ax.get_legend_handles_labels()
         more, more_labels = rough.get_legend_handles_labels()
-        legend = rough.legend(handles + more, labels + more_labels, fontsize=7,
-                              loc="upper center", frameon=True, labelcolor=colors["fg"],
-                              framealpha=0.85)
-        legend.get_frame().set_facecolor(colors.get("ax_bg", colors["bg"]))
-        legend.get_frame().set_edgecolor("none")
+        legend_above(ax, colors, handles=handles + more, labels=labels + more_labels)
     else:
-        _legend(ax, colors, loc="upper right")
+        legend_above(ax, colors)
     ax.set_xticks(a)
     _label(ax, "Component (gray: noise)", "Q²ₐ and ΔR²X", colors)
 
@@ -654,7 +663,7 @@ def _render_r2_pixels(fig: Figure, payload: Any, colors: Mapping[str, str]) -> N
     ax.text(0.97, 0.05, "single pixels are noisy:\nR²Y per pixel stays below the ROI value",
             transform=ax.transAxes, ha="right", va="bottom", fontsize=7, color=colors["fg"])
     ax.set_xticks(a)
-    _legend(ax, colors, loc="center right")
+    legend_above(ax, colors)
     _label(ax, "Number of components", "Fraction, per pixel", colors)
 
 

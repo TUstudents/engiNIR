@@ -788,3 +788,24 @@ def test_the_colour_limits_dialog_takes_what_was_typed(qapp, fitted_tray, monkey
     assert ask("12.3456789; 13") == (12.3456789, 13.0)
     assert ask("") is None
     assert shown[1] == "0.5; 1.2" and shown[4] == "12.3456789; 13"
+
+
+def test_the_legend_of_the_roi_results_covers_no_roi():
+    from matplotlib.figure import Figure
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+
+    from enginir.viewer._predict_dialogs import _render_roi_results
+    from enginir.viewer._theme import panel_colors
+
+    rows = [{"roi_id": f"r{i}", "roi": f"T{i}", "model": "PLS 2 LV", "mean": 9.0 - i, "p05": 8.5 - i,
+             "p95": 9.5 - i, "reference": None, "unusual": i == 0} for i in range(5)]
+    fig = Figure(figsize=(4.5, 1.7))
+    FigureCanvasAgg(fig)
+    _render_roi_results(fig, {"roi_rows": rows}, panel_colors())
+    fig.tight_layout()
+    fig.canvas.draw()
+    ax = fig.axes[0]
+    renderer = fig.canvas.get_renderer()
+    legend = ax.get_legend().get_window_extent(renderer)
+    assert legend.y0 >= ax.get_window_extent(renderer).y1 - 1
+    assert legend.y1 <= fig.bbox.height and legend.x1 <= fig.bbox.width

@@ -157,8 +157,7 @@ class _BasePanelWidget(_PanelBase):
         colors = panel_colors()
         self._ax.clear()
         self._style_ax()
-        self._ax.set_xticks([])
-        self._ax.set_yticks([])
+        self._ax.set_axis_off()  # no frame: it looks like a plot without data
         self._ax.text(
             0.5,
             0.5,

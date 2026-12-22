@@ -162,3 +162,18 @@ def test_the_mouse_picks_the_pixel_under_it_also_right_after_drawing(qapp):
         assert picked == [(3, 2), (30, 15)], "the first click after drawing counts"
     finally:
         canvas.close()
+
+
+def test_the_axes_show_only_with_an_image(qapp):
+    """Without an image they ran from -0.5 to 0.5 (shown as "x0.001") and looked like data."""
+    canvas = FalseColorCanvas()
+
+    def axes() -> list[bool]:
+        return [canvas._plot.getAxis(side).isVisible() for side in ("bottom", "left")]
+
+    canvas.restyle_theme()  # a theme change must not bring them back
+    assert axes() == [False, False] and not canvas._empty.isHidden()
+    canvas.set_image(np.zeros((10, 20, 3), dtype=np.float32))
+    assert axes() == [True, True] and canvas._empty.isHidden()
+    canvas.clear_image()
+    assert axes() == [False, False] and not canvas._empty.isHidden()

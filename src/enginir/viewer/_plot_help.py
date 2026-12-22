@@ -75,7 +75,7 @@ MODEL_PLOT_HELP: dict[str, str] = {
     "model.per_component": (
         "Each component on its own: Q²ₐ (per ROI, how much it improves the prediction; the "
         "dashed line is the limit L of SIMCA's rule R1), ΔR²X (per pixel, the share of the "
-        "spectra it explains) and the Durbin–Watson value of its weights (orange, right axis: "
+        "spectra it explains) and the Durbin–Watson value of its weights (violet, right axis: "
         "0 smooth, 2 noise). Gray components explain under 1 % of the spectra and do not "
         "improve the prediction: noise, which the noise guard drops."),
     "model.r2_pixels": (

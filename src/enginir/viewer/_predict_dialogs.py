@@ -35,7 +35,7 @@ from PyQt6.QtWidgets import (
 
 from ._plot_panel import PlotColumn, PlotSpec, PlotTable, RoiPoints, draw_placeholder
 from ._theme import SERIES, secondary_text_style
-from ._ui_helpers import style_axes, wrap_tooltip
+from ._ui_helpers import legend_above, style_axes, wrap_tooltip
 
 #: "All data files" in the Predict ROIs dialog.
 ALL_FILES = "__all__"
@@ -288,15 +288,8 @@ def _render_roi_results(fig: Figure, payload: Any, colors: Mapping[str, str]
                    linewidths=1.4, zorder=4)
         handles.append(Line2D([], [], marker="o", linestyle="", markerfacecolor="none",
                               markeredgecolor=colors["fg"], markersize=9))
-        labels_.append("unusual spectra: outside the model (more pixels above DCrit than "
-                       "90 % of its calibration ROIs)")
-    # Headroom above the bars for the legend, so it never hides a tablet.
-    low, high = ax.get_ylim()
-    ax.set_ylim(low, high + 0.12 * len(handles) * (high - low))
-    legend = ax.legend(handles, labels_, fontsize=7, loc="upper left", frameon=True,
-                       labelcolor=colors["fg"], framealpha=0.85)
-    legend.get_frame().set_facecolor(colors.get("ax_bg", colors["bg"]))
-    legend.get_frame().set_edgecolor("none")
+        labels_.append("unusual spectra: outside the model")  # the rule is in the plot help
+    legend_above(ax, colors, handles=handles, labels=labels_, ncols=1 if len(handles) < 3 else 2)
     ax.set_xlim(-0.6, len(rois) - 0.4)
     return points
 

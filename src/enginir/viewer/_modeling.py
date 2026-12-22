@@ -6,6 +6,7 @@ import threading
 import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import fields, replace
+from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
@@ -133,9 +134,9 @@ class NewROIDialog(QDialog):
             norm_parts.append("MSC")
         if s.preprocess_emsc:
             norm_parts.append("EMSC")
-        if s.preprocess_detrend:
-            norm_parts.append(f"Detrend(order={s.detrend_order})")
         layout.addRow("Scatter correction:", QLabel(", ".join(norm_parts) or "none"))
+        layout.addRow("Baseline:", QLabel(f"Detrend (order {s.detrend_order})"
+                                          if s.preprocess_detrend else "none"))
         from ._roi_grid import prediction_only_check
 
         self.prediction_check = prediction_only_check(prediction)
@@ -423,6 +424,7 @@ class FitModelRunDialog(QDialog):
         band_source: Callable[[str, str, PreprocessingRecipe], BandSource | None] | None = None,
         band_proposer: Callable[..., ProposalRun | None] | None = None,
         fold_warner: Callable[[str, Any, Any], list[str]] | None = None,
+        fold_counter: Callable[[str, str], int] | None = None,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -432,6 +434,7 @@ class FitModelRunDialog(QDialog):
         self._stored_pixels = 0  # pixels per ROI of the model whose settings are shown
         self._readiness = readiness
         self._fold_warner = fold_warner
+        self._fold_counter = fold_counter
         self._smallest_roi = smallest_roi
         self._band_source = band_source
         self._band_proposer = band_proposer
@@ -490,6 +493,8 @@ class FitModelRunDialog(QDialog):
         self._detrend_order = IntegerSpin(usual=(1, 3))
         self._detrend_order.setRange(0, _LARGEST)
         self._detrend_order.setValue(recipe.detrend_order)
+        for spin in (self._poly_spin, self._detrend_order):
+            spin.setToolTip("Polynomial order")
         for box, value in ((self._snv, recipe.snv), (self._msc, recipe.msc),
                            (self._emsc, recipe.emsc), (self._detrend, recipe.detrend)):
             box.setChecked(value)
@@ -567,7 +572,7 @@ class FitModelRunDialog(QDialog):
         # -- Validation ------------------------------------------------------------------
         form = self._section("validation", "Validation")
         self._cv_combo = QComboBox()
-        self._cv_combo.addItem("Auto (7 folds, or leave one out)", "auto")
+        self._cv_combo.addItem(_auto_folds_label(0), "auto")
         self._cv_combo.setItemData(0, "7 round-robin folds, or leave one out when there are "
                                    "fewer than 7 groups.", Qt.ItemDataRole.ToolTipRole)
         self._cv_combo.addItem("Leave one out", "logo")
@@ -875,6 +880,10 @@ class FitModelRunDialog(QDialog):
         text, ready = ("Define a target first.", False) if target_id is None \
             else self._readiness(str(target_id))
         warning = ""
+        if hasattr(self, "_group_by_combo"):  # what Auto does for this calibration set
+            count = 0 if target_id is None or self._fold_counter is None \
+                else self._fold_counter(str(target_id), self.group_by)
+            self._cv_combo.setItemText(0, _auto_folds_label(count))
         if target_id is not None and self._fold_warner is not None \
                 and hasattr(self, "_group_by_combo"):
             try:
@@ -1183,6 +1192,13 @@ _CV_KINDS = {"RoundRobinGroups": "round-robin", "GroupKFold": "group k-fold",
              "LeaveOneOut": "leave one out"}
 
 
+def _auto_folds_label(n_groups: int) -> str:
+    """What the folds "Auto" are for ``n_groups`` groups of ROIs (0 or 1: not known yet)."""
+    if n_groups < 2:
+        return "Auto (7 folds, or leave one out)"
+    return "Auto (7 folds)" if n_groups >= 7 else f"Auto (leave one out, {n_groups} folds)"
+
+
 def describe_cv(cv_spec: Mapping[str, Any]) -> str:
     """How a model was cross-validated, e.g. ``"7 folds, round-robin over 20 samples"``.
 
@@ -1463,6 +1479,7 @@ class ModelingView(QWidget):
             band_source=self._band_source,
             band_proposer=self._band_proposer,
             fold_warner=self._dialog_fold_warnings,
+            fold_counter=self._dialog_fold_groups,
             parent=self,
         )
 
@@ -2004,10 +2021,24 @@ class ModelingView(QWidget):
 
     def _dialog_fold_warnings(self, target_id: str, fit_spec: Any, cv: Any) -> list[str]:
         """Fold warnings for the fit dialog: all ROIs with a value for the target."""
-        roi_ids = [roi_id for roi_id, roi in self.project_state.rois.items()
-                   if (roi_id, target_id) in self.project_state.target_assignments
-                   and roi.job != "prediction"]
-        return self._predicted_warnings(roi_ids, target_id, fit_spec, cv)
+        return self._predicted_warnings(self._calibration_roi_ids(target_id), target_id,
+                                        fit_spec, cv)
+
+    def _dialog_fold_groups(self, target_id: str, group_by: str) -> int:
+        """How many groups of ROIs the validation holds out, one after another."""
+        from ..modeling._service import fold_groups
+
+        calibration: Any = SimpleNamespace(roi_ids=self._calibration_roi_ids(target_id),
+                                           target_id=target_id)
+        state = self.project_state
+        return len(set(fold_groups(group_by, calibration, state.rois,
+                                   state.target_assignments).tolist()))
+
+    def _calibration_roi_ids(self, target_id: str) -> list[str]:
+        """The ROIs a model of ``target_id`` is fitted to."""
+        return [roi_id for roi_id, roi in self.project_state.rois.items()
+                if (roi_id, target_id) in self.project_state.target_assignments
+                and roi.job != "prediction"]
 
     def _sample_set_label(self, sample_set: SampleSet) -> str:
         """``"20 ROIs, SNV"``: the ROI count and the recipe (ids stay in tooltips and exports)."""

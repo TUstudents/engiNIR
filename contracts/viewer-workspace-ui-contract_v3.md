@@ -212,7 +212,10 @@ Required object groups (engiNIR 1.6), each with its count:
 
 Minimum required behavior:
 
-- selecting an object shows it in `Properties`, the dock below the browser
+- selecting an object shows it in `Properties`, the dock below the browser:
+  names first, ids last, and the ids complete in its tooltip; a section
+  shows the number and the first names of its objects, active and retired
+  models apart (engiNIR 1.9.8)
 - the project itself shows its file format and software: `FileSchemaVersion`,
   `FileCreator`, `FileWriter`, `created_at` and `updated_at`
 - every time the viewer shows is UTC, as stored, and says so
@@ -650,7 +653,8 @@ Required controls:
   cross-validation and which
   ROIs are held out together (each
   ROI, same sample label, same target value;
-  `sample-set-model-run-contract_v3.md` §4.1), and a Fitting group: pixels
+  `sample-set-model-run-contract_v3.md` §4.1; "Auto" names the folds it
+  makes for the calibration set, e.g. "Auto (7 folds)"), and a Fitting group: pixels
   per ROI with seed (at most the smallest calibration ROI with a value), X and Y scaling
   (Y for PLS only), and DModX pixel exclusion with level, rounds, the
   largest share per ROI and unweighted or modeling-power weighted
@@ -980,6 +984,11 @@ Must prioritize:
 - spatial profile
 - histogram
 
+The preprocessing has the same names and groups in Explore and in the Fit
+settings: Smoothing and derivatives, Scatter correction (SNV, MSC, EMSC),
+Baseline (Detrend) (engiNIR 1.9.8). An ROI tile whose pixels cannot be read
+is tried once each time Project ROIs is opened, with one message.
+
 ### Model
 
 Must prioritize:
@@ -1022,6 +1031,12 @@ Each plot is shown in its own plot panel with a header. The header contains:
   Model diagnostics (`model-workspace-diagnostics-contract_v3.md`)
 - a maximize/restore control
 - an export menu
+
+### Legends and empty plots
+
+- a legend or a list of values covers no data and is not cut off at
+  1536 × 864
+- a panel without data shows a sentence, no axes (engiNIR 1.9.8)
 
 ### Maximize
 

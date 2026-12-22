@@ -20,7 +20,7 @@ from matplotlib.patches import Rectangle
 from pyqtgraph.GraphicsScene import GraphicsScene
 from pyqtgraph.graphicsItems.PlotItem import PlotItem
 from pyqtgraph.graphicsItems.ViewBox.ViewBox import ViewBox
-from PyQt6.QtWidgets import QWidget, QVBoxLayout
+from PyQt6.QtWidgets import QLabel, QWidget, QVBoxLayout
 from PyQt6.QtCore import QEvent, QObject, Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QKeyEvent
 from PyQt6.QtWidgets import QGraphicsRectItem, QGraphicsSceneMouseEvent
@@ -119,6 +119,13 @@ class FalseColorCanvas(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self._gw)
+        #: Shown instead of axes while there is no image.
+        self._empty = QLabel("No image", self._gw)
+        self._empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._empty.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        over = QVBoxLayout(self._gw)
+        over.addWidget(self._empty)
+        self._show_axes(False)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.restyle_theme()
 
@@ -162,16 +169,24 @@ class FalseColorCanvas(QWidget):
         img = (self._rgb * 255).astype(np.uint8)
         self._image_item.setImage(img)
         self._image_shape = (int(img.shape[0]), int(img.shape[1]))
+        self._show_axes(True)
         self.reset_view()
 
     def clear_image(self) -> None:
         """Clear the current image and disable image-space interaction."""
+        self._show_axes(False)
         self._image_item.clear()
         self._image_shape = None
         self._rgb = None
         self._vline.setVisible(False)
         self._hline.setVisible(False)
         self._clear_roi_preview()
+
+    def _show_axes(self, shown: bool) -> None:
+        """Axes without an image run from -0.5 to 0.5 and look like data."""
+        self._plot.showAxis("bottom", shown)
+        self._plot.showAxis("left", shown)
+        self._empty.setVisible(not shown)
 
     def set_crosshair(self, frame: int, row: int) -> None:
         """Move crosshair to *(frame, row)* and make it visible."""
@@ -452,8 +467,9 @@ class FalseColorCanvas(QWidget):
             entry.text.fill = pg.mkBrush(self._label_fill())
             entry.text.setColor(self._roi_color(selected=roi_id == self._selected_roi_id))
         self._gw.setBackground(colors["bg"])
-        self._plot.setLabel("bottom", "Frame", color=colors["fg"])
-        self._plot.setLabel("left", "Row", color=colors["fg"])
+        self._empty.setStyleSheet(f"color: {colors['fg']}; background: transparent;")
+        self._plot.getAxis("bottom").setLabel("Frame", color=colors["fg"])
+        self._plot.getAxis("left").setLabel("Row", color=colors["fg"])  # PlotItem.setLabel shows the axis
         axis_color = QColor(colors["fg"])
         axis_color.setAlpha(160)
         axis_pen = pg.mkPen(axis_color)

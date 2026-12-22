@@ -104,7 +104,8 @@ Preprocessing
       ``PreprocessingRecipe``.
 
    Scatter correction
-      SNV, MSC, EMSC and Detrend (Rinnan et al., 2009). "Normalization"
+      SNV, MSC and EMSC. Rinnan et al. (2009) count Detrend here too;
+      engiNIR shows it under Baseline. "Normalization"
       means scaling to a unit norm, or SIMCA's normalized DModX.
 
    Smoothing and derivatives

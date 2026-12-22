@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import numpy as np
@@ -74,7 +75,7 @@ def test_enable_logging_routes_enginir_records_once_and_keeps_host_output(tmp_pa
         get_logger("enginir.probe").warning("warning probe")
         logger.info("host message")
         """,
-        tmp_path,
+        tmp_path, TZ="JST-9",
     )
     assert result.returncode == 0, result.stderr
     assert result.stderr.count("warning probe") == 1
@@ -82,6 +83,8 @@ def test_enable_logging_routes_enginir_records_once_and_keeps_host_output(tmp_pa
     assert result.stderr.count("host message") == 1
     written = log_file.read_text(encoding="utf-8")
     assert "info probe" in written and "warning probe" in written
+    stamp = datetime.strptime(written.split(" | ")[0], "%Y-%m-%d %H:%M:%S.%fZ")
+    assert abs(datetime.now(UTC).replace(tzinfo=None) - stamp) < timedelta(minutes=5), "in UTC"
     assert "host message" not in written
 
 

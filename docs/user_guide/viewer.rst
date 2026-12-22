@@ -91,7 +91,8 @@ From top to bottom:
 - **Left:** the **Project** tree (datasets, reference corrections, ROIs,
   targets, values, models, predictions, each with the number of its objects)
   above **Properties** of the selected item, as a table. Items show their
-  names, sorted; the id of an object is in its tooltip and in Properties.
+  names, sorted; the id of an object is in its tooltip and at the end of
+  Properties, whose tooltip shows long ids in full.
 - **Middle:** the pages of the step. In Model the fit summary starts with
   the **verdict** of the shown model (good, usable with care, not usable);
   its tooltip gives the reason, and the Checks tab lists what to act on,
@@ -220,14 +221,15 @@ The controls set what the panels show:
   The window goes up to the dataset's band count. If the preprocessing
   does not fit the shown dataset (a band range outside its wavelengths, for
   example), the frame is shown without it and the panel says why.
-- **Scatter correction**: SNV, MSC, EMSC and detrending, combinable.
+- **Scatter correction**: SNV, MSC and EMSC, combinable.
+- **Baseline**: Detrend, with its polynomial order.
 - **Axis**: wavelength or band index; pixels or millimeters.
 
 The preprocessing and the axis settings stay when you show another dataset.
 
 Processing is always applied in the same order as in model calibration: signal
 conversion, then smoothing and derivatives, then scatter correction (SNV, MSC,
-EMSC, detrend).
+EMSC) and detrend.
 AsLS baseline correction, which comes before smoothing and derivatives, is available in
 scripts only (:class:`~enginir.preprocessing.PreprocessingRecipe`); a model
 fitted with it shows "AsLS" in its name, and **Load Model Settings** keeps it.
@@ -466,8 +468,9 @@ with nested validation and take its ranges (:doc:`band_selection`); the
 Explore preview then shows the left-out bands as missing. **Components** takes a number, or **Auto**
 to choose it from the component curve by a rule (one SE by default; also
 lowest RMSECV (per ROI), Q² limit, F-test and Q² with look-ahead) with **Drop noise components**
-(the noise guard, on by default; see :doc:`fit_specification`). The
-Validation part warns when the validation would be optimistic, for example when the ROIs of a
+(the noise guard, on by default; see :doc:`fit_specification`). In the
+Validation part, **Auto** names the folds it makes for this calibration set. It
+warns when the validation would be optimistic, for example when the ROIs of a
 scan share one value but are held out in different folds. The
 **Fitting** part sets how the
 model is fitted: the same number of pixels from every ROI (at most the

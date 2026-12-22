@@ -262,6 +262,20 @@ class _ColumnScrollArea(QScrollArea):
             content.setFixedWidth(viewport.width())
 
 
+def _text_column(panel: QWidget) -> QScrollArea:
+    """The values beside the plots, scrolling: with less height than their wrapped lines
+    need, Qt cuts the text at the top and the bottom."""
+    scroll = _ColumnScrollArea()
+    scroll.setObjectName("TextColumn")
+    scroll.setWidgetResizable(True)
+    scroll.setFrameShape(QFrame.Shape.NoFrame)
+    scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+    scroll.setMinimumWidth(260)
+    scroll.setMaximumWidth(360)
+    scroll.setWidget(panel)
+    return scroll
+
+
 class LogPanel(QWidget):
     """Scrollable read-only log viewer.  Receives loguru messages via a
     custom sink connected through a thread-safe Qt signal."""
@@ -461,6 +475,7 @@ class HSIViewer(QMainWindow):
         # Spatial profile (value x row) beside the image share its row axis, so one
         # row lines up in all three (user decision 2026-11-16; they were docks
         # between the page and the settings before).
+        self._canvas._empty.setText("No dataset attached")  # as the panels beside it
         self._sensor = SensorPanel(self.state)
         self._spatial = SpatialProfilePanel(self.state)
         self._sensor.link_rows(self._canvas.view_box)
@@ -620,8 +635,6 @@ class HSIViewer(QMainWindow):
 
         self._model_text_panel = QWidget()
         self._model_text_panel.setObjectName("ModelDiagnosticsTextPanel")
-        self._model_text_panel.setMinimumWidth(260)
-        self._model_text_panel.setMaximumWidth(360)
         text_layout = QVBoxLayout(self._model_text_panel)
         text_layout.setContentsMargins(0, 0, 0, 0)
         text_layout.setSpacing(8)
@@ -693,7 +706,7 @@ class HSIViewer(QMainWindow):
         text_layout.addStretch(1)
 
         self._model_workspace_splitter.addWidget(self._model_diagnostics_widget)
-        self._model_workspace_splitter.addWidget(self._model_text_panel)
+        self._model_workspace_splitter.addWidget(_text_column(self._model_text_panel))
         self._model_workspace_splitter.setStretchFactor(0, 5)
         self._model_workspace_splitter.setStretchFactor(1, 1)
         self._model_workspace_splitter.setSizes([900, 300])
@@ -741,8 +754,6 @@ class HSIViewer(QMainWindow):
 
         self._predict_text_panel = QWidget()
         self._predict_text_panel.setObjectName("PredictionResultsTextPanel")
-        self._predict_text_panel.setMinimumWidth(260)
-        self._predict_text_panel.setMaximumWidth(360)
         predict_text_layout = QVBoxLayout(self._predict_text_panel)
         predict_text_layout.setContentsMargins(0, 0, 0, 0)
         predict_text_layout.setSpacing(8)
@@ -800,7 +811,7 @@ class HSIViewer(QMainWindow):
         predict_text_layout.addStretch(1)
 
         self._predict_workspace_splitter.addWidget(self._predict_graph_panel)
-        self._predict_workspace_splitter.addWidget(self._predict_text_panel)
+        self._predict_workspace_splitter.addWidget(_text_column(self._predict_text_panel))
         self._predict_workspace_splitter.setStretchFactor(0, 5)
         self._predict_workspace_splitter.setStretchFactor(1, 1)
         self._predict_workspace_splitter.setSizes([900, 300])
@@ -3217,16 +3228,16 @@ class HSIViewer(QMainWindow):
 
         state = self.project_state
         if not state.datasets:
-            QMessageBox.information(self, "Name dataset", "The project has no dataset.")
+            QMessageBox.information(self, "Rename dataset", "The project has no dataset.")
             return False
         if dataset_id is None:
-            dataset_id = self._choose_dataset("Name dataset", "Dataset:", list(state.datasets),
+            dataset_id = self._choose_dataset("Rename dataset", "Dataset:", list(state.datasets),
                                               self._eda_view.shown_dataset_id())
             if dataset_id is None:
                 return False
         ref = state.datasets[dataset_id]
         name, ok = QInputDialog.getText(
-            self, "Name dataset",
+            self, "Rename dataset",
             f"Name of {os.path.basename(ref.source_path)} (empty: the file name):",
             text=ref.label)
         if not ok:

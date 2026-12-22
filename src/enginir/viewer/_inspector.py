@@ -18,9 +18,10 @@ from .._logging import get_logger
 from ..io.project_store import load_model_run_artifact_refs
 from ..modeling import stored_hyperparameters
 from ..project import ModelRun
+from ._browser import correction_text
 from ._state import ProjectState
 from ._theme import tokens
-from ._ui_helpers import utc_time
+from ._ui_helpers import natural_key, utc_time, with_unit
 
 __all__ = ["ProjectInspector", "fit_summary"]
 
@@ -140,20 +141,6 @@ class _PropertiesLabel(QLabel):
 class ProjectInspector(QWidget):
     """Simple selection-driven inspector for project browser objects."""
 
-    _SECTION_ENTRIES = {
-        "datasets": lambda state: sorted(state.datasets),
-        "reference_corrections": lambda state: sorted(state.reference_corrections),
-        "rois": lambda state: sorted(state.rois),
-        "targets": lambda state: sorted(state.targets),
-        "target_assignments": lambda state: sorted(
-            f"{target_id}->{roi_id}" for roi_id, target_id in state.target_assignments
-        ),
-        "sample_sets": lambda state: sorted(state.sample_sets),
-        "signal_domains": lambda state: sorted(state.signal_domains),
-        "model_runs": lambda state: sorted(state.model_runs),
-        "predictions": lambda state: sorted(state.predictions),
-    }
-
     def __init__(self, project_state: ProjectState, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.project_state = project_state
@@ -176,7 +163,7 @@ class ProjectInspector(QWidget):
         content_layout.setContentsMargins(8, 6, 4, 6)
         content_layout.setSpacing(6)
 
-        self.title_label = QLabel("Inspector")
+        self.title_label = QLabel("Properties")
         self.title_label.setObjectName("PropertiesTitle")
         self.title_label.setWordWrap(True)
         self.body_label = _PropertiesLabel("Select a project object to inspect details.")
@@ -194,22 +181,27 @@ class ProjectInspector(QWidget):
         """The project's file format and software, or a hint when no project is open."""
         meta = self.project_state.project_meta
         if self.project_state.project_path is None or not meta:
-            self.title_label.setText("Inspector")
-            self.body_label.setText("Select a project object to inspect details.")
+            self._show("Properties", ["Select a project object to inspect details."])
             return
-        self.title_label.setText(f"Project {Path(self.project_state.project_path).name}")
-        self.body_label.setText("\n".join([
+        self._show(f"Project {Path(self.project_state.project_path).name}", [
             f"File format: {meta.get('FileSchemaVersion', '–')}",
             f"Created by: {meta.get('FileCreator', '–')}, {utc_time(meta.get('created_at'))}",
             f"Last written by: {meta.get('FileWriter', '–')}, "
             f"{utc_time(meta.get('updated_at'))}",
             "",
             "Select a project object to inspect details.",
-        ]))
+        ])
 
     def show_workspace_summary(self, title: str, lines: list[str]) -> None:
+        self._show(title, lines)
+
+    def _show(self, title: str, lines: list[str], *ids: tuple[str, str | None]) -> None:
+        """The title and the lines, then the ids: complete in the tooltip, since the
+        panel is narrower than most of them."""
+        named = [f"{key}: {value}" for key, value in ids if value]
         self.title_label.setText(title)
-        self.body_label.setText("\n".join(lines))
+        self.body_label.setText("\n".join([*lines, *named]))
+        self.body_label.setToolTip("\n".join(named))
 
     def show_item(self, payload: dict[str, str] | None) -> None:
         if not payload:
@@ -242,189 +234,170 @@ class ProjectInspector(QWidget):
         }
 
     def _show_section(self, section_id: str, label: str) -> None:
-        entry_loader = self._SECTION_ENTRIES.get(section_id)
-        if entry_loader is None:
+        names = self._section_names(section_id)
+        if names is None:
             self.show_default()
             return
-        entries = entry_loader(self.project_state)
+        self._show(label, [f"Count: {len(names)}",
+                           "First: " + (", ".join(names[:3]) if names else "none")])
 
-        preview = ", ".join(entries[:3]) if entries else "none"
-        self.title_label.setText(label)
-        self.body_label.setText(
-            "\n".join(
-                [
-                    f"Count: {len(entries)}",
-                    f"Preview: {preview}",
-                ]
-            )
-        )
+    def _section_names(self, section_id: str) -> list[str] | None:
+        """The names the project tree shows in a section; ``None`` for an unknown section."""
+        state = self.project_state
+        names: dict[str, Callable[[], list[str]]] = {
+            "datasets": lambda: [state.data_file_label(d) for d in state.datasets],
+            "reference_corrections": lambda: [
+                f"{state.data_file_label(c.dataset_id)}: {correction_text(c)}"
+                for c in state.reference_corrections.values()],
+            "rois": lambda: [self._roi_name(roi_id) for roi_id in state.rois],
+            "targets": lambda: [with_unit(t.name, t.unit) for t in state.targets.values()],
+            "target_assignments": lambda: [
+                f"{self._roi_name(a.roi_id)}: {self._target_name(a.target_id)} = {a.value:.4g}"
+                for a in state.target_assignments.values()],
+            "model_runs": lambda: [self._model_name(r) for r in state.model_runs.values()
+                                   if not r.retired_at],
+            "retired_models": lambda: [self._model_name(r) for r in state.model_runs.values()
+                                       if r.retired_at],
+            "predictions": lambda: [self._model_name(p.prediction_run.model_run_id)
+                                    for p in state.predictions.values()],
+        }
+        return sorted(names[section_id](), key=natural_key) if section_id in names else None
+
+    def _roi_name(self, roi_id: str) -> str:
+        roi = self.project_state.rois.get(roi_id)
+        return roi.name if roi is not None and roi.name else roi_id
+
+    def _target_name(self, target_id: str) -> str:
+        target = self.project_state.targets.get(target_id)
+        return target.name if target is not None else target_id
+
+    def _model_name(self, model: ModelRun | str) -> str:
+        run = self.project_state.model_runs.get(model) if isinstance(model, str) else model
+        if run is None:
+            return str(model)
+        return run.name or f"{run.model_type} model"
 
     def _show_dataset(self, dataset_id: str) -> None:
         dataset = self.project_state.datasets.get(dataset_id)
         if dataset is None:
             self.show_default()
             return
-        self.title_label.setText("Dataset")
-        self.body_label.setText(
-            "\n".join(
-                [
-                    f"ID: {dataset.dataset_id}",
-                    f"Path: {Path(dataset.source_path).name if dataset.source_path else 'none'}",
-                    f"Format: {dataset.source_format}",
-                    f"Modality: {dataset.source_modality}",
-                    f"Cube shape: {dataset.cube_shape}",
-                    f"Bands: {dataset.n_bands}",
-                    f"Binning: {binning_text(dataset.binning)}",
-                ]
-            )
-        )
+        self._show("Dataset", [
+            f"Name: {self.project_state.data_file_label(dataset_id)}",
+            f"File: {Path(dataset.source_path).name if dataset.source_path else 'none'}",
+            f"Format: {dataset.source_format}",
+            f"Modality: {dataset.source_modality}",
+            f"Cube shape: {dataset.cube_shape}",
+            f"Bands: {dataset.n_bands}",
+            f"Binning: {binning_text(dataset.binning)}",
+        ], ("ID", dataset.dataset_id))
 
     def _show_reference_correction(self, reference_correction_id: str) -> None:
-        reference_correction = self.project_state.reference_corrections.get(reference_correction_id)
-        if reference_correction is None:
+        correction = self.project_state.reference_corrections.get(reference_correction_id)
+        if correction is None:
             self.show_default()
             return
-        self.title_label.setText("Reference correction")
-        self.body_label.setText(
-            "\n".join(
-                [
-                    f"ID: {reference_correction.reference_correction_id}",
-                    f"Dataset: {reference_correction.dataset_id}",
-                    f"Mode: {_CORRECTION_MODES.get(reference_correction.mode, reference_correction.mode)}",
-                    f"Output unit: {reference_correction.output_signal_unit}",
-                    f"Has dark context: {reference_correction.dark_ref_source is not None or reference_correction.dark_ref_data is not None or reference_correction.black_level is not None}",
-                    f"Has white context: {reference_correction.white_ref_source is not None or reference_correction.white_ref_data is not None or reference_correction.white_level is not None}",
-                ]
-            )
-        )
+        dark = (correction.dark_ref_source, correction.dark_ref_data, correction.black_level)
+        white = (correction.white_ref_source, correction.white_ref_data, correction.white_level)
+
+        def given(values: tuple[Any, ...]) -> str:
+            return "yes" if any(value is not None for value in values) else "no"
+
+        self._show("Reference correction", [
+            f"Dataset: {self.project_state.data_file_label(correction.dataset_id)}",
+            f"Mode: {_CORRECTION_MODES.get(correction.mode, correction.mode)}",
+            f"Output unit: {correction.output_signal_unit}",
+            f"Dark: {given(dark)}",
+            f"White: {given(white)}",
+        ], ("ID", correction.reference_correction_id), ("Dataset ID", correction.dataset_id))
 
     def _show_roi(self, roi_id: str) -> None:
         roi = self.project_state.rois.get(roi_id)
         if roi is None:
             self.show_default()
             return
-        self.title_label.setText("ROI")
-        assignment_lines: list[str] = []
-        for (assigned_roi_id, target_id), assignment in sorted(
-            self.project_state.target_assignments.items()
-        ):
-            if assigned_roi_id != roi_id:
-                continue
-            target = self.project_state.targets.get(target_id)
-            target_label = target.name if target is not None else target_id
-            assignment_lines.append(f"{target_label}: {assignment.value:.4g}")
-        if not assignment_lines:
-            assignment_text = "none"
-        else:
-            assignment_text = "; ".join(assignment_lines[:3])
-        self.body_label.setText(
-            "\n".join(
-                [
-                    f"ID: {roi.roi_id}",
-                    f"Name: {roi.name or 'unnamed'}",
-                    f"Dataset: {self.project_state.data_file_label(roi.dataset_id)}",
-                    f"Dataset ID: {roi.dataset_id}",
-                    f"Reference correction ID: {roi.reference_correction_id}",
-                    f"Pixels: {roi.n_pixels}",
-                    f"Bounds: {roi.spatial_bounds}",
-                    f"Target assignments: {assignment_text}",
-                ]
-            )
-        )
+        values = [f"{self._target_name(target_id)} = {assignment.value:.4g}"
+                  for (assigned_roi_id, target_id), assignment
+                  in sorted(self.project_state.target_assignments.items())
+                  if assigned_roi_id == roi_id]
+        self._show("ROI", [
+            f"Name: {roi.name or 'unnamed'}",
+            f"Dataset: {self.project_state.data_file_label(roi.dataset_id)}",
+            f"Pixels: {roi.n_pixels}",
+            f"Bounds: {roi.spatial_bounds}",
+            f"Target values: {'; '.join(values) or 'none'}",
+        ], ("ID", roi.roi_id), ("Dataset ID", roi.dataset_id),
+            ("Reference correction ID", roi.reference_correction_id))
 
     def _show_target(self, target_id: str) -> None:
         target = self.project_state.targets.get(target_id)
         if target is None:
             self.show_default()
             return
-        assignments = [
-            assignment
-            for assignment in self.project_state.target_assignments.values()
-            if assignment.target_id == target_id
-        ]
-        self.title_label.setText("Target")
-        self.body_label.setText(
-            "\n".join(
-                [
-                    f"ID: {target.target_id}",
-                    f"Name: {target.name}",
-                    f"Unit: {target.unit}",
-                    f"Value type: {target.value_type}",
-                    f"Missing policy: {target.missing_value_policy}",
-                    f"Assignments: {len(assignments)}",
-                ]
-            )
-        )
+        n_values = sum(assignment.target_id == target_id
+                       for assignment in self.project_state.target_assignments.values())
+        self._show("Target", [
+            f"Name: {target.name}",
+            f"Unit: {target.unit}",
+            f"Value type: {target.value_type}",
+            f"Missing policy: {target.missing_value_policy}",
+            f"Target values: {n_values}",
+        ], ("ID", target.target_id))
 
     def _show_sample_set(self, sample_set_id: str) -> None:
         sample_set = self.project_state.sample_sets.get(sample_set_id)
         if sample_set is None:
             self.show_default()
             return
-        self.title_label.setText("Calibration set")
-        self.body_label.setText(
-            "\n".join(
-                [
-                    f"ID: {sample_set.sample_set_id}",
-                    f"Target: {sample_set.target_id}",
-                    f"Preprocessing recipe: {sample_set.preprocessing_recipe_id}",
-                    f"Datasets: {', '.join(sample_set.dataset_ids)}",
-                    f"ROIs: {len(sample_set.roi_ids)}",
-                    f"Fitted on: {_FITTED_ON.get(sample_set.observation_unit, sample_set.observation_unit)}",
-                    f"Validation unit: {sample_set.validation_unit}",
-                ]
-            )
-        )
+        datasets = [self.project_state.data_file_label(d) for d in sample_set.dataset_ids]
+        self._show("Calibration set", [
+            f"Target: {self._target_name(sample_set.target_id)}",
+            f"Datasets: {', '.join(datasets)}",
+            f"ROIs: {len(sample_set.roi_ids)}",
+            f"Fitted on: {_FITTED_ON.get(sample_set.observation_unit, sample_set.observation_unit)}",
+            f"Validation unit: {sample_set.validation_unit}",
+        ], ("ID", sample_set.sample_set_id), ("Recipe ID", sample_set.preprocessing_recipe_id))
 
     def _show_signal_domain(self, signal_domain_id: str) -> None:
         signal_domain = self.project_state.signal_domains.get(signal_domain_id)
         if signal_domain is None:
             self.show_default()
             return
-        self.title_label.setText("Input contract")
-        self.body_label.setText(
-            "\n".join(
-                [
-                    f"ID: {signal_domain.signal_domain_id}",
-                    f"Input: {signal_domain.input_format} | {signal_domain.source_modality}",
-                    f"Signal unit: {signal_domain.required_signal_unit}",
-                    f"Reference correction: {_CORRECTION_MODES.get(signal_domain.required_correction_mode, signal_domain.required_correction_mode)}",
-                    f"Requires refs: dark={signal_domain.requires_dark_ref}, white={signal_domain.requires_white_ref}",
-                    f"Corrected input allowed: {signal_domain.corrected_input_allowed}",
-                    f"Bands: {signal_domain.n_bands}",
-                    f"Binning: {binning_text(signal_domain.binning)}",
-                    f"Band mapping: {signal_domain.band_mapping_policy}",
-                ]
-            )
-        )
+        correction = signal_domain.required_correction_mode
+        self._show("Input contract", [
+            f"Input: {signal_domain.input_format} | {signal_domain.source_modality}",
+            f"Signal unit: {signal_domain.required_signal_unit}",
+            f"Reference correction: {_CORRECTION_MODES.get(correction, correction)}",
+            f"Requires refs: dark={signal_domain.requires_dark_ref}, "
+            f"white={signal_domain.requires_white_ref}",
+            f"Corrected input allowed: {signal_domain.corrected_input_allowed}",
+            f"Bands: {signal_domain.n_bands}",
+            f"Binning: {binning_text(signal_domain.binning)}",
+            f"Band mapping: {signal_domain.band_mapping_policy}",
+        ], ("ID", signal_domain.signal_domain_id))
 
     def _show_model_run(self, model_run_id: str) -> None:
         model_run = self.project_state.model_runs.get(model_run_id)
         if model_run is None:
             self.show_default()
             return
-        self.title_label.setText("Retired model" if model_run.retired_at else "Model")
-        retired = ([f"Retired: {model_run.retired_at} (engiNIR {model_run.retired_enginir})",
+        retired = ([f"Retired: {utc_time(model_run.retired_at)} "
+                    f"(engiNIR {model_run.retired_enginir})",
                     f"Reason: {model_run.retired_reason or 'none given'}",
                     "Kept: the predictive core and the metrics; the per-pixel diagnostics "
                     "were deleted. Refit for a new model."]
                    if model_run.retired_at else [])
-        self.body_label.setText(
-            "\n".join(
-                [
-                    *retired,
-                    f"ID: {model_run.model_run_id}",
-                    f"Type: {model_run.model_type}",
-                    f"Calibration set: {model_run.sample_set_id}",
-                    f"Input contract: {model_run.signal_domain_id}",
-                    f"CV: {model_run.cv_spec}",
-                    *fit_summary(model_run, {r: roi.name for r, roi in
-                                             self.project_state.rois.items()},
-                                 self._exclusion_of(model_run)),
-                    f"Metrics: {model_run.metrics or 'none'}",
-                ]
-            )
-        )
+        self._show("Retired model" if model_run.retired_at else "Model", [
+            f"Name: {self._model_name(model_run)}",
+            *retired,
+            f"Type: {model_run.model_type}",
+            f"Fitted: {utc_time(model_run.created_at)}",
+            f"Fitted to: {model_run.metrics.get('n_rois', '–')} ROIs, "
+            f"{model_run.metrics.get('n_pixels', '–')} pixels",
+            *fit_summary(model_run, {r: roi.name for r, roi in self.project_state.rois.items()},
+                         self._exclusion_of(model_run)),
+        ], ("ID", model_run.model_run_id), ("Calibration set ID", model_run.sample_set_id),
+            ("Input contract ID", model_run.signal_domain_id))
 
     def _exclusion_of(self, model_run: ModelRun) -> dict[str, Any] | None:
         """The run's stored exclusion arrays, read on demand (``None`` without exclusion)."""
@@ -449,14 +422,13 @@ class ProjectInspector(QWidget):
         shape = run.artifact_refs.get("spatial_shape", run.artifact_refs.get("spatial_map_shape"))
         map_shape = ("none" if shape is None
                      else " x ".join(str(int(v)) for v in np.asarray(shape).tolist()))
-        model_run = self.project_state.model_runs.get(run.model_run_id)
         summary = result.diagnostics or {}
         lines = [
             "Not stored: predictions live in this session only.",
             f"Dataset file: {result.dataset.source_path}",
             f"Reference correction: {_CORRECTION_MODES.get(result.reference_correction.mode, result.reference_correction.mode)}"
             f" -> {result.reference_correction.output_signal_unit}",
-            f"Model: {model_run.name if model_run is not None and model_run.name else run.model_run_id}",
+            f"Model: {self._model_name(run.model_run_id)}",
             f"Spatial map: {map_shape}",
         ]
         if summary:
@@ -468,8 +440,7 @@ class ProjectInspector(QWidget):
                          f"above T²Crit: {share('share_above_t2crit')}")
         else:
             lines.append("DModXPS and T²PS: not available")
-        self.title_label.setText("Prediction")
-        self.body_label.setText("\n".join(lines))
+        self._show("Prediction", lines, ("ID", prediction_id), ("Model ID", run.model_run_id))
 
     def _show_target_assignment(self, payload: dict[str, str]) -> None:
         roi_id = str(payload.get("roi_id", ""))
@@ -478,16 +449,9 @@ class ProjectInspector(QWidget):
         if assignment is None:
             self.show_default()
             return
-        roi = self.project_state.rois.get(roi_id)
-        target = self.project_state.targets.get(target_id)
-        self.title_label.setText("Target value")
-        self.body_label.setText(
-            "\n".join(
-                [
-                    f"Target: {target.name if target is not None else target_id}",
-                    f"ROI: {roi.name if roi is not None and roi.name else roi_id} [{roi_id}]",
-                    f"Value: {assignment.value:.4g}",
-                    f"Assigned at: {assignment.assigned_at}",
-                ]
-            )
-        )
+        self._show("Target value", [
+            f"Target: {self._target_name(target_id)}",
+            f"ROI: {self._roi_name(roi_id)}",
+            f"Value: {assignment.value:.4g}",
+            f"Assigned: {utc_time(assignment.assigned_at)}",
+        ], ("ROI ID", roi_id), ("Target ID", target_id))

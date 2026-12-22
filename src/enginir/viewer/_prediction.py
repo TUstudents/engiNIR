@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import textwrap
 import warnings
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -1138,8 +1139,10 @@ def _histogram_render(fig: Figure, payload: Any, colors: Any) -> None:
     outside = sum(int(np.sum((values < edges[0]) | (values > edges[-1])))
                   for _name, values in series)
     title = str(payload.get("pixels", "shown map"))
-    ax.set_title(title + (f"; {outside} outside the axis" if outside else ""), fontsize=7,
-                 color=colors["fg"], loc="left", wrap=True)
+    title += f"; {outside} outside the axis" if outside else ""
+    # Lines of its own: the margins leave room for them, not for matplotlib's wrapping.
+    ax.set_title(textwrap.fill(title, max(24, int(fig.get_figwidth() * 13))), fontsize=7,
+                 color=colors["fg"], loc="left")
     if len(series) > 1:
         ax.legend(fontsize=7, labelcolor=colors["fg"], frameon=False)
 
