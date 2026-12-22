@@ -74,10 +74,6 @@ def signal_label(unit: str) -> str:
     return "Raw counts (DN)" if unit == "DN" else unit
 
 
-def _quoted_id_list(ids: list[str]) -> str:
-    return ", ".join(f"'{item}'" for item in ids)
-
-
 @dataclass(slots=True)
 class PredictionJobContext:
     """Snapshot of the project state needed to compute one prediction run."""
@@ -270,8 +266,8 @@ class ProjectState(QObject):
         if not missing_roi_ids:
             return None
         return (
-            f"Calibration set '{sample_set_id}' references deleted ROI(s) "
-            f"{_quoted_id_list(missing_roi_ids)}. Existing saved models remain usable "
+            f"The calibration set uses {len(missing_roi_ids)} deleted ROI(s). "
+            "Existing saved models remain usable "
             "for prediction, but affected calibration sets and models cannot be altered "
             "or refit until recreated."
         )
@@ -282,7 +278,7 @@ class ProjectState(QObject):
         """Create a new empty project file and set it as active."""
         self.wait_for_writes()
         write_queue(path).wait()  # the file is replaced
-        self._set_project(Project.create(path))
+        self._set_project(Project.create(path, overwrite=True))  # the save dialog asked
         logger.info("New project: {}", path)
 
     def open_project(self, path: str, *, store: dict[str, Any] | None = None) -> None:
@@ -1562,13 +1558,15 @@ class ViewerState(QObject):
             return np.zeros((0, 0, 3), dtype=np.float32)
 
         from .._false_color import stretch_rgb
+        from ..io._no_data import ignore_value
 
         band_indices = [
             int(np.argmin(np.abs(self.wavelengths - red_nm))),
             int(np.argmin(np.abs(self.wavelengths - green_nm))),
             int(np.argmin(np.abs(self.wavelengths - blue_nm))),
         ]
-        return stretch_rgb(np.take(self.cube, band_indices, axis=2).transpose(1, 0, 2))
+        return stretch_rgb(np.take(self.cube, band_indices, axis=2).transpose(1, 0, 2),
+                           ignore_value(self.meta))
 
     def _normalized_roi_bounds(
         self,

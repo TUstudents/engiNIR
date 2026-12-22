@@ -211,7 +211,10 @@ Minimum required behavior:
 
 - selecting an object shows it in `Properties`, the dock below the browser
 - the project itself shows its file format and software: `FileSchemaVersion`,
-  `FileCreator`, `FileWriter`, `created_at` and `updated_at` in local time
+  `FileCreator`, `FileWriter`, `created_at` and `updated_at`
+- every time the viewer shows is UTC, as stored, and says so
+  (`2026-12-22 14:05 UTC`; decided 2026-12-22, engiNIR 1.9.7; before, the
+  Models panel showed UTC without saying so and Properties local time)
 - opening a file of another format shows one message naming its format (and
   `FileWriter`, when present) and saying that the project must be created
   again with this version; the file is not changed and stays in the recent

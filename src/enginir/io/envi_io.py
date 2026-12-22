@@ -10,7 +10,7 @@ from __future__ import annotations
 import os
 import re
 from pathlib import Path
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from typing import Any
 
 import numpy as np
@@ -42,7 +42,10 @@ _TO_NANOMETERS = {"nanometers": 1.0, "nm": 1.0, "micrometers": 1000.0, "um": 100
 _COMPUTED_KEYS = {"samples", "lines", "bands", "data type", "interleave", "byte order",
                   "header offset", "file type", "wavelength", "wavelength units",
                   # engiNIR metadata of the loaded file, not ENVI header fields
-                  "source_path", "format", "x_units"}
+                  "source_path", "format", "x_units", "source_shape", "black_level",
+                  "white_level"}
+#: Header field: the stored integer that stands for reflectance 1.
+_SCALE_FACTOR_KEY = "reflectance scale factor"
 #: Header fields whose values ENVI writes in braces; load_envi returns them without.
 _BRACE_KEYS = {"band names", "bbl", "coordinate system string", "data gain values",
                "data offset values", "default bands", "description", "fwhm", "map info",
@@ -79,7 +82,10 @@ def load_envi(path: str | os.PathLike[str], flatten: bool = False, *,
         micrometers if necessary; unconverted with ``meta["x_units"] ==
         "unknown"`` if the header does not state the units; empty if it has
         none), and ``meta`` with all header fields as strings (lower-case
-        keys, braces removed) plus the common keys.
+        keys, braces removed) plus the common keys. The pixels are never
+        rescaled: for integer data with a ``reflectance scale factor``,
+        ``meta["black_level"]`` is 0 and ``meta["white_level"]`` the factor,
+        the detector levels that give the file's reflectance.
 
     Raises
     ------
@@ -97,11 +103,11 @@ def load_envi(path: str | os.PathLike[str], flatten: bool = False, *,
     if header_only:
         lines, samples, bands = view.shape
         shape = (lines * samples, bands) if flatten else (lines, samples, bands)
-        empty = np.empty((0, *shape[1:]), dtype=view.dtype.newbyteorder("="))
+        view_dtype = view.dtype.newbyteorder("=")
+        empty = np.empty((0, *shape[1:]), dtype=view_dtype)
         del view
         wavelengths, x_units = _wavelengths_in_nm(header, bands, header_path)
-        meta = dict(header)
-        meta.update(base_meta(header_path, "envi", x_units))
+        meta = _meta(header, header_path, x_units, view_dtype)
         meta["source_shape"] = shape
         logger.info("Read ENVI header: shape {} from {}", shape, header_path)
         return SpectralData(empty, wavelengths, meta)
@@ -114,10 +120,37 @@ def load_envi(path: str | os.PathLike[str], flatten: bool = False, *,
         cube = cube.reshape(-1, bands)
 
     wavelengths, x_units = _wavelengths_in_nm(header, bands, header_path)
-    meta: dict = dict(header)
-    meta.update(base_meta(header_path, "envi", x_units))
+    meta = _meta(header, header_path, x_units, cube.dtype)
     logger.info("Loaded ENVI: shape {} from {}", cube.shape, header_path)
     return SpectralData(cube, wavelengths, meta)
+
+
+def _meta(header: dict[str, str], path: Path, x_units: str, dtype: np.dtype) -> dict[str, Any]:
+    """The header fields, the common keys and the levels of a scaled integer file."""
+    meta: dict[str, Any] = {**header, **base_meta(path, "envi", x_units)}
+    factor = reflectance_scale_factor(header)
+    if factor is not None and dtype.kind in "iu":
+        meta["black_level"], meta["white_level"] = 0.0, factor
+    return meta
+
+
+def reflectance_scale_factor(meta: Mapping[str, Any]) -> float | None:
+    """The header's ``reflectance scale factor`` when it scales the data, else ``None``.
+
+    1 scales nothing; a value that is not a positive number is ignored with a warning.
+    """
+    text = meta.get(_SCALE_FACTOR_KEY)
+    if text is None:
+        return None
+    try:
+        factor = float(text)
+    except (TypeError, ValueError):
+        factor = float("nan")
+    if not (np.isfinite(factor) and factor > 0):
+        logger.warning("The ENVI header field '{}' is {!r}, not a positive number; it is ignored",
+                       _SCALE_FACTOR_KEY, text)
+        return None
+    return None if factor == 1.0 else factor
 
 
 def iter_envi_frame_chunks(

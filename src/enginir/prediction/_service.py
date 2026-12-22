@@ -31,6 +31,7 @@ from ..io import (
     load_spectra,
 )
 from ..io._binning import binned_frames, binned_shape
+from ..io._no_data import ignore_value, pixels_without_data
 from ..io.project_store import (
     discard_prediction_run_artifacts,
     finalize_prediction_run_artifacts,
@@ -448,22 +449,20 @@ def _check_model_blob(blob: dict[str, Any], n_bands: int, model_run_id: str) -> 
                           "bands", model_run_id, key, np.size(blob[key]), n_bands, depth=2)
 
 
-def finite_rows(raw: np.ndarray) -> tuple[np.ndarray, np.ndarray | None]:
-    """``raw`` with its rows holding a non-finite value replaced, and the mask of those rows.
+def valid_rows(raw: np.ndarray, ignore: float | None) -> tuple[np.ndarray, np.ndarray | None]:
+    """``raw`` with its rows without data replaced, and the mask of those rows.
 
-    Already corrected files may mark no-data pixels with NaN (masked edges of ENVI
-    reflectance exports). Such a pixel is not valid (prediction-runtime contract): its row
-    is filled with a finite row of the chunk so the shared conversion and preprocessing run
-    unchanged, and the caller sets its outputs to NaN. Counts are always finite: ``None``
-    without a copy; also ``None`` when every row is finite.
+    A pixel without data (:mod:`enginir.io._no_data`: a value that is not finite, or the
+    file's ``ignore`` value in every band) is not valid (prediction-runtime contract): its
+    row is filled with a valid row of the chunk so the shared conversion and preprocessing
+    run unchanged, and the caller sets its outputs to NaN. ``None`` without a copy when
+    every row has data.
     """
-    if raw.dtype.kind != "f":
-        return raw, None
-    invalid = ~np.isfinite(raw).all(axis=1)
-    if not invalid.any():
+    invalid = pixels_without_data(raw, ignore)
+    if invalid is None:
         return raw, None
     filled = raw.copy()
-    filled[invalid] = 1.0 if invalid.all() else raw[invalid.argmin()]
+    filled[invalid] = 1 if invalid.all() else raw[invalid.argmin()]
     return filled, invalid
 
 
@@ -582,7 +581,8 @@ def predict_with_model_run(
         "created_at": created_at or now_iso(),
     }
     stats = ReferenceCorrectionStats()
-    invalid_pixels = 0  # input pixels that are not finite (no prediction)
+    invalid_pixels = 0  # input pixels without data (no prediction)
+    ignore = ignore_value(dataset.loader_metadata)
     with _PredictionOutputs(
         project_path=project_path if persist_artifacts else None,
         prediction_run_id=run_id,
@@ -602,7 +602,7 @@ def predict_with_model_run(
             if chunk is None:
                 break
             progress.report("correcting", f"Applying the reference correction to {step}")
-            raw, invalid = finite_rows(chunk.raw_matrix)
+            raw, invalid = valid_rows(chunk.raw_matrix, ignore)
             if invalid is not None:
                 invalid_pixels += int(invalid.sum())
             signal = transform_spectra_to_signal_domain(
@@ -642,8 +642,9 @@ def predict_with_model_run(
     )
     summary = outputs.diagnostics_summary()
     if invalid_pixels:
-        logger.warning("{}: {} pixel(s) hold values that are not finite (e.g. masked no-data); "
-                       "they are not valid and get no prediction", data_path, invalid_pixels)
+        logger.warning("{}: {} pixel(s) have no data (values that are not finite, or the file's "
+                       "data ignore value); they are not valid and get no prediction", data_path,
+                       invalid_pixels)
     for warning in (preflight.wavelength_warning, reference_warning):
         if warning is not None:
             logger.warning("{}: {} (model {}); predicted anyway", data_path, warning,
@@ -800,7 +801,8 @@ def _iter_input_chunks(
         X = np.asarray(load_spectra(data_path, **loader_kwargs).X)
         blocks = _blocks_of_array(X, chunk_size, height)
     n_bands = dataset.cube_shape[2]
-    for offset, block in bin_frame_chunks(blocks, k):
+    for offset, block in bin_frame_chunks(blocks, k,
+                                          ignore=ignore_value(dataset.loader_metadata)):
         # The file must still be the registered dataset: a block of another height or
         # band count would be placed into a map of the wrong shape.
         if (block.ndim == 3 and block.shape[1:] != (height, n_bands)) \

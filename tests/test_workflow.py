@@ -468,3 +468,141 @@ def test_the_fit_rule_builds_one_input_contract_per_dataset_and_reference_correc
     domain = training_signal_domain(sample_set, ws.rois, ws.datasets, ws.reference_corrections)
     assert len(sample_set.roi_ids) == N_SAMPLES and built == [1]
     assert domain.required_signal_unit == "Absorbance"
+
+
+def test_create_refuses_an_existing_file_and_leaves_it_as_it_is(tmp_path):
+    """Up to 1.9.6 running a script twice emptied its project without a word."""
+    from pathlib import Path
+
+    project, _dataset = labelled_project(tmp_path)
+    before = Path(project.path).read_bytes()
+    with pytest.raises(FileExistsError, match="already exists.*overwrite=True"):
+        Project.create(project.path)
+    assert Path(project.path).read_bytes() == before
+    assert Project.create(project.path, overwrite=True).workspace.rois == {}
+
+
+def _envi_project(tmp_path, name, cube, header=None, **dataset_kwargs):
+    """A project of an ENVI scan of N_SAMPLES samples, one ROI per sample but the last."""
+    from enginir.io import save_envi
+
+    save_envi(tmp_path / name, cube, np.linspace(1000, 1600, N_BANDS), header)
+    project = Project.create(tmp_path / f"{name}-project.h5")
+    project.add_target("API", unit="%")
+    dataset = project.add_dataset(tmp_path / f"{name}.hdr", unit="Reflectance", **dataset_kwargs)
+    for i, value in enumerate(CONTENT[:-1]):
+        first = FRAMES_PER_SAMPLE * i
+        dataset.add_roi(f"s{i}", frames=(first, first + FRAMES_PER_SAMPLE - 1),
+                        rows=(0, HEIGHT - 1), values={"API": value})
+    return project, dataset
+
+
+def _reflectance(tmp_path):
+    from enginir.io import load_spectra
+
+    return np.asarray(load_spectra(scan_file(tmp_path / "f.h5", dtype=np.float32)).X)
+
+
+def test_a_scaled_envi_file_gives_its_reflectance(tmp_path):
+    """Up to 1.9.6 ``reflectance scale factor`` was not read: the levels 128/3100 clipped all
+    spectra of such a file to reflectance 1, and no model could be fitted."""
+    cube = _reflectance(tmp_path)
+    scaled = np.round(cube * 10000).astype(np.int16)
+    header = {"reflectance scale factor": "10000"}
+    as_float, _ = _envi_project(tmp_path, "float", cube)
+    as_int, dataset = _envi_project(tmp_path, "int", scaled, header)
+    correction = dataset.reference_correction
+    assert (correction.black_level, correction.white_level) == (0.0, 10000.0)
+    expected = as_float.fit("API", n_components=1).predict(tmp_path / "float.hdr").map
+    model = as_int.fit("API", n_components=1)
+    np.testing.assert_allclose(model.predict(tmp_path / "int.hdr").map, expected, atol=0.01)
+
+    # Levels given win; a factor in a floating-point file is refused, not ignored.
+    _, given = _envi_project(tmp_path, "given", scaled, header, black_level=5, white_level=9000)
+    assert given.reference_correction.white_level == 9000.0
+    with pytest.raises(ValueError, match="reflectance scale factor = 10000"):
+        _envi_project(tmp_path, "both", cube * 10000, header)
+    with pytest.raises(ValueError, match="reflectance scale factor = 10000"):
+        model.predict(tmp_path / "both.hdr")
+
+
+def test_a_scaled_envi_file_of_an_older_project_keeps_its_correction(tmp_path, monkeypatch):
+    """Decided 2026-12-22: a dataset added before 1.9.7 keeps the levels it was added with."""
+    from enginir.io import envi_io
+
+    header = {"reflectance scale factor": "10000"}
+    scaled = np.round(_reflectance(tmp_path) * 10000).astype(np.int16)
+    with monkeypatch.context() as patch:  # as 1.9.6 read the file
+        patch.setattr(envi_io, "reflectance_scale_factor", lambda _meta: None)
+        project, dataset = _envi_project(tmp_path, "old", scaled, header)
+    assert dataset.reference_correction.white_level == 3100.0
+    project = Project.open(project.path)
+    again = project.add_dataset(tmp_path / "old.hdr", unit="Reflectance")
+    assert again.reference_correction.white_level == 3100.0
+    assert len(project.workspace.reference_corrections) == 1
+
+
+@pytest.mark.parametrize("marked", ["nan", "ignore value"])
+def test_a_calibration_roi_needs_data_in_every_pixel(tmp_path, marked):
+    """Up to 1.9.6 such an ROI was stored, no check named it, and the fit failed without
+    saying which ROI it was. A prediction ROI may have pixels without data (contract)."""
+    from enginir.io import project_store
+
+    cube, header = _reflectance(tmp_path), {}
+    if marked == "nan":
+        cube[-1, 1, 4] = np.nan
+    else:
+        cube = np.round(cube * 10000).astype(np.uint16)
+        cube[-1, 1] = 0
+        cube[0, 0, 0] = 0  # one band of a pixel with data
+        header = {"data ignore value": "0", "reflectance scale factor": "10000"}
+    project, dataset = _envi_project(tmp_path, "scan", cube, header)
+    last = len(cube) - 1
+    area = {"frames": (last - 1, last), "rows": (0, HEIGHT - 1)}
+    stored = stored_counts(project)
+    refused = f"ROI 'edge' has 1 of {2 * HEIGHT} pixels without data.*prediction ROI"
+    with pytest.raises(ValueError, match=refused):
+        dataset.add_roi("edge", **area)
+    from enginir import GridCell
+
+    cells = [GridCell(name="whole", row=1, column=1, frames=(0, 1), rows=(0, 1)),
+             GridCell(name="edge", row=1, column=2, **area)]
+    with pytest.raises(ValueError, match=refused):
+        dataset.add_rois(cells)
+    assert stored_counts(project) == stored, "nothing of the grid was stored"
+
+    edge = dataset.add_roi("edge", **area, job="prediction", values={"API": 9.0})
+    with pytest.raises(ValueError, match=refused):
+        project.set_job(edge, "calibration")
+    assert Project.open(project.path).roi("edge").job == "prediction"
+    model = project.fit("API", n_components=1)
+    values = model.roi_prediction().pixels[edge.roi_id].y
+    assert np.isnan(values).sum() == 1 and np.isfinite(values).sum() == 2 * HEIGHT - 1
+
+    # A project that already has one: the fit names it.
+    project_store.save_roi_job(project.path, edge.roi_id, "calibration")
+    with pytest.raises(ValueError, match=refused):
+        Project.open(project.path).fit("API", n_components=1)
+
+
+def test_a_job_change_of_counts_reads_no_pixels(tmp_path, monkeypatch):
+    from enginir.io import project_store
+
+    project, _dataset = labelled_project(tmp_path)
+    project.set_job("s0", "prediction")
+    monkeypatch.setattr(project_store, "load_roi_spectra", lambda *a: pytest.fail("pixels read"))
+    project.set_job("s0", "calibration")
+    assert project.roi("s0").job == "calibration"
+
+
+def test_a_target_with_one_value_is_refused_before_the_fit(tmp_path):
+    """It ended in "VIP is undefined: the PLS components explain no Y variance"."""
+    project, _dataset = labelled_project(tmp_path)
+    for roi in list(project.workspace.rois.values()):
+        project.set_value(roi, "API", 3.0)
+    check = next(c for c in project.checks() if c.check_id == "values.constant")
+    assert check.severity == "blocking" and "'API' (3)" in check.message
+    with pytest.raises(ValueError, match=r"same target value \(3\)"):
+        project.fit("API", n_components=1)
+    project.set_value("s0", "API", 4.0)
+    assert not [c for c in project.checks() if c.check_id == "values.constant"]

@@ -18,6 +18,7 @@ import numpy as np
 from .._checks import check_integer, log_and_raise
 from .._levels import BINNING_FACTORS
 from .._logging import get_logger
+from ._no_data import ignore_value, ignored_pixels
 from ._types import SpectralData
 
 logger = get_logger(__name__)
@@ -38,12 +39,14 @@ def binned_shape(shape: tuple[int, int, int], binning: int) -> tuple[int, int, i
     return frames // k, rows // k, bands
 
 
-def bin_blocks(cube: np.ndarray, binning: int) -> np.ndarray:
+def bin_blocks(cube: np.ndarray, binning: int, *, ignore: float | None = None) -> np.ndarray:
     """Average ``k × k`` blocks of frames and rows of a ``(frames, rows, bands)`` cube.
 
     Integer cubes keep their dtype (the mean rounded half up, computed exactly
     in 64-bit integers); floating cubes give float32 means. ``binning=1``
-    returns the cube unchanged.
+    returns the cube unchanged. With ``ignore`` (the file's ``data ignore
+    value``), a block with a pixel without data has no data either, as one
+    with a NaN pixel: a mean of both would look like a measurement.
     """
     k = check_binning(binning)
     cube = np.asarray(cube)
@@ -60,10 +63,15 @@ def bin_blocks(cube: np.ndarray, binning: int) -> np.ndarray:
     if cube.dtype.kind in "iu":
         total = blocks.sum(axis=(1, 3), dtype=np.int64)
         n = k * k
-        return np.floor_divide(total + n // 2, n).astype(cube.dtype, copy=False)
-    if cube.dtype.kind == "f":
-        return blocks.mean(axis=(1, 3), dtype=np.float64).astype(np.float32, copy=False)
-    log_and_raise("Binning needs a numeric cube, got dtype {}", cube.dtype)
+        binned = np.floor_divide(total + n // 2, n).astype(cube.dtype, copy=False)
+    elif cube.dtype.kind == "f":
+        binned = blocks.mean(axis=(1, 3), dtype=np.float64).astype(np.float32, copy=False)
+    else:
+        log_and_raise("Binning needs a numeric cube, got dtype {}", cube.dtype)
+    ignored = ignored_pixels(blocks, ignore)
+    if ignored is not None:
+        binned[ignored.any(axis=(1, 3))] = ignore
+    return binned
 
 
 def bin_rows(reference: np.ndarray, binning: int) -> np.ndarray:
@@ -109,7 +117,7 @@ def bin_spectral_data(data: SpectralData, binning: int) -> SpectralData:
     if shape[1] == 0 or (np.size(data.X) and np.ndim(data.X) != 3):
         log_and_raise("Only image cubes can be binned; {} holds spectra of shape {}",
                       meta.get("source_path", "the data"), data.cube_shape)
-    X = bin_blocks(data.X, k) if np.size(data.X) else data.X
+    X = bin_blocks(data.X, k, ignore=ignore_value(meta)) if np.size(data.X) else data.X
     meta["source_shape"] = shape
     if "frames_total" in meta:
         meta["frames_total"] = shape[0]
@@ -118,12 +126,13 @@ def bin_spectral_data(data: SpectralData, binning: int) -> SpectralData:
 
 
 def bin_frame_chunks(chunks: Iterable[tuple[int, np.ndarray]],
-                     binning: int) -> Iterator[tuple[int, np.ndarray]]:
+                     binning: int, *,
+                     ignore: float | None = None) -> Iterator[tuple[int, np.ndarray]]:
     """Bin consecutive ``(offset, frames)`` blocks of a cube, in file order.
 
     Blocks of any size are joined so that no ``k``-frame block is split; the
     offsets are those of the binned frames. Frames left over at the end are
-    dropped, as by :func:`bin_blocks`.
+    dropped, as by :func:`bin_blocks`, which ``ignore`` is passed to.
     """
     k = check_binning(binning)
     if k == 1:
@@ -141,7 +150,7 @@ def bin_frame_chunks(chunks: Iterable[tuple[int, np.ndarray]],
         pending = block if pending is None else np.concatenate([pending, block])
         usable = (pending.shape[0] // k) * k
         if usable:
-            out = bin_blocks(pending[:usable], k)
+            out = bin_blocks(pending[:usable], k, ignore=ignore)
             yield binned, out
             binned += out.shape[0]
             pending = pending[usable:]

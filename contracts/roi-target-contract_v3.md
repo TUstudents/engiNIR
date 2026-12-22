@@ -129,6 +129,14 @@ v3 rule:
   ROI to `prediction` leaves stored calibration sets and models that contain
   it unchanged (they refit as they were fitted); new calibration sets leave it
   out
+- a `calibration` ROI has data in every pixel. One with pixels without data (a
+  value that is not finite, or the file's `data ignore value` in every band) is
+  refused, with its name and the number of such pixels, when it is stored, in a
+  grid before any ROI of the grid is written, and when an ROI is switched to
+  `calibration`. A `prediction` ROI may have such pixels
+  (`prediction-runtime-contract_v3.md`). The switch reads the ROI's pixels only
+  when its file can have them: corrected data, or a file with an ignore value
+  (decided 2026-12-22, engiNIR 1.9.7)
 - raw ROI spectra remain the scientific truth; ROI-local reference snapshots preserve the sensor-row reference correction context needed to transform those raw spectra reproducibly
 - ROI spectra persist in their source dtype: uint16 for Raw counts (DN) sources,
   float32 for already corrected floating sources; float spectra must never be

@@ -125,7 +125,7 @@ Recommended unless you know exactly which steps you need:
 ```python
 from enginir import PreprocessingRecipe, Project
 
-project = Project.create("tablets.h5")
+project = Project.create("tablets.h5")   # an existing file is refused, not replaced
 scan = project.add_dataset("scan.eiff", dark="dark.eiff", white="white.eiff")
 project.add_target("API content", unit="% w/w")
 scan.add_roi("tablet 1", frames=(0, 4), rows=(0, 9), values={"API content": 1.0})

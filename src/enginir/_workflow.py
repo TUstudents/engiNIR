@@ -27,6 +27,8 @@ from ._logging import get_logger
 from ._write_queue import WriteQueue, wait_for_queued_writes
 from .io import bin_rows, file_format, load_spectra
 from .io._binning import check_binning
+from .io.envi_io import reflectance_scale_factor
+from .io._no_data import check_calibration_pixels, ignore_value
 from .io import project_store as store
 # Through the package, never a submodule first: a thread importing a submodule while
 # another runs the package's __init__ deadlocks Python's import locks.
@@ -166,9 +168,13 @@ class Project:
             self._write_behind.submit(description, lambda: write(*args, **kwargs))
 
     @classmethod
-    def create(cls, path: str | os.PathLike[str]) -> Project:
-        """Create an empty project file (an existing file at ``path`` is replaced)."""
-        store.create_project(path)
+    def create(cls, path: str | os.PathLike[str], *, overwrite: bool = False) -> Project:
+        """Create an empty project file.
+
+        An existing file at ``path`` raises :class:`FileExistsError` and is not
+        changed; ``overwrite=True`` replaces it with everything in it.
+        """
+        store.create_project(path, overwrite=overwrite)
         return cls(path)
 
     @classmethod
@@ -662,12 +668,22 @@ class Project:
     def save_roi(self, roi: TrainingROI, spectra: np.ndarray, *,
                  dark_ref_spectra: np.ndarray | None = None,
                  white_ref_spectra: np.ndarray | None = None) -> None:
-        """Store an ROI of a stored dataset and reference correction with its spectra."""
+        """Store an ROI of a stored dataset and reference correction with its spectra.
+
+        A calibration ROI with pixels without data is refused (ROI/target contract).
+        """
         self._validate(rois={roi.roi_id: roi}, target_assignments=[])
+        self._check_pixels(roi, spectra)
         store.save_training_roi(self.path, roi.roi_id, roi.to_dict(), spectra,
                                 dark_ref_spectra=dark_ref_spectra,
                                 white_ref_spectra=white_ref_spectra)
         self.workspace.rois[roi.roi_id] = roi
+
+    def _check_pixels(self, roi: TrainingROI, spectra: np.ndarray) -> None:
+        """Refuse a calibration ROI with pixels without data, which a fit could not use."""
+        if roi.job == "calibration":
+            check_calibration_pixels(roi.name or roi.roi_id, np.asarray(spectra), ignore_value(
+                self.workspace.datasets[roi.dataset_id].loader_metadata))
 
     def save_roi_job(self, roi_id: str, job: str) -> None:
         """Set a stored ROI's job: ``"calibration"`` or ``"prediction"`` (never in a calibration
@@ -676,9 +692,17 @@ class Project:
 
     def save_roi_jobs(self, changes: Sequence[tuple[str, str]]) -> None:
         """Set the jobs of several stored ROIs (``(roi_id, job)``) in one write; all are
-        checked before any is written."""
-        updated = {roi_id: replace(_with_id(self.workspace.rois, roi_id, "ROI"),
+        checked before any is written. An ROI with pixels without data cannot become a
+        calibration ROI; its pixels are read only when its file can have such pixels."""
+        ws = self.workspace
+        updated = {roi_id: replace(_with_id(ws.rois, roi_id, "ROI"),
                                    job=check_roi_job(job)) for roi_id, job in changes}
+        for roi_id, roi in updated.items():
+            if (roi.job == "calibration" and ws.rois[roi_id].job != "calibration"
+                    and (ws.reference_corrections[roi.reference_correction_id].mode
+                         == "already_corrected"
+                         or ignore_value(ws.datasets[roi.dataset_id].loader_metadata) is not None)):
+                self._check_pixels(roi, store.load_roi_spectra(self.path, roi.spectra_storage_key))
         self._write(_edits(len(updated), "ROI job"), store.save_roi_jobs, self.path,
                     [(roi_id, roi.job) for roi_id, roi in updated.items()])
         self.workspace.rois.update(updated)
@@ -714,6 +738,8 @@ class Project:
             log_and_raise("ROI ids already exist or repeat within the batch: {}", repeated)
         self._validate(rois={roi.roi_id: roi for roi, _spectra, _refs in rois},
                        target_assignments=list(assignments))
+        for roi, spectra, _refs in rois:  # all of them, before the first is written
+            self._check_pixels(roi, spectra)
         written: list[str] = []
         try:
             for roi, spectra, refs in rois:
@@ -1133,6 +1159,16 @@ class Project:
                               f"the table '{dataset.wavelength_table}'" if dataset.wavelength_table
                               else "band numbers" if is_band_numbers(dataset.wavelengths)
                               else "its own wavelengths")
+        if new_dataset and np.dtype(data.X.dtype).kind == "f":
+            factor = reflectance_scale_factor(data.meta)
+            if factor is not None:
+                log_and_raise("{} holds floating-point values with 'reflectance scale factor = "
+                              "{:g}' in its header; they would be taken as reflectance {:g} times "
+                              "too large. Divide the values by the factor, or remove the field "
+                              "if the values are already divided", abs_path, factor, factor)
+        # A registered dataset keeps the levels its file gave when it was added: engiNIR
+        # before 1.9.7 did not read the scale factor of an ENVI file.
+        file_levels = data.meta if new_dataset else dataset.loader_metadata
         sensor = dataset.cube_shape[1:]
         if references_from is not None:
             if any(value is not None for value in (dark, white, dark_frames, white_frames)):
@@ -1151,8 +1187,8 @@ class Project:
         candidate = make_reference_correction(
             dataset, unit=unit, already_corrected=np.dtype(data.X.dtype).kind == "f",
             dark=dark_ref, white=white_ref, dark_source=dark_source, white_source=white_source,
-            black_level=data.meta.get("black_level") if black_level is None else black_level,
-            white_level=data.meta.get("white_level") if white_level is None else white_level)
+            black_level=file_levels.get("black_level") if black_level is None else black_level,
+            white_level=file_levels.get("white_level") if white_level is None else white_level)
         if candidate.black_level is not None and candidate.white_level is not None \
                 and not candidate.white_level > candidate.black_level:
             log_and_raise("The white level ({:g}) must be above the black level ({:g})",
@@ -2382,7 +2418,8 @@ def _data_file_mismatch(project_path: str | os.PathLike[str], dataset: DatasetRe
         found = store.as_roi_storage_array(
             pixels[f0 - first:f1 - first + 1, r0:r1 + 1].reshape(-1, n_bands))
         stored = store.load_roi_spectra(project_path, f"/rois/{roi.roi_id}/spectra")
-        if found.shape != stored.shape or not np.array_equal(found, stored):
+        # A pixel without data (NaN) is the same pixel in both.
+        if found.shape != stored.shape or not np.array_equal(found, stored, equal_nan=True):
             return (f"{abs_path} is not this dataset: the pixels of ROI '{roi.name}' differ "
                     "from the stored ones")
     logger.info("{} matches dataset '{}' ({} ROIs compared)", abs_path, dataset.dataset_id,

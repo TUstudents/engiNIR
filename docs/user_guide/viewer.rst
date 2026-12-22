@@ -282,7 +282,9 @@ pixels and the reference correction in use, and appears in the browser. The stat
 confirms each write, for example "✓ ROI 'tablet 3' saved to project".
 **Delete ROI** removes the selected ROI; **Export ROI Spectra (CSV)...** writes the ROI spectra
 to a CSV file, one row per pixel with the ROI's id (``sample_id``), name and
-dataset.
+dataset. A calibration ROI needs data in every pixel: one with masked pixels
+(NaN, or the ENVI ``data ignore value``) is not stored, and the message says how
+many it has. Draw it smaller, or make it a prediction ROI.
 
 A project can collect ROIs from several datasets. The image shows only the
 ROIs drawn on the dataset it displays; the browser lists all ROIs of the
@@ -398,7 +400,7 @@ CSV, named by plot) into one folder. That includes Model pages you have not
 opened. A maximized plot stays maximized the next time the viewer opens, and
 **View > Reset Layout** restores the default layout.
 
-The viewer has a dark and a light theme (**Options**). Both use the orange
+The viewer has a dark and a light theme (**View > Theme**). Both use the orange
 of the engiNIR icon for the current tab, the default button, selections and
 the image crosshair; data use cool colors, so a plot never competes with the
 window around it. Target values and predictions are colored with viridis
@@ -668,7 +670,7 @@ Before the first change of a session to a project on a network drive, engiNIR
 copies the project to ``~/.enginir/backups`` and keeps the last three copies of
 each project file, also of copies of a project (on a slow drive this takes
 about half a minute; a progress window says so). If a lost connection ever damages the project, open the newest
-backup and save it under the project's name. A project and its scans on a slow network drive
+backup (its name has the time in UTC) and save it under the project's name. A project and its scans on a slow network drive
 (1-2 MB/s) are much faster on a local disk: copy them there (engiNIR finds
 moved data files next to the project) and copy the project back when done.
 

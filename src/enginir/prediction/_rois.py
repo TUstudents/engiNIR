@@ -22,6 +22,7 @@ import numpy as np
 
 from .._checks import log_and_raise
 from .._logging import get_logger
+from ..io._no_data import ignore_value
 from ..io.project_store import (
     _roi_batches,
     iter_roi_reference_spectra,
@@ -42,7 +43,7 @@ from ..project import (
 )
 from ..validation.outliers import dmodx_limit
 from ._diagnostics import chunk_diagnostics, projection_of
-from ._service import _predict_chunk, _preprocess_chunk, finite_rows, preflight_prediction
+from ._service import _predict_chunk, _preprocess_chunk, preflight_prediction, valid_rows
 from ._uncertainty import DEFAULT_LEVEL, IntervalInputs, interval_inputs, mean_half_width
 
 logger = get_logger(__name__)
@@ -206,10 +207,11 @@ def predict_rois(
                 spectra_key = roi.spectra_storage_key
                 raw = load_roi_spectra_batch(project_path, [spectra_key])[spectra_key]
                 snapshot = next(iter_roi_reference_spectra(project_path, [roi.roi_id]))[1]
-            raw, invalid = finite_rows(raw)  # not valid pixels: NaN results, left out
+            # Pixels without data are not valid: NaN results, left out.
+            raw, invalid = valid_rows(raw, ignore_value(datasets[roi.dataset_id].loader_metadata))
             if invalid is not None and invalid.all():
                 log_and_raise("ROI '{}' has no valid pixel: every one holds a value that is "
-                              "not finite", roi.name)
+                              "not finite or the file's data ignore value", roi.name)
             signal = roi_to_signal_domain(
                 raw, roi=roi, dataset=datasets[roi.dataset_id],
                 reference_correction=reference_corrections[roi.reference_correction_id], snapshot=snapshot,

@@ -231,10 +231,10 @@ def test_delete_roi_button_warns_when_roi_is_used_by_sample_set(
 
     view._delete_roi_btn_clicked()
 
-    assert "sample_set_1" in captured["message"]
-    assert "model_run_1" in captured["message"]
-    assert "remain usable for prediction" in captured["message"]
-    assert "cannot be altered or refit" in captured["message"]
+    message = captured["message"]
+    assert "used by 1 calibration set and by the model 'PLS model'" in message
+    assert "sample_set_1" not in message and "model_run_1" not in message, "names, not ids"
+    assert "still predict, but cannot be refitted" in message
     assert "roi_a" not in project.rois
 
 

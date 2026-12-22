@@ -284,6 +284,18 @@ def _value_checks(project: Project) -> list[Check]:
                 "values.complete", "values", "ok",
                 f"All {len(calibration_rois)} calibration ROIs have a value for '{target.name}'.",
                 target_id=target_id))
+        with_value = tuple(roi.roi_id for roi in calibration_rois
+                           if (roi.roi_id, target_id) in ws.target_assignments)
+        values = {float(ws.target_assignments[(roi_id, target_id)].value)
+                  for roi_id in with_value}
+        if len(with_value) > 1 and len(values) == 1:
+            checks.append(Check(
+                "values.constant", "values", "blocking",
+                f"All {len(with_value)} calibration ROIs with a value have the same one for "
+                f"'{target.name}' ({_number(values.pop())}); a model needs different values.",
+                roi_ids=with_value, target_id=target_id,
+                fix=Fix("edit_values", "Enter Values",
+                        {"target_id": target_id, "roi_ids": with_value})))
         checks.extend(_sample_value_checks(project, target_id))
     return checks
 

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import datetime
 from pathlib import Path
 
 import html
@@ -21,6 +20,7 @@ from ..modeling import stored_hyperparameters
 from ..project import ModelRun
 from ._state import ProjectState
 from ._theme import tokens
+from ._ui_helpers import utc_time
 
 __all__ = ["ProjectInspector", "fit_summary"]
 
@@ -40,14 +40,6 @@ _ALGORITHMS = {"kernel": "kernel PLS (from XᵀX)", "nipals": "NIPALS",
 _CORRECTION_MODES = {"raw_dn": "none (raw counts)",
                      "dark_white_reference": "dark/white references or detector levels",
                      "already_corrected": "already corrected"}
-
-
-def _local_time(value: Any) -> str:
-    """A stored UTC timestamp in local time, to the second; "–" when it cannot be read."""
-    try:
-        return datetime.fromisoformat(str(value)).astimezone().strftime("%Y-%m-%d %H:%M:%S")
-    except (TypeError, ValueError):
-        return "–"
 
 
 def fit_summary(model_run: ModelRun, roi_names: dict[str, str],
@@ -211,9 +203,9 @@ class ProjectInspector(QWidget):
         self.title_label.setText(f"Project {Path(self.project_state.project_path).name}")
         self.body_label.setText("\n".join([
             f"File format: {meta.get('FileSchemaVersion', '–')}",
-            f"Created by: {meta.get('FileCreator', '–')}, {_local_time(meta.get('created_at'))}",
+            f"Created by: {meta.get('FileCreator', '–')}, {utc_time(meta.get('created_at'))}",
             f"Last written by: {meta.get('FileWriter', '–')}, "
-            f"{_local_time(meta.get('updated_at'))}",
+            f"{utc_time(meta.get('updated_at'))}",
             "",
             "Select a project object to inspect details.",
         ]))

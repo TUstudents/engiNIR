@@ -117,7 +117,11 @@ and writes nothing they would reject.
 
 ### Entry points
 
-- `Project.create(path)` creates an empty project; `Project.open(path)` opens
+- `Project.create(path)` creates an empty project. An existing file at `path`
+  is refused (`FileExistsError`) and stays as it is; `overwrite=True` replaces
+  it with everything in it. The viewer passes it after its save dialog asked
+  (decided 2026-12-22; before 1.9.7 the file was emptied without a word).
+  `Project.open(path)` opens
   an existing one and validates it completely (`hydrate_project_store`)
 - `project.add_dataset(path, *, dark=None, white=None, unit="Absorbance")`
   registers a dataset with its reference correction and returns a dataset handle
@@ -390,6 +394,7 @@ Checks (id, severity when not `ok`):
 | `rois.none` / `rois.present` | datasets but no ROI / counts per job | attention | `add_roi` |
 | `values.no_target` | calibration ROIs but no target | attention | `add_target` |
 | `values.missing` / `values.complete` | calibration ROIs without a value for a target; blocking with fewer than 2 values | attention or blocking | `edit_values` |
+| `values.constant` | at least 2 calibration ROIs with a value for a target, all the same one: no model can be fitted | blocking | `edit_values` |
 | `values.differ_within_sample` | ROIs with one sample label and different values; the ROIs that differ from the majority are named, all of them without a majority | attention | `select_roi` |
 | `model.none` | no model, and a target with at least 2 values | info | `fit` |
 | `model.validation.<code>` | each stored fold warning of the model (`sample-set-model-run-contract_v3.md` §7.4) | attention | `fit_again` with `group_by = sample` when every ROI of the calibration set has a sample label, else `edit_samples` |

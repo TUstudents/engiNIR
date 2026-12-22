@@ -27,7 +27,8 @@ One call per step:
    * - Step
      - Call
    * - Create or open a project
-     - ``Project.create(path)``, ``Project.open(path)``
+     - ``Project.create(path)``, ``Project.open(path)``. An existing file is not
+       replaced unless you pass ``overwrite=True``
    * - Register a scan with its reference correction
      - ``project.add_dataset(path, dark=..., white=..., unit="Absorbance")``
    * - Define the property to model

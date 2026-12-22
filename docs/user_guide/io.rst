@@ -50,7 +50,8 @@ Extension                      Format
 ``.spa``                       Thermo SPA
 ``.dx``, ``.jdx``              JCAMP-DX
 ``.hdr``, ``.img``, ``.dat``,  ENVI image cube
-``.raw``
+``.raw``, ``.bil``, ``.bsq``,
+``.bip``
 ``.h5``, ``.hdf5``             HDF5
 ``.eiff``                      EVK HELIOS hyperspectral
 =============================  =========================
@@ -76,6 +77,15 @@ Text columns between ``sample_id`` and the spectra (e.g. ``roi_name`` and
 
    # round-trip
    save_csv("out.csv", X, wl, sample_names=meta["sample_names"])
+
+A CSV file may separate its cells with commas, semicolons or tabs and write
+decimals with a point or a comma, as Excel does in many countries: the reading
+that gives the most spectral columns is taken and kept in ``meta["delimiter"]``
+and ``meta["decimal"]``. ``delimiter=`` and ``decimal=`` name another one.
+Columns that are not spectra belong before the first wavelength. Thousands
+separators are not read::
+
+   X, wl, meta = load_csv("export.csv", delimiter=";", decimal=",")
 
 For Excel, pass ``sheet_name`` to select the worksheet::
 
@@ -109,6 +119,15 @@ single copy of the data. :func:`~enginir.io.save_envi` writes
 band-interleaved-by-pixel (BIP) files, which matches the in-memory layout and
 needs no copy. Point-spectrum readers (CSV, SPC, SPA, JCAMP-DX) return
 ``float64``.
+
+The pixels of an ENVI file are never rescaled. For an integer file with a
+``reflectance scale factor`` in its header, a project uses the detector levels
+0 and that factor, which give the reflectance; other levels can be given. A
+floating-point file with such a factor is refused by a project: divide its
+values first. Pixels whose every band holds the header's ``data ignore value``
+have no data: they get no prediction, as NaN pixels, and a calibration ROI
+cannot contain them. ``data gain values``, ``data offset values`` and ``bbl`` are
+kept in ``meta`` but not applied.
 
 An ENVI header's ``wavelength units`` in nanometers, micrometers, millimeters,
 centimeters, meters or angstroms is converted to nm; ``Index`` gives band
@@ -189,7 +208,7 @@ Projects written before engiNIR 1.5 cannot be converted; create them again.
    wavelengths = np.linspace(900.0, 1700.0, 50, dtype=np.float32)
    spectra = np.zeros((12, 50), dtype=np.uint16)
 
-   create_project("project.h5")
+   create_project("project.h5")   # refused if the file exists; see overwrite=
 
    save_dataset_ref(
        "project.h5",

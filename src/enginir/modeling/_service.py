@@ -29,6 +29,7 @@ from ..io.project_store import (
     load_roi_spectra_dtypes,
     load_roi_spectra_matrix,
 )
+from ..io._no_data import check_calibration_pixels, ignore_value, pixels_without_data
 from ..models import PCR, PLSRegression
 from ..models._gram import GRAM_CONDITION_LIMIT, GramStats, Moments, gram_condition
 from ..prediction._uncertainty import interval_coverage, interval_inputs
@@ -412,6 +413,11 @@ def _plan_training(
         log_and_raise("Calibration set '{}' includes ROI(s) without a value for target '{}': {}; "
                       "build a new calibration set", sample_set.sample_set_id, sample_set.target_id,
                       unlabelled)
+    values = {float(target_assignments[(roi_id, planned.target_id)].value)
+              for roi_id in planned.roi_ids}
+    if len(values) == 1:
+        log_and_raise("All {} calibration ROIs have the same target value ({:g}); a model needs "
+                      "ROIs with different values", len(planned.roi_ids), values.pop())
     wavelengths = rois[planned.roi_ids[0]].wavelengths
     if signal_domain.wavelengths.shape != wavelengths.shape or not np.allclose(
         signal_domain.wavelengths, wavelengths, atol=1e-6, rtol=0.0
@@ -1277,7 +1283,7 @@ def roi_spectrum_summaries(
 
     Each ROI is converted with :func:`roi_to_signal_domain` (its own
     reference correction and stored references) and preprocessed pixel by pixel with
-    ``recipe``. ``signal_unit="DN"`` shows the stored raw counts of every ROI
+    ``recipe``; pixels without data are left out. ``signal_unit="DN"`` shows the stored raw counts of every ROI
     that has them. MSC and EMSC learn their reference here from the mean
     spectra of ``rois`` (model fitting learns it from the training pixels).
     ROIs are read in small batches. For MSC and EMSC, a second pass reads
@@ -1334,6 +1340,16 @@ def roi_spectrum_summaries(
                 roi_id = roi.roi_id
                 domain = domains[roi_id]
                 values = raw.pop(roi.spectra_storage_key)
+                snapshot = snapshots.pop(roi_id, None)
+                empty = pixels_without_data(
+                    values, ignore_value(datasets[roi.dataset_id].loader_metadata))
+                if empty is not None:  # left out, as a prediction leaves them out
+                    if empty.all():
+                        skipped[roi_id] = "no pixel of the ROI has data"
+                        continue
+                    values = values[~empty]
+                    if snapshot is not None:
+                        snapshot = (snapshot[0][~empty], snapshot[1][~empty])
                 if domain is None:
                     yield roi_id, np.asarray(values, dtype=_WORKING_DTYPE)
                     continue
@@ -1341,7 +1357,7 @@ def roi_spectrum_summaries(
                     yield roi_id, roi_to_signal_domain(
                         values, roi=roi, dataset=datasets[roi.dataset_id],
                         reference_correction=reference_corrections[roi.reference_correction_id],
-                        snapshot=snapshots.pop(roi_id, None), signal_domain=domain)
+                        snapshot=snapshot, signal_domain=domain)
                 except ValueError as exc:
                     skipped[roi_id] = str(exc)
 
@@ -1447,6 +1463,8 @@ def _signal_domain_matrix(
                 raw = raw[picked]
                 if snapshot is not None:
                     snapshot = (snapshot[0][picked], snapshot[1][picked])
+            check_calibration_pixels(roi.name or roi_id, raw,
+                                     ignore_value(datasets[roi.dataset_id].loader_metadata))
             if retained is not None:
                 retained[rows] = raw
             converted = roi_to_signal_domain(

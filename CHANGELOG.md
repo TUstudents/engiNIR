@@ -1,5 +1,53 @@
 # Changelog
 
+## 1.9.7 (unreleased)
+
+Bugs found in a review of the whole repository. No change of the file format
+(`enginir-1.7`); six contracts name the new rules (`G42`).
+
+**Please check**
+
+- CSV files with semicolons and decimal commas: earlier versions could load them
+  without an error as a single band of wrong numbers.
+- ENVI files with `data ignore value`: their no-data pixels were predicted and
+  averaged like measurements.
+- Scripts that call `Project.create` on the same path every time: they now stop
+  with an error. Pass `overwrite=True` to replace the project.
+
+### Changed
+
+- **`Project.create` and `create_project` refuse an existing file**
+  (`FileExistsError`). They emptied it without a word, with its ROIs, values and
+  models. `overwrite=True` replaces it.
+- The viewer shows every time in UTC and says so. The Models panel showed UTC,
+  Properties the local time of the same project. Names of new backups are in
+  UTC too.
+
+### Fixed
+
+- CSV: semicolons, tabs and decimal commas are read. `load_csv` has `delimiter=`
+  and `decimal=`. Files of Excel on Windows that are not UTF-8 load too. The
+  error for a text column among the spectra names the column.
+- ENVI: an integer file with a `reflectance scale factor` gets the levels 0 and
+  that factor instead of 128 / 3100, which clipped its spectra to reflectance 1.
+  Datasets already in a project keep their correction. A floating-point file
+  with such a factor is refused.
+- ENVI: pixels with the `data ignore value` in every band get no prediction and
+  are left out of the statistics, also in projects made earlier.
+- A calibration ROI with pixels without data is refused by name when it is drawn
+  or switched to calibration, and by the fit in older projects. The fit failed
+  before without saying which ROI it was.
+- A moved data file was not found when an ROI had a NaN pixel.
+- One NaN pixel made the false-color image black.
+- The mean spectra of a prediction ROI leave out its pixels without data; such an
+  ROI had no spectra.
+- `load_spectra` reads ENVI data files named `.bil`, `.bsq` and `.bip`; all open
+  dialogs of the viewer offer the same file types.
+- Delete ROI names the models that use the ROI; it showed internal ids.
+- A target with the same value for every ROI is named by `Project.checks()`
+  (`values.constant`) and refused before the fit, which ended in "VIP is
+  undefined".
+
 ## 1.9.6 (2026-12-22)
 
 One viewer bug that could lead to models fitted without the preprocessing shown

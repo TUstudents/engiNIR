@@ -327,8 +327,17 @@ Required behavior:
   is not valid: it gets no prediction and no diagnostics (NaN), is left out of
   every count, share and statistic, and is counted in the provenance as
   `invalid_input_pixels` (logged once); the other pixels are predicted as if it
-  were absent. An ROI with no valid pixel is refused with its name. A fit still
-  refuses ROI pixels that are not finite (decided 2026-12-02, review)
+  were absent. An ROI with no valid pixel is refused with its name. A
+  calibration ROI has no such pixel (ROI/target contract, `job`); a fit
+  refuses one that has, with its name (decided 2026-12-02, review; the name
+  since 1.9.7)
+- a pixel whose every band holds the file's `data ignore value` (ENVI header,
+  kept in `loader_metadata`) has no data either and is treated the same, also
+  in integer files. Every band, because the value (often 0) may also be
+  measured in a single band. The pixels are stored and compared as recorded.
+  Binning gives a block with such a pixel the ignore value, as it gives NaN
+  for a block with a NaN pixel (decided 2026-12-22, engiNIR 1.9.7; before, the
+  value was predicted like a measurement)
 - a file corrected with detector levels for a model fitted on measured reference
   arrays is predicted with a warning, kept as `reference_warning`
   (`dataset-reference-correction-contract_v3.md`, Compatibility rules)

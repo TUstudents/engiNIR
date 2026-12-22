@@ -668,16 +668,17 @@ class EDAView(QWidget):
         message = f"Delete ROI '{name}'?"
         affected_sample_set_ids = self.project_state.sample_sets_referencing_roi(roi_id)
         if affected_sample_set_ids:
-            affected_model_run_ids = self.project_state.model_runs_for_sample_sets(
-                affected_sample_set_ids
-            )
-            model_text = ", ".join(affected_model_run_ids) if affected_model_run_ids else "none"
-            message += (
-                "\n\nThis ROI is used by calibration set(s) "
-                f"{', '.join(affected_sample_set_ids)}. Existing saved model(s) "
-                f"{model_text} remain usable for prediction, but affected calibration sets "
-                "and models cannot be altered or refit until recreated."
-            )
+            runs = self.project_state.model_runs
+            models = [f"'{runs[run_id].name or runs[run_id].model_type + ' model'}'"
+                      for run_id in self.project_state.model_runs_for_sample_sets(
+                          affected_sample_set_ids)]
+            shown = ", ".join(models[:5]) + (
+                f" and {len(models) - 5} more" if len(models) > 5 else "")
+            n_sets = len(affected_sample_set_ids)
+            message += (f"\n\nIt is used by {n_sets} calibration set{'' if n_sets == 1 else 's'}"
+                        + (f" and by the model{'' if len(models) == 1 else 's'} {shown}. Saved models "
+                           "still predict, but cannot be refitted without this ROI."
+                           if models else ", which cannot be fitted without this ROI."))
         result = QMessageBox.question(
             self,
             "Delete ROI",

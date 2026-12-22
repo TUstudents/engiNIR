@@ -1111,3 +1111,75 @@ def test_an_envi_file_without_wavelengths_has_band_numbers_like_an_hdf5_file(tmp
     dataset = project.add_dataset(hdr)
     np.testing.assert_array_equal(dataset.record.wavelengths, np.arange(5))
     assert _header_mismatch(dataset.record, hdr) is None, "the unchanged file is its dataset"
+
+
+@pytest.mark.parametrize(("text", "wavelengths", "spectra"), [
+    ("id;1000,5;1002,5;1004,5\na;0,42;0,41;0,40\n", [1000.5, 1002.5, 1004.5], [.42, .41, .40]),
+    ("id;1000.5;1002.5\na;0.4;0.5\n", [1000.5, 1002.5], [.4, .5]),
+    ("id\t1000,5\t1002,5\na\t0,4\t0,5\n", [1000.5, 1002.5], [.4, .5]),
+    ("id;1000;1002\na;0,4;0,5\n", [1000, 1002], [.4, .5]),
+    ("id;1000,5\na;0,42\n", [1000.5], [.42]),
+    ('id,"1000,5","1002,5"\na,"0,4","0,5"\n', [1000.5, 1002.5], [.4, .5]),
+    ('"name; lot",1000,1002\na,1,2\n', [1000, 1002], [1, 2]),
+])
+def test_csv_separator_and_decimal_mark_are_found(tmp_path, text, wavelengths, spectra):
+    """Up to 1.9.6 the first file loaded without a word as one band at 5 nm with value 40."""
+    from enginir.io import load_csv
+
+    path = tmp_path / "table.csv"
+    path.write_text(text, encoding="utf-8")
+    X, axis, meta = load_csv(path)
+    np.testing.assert_allclose(axis, wavelengths)
+    np.testing.assert_allclose(X, [spectra])
+    assert load_csv(path, delimiter=meta["delimiter"], decimal=meta["decimal"]).X.shape == X.shape
+
+
+def test_csv_that_reads_as_no_table_is_refused_with_the_reason(tmp_path):
+    from enginir.io import load_csv
+    from tests._scans import warnings_during
+
+    path = tmp_path / "table.csv"
+    path.write_text("id;1.000,5;1.002,5\na;0,4;0,5\n", encoding="utf-8")  # thousands
+    with pytest.raises(ValueError, match="no column header reads as a wavelength.*1.000,5"):
+        load_csv(path)
+    path.write_text("id;1000;1002\na;0,4;1.234\n", encoding="utf-8")  # 1.234 or 1234?
+    with pytest.raises(ValueError, match="non-numeric spectral values"):
+        load_csv(path, decimal=",")
+    path.write_text("id,1000,1002,API\na,1,2,3\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="'API'.*before the first wavelength"):
+        load_csv(path)
+    with pytest.raises(ValueError, match="decimal must be"):
+        load_csv(path, decimal=";")
+    path.write_bytes("Prüfling;1000,5\nä;0,4\n".encode("cp1252"))  # Excel on Windows
+    data, logged = warnings_during(lambda: load_csv(path))
+    assert data.meta["sample_names"] == ["ä"] and any("Windows-1252" in line for line in logged)
+
+
+@pytest.mark.parametrize("suffix", [".bil", ".bsq", ".bip"])
+def test_envi_data_files_open_by_every_extension(tmp_path, suffix):
+    hdr, img = _write_envi_pair(tmp_path, np.arange(24, dtype=np.uint16).reshape(2, 3, 4))
+    path = Path(img).rename(tmp_path / f"cube{suffix}")
+    from enginir.io import file_format, load_spectra
+
+    np.testing.assert_array_equal(load_spectra(path).X, load_spectra(hdr).X)
+    assert file_format(path) == "envi"
+
+
+def test_envi_scale_factor_gives_levels_and_leaves_the_pixels(tmp_path):
+    from enginir.io import load_envi, save_envi
+    from tests._scans import warnings_during
+
+    cube = np.arange(24, dtype=np.int16).reshape(2, 3, 4)
+
+    def levels(factor, pixels=cube, **kwargs):
+        save_envi(tmp_path / "c", pixels, np.arange(4.0), {"reflectance scale factor": factor})
+        data = load_envi(tmp_path / "c.hdr", **kwargs)
+        if not kwargs:
+            np.testing.assert_array_equal(data.X, pixels)
+        return data.meta.get("black_level"), data.meta.get("white_level")
+
+    assert levels("10000") == levels("10000.0", header_only=True) == (0.0, 10000.0)
+    assert levels("1") == levels("100", cube.astype(np.float32)) == (None, None)
+    for wrong in ("0", "-5", "none"):
+        found, logged = warnings_during(lambda wrong=wrong: levels(wrong))
+        assert found == (None, None) and any("not a positive number" in line for line in logged)

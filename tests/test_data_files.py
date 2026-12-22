@@ -470,3 +470,23 @@ def test_a_dataset_is_named_when_it_is_added(tmp_path):
     assert reopened.label == "Layer 8", "a registered dataset is renamed"
 
 
+def test_a_moved_file_with_pixels_without_data_is_found(tmp_path):
+    """NaN differs from NaN: up to 1.9.6 one such pixel in an ROI made an unchanged copy of
+    the file "not this dataset"."""
+    share = tmp_path / "share"
+    share.mkdir()
+    cube = np.random.default_rng(0).random((8, 4, 6)).astype(np.float32)
+    cube[1, 1, 2] = np.nan
+    save_hdf5(str(share / "scan.h5"), cube, WAVELENGTHS)
+    project = Project.create(share / "demo.h5")
+    project.add_dataset(share / "scan.h5").add_roi("edge", frames=(1, 2), rows=(0, 1),
+                                                   job="prediction")
+    (dataset_id,) = project.workspace.datasets
+    moved = tmp_path / "moved"
+    shutil.move(share, moved)
+    found = Project.open(moved / "demo.h5").find_data_file(dataset_id)
+    assert found is not None and found.path == str(moved / "scan.h5")
+
+    cube[1, 1, 2], cube[1, 0, 2] = 0.5, np.nan  # another pixel without data
+    save_hdf5(str(moved / "scan.h5"), cube, WAVELENGTHS)
+    assert Project.open(moved / "demo.h5").find_data_file(dataset_id) is None

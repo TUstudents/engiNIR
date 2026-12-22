@@ -374,7 +374,9 @@ class PLSRegression(RegressorMixin, EnginirEstimator):
         explained = np.asarray(self.x_score_ss_) * np.sum(self.y_loadings_**2, axis=0)
         total = explained.sum()
         if total <= 0.0:
-            log_and_raise("VIP is undefined: the PLS components explain no Y variance")
+            log_and_raise("VIP is undefined: the PLS components explain no Y variance. The "
+                          "spectra or the y values may all be the same; check the reference "
+                          "correction and the target values")
         n_wavelengths = weights.shape[0]
         return np.sqrt(n_wavelengths * (weights**2 @ explained) / total)
 

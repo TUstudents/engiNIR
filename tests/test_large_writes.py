@@ -214,3 +214,46 @@ def test_a_failed_reread_after_a_large_write_is_reported_and_the_window_stays_us
         assert _click(window._eda_view._btn_roi_grid), "input again"
     finally:
         other.close()
+
+
+def test_a_drawn_roi_without_data_in_a_pixel_says_so(qapp, tmp_path, monkeypatch, boxes):
+    """It was stored, and the fit failed later without naming it. As a prediction ROI it is
+    stored, and its spectra are those of its other pixels."""
+    import numpy as np
+
+    import enginir.viewer._eda as eda
+    from enginir.io import save_hdf5
+    from enginir.modeling import roi_spectrum_summaries
+    from enginir.viewer import open_project
+
+    cube = np.random.default_rng(0).uniform(0.2, 0.8, (12, 6, 10)).astype(np.float32)
+    cube[9, 2, 4] = np.nan
+    save_hdf5(str(tmp_path / "s.h5"), cube, np.linspace(1000, 1600, 10))
+    project = Project.create(tmp_path / "p.h5")
+    scan = project.add_dataset(tmp_path / "s.h5", unit="Reflectance")
+    job = ["calibration"]
+    monkeypatch.setattr(eda.NewROIDialog, "exec", lambda self: QDialog.DialogCode.Accepted)
+    monkeypatch.setattr(eda.NewROIDialog, "roi_name", property(lambda self: "edge"))
+    monkeypatch.setattr(eda.NewROIDialog, "job", property(lambda self: job[0]))
+    window = open_project(project.path)
+    window.show_dataset(scan.record.dataset_id)
+    window.wait_for_data_file()
+    state = window.project_state
+    window._eda_view.on_training_roi_selected(8, 10, 1, 3)
+    wait_until(qapp, lambda: boxes.warning)
+    assert "ROI 'edge' has 1 of 9 pixels without data" in str(boxes.warning[0])
+    assert state.rois == {}
+
+    job[0] = "prediction"
+    window._eda_view.on_training_roi_selected(8, 10, 1, 3)
+    wait_for_writes(qapp, state)
+    (roi,) = state.rois.values()
+    ws = state.project.workspace
+    summaries, skipped = roi_spectrum_summaries(
+        project.path, [roi], datasets=ws.datasets, reference_corrections=ws.reference_corrections,
+        signal_unit="Reflectance")
+    pixels = cube[8:11, 1:4].reshape(-1, 10)
+    np.testing.assert_allclose(summaries[roi.roi_id].mean, np.nanmean(
+        pixels[np.isfinite(pixels).all(axis=1)], axis=0), rtol=1e-5)
+    assert skipped == {}
+    window.close()

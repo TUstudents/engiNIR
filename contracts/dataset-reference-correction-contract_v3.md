@@ -437,6 +437,16 @@ Required behavior:
 - before a reference is accepted, the UI shows its mean spectrum and the share
   of saturated values
 - scalar `black_level`/`white_level` remain the fallback without references
+- the levels are, in this order: those given, those of the file, the defaults
+  (128 / 3100; in the viewer those of the preferences). An ENVI file of
+  integers with a `reflectance scale factor` other than 1 has the levels 0 and
+  that factor, which give its reflectance; its pixels are read and stored as
+  recorded. A floating-point file with such a factor is refused when it is
+  added or predicted at an unregistered path, since its values would be taken
+  as corrected and be too large by the factor
+- a registered dataset keeps the levels its file gave when it was added
+  (`loader_metadata`): a dataset added before 1.9.7, which did not read the
+  factor, keeps its correction and is not reported (decided 2026-12-22)
 
 Replacing the active reference correction of a dataset that already has ROIs
 applies to ROIs drawn afterwards only:

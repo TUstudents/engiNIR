@@ -426,7 +426,8 @@ Required behavior:
   used as before, without a further check
 - any other candidate must have the dataset's format, shape, modality (if
   the file states one) and wavelength axis, and the pixels of the dataset's
-  smallest ROI must equal its stored raw pixels; a candidate that fails is
+  smallest ROI must equal its stored raw pixels (a value that is not a number
+  equals itself, so pixels without data do not make a file another one); a candidate that fails is
   skipped and logged, and the next one is tried
 - finding a file never writes the project: `source_path` and
   `relative_path` stay as stored, and only `Locate File...` changes them

@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import csv
+import io
 import os
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
+from itertools import islice
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +27,9 @@ def load_csv(
     sample_col: str | int | None = None,
     sheet_name: str | int = 0,
     x_units: str = "nm",
+    *,
+    delimiter: str | None = None,
+    decimal: str | None = None,
 ) -> SpectralData:
     """Load a table of spectra with one spectrum per row from CSV or Excel.
 
@@ -37,6 +42,12 @@ def load_csv(
     Further columns between the sample column and the spectra whose header is
     not a number (e.g. ``roi_name``, ``data_file`` written by
     :func:`save_csv`) are kept as text in ``meta["sample_columns"]``.
+
+    A CSV file may separate its cells with commas, semicolons or tabs and write
+    decimals with a point or a comma, as Excel does in many countries. The
+    reading that gives the most spectral columns is taken; ``delimiter`` and
+    ``decimal`` name another one. Thousands separators are not read. Text that
+    is not UTF-8 is read as Windows-1252, with a warning.
 
     Parameters
     ----------
@@ -53,6 +64,12 @@ def load_csv(
     x_units:
         Unit of the header values, stored in ``meta["x_units"]``.
         Default ``"nm"``.
+    delimiter:
+        Character between the cells of a CSV file, e.g. ``";"``. Found from the
+        file by default; ignored for Excel.
+    decimal:
+        Decimal mark of a CSV file, ``"."`` or ``","``. Found from the file by
+        default; ignored for Excel.
 
     Returns
     -------
@@ -60,7 +77,8 @@ def load_csv(
         ``X`` of shape ``(n_samples, n_wavelengths)`` (float64), the header
         values as ``wavelengths``, and ``meta`` with the common keys (see
         :class:`~enginir.io.SpectralData`) plus ``"sample_names"`` and
-        ``"sample_columns"`` (``{header: values}``, possibly empty).
+        ``"sample_columns"`` (``{header: values}``, possibly empty), and for
+        CSV files ``"delimiter"`` and ``"decimal"`` as read.
 
     Raises
     ------
@@ -70,10 +88,18 @@ def load_csv(
         If the header or a cell cannot be read as a number.
     """
     path = require_file(path)
+    if delimiter is not None and (not isinstance(delimiter, str) or len(delimiter) != 1
+                                  or delimiter in "\r\n\""):
+        log_and_raise("delimiter must be one character, e.g. ';', got {!r}", delimiter)
+    if decimal not in (None, ".", ","):
+        log_and_raise("decimal must be '.' or ',', got {!r}", decimal)
+    csv_format: dict[str, str] = {}
+    mark = "."
     if path.suffix.lower() == ".xlsx":
         rows = _read_xlsx(path, sheet_name)
     else:
-        rows = _read_csv(path)
+        rows, separator, mark = _read_csv(path, wavelength_row, sample_col, delimiter, decimal)
+        csv_format = {"delimiter": separator, "decimal": mark}
     if len(rows) <= wavelength_row:
         log_and_raise("{} has no header row {} (it has {} rows)", path, wavelength_row, len(rows))
     headers: list[Any] = ["" if cell is None else cell for cell in rows[wavelength_row]]
@@ -83,7 +109,7 @@ def load_csv(
     columns = [[row[index] if index < len(row) else None for row in body]
                for index in range(len(headers))]
 
-    if sample_col is None and headers and not _is_number(headers[0]):
+    if sample_col is None and headers and not _is_number(_plain(headers[0], mark)):
         sample_col = 0
     if sample_col is None:
         sample_names = [str(index) for index in range(len(body))]
@@ -105,16 +131,19 @@ def load_csv(
         del headers[position]
 
     sample_columns: dict[str, list[str]] = {}
-    while headers and not _is_number(headers[0]):
+    while headers and not _is_number(_plain(headers[0], mark)):
         sample_columns[str(headers.pop(0))] = _text_column(columns.pop(0))
     if not headers:
-        log_and_raise("{} contains no spectral columns", path)
+        log_and_raise("{} contains no spectral columns: no column header reads as a wavelength "
+                      "(first ones: {})", path, ", ".join(map(repr, list(sample_columns)[:3])))
+    texts = [header for header in headers if not _is_number(_plain(header, mark))]
+    if texts:
+        log_and_raise("Header of {} contains non-numeric wavelengths: {!r}. Columns that are not "
+                      "spectra (names, target values) belong before the first wavelength", path,
+                      str(texts[0]))
+    wavelengths = np.array([float(_plain(header, mark)) for header in headers])
     try:
-        wavelengths = np.array([float(header) for header in headers])
-    except (TypeError, ValueError) as exc:
-        log_and_raise("Header of {} contains non-numeric wavelengths", path, cause=exc)
-    try:
-        X = np.array([[_number(cell) for cell in column] for column in columns],
+        X = np.array([[_number(cell, mark) for cell in column] for column in columns],
                      dtype=np.float64).T.reshape(len(body), len(headers))
     except (TypeError, ValueError) as exc:
         log_and_raise("{} contains non-numeric spectral values", path, cause=exc)
@@ -122,6 +151,7 @@ def load_csv(
     meta = base_meta(path, "csv", x_units)
     meta["sample_names"] = sample_names
     meta["sample_columns"] = sample_columns
+    meta.update(csv_format)
     logger.info("Loaded CSV: shape {} from {}", X.shape, path)
     return SpectralData(X, wavelengths, meta)
 
@@ -185,10 +215,99 @@ _MISSING = frozenset({"", "#N/A", "#N/A N/A", "#NA", "-1.#IND", "-1.#QNAN", "-Na
                       "nan", "null"})
 
 
-def _read_csv(path: Path) -> list[list[Any]]:
-    """The rows of a CSV file as text cells; blank lines are skipped, a BOM is dropped."""
-    with path.open(encoding="utf-8-sig", newline="") as file:
-        return [row for row in csv.reader(file) if row]
+#: Separators and decimal marks tried on a CSV file; of equal readings the first is taken.
+_DELIMITERS = (",", ";", "\t")
+_DECIMALS = (".", ",")
+#: Rows after the header that decide how a CSV file is read.
+_ROWS_TRIED = 20
+
+
+def _read_csv(path: Path, wavelength_row: int, sample_col: str | int | None,
+              delimiter: str | None, decimal: str | None) -> tuple[list[list[Any]], str, str]:
+    """The rows of a CSV file as text cells, its separator and its decimal mark.
+
+    Blank lines are skipped, a BOM is dropped.
+    """
+    content = path.read_bytes()
+    try:
+        text = content.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        logger.warning("{} is not UTF-8 text; it is read as Windows-1252", path)
+        text = content.decode("cp1252", errors="replace")
+    del content
+
+    def rows_with(separator: str) -> Iterator[list[str]]:
+        return (row for row in csv.reader(io.StringIO(text, newline=""), delimiter=separator)
+                if row)
+
+    if delimiter is None or decimal is None:
+        most = 0
+        separator, mark = delimiter or ",", decimal or "."
+        for tried in _DELIMITERS if delimiter is None else (delimiter,):
+            head = list(islice(rows_with(tried), wavelength_row + 1 + _ROWS_TRIED))
+            joined_by = "" if delimiter is not None else _other_separator(head, wavelength_row)
+            if joined_by:  # not this separator, even when some cells read as numbers
+                if not most:  # if nothing fits, the error is about this reading
+                    separator = joined_by
+                continue
+            for tried_mark in _DECIMALS if decimal is None else (decimal,):
+                n_bands = _n_spectral_columns(head, wavelength_row, sample_col, tried_mark)
+                if n_bands > most:
+                    most, separator, mark = n_bands, tried, tried_mark
+        if (separator, mark) != (",", "."):
+            logger.info("{} is read with delimiter {!r} and decimal mark {!r}", path, separator,
+                        mark)
+        delimiter, decimal = separator, mark
+    return list(rows_with(delimiter)), delimiter, decimal
+
+
+def _other_separator(rows: list[list[str]], wavelength_row: int) -> str:
+    """The separator still inside a header cell, before a number (``id;1000``), or ``""``."""
+    for cell in rows[wavelength_row] if len(rows) > wavelength_row else ():
+        for separator in _DELIMITERS[1:]:
+            if any(part.strip()[:1].isdigit() for part in cell.split(separator)[1:]):
+                return separator
+    return ""
+
+
+def _n_spectral_columns(rows: list[list[str]], wavelength_row: int, sample_col: str | int | None,
+                        mark: str) -> int:
+    """How many spectral columns ``rows`` have when read so; 0 when they do not read so."""
+    if len(rows) <= wavelength_row:
+        return 0
+    headers, body = rows[wavelength_row], rows[wavelength_row + 1:]
+    if any(len(row) > len(headers) for row in body):
+        return 0
+    columns = list(range(len(headers)))
+    if isinstance(sample_col, int):
+        if not 0 <= sample_col < len(headers):
+            return 0
+        columns.remove(sample_col)
+    elif sample_col is not None:
+        if sample_col not in headers:
+            return 0
+        columns.remove(headers.index(sample_col))
+    while columns and not _is_number(_plain(headers[columns[0]], mark)):
+        columns.pop(0)
+    try:
+        for index in columns:
+            float(_plain(headers[index], mark))
+            for row in body:
+                _number(row[index] if index < len(row) else None, mark)
+    except ValueError:
+        return 0
+    return len(columns)
+
+
+def _plain(cell: Any, mark: str) -> Any:
+    """``cell`` with the decimal mark ``mark`` written as a point.
+
+    With a decimal comma a point is no decimal mark (``1.234`` may be 1234): the cell is
+    then no number.
+    """
+    if mark == "." or not isinstance(cell, str):
+        return cell
+    return cell.replace(".", "?").replace(",", ".")
 
 
 def _read_xlsx(path: Path, sheet_name: str | int) -> list[list[Any]]:
@@ -216,8 +335,8 @@ def _is_missing(cell: Any) -> bool:
     return cell is None or (isinstance(cell, str) and cell.strip() in _MISSING)
 
 
-def _number(cell: Any) -> float:
-    return np.nan if _is_missing(cell) else float(cell)
+def _number(cell: Any, mark: str = ".") -> float:
+    return np.nan if _is_missing(cell) else float(_plain(cell, mark))
 
 
 def _text_column(cells: list[Any]) -> list[str]:

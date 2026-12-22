@@ -346,3 +346,20 @@ def test_cells_are_outlined_named_and_hovered(qapp):
         assert canvas.cell_at(1, 1) == ""
     finally:
         canvas.close()
+
+
+@pytest.mark.parametrize("marked", [np.nan, -9999.0])
+def test_pixels_without_data_do_not_change_the_image_of_the_others(tmp_path, marked):
+    """One NaN pixel made the whole image black (its percentiles are NaN)."""
+    from enginir.io import save_envi
+
+    cube = np.random.default_rng(0).uniform(500, 3000, (10, 20, 12)).astype(np.float32)
+    axis = np.linspace(1000, 1700, 12)
+    save_envi(tmp_path / "clean", cube, axis)
+    cube[3, 4] = marked
+    save_envi(tmp_path / "marked", cube, axis, {"data ignore value": "-9999"})
+    image = false_color_image(tmp_path / "marked.hdr")
+    assert (image[4, 3] == 0).all() and np.isfinite(image).all()
+    clean = false_color_image(tmp_path / "clean.hdr")
+    np.testing.assert_allclose(np.delete(image.reshape(-1, 3), 4 * 10 + 3, axis=0),
+                               np.delete(clean.reshape(-1, 3), 4 * 10 + 3, axis=0), atol=0.02)

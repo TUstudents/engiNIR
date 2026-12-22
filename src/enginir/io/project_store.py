@@ -146,8 +146,9 @@ def file_writer_label() -> str:
     return f"engiNIR {__version__}"
 
 
-def create_project(path: PathLike, *, project_id: str | None = None) -> None:
-    """Create an empty project file (overwriting ``path``).
+def create_project(path: PathLike, *, project_id: str | None = None,
+                   overwrite: bool = False) -> None:
+    """Create an empty project file; an existing file is refused unless ``overwrite``.
 
     Parameters
     ----------
@@ -155,18 +156,31 @@ def create_project(path: PathLike, *, project_id: str | None = None) -> None:
         File to create.
     project_id:
         Stable project id; a random UUID by default.
+    overwrite:
+        Replace an existing file at ``path``, with everything in it.
+
+    Raises
+    ------
+    FileExistsError
+        If ``path`` exists and ``overwrite`` is ``False``; the file is not changed.
     """
     now = _now_iso()
     writer = file_writer_label()
-    wait_for_queued_writes(path)  # the file is replaced
+    wait_for_queued_writes(path)  # an existing file is replaced
     with _file_access.writing(path):
-        _create_project_file(path, project_id, now, writer)
+        _create_project_file(path, project_id, now, writer, overwrite)
     logger.info("Created project {}", path)
 
 
-def _create_project_file(path: PathLike, project_id: str | None, now: str, writer: str) -> None:
+def _create_project_file(path: PathLike, project_id: str | None, now: str, writer: str,
+                         overwrite: bool) -> None:
+    if not overwrite and os.path.lexists(path):
+        log_and_raise("{} already exists and is not replaced. Open a project with "
+                      "Project.open(path); to replace the file and everything in it, create the "
+                      "project with overwrite=True", path, error=FileExistsError)
     try:
-        handle = h5py.File(path, "w")
+        # "x" refuses a file made since the check above.
+        handle = h5py.File(path, "w" if overwrite else "x")
     except OSError as exc:
         reason = os.strerror(exc.errno) if exc.errno else str(exc)
         log_and_raise("Cannot create project {}: {}", path, reason, error=type(exc), cause=exc)

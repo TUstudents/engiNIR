@@ -970,7 +970,8 @@ enginir dependency.
   the format: a copy is used only if its shape and dtype match the stored
   dataset, and stored ROI pixels are never overwritten.
 - `load_project_store()` is the canonical v3 read path.
-- `create_project()` creates a fresh file in write mode.
+- `create_project()` creates a new file and refuses an existing one;
+  `overwrite=True` replaces it.
 - Object-specific save helpers replace existing groups for the same id.
 - Project files do not embed full source datasets; they store dataset
   references plus persisted ROI spectra and project artifacts.

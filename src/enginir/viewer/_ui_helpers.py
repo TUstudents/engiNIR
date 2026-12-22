@@ -7,6 +7,7 @@ import subprocess
 import textwrap
 import warnings
 from collections.abc import Mapping
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -36,6 +37,26 @@ logger = get_logger(__name__)
 #: extension is not hidden.
 PROJECT_SAVE_FILTER = "engiNIR project (*.h5 *.hdf5)"
 PROJECT_OPEN_FILTER = "engiNIR project (*.h5 *.hdf5);;All files (*)"
+#: File-dialog filter of data files: every extension ``enginir.io`` reads, with ENVI cubes
+#: by their header only (the data file beside it is the same dataset). Written out, because
+#: the welcome window opens before ``enginir.io`` is imported.
+DATA_FILE_FILTER = ("Spectral files (*.eiff *.hdr *.h5 *.hdf5 *.csv *.xlsx *.spc *.spa *.dx "
+                    "*.jdx);;All files (*)")
+
+
+def utc_time(value: Any) -> str:
+    """A stored timestamp as UTC to the minute, ``2026-12-22 14:05 UTC``; "–" if it is none.
+
+    Every time the viewer shows is UTC, as it is stored, so that two places and two
+    computers never disagree.
+    """
+    try:
+        moment = datetime.fromisoformat(str(value))
+    except ValueError:
+        return "–"
+    if moment.tzinfo is None:  # stored times are UTC
+        moment = moment.replace(tzinfo=UTC)
+    return moment.astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC")
 
 
 def is_band_index_axis(wavelengths: Any) -> bool:

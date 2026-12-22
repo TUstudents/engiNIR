@@ -98,7 +98,8 @@ from ._panels import (
     SpectrumPanel,
 )
 from ._theme import apply_qt_theme, is_dark, panel_colors, secondary_text_style
-from ._ui_helpers import reveal_in_file_manager, unique_labels, wrap_tooltip
+from ._ui_helpers import (DATA_FILE_FILTER, reveal_in_file_manager, unique_labels, utc_time,
+                          wrap_tooltip)
 
 logger = get_logger(__name__)
 _QtObject = TypeVar("_QtObject")
@@ -2389,7 +2390,7 @@ class HSIViewer(QMainWindow):
             rows.append({"id": run.model_run_id, "name": model.name, "type": run.model_type,
                          "components": run.hyperparameters.get("n_components"),
                          "metrics": run.metrics, "validation": validation.strip(", "),
-                         "verdict": verdict, "fitted": str(run.created_at)[:16].replace("T", " ")})
+                         "verdict": verdict, "fitted": utc_time(run.created_at)})
         self._models_panel.set_models(rows)
 
     def model_verdict(self, model_run_id: str) -> Any:
@@ -2595,7 +2596,7 @@ class HSIViewer(QMainWindow):
         if path is None:
             path, _ = QFileDialog.getOpenFileName(
                 self, "Add dataset", preferences_store.start_folder("dataset"),
-                "Hyperspectral files (*.eiff *.hdr *.h5 *.hdf5 *.csv *.spa);;All files (*.*)")
+                DATA_FILE_FILTER)
             if not path:
                 return None
         registered = self._registered_dataset_id(path)
@@ -3047,7 +3048,7 @@ class HSIViewer(QMainWindow):
         current = ids.index(selected) if selected in ids else 0
         # Two models of one name (two windows can each give the default name) are told
         # apart by when they were fitted.
-        extras = [f"fitted {run.created_at[:16].replace('T', ' ')}" for run in runs]
+        extras = [f"fitted {utc_time(run.created_at)}" for run in runs]
         return self._choose_id(title, "Model:", ids, labels, extras, current)
 
     def rename_model(self, model_run_id: str | None = None) -> bool:

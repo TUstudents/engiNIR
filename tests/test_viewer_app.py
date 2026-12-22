@@ -265,3 +265,44 @@ def test_closing_a_project_viewer_exits_without_a_crash(tmp_path):
 # -- Jobs at exit ----------------------------------------------------------------------
 
 
+def test_times_are_shown_in_utc_and_say_so(monkeypatch):
+    """The Models panel showed UTC without saying so, Properties the local time of the same
+    model (decided 2026-12-22: UTC everywhere)."""
+    import time
+
+    from enginir.viewer._ui_helpers import utc_time
+
+    if hasattr(time, "tzset"):
+        monkeypatch.setenv("TZ", "America/New_York")
+        time.tzset()
+    try:
+        assert utc_time("2026-12-22T00:25:10.123456+00:00") == "2026-12-22 00:25 UTC"
+        assert utc_time("2026-12-22T01:25:10+01:00") == "2026-12-22 00:25 UTC"
+        assert utc_time("2026-12-22T00:25:10") == "2026-12-22 00:25 UTC"
+        assert utc_time(None) == utc_time("") == "–"
+    finally:
+        if hasattr(time, "tzset"):
+            monkeypatch.undo()
+            time.tzset()
+
+
+def test_the_open_dialogs_offer_every_file_the_readers_read():
+    import re
+
+    from enginir.io import _READERS
+    from enginir.viewer._ui_helpers import DATA_FILE_FILTER
+
+    offered = set(re.findall(r"\*(\.\w+)", DATA_FILE_FILTER))
+    envi_data = {suffix for suffix, (name, _reader) in _READERS.items()
+                 if name == "envi"} - {".hdr"}
+    assert offered == set(_READERS) - envi_data
+
+
+def test_the_welcome_screen_replaces_a_project_the_save_dialog_asked_about(tmp_path):
+    from enginir import Project
+    from enginir.viewer.__main__ import create_project
+
+    project = Project.create(tmp_path / "project.h5")
+    project.add_target("API", unit="%")
+    create_project(project.path)
+    assert Project.open(project.path).workspace.targets == {}

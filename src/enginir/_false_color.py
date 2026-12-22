@@ -28,12 +28,27 @@ def false_color_bands(wavelengths: np.ndarray) -> list[int]:
     return [int(np.argmin(np.abs(axis - nm))) for nm in FALSE_COLOR_NM]
 
 
-def stretch_rgb(raw: np.ndarray) -> np.ndarray:
-    """``raw`` (..., 3) stretched per channel from its 2nd to 98th percentile to [0, 1], float32."""
+def stretch_rgb(raw: np.ndarray, ignore: float | None = None) -> np.ndarray:
+    """``raw`` (..., 3) stretched per channel from its 2nd to 98th percentile to [0, 1], float32.
+
+    Pixels without data (not finite, or ``ignore`` in all three bands) are black and do not
+    count for the percentiles.
+    """
+    from .io._no_data import pixels_without_data
+
     raw = np.asarray(raw, dtype=np.float32)
-    lo, hi = np.percentile(raw.reshape(-1, 3), [2, 98], axis=0)
+    pixels = raw.reshape(-1, 3)
+    empty = pixels_without_data(pixels, ignore)
+    if empty is not None:
+        if empty.all():
+            return np.zeros(raw.shape, dtype=np.float32)
+        pixels = pixels[~empty]
+    lo, hi = np.percentile(pixels, [2, 98], axis=0)
     scale = np.maximum(hi - lo, 1.0)
-    return np.clip((raw - lo) / scale, 0.0, 1.0).astype(np.float32, copy=False)
+    rgb = np.clip((raw - lo) / scale, 0.0, 1.0).astype(np.float32, copy=False)
+    if empty is not None:
+        rgb[empty.reshape(raw.shape[:-1])] = 0.0
+    return rgb
 
 
 def false_color_image(path: str | os.PathLike[str], *, bands: Sequence[int] | None = None,
@@ -72,6 +87,7 @@ def false_color_image(path: str | os.PathLike[str], *, bands: Sequence[int] | No
     """
     from ._workflow import _FRAME_FORMATS, read_frames, read_header
     from .io import file_format, is_band_numbers
+    from .io._no_data import ignore_value
 
     header = read_header(path, binning=binning)
     n_frames, height, n_bands = header.cube_shape
@@ -105,4 +121,4 @@ def false_color_image(path: str | os.PathLike[str], *, bands: Sequence[int] | No
         raw[first:last + 1] = read_frames(path, first, last, binning)[..., chosen]
     logger.info("False-color image of {}: {} frames x {} rows, bands {}", os.fspath(path),
                 n_frames, height, chosen)
-    return stretch_rgb(raw.transpose(1, 0, 2))
+    return stretch_rgb(raw.transpose(1, 0, 2), ignore_value(header.meta))

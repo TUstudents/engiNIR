@@ -494,3 +494,37 @@ def test_pixels_that_are_not_finite_are_not_counted_as_clipped(tmp_path):
     prediction = model.predict(path)
     assert prediction.provenance["invalid_input_pixels"] == HEIGHT + 1
     assert prediction.provenance["clip_low_count"] == 1
+
+
+@pytest.mark.parametrize("binning", [1, 2])
+def test_pixels_with_the_ignore_value_get_no_prediction(tmp_path, binning):
+    """ENVI ``data ignore value``: up to 1.9.6 such a pixel was predicted like a measurement."""
+    from enginir import Project
+    from enginir.io import load_spectra, save_envi
+    from tests._scans import CONTENT, HEIGHT, N_BANDS, scan_file
+
+    counts = np.asarray(load_spectra(scan_file(tmp_path / "s.h5")).X).astype(np.int16)
+    counts = counts.repeat(2, axis=0)  # six frames per sample
+    axis = np.linspace(1000, 1600, N_BANDS)
+    marked = counts.copy()
+    marked[0, 1] = -9999
+    marked[4, 2, 0] = -9999  # one band only: the pixel has data
+    save_envi(tmp_path / "clean", counts, axis)
+    save_envi(tmp_path / "marked", marked, axis, {"data ignore value": "-9999"})
+    project = Project.create(tmp_path / "p.h5")
+    project.add_target("API", unit="%")
+    dataset = project.add_dataset(tmp_path / "clean.hdr", binning=binning)
+    n = 6 // binning
+    for i, value in enumerate(CONTENT):
+        dataset.add_roi(f"s{i}", frames=(n * i, n * i + n - 1), rows=(0, HEIGHT // binning - 1),
+                        values={"API": value})
+    model = project.fit("API", n_components=2, cv=3)
+    prediction = model.predict(tmp_path / "marked.hdr")
+    invalid = np.zeros(prediction.map.shape, dtype=bool)
+    invalid[0, 1 // binning] = True
+    np.testing.assert_array_equal(np.isnan(prediction.map), invalid)
+    assert prediction.provenance["invalid_input_pixels"] == 1
+    valid = ~invalid
+    valid[4 // binning, 2 // binning] = False
+    np.testing.assert_allclose(prediction.map[valid],
+                               model.predict(tmp_path / "clean.hdr").map[valid], rtol=1e-5)

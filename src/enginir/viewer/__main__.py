@@ -84,12 +84,13 @@ def _load_example_startup() -> Any:
 
 
 def create_project(path: str) -> Any:
+    """Create the project the user named in the save dialog, which asked before replacing one."""
     from ._warmup import wait_for_library
 
     wait_for_library()
     from ..io.project_store import create_project as create
 
-    return create(path)
+    return create(path, overwrite=True)
 
 
 def _main(argv: list[str] | None = None) -> int:

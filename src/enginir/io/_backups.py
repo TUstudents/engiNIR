@@ -114,7 +114,7 @@ def _back_up(path: Path) -> Path:
         folder = (backup_root() / (str(project_id).replace("/", "_") or "unknown")
                   / _file_folder(path))
         folder.mkdir(parents=True, exist_ok=True)
-        stamp = dt.datetime.now().strftime("%Y-%m-%d %H-%M-%S")
+        stamp = dt.datetime.now(dt.UTC).strftime("%Y-%m-%d %H-%M-%S UTC")
         target = folder / f"{path.stem} {stamp}.h5"
         count = 2
         while target.exists():

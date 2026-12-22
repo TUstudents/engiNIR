@@ -58,11 +58,10 @@ from ..project import ReferenceCorrection, DatasetRecord
 from ._preferences import load as load_preferences
 from ._preferences import start_folder
 from ._theme import GUIDE_COLOR, panel_colors, secondary_text_style
-from ._ui_helpers import spectral_axis_label, style_axes, wrap_tooltip
+from ._ui_helpers import DATA_FILE_FILTER, spectral_axis_label, style_axes, wrap_tooltip
 
 logger = get_logger(__name__)
 
-_FILE_FILTER = "Hyperspectral files (*.eiff *.hdr *.h5 *.spc *.spa *.jdx *.csv);;All files (*)"
 #: Reference correction choices of the dialog.
 REFERENCES, SHARED, LEVELS, RAW = "references", "shared", "levels", "raw"
 #: Working signal stored with calibrated counts; Explore and Fit model choose the shown one.
@@ -157,7 +156,7 @@ class _ReferenceSource(QWidget):
 
     def _browse(self) -> None:
         path, _ = QFileDialog.getOpenFileName(self, f"{self.label} reference",
-                                              start_folder("dataset"), _FILE_FILTER)
+                                              start_folder("dataset"), DATA_FILE_FILTER)
         if path:
             self._path.setText(path)
             self._from_file.setChecked(True)
@@ -350,6 +349,7 @@ class AddDataFileDialog(QDialog):
             self._shared.currentIndexChanged.connect(self._schedule_check)
             limit = float(np.iinfo(header.X.dtype).max) if np.issubdtype(
                 header.X.dtype, np.integer) else 1e9
+            limit = max(limit, float(header.meta.get("white_level", 0.0)))  # a scale factor
             self._black = QDoubleSpinBox()
             self._white_level = QDoubleSpinBox()
             # The file's own levels, else those of Edit > Preferences (default 128 / 3100).

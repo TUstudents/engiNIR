@@ -31,11 +31,10 @@ from ._jobs import BusyStatusWidget, start_background_job_soon
 from ._preferences import start_folder
 from . import _recent
 from ._theme import secondary_text_style
-from ._ui_helpers import PROJECT_OPEN_FILTER, PROJECT_SAVE_FILTER, ask_save_path, wrap_tooltip
+from ._ui_helpers import (DATA_FILE_FILTER, PROJECT_OPEN_FILTER, PROJECT_SAVE_FILTER,
+                          ask_save_path, wrap_tooltip)
 
 logger = get_logger(__name__)
-
-_FILTER = "Hyperspectral files (*.eiff *.hdr *.h5 *.spc *.spa *.jdx *.csv *.xlsx);;All files (*)"
 
 __all__ = ["WelcomeWindow"]
 
@@ -229,7 +228,7 @@ class WelcomeWindow(QMainWindow):
 
     def _on_open_clicked(self) -> None:
         dialog_started = time.perf_counter()
-        path, _ = QFileDialog.getOpenFileName(self, "Open dataset", start_folder("dataset"), _FILTER)
+        path, _ = QFileDialog.getOpenFileName(self, "Open dataset", start_folder("dataset"), DATA_FILE_FILTER)
         logger.debug(
             "Startup timing: dataset file dialog returned in {:.3f}s (selected={})",
             time.perf_counter() - dialog_started,
@@ -268,7 +267,7 @@ class WelcomeWindow(QMainWindow):
     def _on_browse_dark(self) -> None:
         dialog_started = time.perf_counter()
         path, _ = QFileDialog.getOpenFileName(self, "Dark reference", start_folder("dataset"),
-                                              _FILTER)
+                                              DATA_FILE_FILTER)
         logger.debug(
             "Startup timing: dark-reference dialog returned in {:.3f}s (selected={})",
             time.perf_counter() - dialog_started,
@@ -281,7 +280,7 @@ class WelcomeWindow(QMainWindow):
     def _on_browse_white(self) -> None:
         dialog_started = time.perf_counter()
         path, _ = QFileDialog.getOpenFileName(self, "White reference", start_folder("dataset"),
-                                              _FILTER)
+                                              DATA_FILE_FILTER)
         logger.debug(
             "Startup timing: white-reference dialog returned in {:.3f}s (selected={})",
             time.perf_counter() - dialog_started,
