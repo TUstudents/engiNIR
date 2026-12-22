@@ -1,6 +1,11 @@
 # Changelog
 
-## 1.10.0 (unreleased)
+## 1.10.0 (2026-12-22)
+
+White and dark references: only the frames that show them, checked per camera row,
+and changed later together with the ROIs. The viewer no longer freezes when a
+background job ends. No change of the file format (`enginir-1.7`); stored models
+predict as before.
 
 ### Added
 
@@ -20,6 +25,10 @@
 - **The viewer could freeze for good when a background job ended** (loading a dataset,
   a fit, a prediction, the checks) at the moment the window made a button or a menu.
   It was rare, on every system. The job's thread and the window waited for each other.
+
+### Removed
+
+- `ViewerState.raw_band_image`, which nothing used.
 
 ## 1.9.8 (2026-12-22)
 
