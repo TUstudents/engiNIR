@@ -22,7 +22,7 @@ from enginir.project._data_paths import (
     moved_path,
     stored_path,
 )
-from tests._scans import framed_scan
+from tests._scans import framed_scan, warnings_during
 
 
 # -- Data files and their references in a project (dataset-reference-correction contract, headless) ----
@@ -59,6 +59,25 @@ def test_a_reference_file_and_frames_combine(tmp_path, files):
     np.testing.assert_allclose(reference_correction.white_ref_data, tray[17:20].mean(axis=0), rtol=1e-6)
 
 
+def test_a_reference_is_a_frame_range_of_another_file(tmp_path, files):
+    """A white tile lies in frames 17-19 of another scan."""
+    paths, tray = files
+    project = Project.create(tmp_path / "p.h5")
+
+    def add(white_frames):
+        return warnings_during(lambda: project.add_dataset(
+            paths["tray2"], dark=paths["dark"], white=paths["tray"],
+            white_frames=white_frames).reference_correction)
+
+    correction, warnings = add((17, 19))
+    np.testing.assert_allclose(correction.white_ref_data, tray[17:20].mean(axis=0), rtol=1e-6)
+    assert correction.white_ref_source == f"{paths['tray'].resolve()} frames 17-19"
+    assert warnings == []
+    _correction, (warning,) = add((15, 19))  # two frames of the sample beside the tile
+    assert "White reference: its frames differ" in warning
+    assert "(frame 15)" in warning or "(frame 16)" in warning, "the darkest frame is named"
+
+
 def test_a_session_shares_one_reference_set(tmp_path, files):
     paths, _tray = files
     project = Project.create(tmp_path / "p.h5")
@@ -83,8 +102,11 @@ def test_invalid_reference_requests_write_nothing(tmp_path, files):
         project.add_dataset(paths["tray2"], references_from=paths["tray"], dark=paths["dark"])
     with pytest.raises(ValueError, match="outside the file's 20 frames"):
         project.add_dataset(paths["tray2"], dark_frames=(0, 2), white_frames=(18, 25))
-    with pytest.raises(ValueError, match="as a file or as frames"):
-        project.add_dataset(paths["tray2"], dark=paths["dark"], dark_frames=(0, 2),
+    with pytest.raises(ValueError, match="outside the file's 4 frames"):
+        project.add_dataset(paths["tray2"], dark=paths["dark"], dark_frames=(0, 4),
+                            white=paths["white"])
+    with pytest.raises(ValueError, match="frames of a file"):
+        project.add_dataset(paths["tray2"], dark=np.zeros((HEIGHT, N_BANDS)), dark_frames=(0, 2),
                             white=paths["white"])
     reopened = Project.open(project.path)
     assert list(reopened.datasets) == [str(paths["tray"].resolve())]

@@ -281,8 +281,8 @@ Required behavior:
 - the user chooses the reference correction together with the file:
   - raw counts
   - already reflectance or absorbance
-  - dark/white references, each from another file or from a frame range of
-    this file
+  - dark/white references, each from another file (all its frames or a
+    range) or from a frame range of this file
   - the references of another dataset of the project
   - detector levels (black and white) without references: the file's own
     levels, else the instrument defaults; for counts this is the preselected

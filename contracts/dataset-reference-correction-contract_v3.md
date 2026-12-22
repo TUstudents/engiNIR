@@ -424,8 +424,9 @@ The reference correction is chosen when a dataset is added to a project
 (`project-dataset-attachment-contract_v3.md`, Adding a dataset). The dark and
 white references of `dark_white_reference` come from one of these sources:
 
-- **another file**: averaged over all its frames, giving one reference
-  spectrum per row and band
+- **another file**: averaged over all its frames, or over a frame range of it
+  (decided 2026-12-22, engiNIR 1.10), giving one reference spectrum per row
+  and band
 - **a frame range of the dataset itself**, such as a white tile or
   shutter-closed frames scanned in the same image: averaged over those frames
 - **another dataset of the project**: its reference arrays are copied
@@ -437,6 +438,9 @@ Required behavior:
 - `dark_ref_source` and `white_ref_source` record the source, for example
   `white.eiff` or `tray03.eiff frames 0-20`; for copied references they keep
   the original source
+- the library and the UI warn, and never refuse, when the means of the averaged
+  frames of a reference spread over more than 5 % of the counts between dark and
+  white (`UNEVEN_FRAME_SHARE`): the frames then probably show something else too
 - before a reference is accepted, the UI shows its mean spectrum and the share
   of saturated values
 - scalar `black_level`/`white_level` remain the fallback without references

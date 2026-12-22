@@ -600,7 +600,11 @@ names; empty, the file name is shown (**Project > Rename Dataset...** changes it
 later). The dialog asks how the file is corrected:
 
 - **Dark and white references**, each from a file or from frames of the dataset itself, such as a white tile or shutter-closed frames at the start of
-  the tray;
+  the tray. Of a file, **All frames** are averaged, or only the range you give
+  (where the white tile lies). A line under the plot says when the averaged
+  frames differ from each other: the range then probably shows something else
+  too. All datasets of a model need the same white material, because every
+  white counts as 100 % reflectance;
 - **Same references as another dataset**, for one reference set per session;
 - **Detector calibrated with dark and white reference levels**, black and
   white, editable: for a camera that has already corrected its counts with

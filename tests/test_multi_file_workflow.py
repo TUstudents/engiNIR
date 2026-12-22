@@ -337,6 +337,12 @@ def test_the_dialog_blocks_ok_until_the_references_are_valid(qapp, tray_c):
     request = dialog.build_request()
     assert (request.dark_frames, request.white_frames) == ((0, 2), (14, 15))
 
+    dialog.white_source().use_file(str(path_c), (12, 15))  # frames 12 and 13 are the sample
+    assert dialog.check_references(), "a warning, not a refusal"
+    assert "White reference: its frames differ" in dialog.check_text()
+    request = dialog.build_request()
+    assert (request.white, request.white_frames) == (str(path_c), (12, 15))
+
     saturated = cube[14:].copy()
     saturated[0, 0, :6] = 65535  # 6 of 192 values at the uint16 maximum
     _mean, share = reference_summary(saturated, 65535.0)

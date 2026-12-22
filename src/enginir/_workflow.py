@@ -16,7 +16,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import fields, replace
 from functools import partial
-from typing import Any
+from typing import Any, NamedTuple
 
 import numpy as np
 
@@ -318,10 +318,10 @@ class Project:
             active reference correction when a registered file is added without
             references or levels; another unit then keeps its references and levels.
         dark_frames, white_frames:
-            Inclusive ``(first, last)`` frames of this file to average into
-            the dark or white reference instead of ``dark``/``white``, e.g. a
-            white tile or shutter-closed frames scanned in the same image.
-            Each can be combined with a reference file for the other one.
+            Inclusive ``(first, last)`` frames to average into the dark or white
+            reference: of the file given as ``dark`` or ``white``, or without one
+            of this file, e.g. a white tile or shutter-closed frames scanned in
+            the same image. A warning says when the averaged frames differ from each other.
         references_from:
             A registered data file whose dark and white references this file
             uses too (one reference set for a session). Its arrays are copied
@@ -1198,10 +1198,12 @@ class Project:
             # Reference frames are frames of the file as stored, binned over the rows only:
             # binned frames would mix a dark frame with the sample frames beside it.
             raw_frames = dataset.cube_shape[0] if k == 1 else read_header(abs_path).cube_shape[0]
-            references = tuple(
-                self._one_reference(abs_path, file, frames, sensor, raw_frames, label, k)
-                for file, frames, label in ((dark, dark_frames, "dark"),
-                                            (white, white_frames, "white")))
+            read = [self._one_reference(abs_path, file, frames, sensor, raw_frames, label, k)
+                    for file, frames, label in ((dark, dark_frames, "dark"),
+                                                (white, white_frames, "white"))]
+            for warning in reference_frame_warnings(read[0].frames, read[1].frames):
+                logger.warning("{}: {}", abs_path, warning)
+            references = tuple((reference.data, reference.source) for reference in read)
         (dark_ref, dark_source), (white_ref, white_source) = references
         candidate = make_reference_correction(
             dataset, unit=unit, already_corrected=np.dtype(data.X.dtype).kind == "f",
@@ -1217,18 +1219,25 @@ class Project:
 
     @staticmethod
     def _one_reference(abs_path, file, frames, sensor, n_frames, label, binning=1):
-        """``(reference, source)`` of a dark or white reference from a file or this file's
-        frames (frames as stored, ``n_frames`` of them)."""
-        if file is not None and frames is not None:
-            log_and_raise("Give the {} reference as a file or as frames, not both", label, depth=2)
-        if frames is not None:
-            first, last = _frame_range(frames, n_frames, label)
-            reference = read_frames(abs_path, first, last).mean(axis=0)
-            return (_reference(reference, sensor, label, binning),
-                    f"{abs_path} frames {first}-{last}")
-        if file is None:
-            return None, None
-        return _reference(file, sensor, label, binning), _source(file)
+        """The dark or white reference from ``file``, from ``frames`` of it, or from
+        ``frames`` of the data file ``abs_path`` (frames as stored, ``n_frames`` of them)."""
+        if frames is None:
+            if file is None:
+                return _ReadReference()
+            raw = file if isinstance(file, np.ndarray) else load_spectra(file).X
+            return _ReadReference(_reference(raw, sensor, label, binning), _source(file),
+                                  (frame_means(raw), 0))
+        if isinstance(file, np.ndarray):
+            log_and_raise("The {} reference is an array; {}_frames choose frames of a file",
+                          label, label, depth=2)
+        path = abs_path
+        if file is not None:
+            path = os.path.abspath(os.fspath(file))
+            n_frames = read_header(path).cube_shape[0]
+        first, last = _frame_range(frames, n_frames, label)
+        raw = read_frames(path, first, last)
+        return _ReadReference(_reference(raw, sensor, label, binning),
+                              f"{path} frames {first}-{last}", (frame_means(raw), first))
 
     def _references_of(self, path, sensor, binning=1):
         """The dark and white references of another registered data file, with their sources."""
@@ -2992,6 +3001,49 @@ def _frame_range(frames: tuple[int, int], n_frames: int, label: str) -> tuple[in
     return first, last
 
 
+#: Share of the counts between dark and white over which a reference's frames may spread.
+UNEVEN_FRAME_SHARE = 0.05
+
+
+class _ReadReference(NamedTuple):
+    """A dark or white reference as read: its spectra, its source, and the
+    :func:`frame_means` of the averaged frames with the number of the first one."""
+
+    data: np.ndarray | None = None
+    source: str | None = None
+    frames: tuple[np.ndarray, int] | None = None
+
+
+def frame_means(raw: np.ndarray) -> np.ndarray:
+    """The mean of each frame of a reference; one value for a single ``(rows, bands)``."""
+    raw = np.asarray(raw)
+    return raw.mean(axis=(1, 2)) if raw.ndim == 3 else np.array([raw.mean()])
+
+
+def reference_frame_warnings(dark: tuple[np.ndarray, int] | None,
+                             white: tuple[np.ndarray, int] | None) -> list[str]:
+    """What to check when the averaged frames of a reference differ from each other.
+
+    ``dark`` and ``white`` are the :func:`frame_means` of the two references, each
+    with the number of its first frame. The warning comes when the means of a
+    reference spread over more than :data:`UNEVEN_FRAME_SHARE` of the counts between
+    dark and white: the range then probably shows something else too, e.g. the
+    sample beside the white tile.
+    """
+    if dark is None or white is None:
+        return []
+    limit = UNEVEN_FRAME_SHARE * abs(float(np.max(white[0])) - float(np.min(dark[0])))
+    warnings = []
+    for label, (means, first) in (("Dark", dark), ("White", white)):
+        low, high = int(np.argmin(means)), int(np.argmax(means))
+        if means[high] - means[low] > limit:
+            warnings.append(
+                f"{label} reference: its frames differ, from {means[low]:.4g} counts (frame "
+                f"{first + low}) to {means[high]:.4g} (frame {first + high}); check that they "
+                "show only the reference")
+    return warnings
+
+
 def _reference(source, sensor_shape: tuple[int, ...], label: str,
                binning: int = 1) -> np.ndarray:
     """A dark or white reference ``(rows, bands)`` for a sensor of ``sensor_shape``.
@@ -3000,7 +3052,7 @@ def _reference(source, sensor_shape: tuple[int, ...], label: str,
     per detector row and its rows are averaged like a binned dataset's
     (:func:`enginir.io.bin_rows`).
     """
-    ref = np.asarray(source if isinstance(source, np.ndarray) else load_spectra(source).X)
+    ref = np.asarray(source)
     if ref.ndim == 3:
         ref = ref.mean(axis=0)
     if binning > 1 and ref.ndim == 2:

@@ -21,12 +21,12 @@ from __future__ import annotations
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
-from typing import Any
+from typing import Any, NamedTuple
 
 import numpy as np
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from matplotlib.figure import Figure
-from PyQt6.QtCore import Qt, QTimer
+from PyQt6.QtCore import QSignalBlocker, Qt, QTimer
 from PyQt6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
@@ -51,7 +51,14 @@ from PyQt6.QtWidgets import (
 )
 
 from .._logging import get_logger
-from .._workflow import _HEADER_FORMATS, data_file_labels, read_frames, read_header
+from .._workflow import (
+    _HEADER_FORMATS,
+    data_file_labels,
+    frame_means,
+    read_frames,
+    read_header,
+    reference_frame_warnings,
+)
 from ..io import BINNING_FACTORS, file_format, load_spectra
 from ..io import is_band_numbers, user_table_folder, wavelength_tables
 from ..project import ReferenceCorrection, DatasetRecord
@@ -119,8 +126,18 @@ def reference_summary(raw: np.ndarray, saturation: float | None) -> tuple[np.nda
     return mean, share
 
 
+class _Summary(NamedTuple):
+    """A reference's mean spectrum, its share of saturated values (%), and the mean of
+    each frame with the number of the first one."""
+
+    mean: np.ndarray
+    saturated: float
+    frames: tuple[np.ndarray, int]
+
+
 class _ReferenceSource(QWidget):
-    """Where one reference comes from: a file, or a frame range of the data file."""
+    """Where one reference comes from: a file (all its frames or a range), or a frame
+    range of the data file."""
 
     def __init__(self, label: str, n_frames: int, default_frames: tuple[int, int],
                  on_change: Any, parent: QWidget | None = None) -> None:
@@ -135,6 +152,19 @@ class _ReferenceSource(QWidget):
         self._path.setPlaceholderText(f"{label} reference file")
         browse = QPushButton("Browse...")
         browse.clicked.connect(self._browse)
+        self._all_frames = QCheckBox("All frames")
+        self._all_frames.setChecked(True)
+        self._all_frames.setToolTip(wrap_tooltip(
+            "Average every frame of the reference file, or only a range, e.g. where the "
+            "white tile lies."))
+        self._file_first = QSpinBox()
+        self._file_last = QSpinBox()
+        self._file_frames: int | None = None
+        for spin in (self._file_first, self._file_last):
+            spin.setEnabled(False)
+        self._all_frames.toggled.connect(
+            lambda every: [spin.setDisabled(every) for spin in (self._file_first,
+                                                                self._file_last)])
         self._first = QSpinBox()
         self._last = QSpinBox()
         for spin, value in ((self._first, default_frames[0]), (self._last, default_frames[1])):
@@ -145,13 +175,23 @@ class _ReferenceSource(QWidget):
         layout.addWidget(self._from_file, 0, 0)
         layout.addWidget(self._path, 0, 1, 1, 3)
         layout.addWidget(browse, 0, 4)
-        layout.addWidget(self._from_frames, 1, 0)
-        layout.addWidget(self._first, 1, 1)
-        layout.addWidget(QLabel("to"), 1, 2)
-        layout.addWidget(self._last, 1, 3)
+        file_frames = QHBoxLayout()  # below the path: it belongs to the file
+        file_frames.addWidget(self._all_frames)
+        file_frames.addWidget(self._file_first, 1)
+        file_frames.addWidget(QLabel("to"))
+        file_frames.addWidget(self._file_last, 1)
+        layout.addLayout(file_frames, 1, 1, 1, 3)
+        own_frames = QHBoxLayout()
+        own_frames.addWidget(self._first, 1)
+        own_frames.addWidget(QLabel("to"))
+        own_frames.addWidget(self._last, 1)
+        layout.addWidget(self._from_frames, 2, 0)
+        layout.addLayout(own_frames, 2, 1, 1, 3)
         self._from_frames.setChecked(True)
         for signal in (self._from_file.toggled, self._path.textChanged,
-                       self._first.valueChanged, self._last.valueChanged):
+                       self._all_frames.toggled, self._file_first.valueChanged,
+                       self._file_last.valueChanged, self._first.valueChanged,
+                       self._last.valueChanged):
             signal.connect(on_change)
 
     def _browse(self) -> None:
@@ -161,9 +201,25 @@ class _ReferenceSource(QWidget):
             self._path.setText(path)
             self._from_file.setChecked(True)
 
-    def use_file(self, path: str) -> None:
+    def use_file(self, path: str, frames: tuple[int, int] | None = None) -> None:
         self._path.setText(path)
         self._from_file.setChecked(True)
+        self._all_frames.setChecked(frames is None)
+        if frames is not None:
+            self.set_file_frames(int(read_header(path).cube_shape[0]))
+            self._file_first.setValue(frames[0])
+            self._file_last.setValue(frames[1])
+
+    def set_file_frames(self, n_frames: int) -> None:
+        """The reference file has ``n_frames`` frames: the limits of its range, which
+        covers the whole file until it is changed."""
+        if n_frames == self._file_frames:
+            return
+        self._file_frames = n_frames
+        for spin, value in ((self._file_first, 0), (self._file_last, n_frames - 1)):
+            with QSignalBlocker(spin):
+                spin.setRange(0, max(0, n_frames - 1))
+                spin.setValue(value)
 
     def use_frames(self, first: int, last: int) -> None:
         self._first.setValue(first)
@@ -171,9 +227,12 @@ class _ReferenceSource(QWidget):
         self._from_frames.setChecked(True)
 
     def source(self) -> tuple[str | None, tuple[int, int] | None]:
-        """``(file, None)`` or ``(None, (first, last))``."""
+        """``(file, None)``, ``(file, (first, last))`` or ``(None, (first, last))``."""
         if self._from_file.isChecked():
-            return (self._path.text().strip() or None), None
+            file = self._path.text().strip() or None
+            if file is None or self._all_frames.isChecked():
+                return file, None
+            return file, (self._file_first.value(), self._file_last.value())
         return None, (self._first.value(), self._last.value())
 
 
@@ -250,9 +309,9 @@ class AddDataFileDialog(QDialog):
         self._data_mean: np.ndarray | None = None  # read on the first check
         #: Mean dark and white spectra of each data file that has references, by path.
         self._shared_means: dict[str, tuple[np.ndarray, np.ndarray]] = {}
-        #: Mean spectrum and saturated share of each reference read, by where it comes from
+        #: Every reference read, by where it comes from
         #: (a file by its path, modification time and size): a choice made again reads nothing.
-        self._summaries: dict[tuple[Any, ...], tuple[np.ndarray, float]] = {}
+        self._summaries: dict[tuple[Any, ...], _Summary] = {}
         # Created first: choosing the default option below already schedules a check.
         self._check_timer = QTimer(self)
         self._check_timer.setSingleShot(True)
@@ -461,14 +520,15 @@ class AddDataFileDialog(QDialog):
             first, last = frames
             if last < first:
                 raise ValueError(f"{source.label}: the last frame comes before the first")
-            return read_frames(self._path, first, last)
+            return read_frames(self._path if file is None else file, first, last)
         if file is None:
             raise ValueError(f"{source.label}: choose a reference file")
         X = np.asarray(load_spectra(file).X)
         return X[:, np.newaxis, :] if X.ndim == 2 else X
 
-    def _reference_summary(self, source: _ReferenceSource) -> tuple[np.ndarray, float]:
-        """The mean and saturated share of a reference, read once per source.
+    def _reference_summary(self, source: _ReferenceSource
+                           ) -> _Summary:
+        """What the check shows of a reference, read once per source.
 
         A reference file of another band count is refused from its header, before its
         pixels are read.
@@ -476,7 +536,8 @@ class AddDataFileDialog(QDialog):
         file, frames = source.source()
         if file is not None:
             stat = os.stat(file)
-            key: tuple[Any, ...] = (os.path.abspath(file), stat.st_mtime_ns, stat.st_size)
+            key: tuple[Any, ...] = (os.path.abspath(file), stat.st_mtime_ns, stat.st_size,
+                                    frames)
         else:
             key = ("frames", frames)
         if key not in self._summaries:
@@ -488,10 +549,15 @@ class AddDataFileDialog(QDialog):
                                      f"has {expected}")
 
             if file is not None and file_format(file) in _HEADER_FORMATS:
-                check(int(read_header(file).cube_shape[-1]))  # before its pixels are read
+                shape = read_header(file).cube_shape
+                check(int(shape[-1]))  # before its pixels are read
+                source.set_file_frames(int(shape[0]))
             raw = self._raw_reference(source)
             check(int(raw.shape[-1]))  # the other formats are read whole anyway
-            self._summaries[key] = reference_summary(raw, self._saturation)
+            if file is not None and frames is None:
+                source.set_file_frames(int(raw.shape[0]))
+            self._summaries[key] = _Summary(*reference_summary(raw, self._saturation),
+                                            (frame_means(raw), 0 if frames is None else frames[0]))
         return self._summaries[key]
 
     def data_mean(self) -> np.ndarray | None:
@@ -526,16 +592,20 @@ class AddDataFileDialog(QDialog):
         if data is not None:
             ax.plot(wavelengths, data, color=colors["fg"], linewidth=1.0, label="Data (mean)")
         if choice == REFERENCES:
+            read: list[_Summary] = []
             for source, color in ((self._dark, GUIDE_COLOR), (self._white, colors["accent"])):
                 try:
-                    mean, saturated = self._reference_summary(source)
+                    read.append(self._reference_summary(source))
                 except (OSError, ValueError, KeyError) as exc:
                     lines.append(f"{source.label}: {exc}")
                     ok = False
                     continue
+                mean, saturated, _frames = read[-1]
                 ax.plot(wavelengths, mean, color=color, label=source.label)
                 lines.append(f"{source.label}: mean {float(mean.mean()):.4g} counts, "
                              f"{saturated:.2f} % saturated")
+            if len(read) == 2:
+                lines += reference_frame_warnings(read[0].frames, read[1].frames)
         elif choice == SHARED:
             if self._shared.count() == 0:
                 lines.append("No dataset of the project has reference spectra.")
@@ -567,6 +637,10 @@ class AddDataFileDialog(QDialog):
         self._figure.tight_layout()
         self._canvas.draw_idle()
         self._check.setText("\n".join(lines))
+        layout = self.layout()
+        if layout is not None:  # more lines need room; without it the rows above are cut
+            self.resize(self.width(), max(self.height(),
+                                          layout.minimumHeightForWidth(self.width())))
         ok_button = self._buttons.button(QDialogButtonBox.StandardButton.Ok)
         if ok_button is not None:
             ok_button.setEnabled(ok)

@@ -50,7 +50,10 @@ One call per step:
 
 References need not be separate files. ``dark_frames=(first, last)`` and
 ``white_frames=(first, last)`` average frames of the same file (a white tile
-or shutter-closed frames scanned in the tray), and ``references_from=path``
+or shutter-closed frames scanned in the tray). Together with ``dark=`` or
+``white=`` they choose frames of that reference file, e.g.
+``white="teflon.eiff", white_frames=(1200, 1700)``; a warning says when the
+averaged frames differ from each other. ``references_from=path``
 reuses the references of another registered scan, so one session needs one
 reference set:
 

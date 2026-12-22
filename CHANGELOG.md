@@ -2,6 +2,14 @@
 
 ## 1.10.0 (unreleased)
 
+### Added
+
+- **A frame range of a reference file:** Add Dataset, `Project.add_dataset` and
+  `Model.predict` average only the frames where the white tile lies, e.g.
+  `white="teflon.eiff", white_frames=(1200, 1700)`. Before, a reference file was
+  always averaged over all its frames.
+- A warning when the averaged frames of a reference differ from each other.
+
 ### Fixed
 
 - **The viewer could freeze for good when a background job ended** (loading a dataset,
