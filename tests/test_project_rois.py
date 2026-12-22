@@ -550,3 +550,107 @@ def test_the_plots_redraw_only_when_what_they_show_changed(qapp, trays, monkeypa
         assert means == [1, 1], "it draws once when shown"
     finally:
         window.close()
+
+
+@pytest.fixture()
+def cameras(tmp_path):
+    """Three scans of two cameras' axes: a1, a2 on 1000-1700 nm (12 bands), b1, b2 on
+    1500-2300 nm (12 bands), c1 on 1000-1700 nm with 9 bands; target API on all."""
+    rng = np.random.default_rng(4)
+    project = Project.create(tmp_path / "cameras.h5")
+    project.add_target("API", unit="%")
+    for name, axis in (("a", np.linspace(1000, 1700, 12)), ("b", np.linspace(1500, 2300, 12)),
+                       ("c", np.linspace(1000, 1700, 9))):
+        path = tmp_path / f"{name}.h5"
+        save_hdf5(path, rng.integers(500, 3000, (12, 6, axis.size)).astype(np.uint16), axis)
+        dataset = project.add_dataset(path)
+        for number in (1, 2) if name != "c" else (1,):
+            dataset.add_roi(f"{name}{number}", frames=(3 * number, 3 * number + 2), rows=(1, 3),
+                            values={"API": float(number)})
+    return project
+
+
+@pytest.mark.parametrize("recipe", [
+    {}, {"msc": True}, {"emsc": True, "filter": "sg_smooth", "sg_window": 5},
+    {"bands_keep": [(1500, 1650)]}, {"snv": True, "detrend": True}])
+def test_rois_of_other_cameras_are_summarized_on_their_own_axis(cameras, recipe):
+    """The first ROI's axis was used for all: other bands selected, and MSC failed when the
+    band counts differ."""
+    from enginir import PreprocessingRecipe
+    from enginir.modeling import roi_spectrum_summaries
+
+    recipe = PreprocessingRecipe(**recipe)
+    ws = cameras.workspace
+
+    def summarize(rois):
+        return roi_spectrum_summaries(
+            cameras.path, rois, datasets=ws.datasets, signal_unit="Absorbance", recipe=recipe,
+            reference_corrections=ws.reference_corrections)
+
+    together, skipped = summarize(list(ws.rois.values()))
+    assert not skipped and len(together) == 5
+    for name in "abc":
+        rois = [roi for roi in ws.rois.values() if roi.name.startswith(name)]
+        for roi_id, alone in summarize(rois)[0].items():
+            assert alone.mean.size == recipe.output_wavelengths(ws.rois[roi_id].wavelengths).size
+            np.testing.assert_array_equal(together[roi_id].mean, alone.mean)
+            np.testing.assert_array_equal(together[roi_id].p95, alone.p95)
+
+
+def test_an_axis_the_recipe_does_not_fit_leaves_out_its_rois_only(cameras):
+    from enginir import PreprocessingRecipe
+    from enginir.modeling import roi_spectrum_summaries
+
+    ws = cameras.workspace
+    kwargs = dict(datasets=ws.datasets, reference_corrections=ws.reference_corrections,
+                  signal_unit="Absorbance", recipe=PreprocessingRecipe(bands_keep=[(1800, 2200)]))
+    summaries, skipped = roi_spectrum_summaries(cameras.path, list(ws.rois.values()), **kwargs)
+    assert {ws.rois[roi_id].name for roi_id in summaries} == {"b1", "b2"}
+    assert all("selects none" in reason for reason in skipped.values()) and len(skipped) == 3
+    with pytest.raises(ValueError, match="selects none"):
+        roi_spectrum_summaries(cameras.path, [cameras.roi("a1")], **kwargs)
+
+
+def test_mean_spectra_are_drawn_and_exported_on_their_own_wavelengths(qapp, cameras):
+    window = _open(qapp, cameras)
+    try:
+        window.show_step("rois")
+        view = window._project_rois
+        _settle(qapp, view)
+        rois = window.project_state.rois
+        payload = view.means.payload
+        lines = view.means.figure.axes[0].get_lines()
+        assert len(lines) == 5
+        for line, roi_id in zip(lines, payload["means"], strict=True):
+            np.testing.assert_allclose(line.get_xdata(), rois[roi_id].wavelengths)
+
+        table = view.means.table()
+        x = np.asarray(table.columns[0].values)
+        assert np.all(np.diff(x) > 0) and x[-1] == 2300
+        by_name = {column.name: np.asarray(column.values) for column in table.columns[1:]}
+        for roi_id, mean in payload["means"].items():
+            values = by_name[rois[roi_id].name]
+            present = np.isfinite(values)
+            np.testing.assert_allclose(x[present], rois[roi_id].wavelengths)
+            np.testing.assert_array_equal(values[present], mean)
+
+        for name in ("a1", "b1", "c1"):
+            roi = cameras.roi(name)
+            view.mosaic.select_roi(roi.roi_id)
+            view._update_pixels_plot()
+            np.testing.assert_allclose(view.pixels.payload["wavelengths"], roi.wavelengths)
+
+        # Select on Plot: the mean of the ROIs one model can use.
+        target_id = next(iter(window.project_state.targets))
+        from enginir import PreprocessingRecipe
+
+        source = window._modeling_view._band_source(target_id, "Absorbance",
+                                                    PreprocessingRecipe())
+        axis, mean = source.load()
+        first = next(iter(rois.values()))
+        np.testing.assert_allclose(axis, first.wavelengths)
+        same = [payload["means"][roi_id] for roi_id, roi in rois.items()
+                if np.array_equal(roi.wavelengths, first.wavelengths)]
+        np.testing.assert_allclose(mean, np.mean(same, axis=0), rtol=1e-5)
+    finally:
+        window.close()

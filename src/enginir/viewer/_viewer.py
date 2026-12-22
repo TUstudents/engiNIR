@@ -49,6 +49,7 @@ from .._checks import log_and_raise
 from .._workflow import (
     calibration_file_unit,
     calibration_orientation,
+    keeps_wavenumbers,
     own_reference_frames,
     read_header,
 )
@@ -65,7 +66,7 @@ from ..prediction import spectral_axis_in_nm
 from ._inspector import ProjectInspector, binning_text
 from ._data_files import AddDataFileDialog, DatasetOrientationDialog, SetWavelengthsDialog
 from ._project_rois import ProjectRoisView
-from ._roi_table import RoiTableWidget
+from ._roi_table import RoiTableWidget, number_text, parse_limits
 from ._bottom_panels import ChecksPanel, ModelsPanel, verdict_mark
 from ._icons import icon
 from ._workflow_strip import STEPS, WorkflowStrip
@@ -203,8 +204,11 @@ def _shown_axis(dataset: Any, data: Any) -> tuple[np.ndarray, dict[str, Any]]:
     """The axis and metadata a registered file is shown with: the dataset's stored axis.
 
     The same as the file's, except for a file without wavelengths that a
-    wavelength table gave them (``dataset.wavelength_table``).
+    wavelength table gave them (``dataset.wavelength_table``) and an older dataset
+    that keeps the wavenumbers of its ENVI file (:func:`keeps_wavenumbers`).
     """
+    if keeps_wavenumbers(dataset):
+        return np.asarray(dataset.wavelengths), {**data.meta, "x_units": "unknown"}
     if not getattr(dataset, "wavelength_table", ""):
         return data.wavelengths, data.meta
     return (np.asarray(dataset.wavelengths), {**data.meta, "x_units": "nm",
@@ -3512,17 +3516,18 @@ class HSIViewer(QMainWindow):
         if widget is None:
             return
         current = "" if widget.user_limits is None else (
-            f"{widget.user_limits[0]:g}, {widget.user_limits[1]:g}")
+            "; ".join(number_text(limit) for limit in widget.user_limits))
         text, ok = QInputDialog.getText(
-            self, "Color limits", "Low, high (empty: the calibration range):",
+            self, "Color limits", "Low; high (empty: the calibration range):",
             text=current)
         if not ok:
             return
-        parts = [part for part in text.replace(";", ",").split(",") if part.strip()]
         try:
-            limits = None if not parts else (float(parts[0]), float(parts[1]))
-        except (ValueError, IndexError):
-            QMessageBox.warning(self, "Color limits", f"{text!r} is not two numbers.")
+            limits = parse_limits(text)
+        except ValueError:
+            QMessageBox.warning(self, "Color limits", f"{text!r} is not two numbers. Write the "
+                                "low and the high limit with a semicolon between them, "
+                                "e.g. 0.5; 1.2.")
             return
         if limits is not None and not limits[1] > limits[0]:
             QMessageBox.warning(self, "Color limits", "The high limit must be above the low.")

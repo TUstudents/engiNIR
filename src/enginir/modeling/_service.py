@@ -269,9 +269,7 @@ def _plan_sample_set(
     switched = [roi.name for roi in labelled if roi.job == "prediction"] if explicit else []
     wavelengths = labelled[0].wavelengths
     for roi in labelled[1:]:
-        if roi.wavelengths.shape != wavelengths.shape or not np.allclose(
-            roi.wavelengths, wavelengths, atol=1e-6, rtol=0.0
-        ):
+        if not same_axis(roi.wavelengths, wavelengths):
             return "ROI '{}' has a different wavelength axis than ROI '{}'".format(
                 roi.name, labelled[0].name)
     sample_set = SampleSet(
@@ -1284,8 +1282,9 @@ def roi_spectrum_summaries(
     Each ROI is converted with :func:`roi_to_signal_domain` (its own
     reference correction and stored references) and preprocessed pixel by pixel with
     ``recipe``; pixels without data are left out. ``signal_unit="DN"`` shows the stored raw counts of every ROI
-    that has them. MSC and EMSC learn their reference here from the mean
-    spectra of ``rois`` (model fitting learns it from the calibration pixels).
+    that has them. Every ROI is preprocessed on its own wavelength axis. MSC and EMSC
+    learn their reference here from the mean spectra of the ROIs with the same axis, as
+    a calibration set has one axis (model fitting learns it from the calibration pixels).
     ROIs are read in small batches. For MSC and EMSC, a second pass reads
     the pixels that did not fit in the 64 MiB cache.
 
@@ -1295,7 +1294,8 @@ def roi_spectrum_summaries(
         ``{roi_id: RoiSpectrumSummary}``.
     skipped : dict
         ``{roi_id: reason}`` for ROIs that cannot give ``signal_unit`` (for
-        example raw-count ROIs asked for absorbance).
+        example raw-count ROIs asked for absorbance), or whose axis does not fit
+        ``recipe`` while that of other ROIs does.
     """
     recipe = recipe or PreprocessingRecipe()
     skipped: dict[str, str] = {}
@@ -1362,28 +1362,43 @@ def roi_spectrum_summaries(
                     skipped[roi_id] = str(exc)
 
     cached: dict[str, np.ndarray] = {}
-    steps = recipe.build_steps(by_id[next(iter(domains))].wavelengths, signal_unit=signal_unit)
+    axis_of = _axis_groups([by_id[roi_id] for roi_id in domains])
+    steps: dict[int, list[Any]] = {}
+    problems: dict[int, str] = {}
+    for roi_id, axis in axis_of.items():
+        if axis in steps or axis in problems:
+            continue
+        try:
+            steps[axis] = recipe.build_steps(by_id[roi_id].wavelengths, signal_unit=signal_unit)
+        except ValueError as exc:
+            problems[axis] = str(exc)
+    if not steps:
+        raise ValueError(next(iter(problems.values())))  # logged where it arose
+    skipped.update({roi_id: problems[axis] for roi_id, axis in axis_of.items()
+                    if axis in problems})
     if recipe.requires_fitting:
-        # Learn one reference across all readable ROIs. Cache a prefix in input order
+        # Learn one reference per axis across all readable ROIs. Cache a prefix in input order
         # so a typical selection needs only one read, even on a network drive.
-        means = []
+        means: dict[int, list[np.ndarray]] = {}
         remaining = _SCATTER_CACHE_BYTES
         for roi_id, values in signals():
-            means.append(values.mean(axis=0, dtype=np.float64).astype(_WORKING_DTYPE))
+            means.setdefault(axis_of[roi_id], []).append(
+                values.mean(axis=0, dtype=np.float64).astype(_WORKING_DTYPE))
             remaining -= values.nbytes
             if remaining >= 0:
                 cached[roi_id] = values
             del values
         if not means or cancelled():
             return summaries, skipped
-        fitted = np.stack(means)
-        for _name, step in steps:
-            fitted = np.asarray(step.fit_transform(fitted), dtype=_WORKING_DTYPE)
+        for axis, spectra in means.items():
+            fitted = np.stack(spectra)
+            for _name, step in steps[axis]:
+                fitted = np.asarray(step.fit_transform(fitted), dtype=_WORKING_DTYPE)
 
     for roi_id, values in signals(cached):
         if cancelled():
             break
-        pixels = transform_preprocessing_steps(values, steps)
+        pixels = transform_preprocessing_steps(values, steps[axis_of[roi_id]])
         p05, median, p95 = np.percentile(pixels, [5, 50, 95], axis=0)
         summaries[roi_id] = RoiSpectrumSummary(
             roi_id, pixels.mean(axis=0, dtype=np.float64).astype(_WORKING_DTYPE),
@@ -1391,6 +1406,27 @@ def roi_spectrum_summaries(
             median.astype(_WORKING_DTYPE), p95.astype(_WORKING_DTYPE))
         del pixels, values
     return summaries, skipped
+
+
+def _axis_groups(rois: Sequence[TrainingROI]) -> dict[str, int]:
+    """``{roi_id: number}``: equal numbers for ROIs that one calibration set can hold together,
+    by the rule of its wavelength axis."""
+    axes: list[np.ndarray] = []
+    groups: dict[str, int] = {}
+    for roi in rois:
+        axis = np.asarray(roi.wavelengths)
+        group = next((number for number, known in enumerate(axes) if same_axis(axis, known)), None)
+        if group is None:
+            group = len(axes)
+            axes.append(axis)
+        groups[roi.roi_id] = group
+    return groups
+
+
+def same_axis(first: Any, second: Any) -> bool:
+    """Whether two wavelength axes are the same for a calibration set."""
+    first, second = np.asarray(first), np.asarray(second)
+    return first.shape == second.shape and np.allclose(first, second, atol=1e-6, rtol=0.0)
 
 
 #: Converted spectra retained while MSC and EMSC learn from the ROI means.

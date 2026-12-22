@@ -727,3 +727,57 @@ def test_the_prediction_progress_bar_fills_when_the_totals_are_known(qapp, proje
     assert "3/10" in view._service_status.label.text()
     view._on_prediction_progress(PredictionProgressEvent(phase="preflight", message=""))
     assert bar.maximum() == 0, "busy while the totals are unknown"
+
+
+def test_predict_starts_with_the_model_fitted_last(qapp, fitted_tray):
+    """A reopened project lists its models by id; the last of them is any model."""
+    from dataclasses import replace
+
+    from enginir.viewer._prediction import PredictionView
+
+    _project, model, state, _path = fitted_tray
+    fitted = {"m1": "2026-12-01T12:30:00+02:00",  # 10:30 UTC, the last one as text
+              "m2": "2026-12-01T11:00:00+00:00", "m3": "2026-11-01T11:00:00+00:00"}
+    state.active_model_name = None
+    state.model_runs = {run_id: replace(model.record, model_run_id=run_id, created_at=time,
+                                        name=run_id) for run_id, time in fitted.items()}
+    view = PredictionView(state)
+    assert view._default_model_id() == "m2"
+    view._update_status()
+    assert view._prediction_status.text() == "Ready: model m2"
+    state.model_runs["m2"] = replace(state.model_runs["m2"], retired_enginir="1.9.7",
+                                     retired_at="2026-12-02T11:00:00+00:00")
+    assert view._default_model_id() == "m1", "a retired model predicts nothing"
+    state.active_model_name = "m3"
+    assert view._default_model_id() == "m3", "the model chosen or fitted in this session"
+
+
+def test_the_colour_limits_dialog_takes_what_was_typed(qapp, fitted_tray, monkeypatch, boxes):
+    from PyQt6.QtWidgets import QInputDialog
+
+    from enginir.viewer._prediction import PredictionView
+    from enginir.viewer._viewer import HSIViewer
+
+    view = PredictionView(fitted_tray[2])
+    typed, shown = [], []
+
+    def get_text(*_args, text="", **_kwargs):
+        shown.append(text)
+        return typed.pop(0), True
+
+    monkeypatch.setattr(QInputDialog, "getText", get_text)
+
+    def ask(text):
+        typed.append(text)
+        window = types.SimpleNamespace(
+            _prediction_view=view,
+            _predict_map_widget=types.SimpleNamespace(user_limits=view.colour_limits))
+        HSIViewer._ask_colour_limits(window)
+        return view.colour_limits
+
+    assert ask("0,5; 1,2") == (0.5, 1.2) and not boxes.warning
+    assert ask("1, 2, 3") == (0.5, 1.2) and "not two numbers" in boxes.warning[0]
+    assert ask("0.00012; 0.00034") == (0.00012, 0.00034), "small limits are not 0"
+    assert ask("12.3456789; 13") == (12.3456789, 13.0)
+    assert ask("") is None
+    assert shown[1] == "0.5; 1.2" and shown[4] == "12.3456789; 13"

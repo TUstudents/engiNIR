@@ -1,12 +1,18 @@
 # Changelog
 
-## 1.9.7 (unreleased)
+## 1.9.7 (2026-12-22)
 
 Bugs found in a review of the whole repository. No change of the file format
 (`enginir-1.7`); six contracts name the new rules (`G42`).
 
 **Please check**
 
+- Target values typed or pasted with more than six digits: opening one in the ROI
+  table and pressing Enter stored it rounded, and Enter then opened the next one.
+- Projects whose scripts add the same file again without its references: its ROIs
+  drawn after that were corrected with the default levels.
+- Spectra with an axis in cm⁻¹ saved by `save_hdf5`, `save_csv` or `save_envi`:
+  they were read back as nm. Save them again from the original.
 - CSV files with semicolons and decimal commas: earlier versions could load them
   without an error as a single band of wrong numbers.
 - ENVI files with `data ignore value`: their no-data pixels were predicted and
@@ -19,12 +25,35 @@ Bugs found in a review of the whole repository. No change of the file format
 - **`Project.create` and `create_project` refuse an existing file**
   (`FileExistsError`). They emptied it without a word, with its ROIs, values and
   models. `overwrite=True` replaces it.
+- `Project.add_dataset` on a registered file keeps its active reference
+  correction unless references or levels are given; `unit=` alone keeps the
+  references too. To go back to detector levels, give `black_level` and
+  `white_level`.
+- ENVI files with `wavelength units = Wavenumber` are read as cm⁻¹ and stored in
+  nm by a project, like JCAMP, SPA and SPC files. Datasets already in a project
+  keep their axis.
 - The viewer shows every time in UTC and says so. The Models panel showed UTC,
   Properties the local time of the same project. Names of new backups are in
   UTC too.
 
 ### Fixed
 
+- **The ROI table rounded target values** to the six digits it shows when a value
+  was opened and left with Enter: 12.3456789 became 12.3457.
+- **Adding a registered file again replaced its dark and white references** by the
+  default levels.
+- Project ROIs: mean spectra of ROIs with other wavelengths were drawn on those of
+  the first ROI, and failed with another number of bands or with MSC or EMSC.
+  Each is now preprocessed and drawn on its own axis, also in the CSV.
+- **Load Model Settings changed the settings of models fitted by scripts** without
+  saying so: an exclusion level below 0.9, a share above 50 % or with decimals, a
+  Detrend order above 3, a smoothing window above 101, more than 128 components,
+  or more pixels than the smallest ROI has now.
+- `save_hdf5`, `save_envi` and `save_csv(x_units=)` keep the unit of the axis.
+- Predict starts with the model fitted last. After reopening a project it was any
+  model, even a retired one.
+- Color limits: `0,5; 1,2` was read as 0 to 5 and `1, 2, 3` as 1 to 2; limits
+  below 0.001 became 0.
 - CSV: semicolons, tabs and decimal commas are read. `load_csv` has `delimiter=`
   and `decimal=`. Files of Excel on Windows that are not UTF-8 load too. The
   error for a text column among the spectra names the column.

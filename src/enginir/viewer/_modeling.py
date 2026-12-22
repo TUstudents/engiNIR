@@ -64,8 +64,8 @@ from ._band_ranges import (
 from ._jobs import BusyStatusWidget, BackgroundWorker, start_background_job
 from ._state import ProjectState, signal_label, ViewerState
 from ._theme import secondary_text_style
-from ._ui_helpers import (CollapsibleSection, FlowLayout, recipe_text, spectral_axis_label,
-                          with_unit, wrap_tooltip)
+from ._ui_helpers import (CollapsibleSection, FlowLayout, IntegerSpin, NumberSpin,
+                          recipe_text, spectral_axis_label, with_unit, wrap_tooltip)
 from ..project._ids import now_iso
 from ..validation.outliers import LIMIT_LEVEL
 
@@ -354,6 +354,11 @@ class TargetSelectionDialog(QDialog):
         return next((t for t in self._targets if t.target_id == target_id), None)
 
 
+#: No limit of its own in the Fit settings: what does not fit the data is refused by the fit,
+#: with the reason. A smaller limit would change a scripted model's settings on showing them.
+_LARGEST = 99_999
+
+
 class _SeedEdit(QLineEdit):
     """The pixel-subsample seed, 0 <= seed < 2**63 (fit specification §7).
 
@@ -424,6 +429,7 @@ class FitModelRunDialog(QDialog):
         self.setWindowTitle("Fit model")
         #: (model type, algorithm) of the run "Fit again..." preset; kept for that type.
         self._preset_algorithm: tuple[str, str] | None = None
+        self._stored_pixels = 0  # pixels per ROI of the model whose settings are shown
         self._readiness = readiness
         self._fold_warner = fold_warner
         self._smallest_roi = smallest_roi
@@ -467,12 +473,12 @@ class FitModelRunDialog(QDialog):
                              ("SG 1st derivative", "sg_d1"), ("SG 2nd derivative", "sg_d2")):
             self._filter_combo.addItem(label, value)
         self._filter_combo.setCurrentIndex(max(0, self._filter_combo.findData(recipe.filter)))
-        self._window_spin = QSpinBox()
-        self._window_spin.setRange(3, 101)
+        self._window_spin = IntegerSpin(usual=(3, 101))
+        self._window_spin.setRange(3, _LARGEST)
         self._window_spin.setSingleStep(2)
         self._window_spin.setValue(recipe.sg_window)
-        self._poly_spin = QSpinBox()
-        self._poly_spin.setRange(1, 10)
+        self._poly_spin = IntegerSpin(usual=(1, 10))
+        self._poly_spin.setRange(1, _LARGEST)
         self._poly_spin.setValue(recipe.sg_polyorder)
         form.addRow("Smoothing:", self._filter_combo)
         form.addRow(_flow(_pair("window", self._window_spin),
@@ -481,8 +487,8 @@ class FitModelRunDialog(QDialog):
         self._msc = QCheckBox("MSC")
         self._emsc = QCheckBox("EMSC")
         self._detrend = QCheckBox("Detrend")
-        self._detrend_order = QSpinBox()
-        self._detrend_order.setRange(1, 3)
+        self._detrend_order = IntegerSpin(usual=(1, 3))
+        self._detrend_order.setRange(0, _LARGEST)
         self._detrend_order.setValue(recipe.detrend_order)
         for box, value in ((self._snv, recipe.snv), (self._msc, recipe.msc),
                            (self._emsc, recipe.emsc), (self._detrend, recipe.detrend)):
@@ -515,8 +521,8 @@ class FitModelRunDialog(QDialog):
         self._model_type_combo.addItems(["PLS", "PCR"])
         form.addRow("Type:", self._model_type_combo)
 
-        self._components_spin = QSpinBox()
-        self._components_spin.setRange(1, 128)
+        self._components_spin = IntegerSpin(usual=(1, 128))
+        self._components_spin.setRange(1, _LARGEST)
         self._components_spin.setValue(6)
         self._auto_check = QCheckBox("Auto")
         self._auto_check.setToolTip(
@@ -547,8 +553,8 @@ class FitModelRunDialog(QDialog):
             wrap_tooltip("Noise guard: at most one component more than those explaining at least 0.5 % of "
             "the spectra, and no trailing component that explains under 1 % of the spectra "
             "and does not improve the prediction (Q²ₐ ≤ 0.05)."))
-        self._max_spin = QSpinBox()
-        self._max_spin.setRange(0, 128)
+        self._max_spin = IntegerSpin(usual=(0, 128))
+        self._max_spin.setRange(0, _LARGEST)
         self._max_spin.setSpecialValueText("default")
         self._max_spin.setToolTip(wrap_tooltip("The largest number of components Auto tries."))
         form.addRow("Components:", _together(self._components_spin, self._auto_check))
@@ -766,13 +772,15 @@ class FitModelRunDialog(QDialog):
         self._cv_combo.setCurrentIndex(self._cv_combo.findData(cv))
         self._group_by_combo.setCurrentIndex(max(0, self._group_by_combo.findData(spec.group_by)))
         self._draw_check.setChecked(spec.pixels_per_roi is not None)
+        self._stored_pixels = spec.pixels_per_roi or 0
         if spec.pixels_per_roi is not None:
+            self._pixels_spin.setMaximum(max(self._pixels_spin.maximum(), spec.pixels_per_roi))
             self._pixels_spin.setValue(spec.pixels_per_roi)
             self._seed_spin.setValue(spec.seed)
         self._exclude_check.setChecked(spec.exclusion == "dmodx")
         self._level_spin.setValue(spec.exclusion_level)
         self._rounds_spin.setValue(spec.exclusion_rounds)
-        self._share_spin.setValue(round(spec.exclusion_max_fraction * 100))
+        self._share_spin.setValue(spec.exclusion_max_fraction * 100)
         self._formula_combo.setCurrentIndex(max(0, self._formula_combo.findData(
             spec.exclusion_formula)))
         self._update_fitting()
@@ -807,15 +815,16 @@ class FitModelRunDialog(QDialog):
             wrap_tooltip("Leave out pixels above the critical distance to the model, inside every "
             "validation fold from its calibration pixels only; held-out pixels are never "
             "excluded and ROIs are never left out."))
-        self._level_spin = QDoubleSpinBox()
-        self._level_spin.setRange(0.9, 0.999)
-        self._level_spin.setDecimals(3)
+        # The ranges are those of the fit specification: a model fitted by a script shows its
+        # own settings, and Fit Model repeats them.
+        self._level_spin = NumberSpin(step_range=(0.9, 0.999))
+        self._level_spin.setRange(0.500001, 0.999999)
         self._level_spin.setSingleStep(0.005)
         self._level_spin.setValue(LIMIT_LEVEL)
         self._rounds_spin = QSpinBox()
         self._rounds_spin.setRange(1, 2)
-        self._share_spin = QSpinBox()
-        self._share_spin.setRange(1, 50)
+        self._share_spin = NumberSpin(step_range=(1.0, 50.0))
+        self._share_spin.setRange(0.000001, 99.999999)
         self._share_spin.setValue(20)
         self._share_spin.setSuffix(" %")
         self._share_spin.setToolTip(wrap_tooltip("The largest share of an ROI's pixels left out."))
@@ -838,7 +847,9 @@ class FitModelRunDialog(QDialog):
         target_id = self._target_combo.currentData()
         smallest = None if target_id is None else self._smallest_roi(str(target_id))
         if smallest is not None:
-            self._pixels_spin.setMaximum(max(1, smallest))
+            # A model's own number stays, although a smaller ROI came since: the fit then says
+            # that the ROI is too small.
+            self._pixels_spin.setMaximum(max(1, smallest, self._stored_pixels))
             self._smallest_label.setText(f"(smallest ROI: {smallest})")
         else:
             self._smallest_label.setText("")
@@ -1084,9 +1095,9 @@ class FitModelRunDialog(QDialog):
             pixels_per_roi=self._pixels_spin.value() if draw else None,
             seed=self._seed_spin.value() if draw else 0,
             exclusion="dmodx" if exclude else "none",
-            exclusion_level=round(self._level_spin.value(), 3),
+            exclusion_level=round(self._level_spin.value(), 6),
             exclusion_rounds=self._rounds_spin.value(),
-            exclusion_max_fraction=self._share_spin.value() / 100.0,
+            exclusion_max_fraction=round(self._share_spin.value() / 100.0, 8),
             exclusion_formula=str(self._formula_combo.currentData()),
         )
 
@@ -1710,6 +1721,12 @@ class ModelingView(QWidget):
             return None
         datasets, reference_corrections = dict(state.datasets), dict(state.reference_corrections)
         from ..modeling import roi_spectrum_summaries
+        from ..modeling._service import same_axis
+
+        # A model has one axis: only the ROIs that share the first calibration ROI's.
+        roi_axis = np.asarray(next((roi for roi in rois if roi.job != "prediction"),
+                                   rois[0]).wavelengths)
+        rois = [roi for roi in rois if same_axis(roi.wavelengths, roi_axis)]
 
         def load() -> tuple[np.ndarray, np.ndarray]:
             summaries, skipped = roi_spectrum_summaries(
@@ -1720,7 +1737,7 @@ class ModelingView(QWidget):
                               "; ".join(sorted(set(skipped.values()))) or "no spectra")
             means = np.stack([np.asarray(s.mean, dtype=np.float64)
                               for s in summaries.values()])
-            return recipe.output_wavelengths(np.asarray(rois[0].wavelengths)), means.mean(axis=0)
+            return recipe.output_wavelengths(roi_axis), means.mean(axis=0)
 
         guide = None
         payload = self.workspace_diagnostics_payload() or {}
@@ -1731,7 +1748,7 @@ class ModelingView(QWidget):
                 guide = (np.asarray(axis, dtype=float), np.asarray(values, dtype=float), label)
                 break
         return BandSource(load=load, guide=guide,
-                          axis_label=spectral_axis_label(rois[0].wavelengths)[0])
+                          axis_label=spectral_axis_label(roi_axis)[0])
 
     def fit_model_btn_clicked(self, preset: ModelRun | None = None) -> None:
         if self._job_thread is not None:

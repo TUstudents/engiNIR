@@ -260,6 +260,7 @@ def _explore_payload() -> dict:
         summaries[f"roi-{i}"] = RoiSpectrumSummary(f"roi-{i}", base, base - 0.02, base,
                                                    base + 0.02)
     return {"wavelengths": wavelengths, "signal_label": "Absorbance",
+            "axes": dict.fromkeys(summaries, wavelengths),
             "names": {k: f"T{i}" for i, k in enumerate(summaries)},
             "means": {k: s.mean for k, s in summaries.items()},
             "values": {"roi-0": 1.0, "roi-1": 3.0, "roi-2": None},

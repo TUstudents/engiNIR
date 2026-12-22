@@ -6,14 +6,15 @@ import platform
 import subprocess
 import textwrap
 import warnings
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from PyQt6.QtCore import QPoint, QRect, QSize, Qt, QUrl, pyqtSignal
+from PyQt6.QtCore import QLocale, QPoint, QRect, QSize, Qt, QUrl, pyqtSignal
 from PyQt6.QtGui import QDesktopServices
 from PyQt6.QtWidgets import (
+    QDoubleSpinBox,
     QFileDialog,
     QHBoxLayout,
     QLabel,
@@ -21,6 +22,7 @@ from PyQt6.QtWidgets import (
     QLayoutItem,
     QMessageBox,
     QSizePolicy,
+    QSpinBox,
     QToolButton,
     QVBoxLayout,
     QWidget,
@@ -57,6 +59,72 @@ def utc_time(value: Any) -> str:
     if moment.tzinfo is None:  # stored times are UTC
         moment = moment.replace(tzinfo=UTC)
     return moment.astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC")
+
+
+def _usual_size(widget: QWidget, hint: QSize, ends: Iterable[str], usual: Iterable[str]) -> QSize:
+    """``hint``, made for the texts at the ``ends`` of a range, with room for the ``usual`` ones."""
+    def width(texts: Iterable[str]) -> int:
+        return max(widget.fontMetrics().horizontalAdvance(text) for text in texts)
+
+    return QSize(hint.width() - max(0, width(ends) - width(usual)), hint.height())
+
+
+class IntegerSpin(QSpinBox):
+    """An integer field with a wide range, as wide as its ``usual`` values need."""
+
+    def __init__(self, *, usual: tuple[int, int], parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._usual = usual
+
+    def sizeHint(self) -> QSize:  # noqa: N802 (Qt API)
+        return self._sized(super().sizeHint())
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802 (Qt API)
+        return self._sized(super().minimumSizeHint())
+
+    def _sized(self, hint: QSize) -> QSize:
+        return _usual_size(self, hint, map(str, (self.minimum(), self.maximum())),
+                           map(str, self._usual))
+
+
+class NumberSpin(QDoubleSpinBox):
+    """A number field that shows the decimals a value has, up to ``decimals()``.
+
+    A fixed number of decimals would round a stored value on showing it. ``step_range``
+    keeps the arrows inside the useful values (and the field as wide as they need), while
+    any value of the range can be shown and typed.
+    """
+
+    def __init__(self, *, step_range: tuple[float, float] | None = None,
+                 parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._step_range = step_range
+        self.setDecimals(6)
+
+    def textFromValue(self, v: float) -> str:  # noqa: N802 (Qt API)
+        locale = self.locale()
+        locale.setNumberOptions(QLocale.NumberOption.OmitGroupSeparator)
+        return locale.toString(round(float(v), self.decimals()), "f",
+                               QLocale.FloatingPointPrecisionOption.FloatingPointShortest.value)
+
+    def sizeHint(self) -> QSize:  # noqa: N802 (Qt API)
+        return self._sized(super().sizeHint())
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802 (Qt API)
+        return self._sized(super().minimumSizeHint())
+
+    def _sized(self, hint: QSize) -> QSize:
+        if self._step_range is None:
+            return hint
+        return _usual_size(self, hint, map(self.textFromValue, (self.minimum(), self.maximum())),
+                           map(self.textFromValue, self._step_range))
+
+    def stepBy(self, steps: int) -> None:  # noqa: N802 (Qt API)
+        before = self.value()
+        super().stepBy(steps)
+        if self._step_range is not None:
+            low, high = self._step_range
+            self.setValue(min(max(self.value(), min(low, before)), max(high, before)))
 
 
 def is_band_index_axis(wavelengths: Any) -> bool:

@@ -19,7 +19,7 @@ an optional metadata group.
 ```text
 /
 ├── spectra        dataset -- (n_samples, n_wavelengths) or image cube
-├── wavelengths    dataset -- (n_wavelengths,) nm
+├── wavelengths    dataset -- (n_wavelengths,); @x_units: its unit, nm without it
 └── meta/          group -- optional metadata
     ├── @<attr>    scalar / string attrs
     └── <dataset>  array values
@@ -31,7 +31,8 @@ cube shaped `(along-track, cross-track, wavelength)` and metadata records
 `hdf5_schema = "kestreleye_raw_hdf5"` plus `hdf5_spectra_key = "data"`.
 Blosc-compressed HDF5 datasets are supported through the bundled `hdf5plugin`
 dependency. If no `/wavelengths` dataset is present, band indices are used as
-the x-axis and `meta["x_units"]` is `"band_index"` (otherwise `"nm"`).
+the x-axis and `meta["x_units"]` is `"band_index"` (otherwise the unit in
+`/wavelengths@x_units`, or `"nm"`).
 For KESTRELEYE exports, the along-track length is acquisition-dependent, while
 cross-track pixels and band count are camera-setup dependent; all three values
 are read from the dataset shape instead of being treated as constants.
@@ -285,7 +286,7 @@ offset and microseconds, e.g. `2026-11-12T09:56:05.852000+00:00`.
 ```
 
 A dataset's wavelengths are in nm. A file whose reader gives the axis in
-wavenumbers (`x_units` `cm-1`, e.g. JCAMP, SPA, SPC) is stored as 10⁷ / ν,
+wavenumbers (`x_units` `cm-1`, e.g. JCAMP, SPA, SPC, ENVI `Wavenumber`) is stored as 10⁷ / ν,
 one in micrometers × 1000, in the file's band order; an axis of unknown unit
 and the band-index fallback are stored as they are.
 A file without wavelengths that was added with a wavelength table (or given

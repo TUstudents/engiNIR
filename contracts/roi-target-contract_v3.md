@@ -377,7 +377,9 @@ v3 rule:
 
 ## 5. Review and edit targets
 
-The viewer edits target values in an ROI table:
+The viewer edits target values in an ROI table. A cell shows six digits; its
+editor holds the stored value with every digit, so leaving it unchanged changes
+nothing (decided 2026-12-22, engiNIR 1.9.7):
 
 - one row per ROI, showing its dataset, name and pixel count
 - a "Set" column, Calibration or Prediction chosen from a drop-down, switched in

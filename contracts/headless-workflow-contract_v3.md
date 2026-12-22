@@ -293,7 +293,10 @@ and writes nothing they would reject.
   returns the existing dataset after checking that the file still has the
   registered format, shape and (if the file states one) modality; wavelength
   values are metadata, not a gate (`dataset-reference-correction-contract_v3.md`)
-- **Reference correction**: built from the arguments exactly as the viewer builds it:
+- **Reference correction** of a new dataset, or of a registered one when references
+  or levels are given (without them it keeps its active one, in the unit asked for;
+  `dataset-reference-correction-contract_v3.md`): built from the arguments exactly
+  as the viewer builds it:
   - `unit="DN"`: mode `raw_dn`, no references
   - floating-point data: mode `already_corrected` (the data are already
     reflectance or absorbance)

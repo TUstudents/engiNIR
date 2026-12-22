@@ -877,12 +877,12 @@ def _render_means(fig: Figure, payload: Any, colors: Mapping[str, str]) -> None:
     values: Mapping[str, float | None] = payload.get("values", {})
     norm = value_norm(values.values())
     cmap = value_colormap(colors)
-    x = np.asarray(payload["wavelengths"])
+    axes: Mapping[str, np.ndarray] = payload["axes"]
     predicted = set(payload.get("prediction_ids", ()))
     for roi_id, mean in means.items():
         value = values.get(roi_id)
         color = cmap(norm(value)) if value is not None and norm is not None else GUIDE_COLOR
-        ax.plot(x, mean, color=color, linewidth=0.8, alpha=0.85,
+        ax.plot(axes[roi_id], mean, color=color, linewidth=0.8, alpha=0.85,
                 linestyle="--" if roi_id in predicted else "-")
     if predicted & set(means):
         ax.text(0.99, 0.02, "dashed: prediction ROIs", transform=ax.transAxes, ha="right",
@@ -908,9 +908,19 @@ def _table_means(payload: Any) -> PlotTable:
     if not means:
         return PlotTable()
     names: Mapping[str, str] = payload.get("names", {})
-    return PlotTable(columns=(PlotColumn("wavelength", payload["wavelengths"], _x_unit(payload)),
-                              *(PlotColumn(names.get(roi_id, roi_id), mean)
-                                for roi_id, mean in means.items())),
+    axes: Mapping[str, np.ndarray] = payload["axes"]
+    # One row per wavelength of any ROI; an ROI has no value (nan) at another axis' wavelengths.
+    shown = [axes[roi_id] for roi_id in means]
+    if all(np.array_equal(axis, shown[0]) for axis in shown):
+        x, columns = shown[0], means
+    else:
+        x = np.unique(np.concatenate(shown))
+        columns = {roi_id: np.full(x.size, np.nan, dtype=np.float32) for roi_id in means}
+        for roi_id, mean in means.items():
+            columns[roi_id][np.searchsorted(x, axes[roi_id])] = mean
+    return PlotTable(columns=(PlotColumn("wavelength", x, _x_unit(payload)),
+                              *(PlotColumn(names.get(roi_id, roi_id), values)
+                                for roi_id, values in columns.items())),
                      metadata={"signal": payload.get("signal_label", ""),
                                "colour": payload.get("value_label", "")})
 
@@ -1269,26 +1279,36 @@ class ProjectRoisView(QWidget):
     # -- plots ----------------------------------------------------------
 
     def _payload_base(self) -> dict[str, Any]:
-        rois = self.project_state.rois
-        first = next(iter(self._summaries), None)
+        """What both plots show; ``axes`` has each summarized ROI's own axis."""
+        rois = {roi_id: self.project_state.rois[roi_id] for roi_id in self._summaries
+                if roi_id in self.project_state.rois}
         # The axis of the recipe the spectra were computed with: the preview may have
         # changed since (the new spectra are still being computed).
         recipe = self._summaries_recipe or self.state.recipe
-        wavelengths = (recipe.output_wavelengths(rois[first].wavelengths)
-                       if first in rois else np.array([]))
-        label, unit = spectral_axis_label(rois[first].wavelengths if first in rois else [])
-        return {"wavelengths": np.asarray(wavelengths), "axis_label": label, "axis_unit": unit,
-                "signal_label":
-                getattr(self, "_signal_label", ""),
-                "names": {roi_id: rois[roi_id].name for roi_id in self._summaries
-                          if roi_id in rois}}
+        outputs: dict[bytes, np.ndarray] = {}  # most ROIs share an axis
+        axes = {}
+        for roi_id, roi in rois.items():
+            axis = np.asarray(roi.wavelengths)
+            key = axis.tobytes()
+            if key not in outputs:
+                outputs[key] = np.asarray(recipe.output_wavelengths(axis))
+            axes[roi_id] = outputs[key]
+        labels = list(dict.fromkeys(spectral_axis_label(roi.wavelengths)
+                                    for roi in {np.asarray(roi.wavelengths).tobytes(): roi
+                                                for roi in rois.values()}.values()))
+        return {"axes": axes,
+                "axis_label": " / ".join(label for label, _unit in labels) or "Band",
+                "axis_unit": " / ".join(unit for _label, unit in labels) or "band",
+                "signal_label": getattr(self, "_signal_label", ""),
+                "names": {roi_id: roi.name for roi_id, roi in rois.items()}}
 
     def _update_means_plot(self) -> None:
         state = self.project_state
         target_id = self._current_target_id()
         target = state.targets.get(target_id or "")
         payload = self._payload_base()
-        payload["means"] = {roi_id: s.mean for roi_id, s in self._summaries.items()}
+        payload["means"] = {roi_id: s.mean for roi_id, s in self._summaries.items()
+                            if roi_id in payload["axes"]}
         payload["prediction_ids"] = [roi_id for roi_id in self._summaries
                                      if roi_id in state.rois
                                      and state.rois[roi_id].job == "prediction"]
@@ -1320,8 +1340,9 @@ class ProjectRoisView(QWidget):
     def _update_pixels_plot(self) -> None:
         selected = self.mosaic.selected_roi
         payload = self._payload_base()
-        if selected is not None and selected in self._summaries:
+        if selected is not None and selected in payload["axes"]:
             payload["selected"] = self._summaries[selected]
+            payload["wavelengths"] = payload["axes"][selected]
             payload["selected_name"] = self.project_state.rois[selected].name
         drawn = (self._summaries_version, selected, payload.get("selected_name"),
                  payload["signal_label"])
@@ -1338,8 +1359,9 @@ class ProjectRoisView(QWidget):
         if self._spectra_job is not None:
             parts.append("computing spectra")
         if self._skipped:
-            parts.append(f"{len(self._skipped)} not convertible to {self.state.y_unit}")
+            parts.append(f"{len(self._skipped)} not shown as {self.state.y_unit}")
         self._status.setText(" | ".join(parts))
+        self._status.setToolTip("\n".join(dict.fromkeys(self._skipped.values())))
 
     def _on_tile_selected(self, roi_id: str) -> None:
         self._update_pixels_plot()

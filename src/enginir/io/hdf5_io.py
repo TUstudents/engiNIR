@@ -65,7 +65,8 @@ def load_hdf5(
         Dataset with the spectra or cube. With the default ``"spectra"``, a
         KestrelEye raw file's ``data`` dataset is used if ``spectra`` is absent.
     wavelengths_key:
-        Dataset with the wavelength axis. If it is missing, band indices
+        Dataset with the wavelength axis, in nm unless its attribute ``x_units``
+        names another unit (:func:`save_hdf5`). If it is missing, band indices
         ``0, 1, ...`` are used and ``meta["x_units"]`` is ``"band_index"``.
     meta_group:
         Group whose attributes and datasets are returned as metadata.
@@ -105,7 +106,13 @@ def load_hdf5(
             X = read_rows(dataset, frames, progress)
         n_bands = dataset.shape[-1]
         if wavelengths_key in f:
-            wavelengths, x_units = np.asarray(f[wavelengths_key][()]), "nm"
+            axis = f[wavelengths_key]
+            wavelengths, x_units = np.asarray(axis[()]), axis.attrs.get(_UNIT_ATTRIBUTE)
+            if x_units is None:
+                x_units = "nm"
+                _warn_unit_only_in_metadata(path, f.get(meta_group))
+            elif isinstance(x_units, bytes):
+                x_units = x_units.decode("utf-8", errors="replace")
         else:
             _warn_missing_wavelengths(str(path), wavelengths_key, n_bands)
             wavelengths, x_units = np.arange(n_bands, dtype=np.float64), "band_index"
@@ -114,7 +121,7 @@ def load_hdf5(
         meta = read_mapping(group) if isinstance(group, h5py.Group) else {}
         # The file's identity always describes this file, even if the stored
         # metadata came from another source (e.g. re-saved EIFF metadata).
-        meta.update(base_meta(path, "hdf5", x_units))
+        meta.update(base_meta(path, "hdf5", str(x_units)))
         meta.update(
             hdf5_schema=schema,
             hdf5_spectra_key=(dataset.name or "").lstrip("/"),
@@ -148,13 +155,15 @@ def save_hdf5(
         Spectra ``(n_samples, n_wavelengths)`` or cube with the spectral axis
         last.
     wavelengths:
-        Wavelengths in nm, shape ``(n_wavelengths,)``.
+        Spectral axis, shape ``(n_wavelengths,)``, in the unit
+        ``meta["x_units"]`` (nm without it). The unit is stored with the axis, so
+        :func:`load_hdf5` returns it; an axis you converted needs its new unit there.
     meta:
         Metadata written to ``meta_group`` like project objects: scalars and
         short numeric vectors as attributes, arrays and string lists as
         datasets, nested mappings as subgroups; ``None`` values are omitted.
-        On loading, ``source_path``, ``format`` and ``x_units`` describe the
-        loaded file and take precedence over stored keys of the same name.
+        On loading, ``source_path`` and ``format`` describe the loaded file and
+        take precedence over stored keys of the same name.
     spectra_key, wavelengths_key, meta_group:
         Names of the datasets and the metadata group.
     compression:
@@ -174,8 +183,9 @@ def save_hdf5(
     try:
         with h5py.File(temporary, "w") as f:
             f.create_dataset(spectra_key, data=X, **compression_options(compression))
-            f.create_dataset(wavelengths_key, data=wavelengths,
-                             **compression_options(compression))
+            axis = f.create_dataset(wavelengths_key, data=wavelengths,
+                                    **compression_options(compression))
+            axis.attrs[_UNIT_ATTRIBUTE] = str((meta or {}).get("x_units") or "nm")
             if meta:
                 write_mapping(f.create_group(meta_group), dict(meta), compression)
         os.replace(temporary, target)
@@ -250,6 +260,10 @@ def _selected_shape(shape: tuple[int, ...], frames: slice | None) -> tuple[int, 
     return (len(range(*frames.indices(shape[0]))), *(int(dim) for dim in shape[1:]))
 
 
+#: Attribute of the wavelengths dataset with the unit of the axis; without it the axis is in nm.
+_UNIT_ATTRIBUTE = "x_units"
+
+
 @cache
 def _register_compression_plugins() -> None:
     """Import ``hdf5plugin`` once so that Blosc and other filters can be decoded."""
@@ -271,6 +285,19 @@ def note_wavelength_table(path: str | os.PathLike[str]) -> None:
     (``enginir.io.wavelength_tables``). For this process only.
     """
     _GIVEN_WAVELENGTHS.add(_path_key(path))
+
+
+def _warn_unit_only_in_metadata(path: Path, group: object) -> None:
+    """Warn when an axis without a unit has other units in the metadata saved with it.
+
+    engiNIR before 1.9.7 wrote the unit there only. It may be that of the data before their
+    axis was converted, so the axis is still read as nm.
+    """
+    noted = group.attrs.get("x_units") if isinstance(group, h5py.Group) else None
+    if noted is not None and str(noted) not in ("nm", "band_index"):
+        logger.warning("{} does not say the unit of its axis; it is read as nm, but its metadata "
+                       "say {!r}. If the axis is in that unit, load the file, set "
+                       "meta['x_units'] and save it again", path, str(noted))
 
 
 def _warn_missing_wavelengths(path: str, wavelengths_key: str, n_bands: int) -> None:

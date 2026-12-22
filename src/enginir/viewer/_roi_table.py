@@ -88,6 +88,29 @@ def parse_value(text: str) -> float | None:
     return value
 
 
+def parse_limits(text: str) -> tuple[float, float] | None:
+    """Two numbers, low and high, from ``text``; ``None`` for an empty one.
+
+    A semicolon or a space separates them, so a decimal comma is read (``0,5; 1,2``);
+    without either, a single comma separates (``0,5`` is 0 and 5). Raises
+    :class:`ValueError` for anything but two finite numbers.
+    """
+    if not text.strip():
+        return None
+    parts = text.split(";") if ";" in text else [part.removesuffix(",") for part in text.split()]
+    if len(parts) == 1:
+        parts = text.split(",")
+    numbers = [parse_value(part) for part in parts]
+    if len(numbers) != 2 or numbers[0] is None or numbers[1] is None:
+        raise ValueError(f"{text!r} is not two numbers")
+    return numbers[0], numbers[1]
+
+
+def number_text(value: float) -> str:
+    """``value`` with every digit it has (``float`` reads the same number), ``12`` for 12.0."""
+    return repr(float(value)).removesuffix(".0")
+
+
 class RoiTableModel(QAbstractTableModel):
     """Rows: ROIs (filtered by data file); columns: data file, ROI, pixels, sample, targets."""
 
@@ -304,7 +327,11 @@ class RoiTableModel(QAbstractTableModel):
         if column < len(_FIXED):
             return self._text(roi, column)
         assignment = state.target_assignments.get((roi.roi_id, self.target_id(column) or ""))
-        return "" if assignment is None else f"{assignment.value:g}"
+        if assignment is None:
+            return ""
+        if role == Qt.ItemDataRole.EditRole:  # the whole value: leaving the editor stores it
+            return number_text(assignment.value)
+        return f"{assignment.value:g}"
 
     def _text(self, roi: Any, column: int) -> str:
         if column == 0:

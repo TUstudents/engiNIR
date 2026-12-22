@@ -23,7 +23,6 @@ from PyQt6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QDialog,
-    QDoubleSpinBox,
     QGridLayout,
     QGroupBox,
     QHBoxLayout,
@@ -60,7 +59,8 @@ from ._theme import (GUIDE_COLOR, SERIES, heat_colormap, panel_colors, secondary
                      value_colormap)
 from ._plot_panel import PlotColumn, PlotSpec, PlotTable, draw_placeholder, print_copy
 from ._plot_registry import register_plot
-from ._ui_helpers import FlowLayout, LayoutState, maybe_tight_layout, style_axes, wrap_tooltip
+from ._ui_helpers import (FlowLayout, LayoutState, NumberSpin, maybe_tight_layout, style_axes,
+                          wrap_tooltip)
 from ._ui_helpers import recipe_text as describe_recipe
 
 logger = get_logger(__name__)
@@ -1278,9 +1278,8 @@ class PredictionView(QWidget):
         self._exclusion_check.setToolTip(
             wrap_tooltip("Leave pixels outside the model (glare, exposed substrate, direct reflections) "
             "out of every ROI statistic; recalculated without predicting again"))
-        self._exclusion_level = QDoubleSpinBox()
-        self._exclusion_level.setRange(0.5, 0.999)
-        self._exclusion_level.setDecimals(3)
+        self._exclusion_level = NumberSpin(step_range=(0.5, 0.999))
+        self._exclusion_level.setRange(0.5, 0.999999)
         self._exclusion_level.setSingleStep(0.01)
         self._exclusion_level.setValue(LIMIT_LEVEL)
         self._exclusion_level.setPrefix("level ")
@@ -1314,10 +1313,10 @@ class PredictionView(QWidget):
         self._colour_mode.setToolTip(wrap_tooltip("Map colors: the calibration range (the target values of "
                                      "the calibration set), or your own limits (one scale over "
                                      "a series of trays); values outside get their own colors"))
-        self._colour_low, self._colour_high = QDoubleSpinBox(), QDoubleSpinBox()
+        self._colour_low, self._colour_high = NumberSpin(), NumberSpin()
         for spin in (self._colour_low, self._colour_high):
             spin.setRange(-1e6, 1e6)
-            spin.setDecimals(3)
+            spin.setDecimals(9)  # limits of 0.0001 are not 0
             spin.setEnabled(False)
             spin.valueChanged.connect(self._on_display_changed)
         self._colour_mode.currentIndexChanged.connect(self._on_colour_mode_changed)
@@ -1454,7 +1453,7 @@ class PredictionView(QWidget):
         active = self.project_state.active_model_name
         if active in self.project_state.model_runs:
             return active
-        return next(reversed(self.project_state.model_runs), None)
+        return self.project_state.newest_model_id()
 
     def _require_models(self) -> bool:
         if self._job_thread is not None:
@@ -1858,9 +1857,7 @@ class PredictionView(QWidget):
             on_finished=self._clear_job)
 
     def _update_status(self, _value: str | None = None) -> None:
-        active_model = self.project_state.active_model_name
-        if active_model is None and self.project_state.model_runs:
-            active_model = next(reversed(self.project_state.model_runs))
+        active_model = self._default_model_id()
         if active_model is None:
             self._prediction_status.setText("Prediction: none")
             self._readiness_status.setText("Ready: fit or load a model.")
@@ -1884,8 +1881,7 @@ class PredictionView(QWidget):
         # while the project has one).
         model_run_id = (run.model_run_id if run is not None else
                         self._roi_predictions[0].model_run_id if self._roi_predictions else
-                        self.project_state.active_model_name
-                        or next(reversed(self.project_state.model_runs), None))
+                        self._default_model_id())
         model_run = (None if model_run_id is None
                      else self.project_state.model_runs.get(model_run_id))
         signal_domain = (None if model_run is None

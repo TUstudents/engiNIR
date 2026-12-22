@@ -39,6 +39,12 @@ _DATA_SUFFIXES = (".img", ".dat", ".raw", ".bil", ".bsq", ".bip", "")
 _TO_NANOMETERS = {"nanometers": 1.0, "nm": 1.0, "micrometers": 1000.0, "um": 1000.0,
                   "microns": 1000.0, "millimeters": 1e6, "mm": 1e6, "centimeters": 1e7,
                   "cm": 1e7, "meters": 1e9, "m": 1e9, "angstroms": 0.1}
+#: ``wavelength units`` header values for cm⁻¹ (``Wavenumber`` is ENVI's own name)
+WAVENUMBER_UNITS = frozenset({"wavenumber", "wavenumbers", "cm-1", "1/cm"})
+#: ``meta["x_units"]`` -> ``wavelength units`` header value; any other unit is ``Unknown``.
+_UNIT_NAMES = {"nm": "Nanometers", "nanometers": "Nanometers", "um": "Micrometers",
+               "µm": "Micrometers", "micrometers": "Micrometers", "cm-1": "Wavenumber",
+               "1/cm": "Wavenumber", "band_index": "Index"}
 _COMPUTED_KEYS = {"samples", "lines", "bands", "data type", "interleave", "byte order",
                   "header offset", "file type", "wavelength", "wavelength units",
                   # engiNIR metadata of the loaded file, not ENVI header fields
@@ -79,9 +85,9 @@ def load_envi(path: str | os.PathLike[str], flatten: bool = False, *,
     SpectralData
         ``X`` of shape ``(lines, samples, bands)`` (rows, columns, bands) in
         the file's data type, ``wavelengths`` in nm (converted from
-        micrometers if necessary; unconverted with ``meta["x_units"] ==
-        "unknown"`` if the header does not state the units; empty if it has
-        none), and ``meta`` with all header fields as strings (lower-case
+        micrometers if necessary; as they are with ``meta["x_units"]``
+        ``"cm-1"`` for ``Wavenumber`` and ``"unknown"`` if the header does not
+        state the units; band numbers if it has none), and ``meta`` with all header fields as strings (lower-case
         keys, braces removed) plus the common keys. The pixels are never
         rescaled: for integer data with a ``reflectance scale factor``,
         ``meta["black_level"]`` is 0 and ``meta["white_level"]`` the factor,
@@ -231,13 +237,15 @@ def save_envi(
         Cube ``(lines, samples, bands)``, or spectra ``(n, bands)`` written
         as ``n`` lines of one sample (they load back as ``(n, 1, bands)``).
     wavelengths:
-        Wavelengths in nm, shape ``(bands,)``, or empty.
+        Spectral axis, shape ``(bands,)``, or empty; in the unit
+        ``meta["x_units"]`` (nm without it), which the header names:
+        ``Wavenumber`` for ``"cm-1"``, ``Unknown`` for a unit ENVI does not have.
     meta:
         Further header fields, e.g. the ``meta`` of :func:`load_envi`.
         Sequences, and the values of ENVI list fields such as ``band names``
         or ``map info``, are written in braces. Fields computed from ``X``
         (dimensions, data type, interleave, ...) and engiNIR's
-        ``source_path``, ``format`` and ``x_units`` are ignored.
+        ``source_path`` and ``format`` are ignored.
     """
     X = np.asarray(X)
     wavelengths = np.asarray(wavelengths)
@@ -272,7 +280,7 @@ def save_envi(
         "byte order = 0",
     ]
     if wavelengths.size:
-        header += ["wavelength units = Nanometers",
+        header += [f"wavelength units = {_unit_name(wavelengths, meta)}",
                    "wavelength = {" + ", ".join(f"{w:.6f}" for w in wavelengths) + "}"]
     for key, value in (meta or {}).items():
         if key.lower() in _COMPUTED_KEYS:
@@ -284,6 +292,17 @@ def save_envi(
         header.append(f"{key} = {value}")
     Path(f"{base}.hdr").write_text("\n".join(header) + "\n", encoding="utf-8")
     logger.info("Saved ENVI: shape {} to {}.hdr/.img", cube.shape, base)
+
+
+def _unit_name(wavelengths: np.ndarray, meta: Mapping[str, Any] | None) -> str:
+    """The ``wavelength units`` of an axis in the unit ``meta["x_units"]``."""
+    x_units = str((meta or {}).get("x_units") or "nm").strip().lower()
+    name = _UNIT_NAMES.get(x_units, "Unknown")
+    if name == "Index" and not np.array_equal(wavelengths, np.arange(wavelengths.size)):
+        name = "Unknown"  # Index is read as 0, 1, ...; these are other band numbers
+    if name == "Unknown" and x_units != "unknown":
+        logger.warning("ENVI has no name for the axis unit {!r}; the header says Unknown", x_units)
+    return name
 
 
 def _resolve_paths(path: Path) -> tuple[Path, Path]:
@@ -354,11 +373,12 @@ def _header_int(header: dict[str, str], key: str, default: int | None = None) ->
 
 def _wavelengths_in_nm(header: dict[str, str], bands: int,
                        path: Path) -> tuple[np.ndarray, str]:
-    """Return the wavelengths in nm and ``"nm"``, or unconverted and ``"unknown"``.
+    """Return the spectral axis and its unit (``"nm"``, ``"cm-1"``, ...).
 
-    Lengths (nm, µm, mm, cm, m, Å) are converted to nm. ``Index`` gives band
-    numbers, as a file without wavelengths. Other units (``Wavenumber``,
-    ``GHz``, ``Unknown``, none given) keep their values, with a warning, as
+    Lengths (nm, µm, mm, cm, m, Å) are converted to nm. ``Wavenumber`` keeps its
+    values as ``"cm-1"``. ``Index`` gives band numbers, as a file without
+    wavelengths. Other units (``GHz``, ``Unknown``, none given) keep their values,
+    with a warning, as
     ``x_units='unknown'``: the file still loads (before engiNIR 1.9.3 they
     were refused, and the file could not be read at all).
     """
@@ -380,6 +400,8 @@ def _wavelengths_in_nm(header: dict[str, str], bands: int,
         logger.info("{} numbers its bands (wavelength units = Index); they are numbered 0 to {}",
                     path, bands - 1)
         return np.arange(bands, dtype=np.float64), "band_index"
+    if units in WAVENUMBER_UNITS:
+        return values, "cm-1"
     factor = _TO_NANOMETERS.get(units)
     if factor is None:
         logger.warning("{} gives its wavelengths in {!r}, not a length; the values are kept as "

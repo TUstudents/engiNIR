@@ -540,6 +540,10 @@ def test_a_scaled_envi_file_of_an_older_project_keeps_its_correction(tmp_path, m
     again = project.add_dataset(tmp_path / "old.hdr", unit="Reflectance")
     assert again.reference_correction.white_level == 3100.0
     assert len(project.workspace.reference_corrections) == 1
+    # Raw counts have no levels to keep: back from them, the dataset's own rule holds too.
+    project.add_dataset(tmp_path / "old.hdr", unit="DN")
+    corrected = project.add_dataset(tmp_path / "old.hdr", unit="Reflectance")
+    assert corrected.reference_correction.white_level == 3100.0
 
 
 @pytest.mark.parametrize("marked", ["nan", "ignore value"])
@@ -606,3 +610,33 @@ def test_a_target_with_one_value_is_refused_before_the_fit(tmp_path):
         project.fit("API", n_components=1)
     project.set_value("s0", "API", 4.0)
     assert not [c for c in project.checks() if c.check_id == "values.constant"]
+
+
+def test_adding_a_registered_file_again_keeps_its_references(tmp_path):
+    """Without references the default levels became active, and new ROIs used them (1.9.6)."""
+    dark, white = np.full((HEIGHT, N_BANDS), 100.0), np.full((HEIGHT, N_BANDS), 3600.0)
+    project, dataset = labelled_project(tmp_path, dark=dark, white=white, unit="Reflectance")
+    stored = dataset.reference_correction
+    path = dataset.path
+
+    again = project.add_dataset(path, name="tray")
+    assert again.reference_correction is stored and again.record.label == "tray"
+    assert again.add_roi("new", frames=(0, 1), rows=(0, 1)).reference_correction_id \
+        == stored.reference_correction_id
+    assert len(project.workspace.reference_corrections) == 1
+
+    # Another unit keeps the references; the first one is found again, not stored twice.
+    absorbance = project.add_dataset(path, unit="Absorbance").reference_correction
+    assert absorbance.output_signal_unit == "Absorbance"
+    np.testing.assert_array_equal(absorbance.dark_ref_data, stored.dark_ref_data)
+    assert absorbance.white_ref_source == stored.white_ref_source
+    back = project.add_dataset(path, unit="Reflectance").reference_correction
+    assert back.reference_correction_id == stored.reference_correction_id
+    assert len(project.workspace.reference_corrections) == 2
+
+    # Levels are given by name to replace the references, and stay then too.
+    levels = project.add_dataset(path, black_level=90, white_level=3000).reference_correction
+    assert (levels.dark_ref_data, levels.black_level, levels.white_level) == (None, 90, 3000)
+    assert project.add_dataset(path).reference_correction is levels
+    assert project.add_dataset(path, unit="Reflectance").reference_correction.black_level == 90
+    assert Project.open(project.path).dataset(path).reference_correction.black_level == 90

@@ -27,7 +27,7 @@ from ._logging import get_logger
 from ._write_queue import WriteQueue, wait_for_queued_writes
 from .io import bin_rows, file_format, load_spectra
 from .io._binning import check_binning
-from .io.envi_io import reflectance_scale_factor
+from .io.envi_io import WAVENUMBER_UNITS, reflectance_scale_factor
 from .io._no_data import check_calibration_pixels, ignore_value
 from .io import project_store as store
 # Through the package, never a submodule first: a thread importing a submodule while
@@ -90,7 +90,7 @@ logger = get_logger(__name__)
 __all__ = ["DEFAULT_BLACK_LEVEL", "DEFAULT_WHITE_LEVEL", "Dataset", "GridCell", "Model",
            "Prediction", "Project", "StoredPrediction", "calibration_file_unit", "calibration_orientation",
            "check_data_file_location", "data_file_labels",
-           "file_wavelengths", "is_data_file_of",
+           "file_wavelengths", "is_data_file_of", "keeps_wavenumbers",
            "make_reference_correction", "make_roi", "read_frames", "read_header",
            "recipe_id_for", "resolve_reference_correction", "resolve_dataset",
            "reference_levels_warning", "resolve_prediction_reference_correction",
@@ -283,7 +283,7 @@ class Project:
         *,
         dark: str | os.PathLike[str] | np.ndarray | None = None,
         white: str | os.PathLike[str] | np.ndarray | None = None,
-        unit: str = "Absorbance",
+        unit: str | None = None,
         dark_frames: tuple[int, int] | None = None,
         white_frames: tuple[int, int] | None = None,
         references_from: str | os.PathLike[str] | None = None,
@@ -305,13 +305,17 @@ class Project:
             registration and reused.
         dark, white:
             Reference spectra: files or arrays, ``(height, n_bands)``; cubes
-            are averaged over frames. Without them, raw counts are calibrated
-            with the file's ``black_level`` and ``white_level`` metadata, or
-            :data:`DEFAULT_BLACK_LEVEL` and :data:`DEFAULT_WHITE_LEVEL`.
+            are averaged over frames. Without them, raw counts of a new file
+            are calibrated with the file's ``black_level`` and ``white_level``
+            metadata, or :data:`DEFAULT_BLACK_LEVEL` and
+            :data:`DEFAULT_WHITE_LEVEL`; a registered file keeps its active
+            reference correction.
         unit:
             Signal to work with: ``"Absorbance"``, ``"Reflectance"`` or
             ``"DN"`` (raw counts). Floating-point files are taken as already
-            calibrated in this unit.
+            calibrated in this unit. ``None`` is absorbance, or the unit of the
+            active reference correction when a registered file is added without
+            references or levels; another unit then keeps its references and levels.
         dark_frames, white_frames:
             Inclusive ``(first, last)`` frames of this file to average into
             the dark or white reference instead of ``dark``/``white``, e.g. a
@@ -363,8 +367,10 @@ class Project:
         Notes
         -----
         The dataset and its reference correction are validated completely before
-        either is written. Re-registering a file with another reference correction
-        makes that the active one; ROIs drawn before keep theirs.
+        either is written. Re-registering a file with other references, levels or
+        another unit makes that reference correction the active one; ROIs drawn before
+        keep theirs. To go back from references to detector levels, give
+        ``black_level`` and ``white_level``.
         """
         dataset, reference_correction, new_dataset, new_reference_correction = self._resolve_dataset(
             path, dark=dark, white=white, unit=unit, dark_frames=dark_frames,
@@ -1168,8 +1174,21 @@ class Project:
         # A registered dataset keeps the levels its file gave when it was added: engiNIR
         # before 1.9.7 did not read the scale factor of an ENVI file.
         file_levels = data.meta if new_dataset else dataset.loader_metadata
+        kept = None
+        if not levels_given and all(value is None for value in (
+                dark, white, dark_frames, white_frames, references_from)):
+            # Nothing said about the references of a registered file: its active ones stay.
+            kept = ws.reference_corrections.get(
+                ws.active_reference_correction_ids.get(dataset.dataset_id, ""))
+            if kept is not None and unit in (None, kept.output_signal_unit):
+                return dataset, kept, new_dataset, False
+        unit = "Absorbance" if unit is None else unit
         sensor = dataset.cube_shape[1:]
-        if references_from is not None:
+        if kept is not None:  # in another unit
+            references = ((kept.dark_ref_data, kept.dark_ref_source),
+                          (kept.white_ref_data, kept.white_ref_source))
+            black_level, white_level = kept.black_level, kept.white_level
+        elif references_from is not None:
             if any(value is not None for value in (dark, white, dark_frames, white_frames)):
                 log_and_raise("references_from takes both references from another dataset; "
                               "do not combine it with dark, white or reference frames")
@@ -2339,12 +2358,36 @@ def file_wavelengths(dataset: DatasetRecord) -> np.ndarray:
     """The wavelength axis the data file of ``dataset`` states itself, float32.
 
     Band numbers 0 … n − 1 when a wavelength table gave the dataset its
-    wavelengths (the file stores none); otherwise the dataset's wavelengths.
+    wavelengths (the file stores none); nm for a dataset that keeps wavenumbers
+    (:func:`keeps_wavenumbers`); otherwise the dataset's wavelengths.
     Compare a file with this, never with ``dataset.wavelengths`` directly.
     """
     if dataset.wavelength_table:
         return np.arange(dataset.n_bands, dtype=np.float32)
+    if keeps_wavenumbers(dataset):
+        # From the header's own numbers: the stored float32 axis would differ in the last digit.
+        text = str(dataset.loader_metadata.get("wavelength", ""))
+        try:
+            values = np.array([float(token) for token in re.split(r"[,\s]+", text) if token])
+        except ValueError:
+            values = np.empty(0)
+        if values.size != dataset.n_bands:
+            values = np.asarray(dataset.wavelengths, dtype=np.float64)
+        return (1e7 / values).astype(np.float32)
     return np.asarray(dataset.wavelengths, dtype=np.float32)
+
+
+def keeps_wavenumbers(dataset: DatasetRecord) -> bool:
+    """Whether ``dataset`` is an ENVI file in cm⁻¹ registered before engiNIR 1.9.7.
+
+    ``wavelength units = Wavenumber`` was then an unknown unit, and the dataset stored the
+    numbers of the file. It keeps them; the reader now gives such an axis in cm⁻¹, and a
+    newly added file is stored in nm.
+    """
+    meta = dataset.loader_metadata
+    return (meta.get("x_units") == "unknown"
+            and str(meta.get("wavelength units", "")).strip().lower() in WAVENUMBER_UNITS
+            and bool(np.all(np.asarray(dataset.wavelengths) > 0)))
 
 
 def _stores_band_numbers(data: Any) -> bool:

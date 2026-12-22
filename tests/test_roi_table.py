@@ -314,3 +314,51 @@ def test_one_value_edit_reloads_the_table_once_and_labels_its_files_once(qapp, t
     assert len(reloads) == 1, reloads
     assert len(labelled) <= 2, "the short and the full labels, once per mirror"
     assert "4.25" in [cell for row in _cells(widget) for cell in row]
+
+
+def test_a_value_opened_and_left_with_enter_keeps_every_digit(qapp, table, project):
+    """The editor held the six digits shown, and Enter stored them: 12.3456789 became 12.3457,
+    and so did every value below it, because Enter opens the next row."""
+    from PyQt6.QtTest import QTest
+    from PyQt6.QtWidgets import QLineEdit
+
+    values = {"A1": 12.3456789, "A2": 0.1 + 0.2, "A10": 5.0}
+    state = table.project_state
+    api = next(t for t, ref in state.targets.items() if ref.name == "API")
+    ids = {roi.name: roi_id for roi_id, roi in state.rois.items()}
+    state.set_roi_values([(ids[name], api, value) for name, value in values.items()])
+    model, view = table.model, table.view
+    column = next(c for c in range(model.columnCount()) if model.target_id(c) == api)
+    rows = [r for r in range(model.rowCount())
+            if model.data(model.index(r, 1)) in values]
+    assert "12.3457" in [model.data(model.index(r, column)) for r in rows], "shown short"
+
+    view.setCurrentIndex(model.index(rows[0], column))
+    view.edit(model.index(rows[0], column))
+    texts = []
+    for _row in rows:
+        editor = view.focusWidget() if isinstance(view.focusWidget(), QLineEdit) \
+            else view.findChild(QLineEdit)
+        assert editor is not None
+        texts.append(editor.text())
+        QTest.keyClick(editor, Qt.Key.Key_Return)
+        QTest.qWait(30)
+    assert sorted(texts) == sorted(["12.3456789", "0.30000000000000004", "5"])
+    for name, value in values.items():
+        assert state.target_assignments[(ids[name], api)].value == value
+        assert _stored(project[0].path, name, "API") == value
+
+
+@pytest.mark.parametrize(("text", "limits"), [
+    ("0,5; 1,2", (0.5, 1.2)), ("0.5; 1.2", (0.5, 1.2)), ("0.5, 1.2", (0.5, 1.2)),
+    ("0,5 1,2", (0.5, 1.2)), ("0,5, 1,2", (0.5, 1.2)), ("1,2", (1.0, 2.0)),
+    ("-1;2", (-1.0, 2.0)), ("  ", None), ("1, 2, 3", ValueError), ("0,5,1,2", ValueError),
+    ("1", ValueError), ("1;", ValueError), ("a; b", ValueError), ("0; inf", ValueError)])
+def test_colour_limits_are_two_numbers_with_a_point_or_a_comma(text, limits):
+    from enginir.viewer._roi_table import parse_limits
+
+    if limits is ValueError:
+        with pytest.raises(ValueError):
+            parse_limits(text)
+    else:
+        assert parse_limits(text) == limits

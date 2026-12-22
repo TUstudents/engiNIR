@@ -26,7 +26,7 @@ def load_csv(
     wavelength_row: int = 0,
     sample_col: str | int | None = None,
     sheet_name: str | int = 0,
-    x_units: str = "nm",
+    x_units: str | None = None,
     *,
     delimiter: str | None = None,
     decimal: str | None = None,
@@ -62,8 +62,9 @@ def load_csv(
     sheet_name:
         Sheet name or index for Excel files; ignored for CSV.
     x_units:
-        Unit of the header values, stored in ``meta["x_units"]``.
-        Default ``"nm"``.
+        Unit of the header values, stored in ``meta["x_units"]``. By default the
+        one named in the file's text column ``x_units`` (:func:`save_csv` writes
+        it for an axis that is not in nm), else ``"nm"``.
     delimiter:
         Character between the cells of a CSV file, e.g. ``";"``. Found from the
         file by default; ignored for Excel.
@@ -109,7 +110,8 @@ def load_csv(
     columns = [[row[index] if index < len(row) else None for row in body]
                for index in range(len(headers))]
 
-    if sample_col is None and headers and not _is_number(_plain(headers[0], mark)):
+    if sample_col is None and headers and not _is_number(_plain(headers[0], mark)) \
+            and headers[0] != _UNIT_COLUMN:
         sample_col = 0
     if sample_col is None:
         sample_names = [str(index) for index in range(len(body))]
@@ -133,6 +135,12 @@ def load_csv(
     sample_columns: dict[str, list[str]] = {}
     while headers and not _is_number(_plain(headers[0], mark)):
         sample_columns[str(headers.pop(0))] = _text_column(columns.pop(0))
+    units = sorted(set(sample_columns.pop(_UNIT_COLUMN, ())) - {"", "nan"})
+    if x_units is None:
+        if len(units) > 1:
+            log_and_raise("Column '{}' of {} names more than one unit: {}", _UNIT_COLUMN, path,
+                          ", ".join(units))
+        x_units = units[0] if units else "nm"
     if not headers:
         log_and_raise("{} contains no spectral columns: no column header reads as a wavelength "
                       "(first ones: {})", path, ", ".join(map(repr, list(sample_columns)[:3])))
@@ -162,6 +170,7 @@ def save_csv(
     wavelengths: np.ndarray,
     sample_names: list[str] | None = None,
     columns: Mapping[str, Sequence[str]] | None = None,
+    x_units: str = "nm",
 ) -> None:
     """Write spectra to a CSV file readable by :func:`load_csv`.
 
@@ -179,6 +188,10 @@ def save_csv(
         Optional text columns ``{header: values}`` written after it, e.g. a
         label next to an id; :func:`load_csv` returns them in
         ``meta["sample_columns"]``. Headers must not be numbers.
+    x_units:
+        Unit of ``wavelengths``, e.g. ``meta["x_units"]`` of the loaded data. A unit
+        other than nm is written as a last text column ``x_units``, from which
+        :func:`load_csv` reads it.
     """
     X = np.asarray(X)
     wavelengths = np.asarray(wavelengths)
@@ -200,6 +213,10 @@ def save_csv(
             log_and_raise("Column {!r} needs a non-numeric header and {} values, got {}",
                           header, X.shape[0], len(values))
         text_columns[str(header)] = values
+    if _UNIT_COLUMN in text_columns:
+        log_and_raise("Give the unit of the axis as x_units=, not as a column '{}'", _UNIT_COLUMN)
+    if x_units != "nm":
+        text_columns[_UNIT_COLUMN] = [x_units] * X.shape[0]
     with Path(path).open("w", encoding="utf-8", newline="") as file:
         writer = csv.writer(file, lineterminator=os.linesep)
         writer.writerow([*text_columns, *(str(w) for w in wavelengths)])
@@ -208,6 +225,9 @@ def save_csv(
                              *(_cell_text(value) for value in row)])
     logger.info("Saved CSV: shape {} to {}", X.shape, path)
 
+
+#: Text column with the unit of the axis, written when it is not nm.
+_UNIT_COLUMN = "x_units"
 
 #: Cells read as missing (NaN), as pandas reads them.
 _MISSING = frozenset({"", "#N/A", "#N/A N/A", "#NA", "-1.#IND", "-1.#QNAN", "-NaN", "-nan",

@@ -27,6 +27,18 @@ project, and a file shown in the viewer, has a wavenumber axis converted to
 10⁷ / ν nm and a micrometer axis to nm, in the file's band order
 (:func:`enginir.prediction.spectral_axis_in_nm`).
 
+The writers keep the unit. ``save_hdf5`` and ``save_envi`` take it from the
+``meta["x_units"]`` you pass (nm without it), ``save_csv`` from ``x_units=``. An
+axis you converted yourself needs its new unit there::
+
+   save_hdf5("copy.h5", data.X, data.wavelengths, data.meta)
+   save_csv("copy.csv", data.X, data.wavelengths, x_units=data.meta["x_units"])
+
+A CSV file names a unit other than nm in a text column ``x_units`` before the
+spectra; ENVI has no name for some units (a Raman shift) and says ``Unknown``.
+HDF5 files saved before engiNIR 1.9.7 do not say their unit and are read as nm,
+with a warning when their metadata name another one.
+
 Auto-detection
 --------------
 
@@ -132,8 +144,8 @@ kept in ``meta`` but not applied.
 An ENVI header's ``wavelength units`` in nanometers, micrometers, millimeters,
 centimeters, meters or angstroms is converted to nm; ``Index`` gives band
 numbers (``meta["x_units"] == "band_index"``), as a file without wavelengths;
-any other unit (``Wavenumber``, ``GHz``, ``Unknown``) keeps its values with a
-warning (``"unknown"``). An EIFF header counts its frames in 16 bits: a scan of
+``Wavenumber`` keeps its values as ``"cm-1"``; any other unit (``GHz``,
+``Unknown``) keeps them with a warning (``"unknown"``). An EIFF header counts its frames in 16 bits: a scan of
 more than 65 535 frames is refused when it is read to its end, rather than
 read short.
 

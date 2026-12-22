@@ -11,6 +11,7 @@ import threading
 import weakref
 from collections.abc import Callable
 from dataclasses import dataclass, replace
+from datetime import datetime
 from typing import Any
 
 import numpy as np
@@ -253,6 +254,17 @@ class ProjectState(QObject):
         """Return sample-set ids that still reference the given ROI id."""
         return [sample_set_id for sample_set_id, sample_set in self.sample_sets.items()
                 if roi_id in sample_set.roi_ids]
+
+    def newest_model_id(self) -> str | None:
+        """The model fitted last that is not retired, or ``None``.
+
+        By the time of the fit: a reopened project lists its models by id.
+        """
+        runs = [run for run in self.model_runs.values() if not run.retired_at]
+        if not runs:
+            return None
+        return max(reversed(runs), key=lambda run: datetime.fromisoformat(run.created_at)
+                   ).model_run_id
 
     def model_runs_for_sample_sets(self, sample_set_ids: list[str]) -> list[str]:
         """Return model-run ids bound to any of the given sample-set ids."""

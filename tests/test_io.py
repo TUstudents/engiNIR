@@ -574,12 +574,13 @@ def test_envi_converts_micrometers_and_validates_wavelengths(tmp_path):
 @pytest.mark.parametrize(("units", "values", "x_units", "warned"), [
     ("Millimeters", [0.001, 0.0011, 0.0012, 0.0013], "nm", False),
     ("Index", [0.0, 1.0, 2.0, 3.0], "band_index", False),
-    ("Wavenumber", [10000.0, 9090.9, 8333.3, 7692.3], "unknown", True),
+    ("Wavenumber", [10000.0, 9090.9, 8333.3, 7692.3], "cm-1", False),
     ("Furlongs", [1.0, 2.0, 3.0, 4.0], "unknown", True),
 ])
 def test_envi_files_in_other_wavelength_units_load(tmp_path, units, values, x_units, warned):
     """Review of 1.9.1: ``wavelength units = Index`` (or Wavenumber) made the file
-    unloadable; lengths are converted to nm, Index gives band numbers, the rest is kept."""
+    unloadable; lengths are converted to nm, Index gives band numbers, Wavenumber is cm-1,
+    the rest is kept."""
     from enginir.io import load_envi
     from tests._scans import warnings_during
 
@@ -1183,3 +1184,87 @@ def test_envi_scale_factor_gives_levels_and_leaves_the_pixels(tmp_path):
     for wrong in ("0", "-5", "none"):
         found, logged = warnings_during(lambda wrong=wrong: levels(wrong))
         assert found == (None, None) and any("not a positive number" in line for line in logged)
+
+
+@pytest.mark.parametrize(("x_units", "in_envi"), [
+    ("nm", "nm"), ("cm-1", "cm-1"), ("raman_shift", "unknown"), ("unknown", "unknown")])
+def test_a_saved_axis_keeps_its_unit(tmp_path, x_units, in_envi):
+    """Before 1.9.7 every saved axis read back as nm: 10000 cm-1 became 10000 nm."""
+    from enginir.io import load_spectra, save_csv, save_envi, save_hdf5
+
+    axis = np.linspace(10000.0, 4000.0, 6)
+    X = np.arange(1, 25, dtype=np.uint16).reshape(4, 6)
+    save_hdf5(tmp_path / "a.h5", X, axis, {"x_units": x_units})
+    save_envi(tmp_path / "a", X, axis, {"x_units": x_units})
+    save_csv(tmp_path / "names.csv", X, axis, list("abcd"), {"site": list("wxyz")},
+             x_units=x_units)
+    save_csv(tmp_path / "plain.csv", X, axis, x_units=x_units)
+    for name, expected in (("a.h5", x_units), ("a.hdr", in_envi), ("names.csv", x_units),
+                           ("plain.csv", x_units)):
+        data = load_spectra(tmp_path / name)
+        assert data.meta["x_units"] == expected, name
+        np.testing.assert_allclose(data.wavelengths, axis)
+        np.testing.assert_array_equal(np.asarray(data.X).reshape(4, 6), X)
+    named, plain = (load_spectra(tmp_path / f"{name}.csv").meta for name in ("names", "plain"))
+    assert named["sample_names"] == list("abcd")
+    assert named["sample_columns"] == {"site": list("wxyz")}, "the unit is no sample column"
+    assert plain["sample_names"] == ["0", "1", "2", "3"] and not plain["sample_columns"]
+
+
+def test_the_unit_column_of_a_csv_file_is_checked(tmp_path):
+    from enginir.io import load_csv, save_csv
+
+    path = tmp_path / "mixed.csv"
+    path.write_text("sample_id,x_units,5000,4000\na,cm-1,1,2\nb,nm,3,4\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="more than one unit: cm-1, nm"):
+        load_csv(path)
+    assert load_csv(path, x_units="cm-1").meta["x_units"] == "cm-1", "a given unit decides"
+    with pytest.raises(ValueError, match="x_units="):
+        save_csv(path, np.ones((1, 2)), np.array([1.0, 2.0]), columns={"x_units": ["cm-1"]})
+
+
+def test_an_older_hdf5_file_with_a_unit_in_its_metadata_only_warns(tmp_path):
+    """The unit may be that of the data before their axis was converted: it is not trusted."""
+    import h5py
+
+    from enginir.io import load_hdf5, save_hdf5
+    from tests._scans import warnings_during
+
+    path = tmp_path / "old.h5"
+    save_hdf5(path, np.ones((2, 3)), np.array([5000.0, 4500.0, 4000.0]), {"x_units": "cm-1"})
+    with h5py.File(path, "r+") as file:
+        del file["wavelengths"].attrs["x_units"]  # as engiNIR before 1.9.7 wrote it
+    data, logged = warnings_during(lambda: load_hdf5(path))
+    assert data.meta["x_units"] == "nm"
+    assert any("read as nm" in line and "cm-1" in line for line in logged)
+
+
+def test_an_envi_dataset_registered_with_its_wavenumbers_keeps_them(tmp_path):
+    """Added before 1.9.7, when Wavenumber was no known unit: still the same file, shown on
+    its stored axis; a newly added file is stored in nm."""
+    from dataclasses import replace
+
+    from enginir import Project
+    from enginir._workflow import _header_mismatch, file_wavelengths
+    from enginir.io import load_spectra
+    from enginir.prediction import spectral_axis_in_nm
+    from enginir.viewer._viewer import _shown_axis
+
+    numbers = np.array([10000.0, 9090.9, 8333.3, 7692.3])
+    hdr = _write_envi_raw(tmp_path, np.ones(24, "<u2").tobytes(),
+                          wavelength="{" + ", ".join(map(str, numbers)) + "}",
+                          **{"wavelength units": "Wavenumber"})
+    new = Project.create(tmp_path / "p.h5").add_dataset(hdr).record
+    np.testing.assert_allclose(new.wavelengths, 1e7 / numbers, rtol=1e-6)
+    assert _header_mismatch(new, str(hdr)) is None
+
+    old = replace(new, wavelengths=numbers.astype(np.float32), loader_metadata={
+        **{key: value for key, value in new.loader_metadata.items() if key != "x_units_in_file"},
+        "x_units": "unknown"})
+    assert _header_mismatch(old, str(hdr)) is None
+    data = load_spectra(hdr)
+    in_nm = spectral_axis_in_nm(data.wavelengths, data.meta)[0].astype(np.float32)
+    np.testing.assert_array_equal(file_wavelengths(old), in_nm)
+    axis, meta = spectral_axis_in_nm(*_shown_axis(old, data))
+    np.testing.assert_array_equal(axis, old.wavelengths)
+    assert meta["x_units"] == "unknown"

@@ -500,7 +500,10 @@ Required visual elements:
   narrow tiles (up to 14 characters); the blocks beside each other in as
   many columns as fill the view's shape best (one in a narrow view); outlines in the value color of the ROI
   mean spectra; contrast stretched over all tiles or per dataset
-- ROI mean spectra colored by the current target value
+- ROI mean spectra colored by the current target value, each on its own
+  dataset's wavelengths; the CSV has one row per wavelength of any ROI (`nan`
+  where an ROI has none). MSC and EMSC learn one reference per wavelength axis,
+  as a calibration set has one axis (engiNIR 1.9.7)
 - pixel spectra of the selected ROI
 
 Required controls:
@@ -655,7 +658,9 @@ Required controls:
   the signal unit is the model's, not the one Explore shows; the stored
   recipe's AsLS fields and `sg_edges` are kept (the Fit settings have no
   controls for them and cannot add AsLS; a recipe with AsLS is labeled
-  "AsLS")
+  "AsLS"). The fields show every value the fit specification and the recipe
+  allow, so a model fitted by a script keeps its settings; what does not fit
+  the data is refused by the fit with the reason (engiNIR 1.9.7)
 - "● Changed since the last fit" compares the Fit settings with those the
   last fit started with; the settings stay editable while a fit runs, and an
   edit made meanwhile shows as a change (decided 2026-12-12, engiNIR 1.9.2;
@@ -738,7 +743,8 @@ Secondary content region:
 
 Required visible information:
 
-- active or selected model
+- active or selected model; before any is chosen or fitted in the session, the
+  one fitted last that is not retired
 - the latest results of this session or `none`: the per-ROI table of the
   last Predict ROIs and the map of the last Predict map (predictions are
   not stored; earlier stored predictions in a project are not shown)
@@ -770,7 +776,8 @@ Required controls:
   model's fit specification, and the resulting DCrit per model; the per-ROI
   results follow without predicting again
 - display settings of the session (not stored): the color scale (calibration
-  range, or own low and high limits; the map's ⋯ menu sets the same), ROI
+  range, or own low and high limits; the map's ⋯ menu sets the same and
+  refuses anything but two numbers, with a decimal point or comma), ROI
   outlines and grayed excluded pixels on the map, **Dim outside ROIs** (off by
   default; the prediction ROIs of the shown dataset as the map's regions, see
   below), and the histogram's pixels (the ROI pixels or the whole map)

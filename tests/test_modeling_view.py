@@ -10,7 +10,7 @@ import types
 
 import numpy as np
 import pytest
-from PyQt6.QtWidgets import QDialog, QDialogButtonBox
+from PyQt6.QtWidgets import QDialog, QDialogButtonBox, QSpinBox
 
 from enginir.project import (
     TargetAssignment,
@@ -893,3 +893,50 @@ def test_the_fit_follows_the_rule_of_project_fit_in_every_unit(qapp, tmp_path):
         assert view._validate_signal_domain_preflight(
             sample_set=sample_set, required_signal_unit=unit) == library
         assert (library is None) == (unit != "DN")
+
+
+def test_the_settings_of_a_scripted_model_are_shown_and_fitted_unchanged(tmp_path):
+    """The form's own limits changed them without a word: level 0.8 to 0.9, a share of 70 %
+    to 50 %, Detrend order 5 to 3; Fit Model then fitted another model."""
+    from enginir import PreprocessingRecipe
+    from enginir.viewer._modeling import FitModelRunDialog
+    from tests._scans import project_with_an_odd_pixel
+
+    ensure_app()
+    project = project_with_an_odd_pixel(tmp_path)
+    record = project.fit("API", n_components=2).record
+    dialog = FitModelRunDialog([("t", "API")], default_target_id="t",
+                               recipe=PreprocessingRecipe(),
+                               default_signal_unit="Absorbance",
+                               readiness=lambda _t: ("", True), smallest_roi=lambda _t: 50)
+    specs = [FitSpec(exclusion="dmodx", exclusion_level=level, exclusion_max_fraction=share,
+                     pixels_per_roi=pixels)
+             for level, share, pixels in ((0.8, 0.7, None), (0.9999, 0.155, 80),
+                                          (0.95, 0.07, 40), (0.501, 0.995, None))]
+    for spec in specs:
+        dialog.apply_model_run(replace(record, fit_spec=spec.to_dict(), hyperparameters={
+            **record.hyperparameters, "n_components": 150}))
+        assert dialog.fit_spec == spec
+        assert dialog.n_components == 150
+    for recipe in (PreprocessingRecipe(detrend=True, detrend_order=5),
+                   PreprocessingRecipe(detrend=True, detrend_order=0),
+                   PreprocessingRecipe(filter="sg_d1", sg_window=151, sg_polyorder=12)):
+        dialog.apply_recipe(recipe)
+        assert dialog.recipe == recipe
+
+    # The wide ranges leave the fields as wide as their usual values need.
+    for spin, low, high in ((dialog._share_spin, 1, 50), (dialog._window_spin, 3, 101),
+                            (dialog._components_spin, 1, 128)):
+        plain = QSpinBox()
+        plain.setRange(low, high)
+        plain.setSuffix(spin.suffix())
+        assert abs(spin.sizeHint().width() - plain.sizeHint().width()) <= 8, (low, high)
+
+    # The arrows stay inside the useful values; the text shows no needless zeros.
+    level = dialog._level_spin
+    level.setValue(0.995)
+    level.stepBy(1)
+    assert (level.value(), level.text()) == (0.999, level.locale().toString(0.999, "f", 3))
+    level.setValue(0.905)
+    level.stepBy(-3)
+    assert level.value() == 0.9

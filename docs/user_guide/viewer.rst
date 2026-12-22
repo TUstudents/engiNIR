@@ -309,8 +309,8 @@ from the project file alone; the datasets are not needed:
   stretches the contrast of each dataset on its own instead of all tiles
   together (the default, for comparing samples). A dataset filter narrows
   the mosaic down.
-- **ROI mean spectra:** one line per ROI, colored by that value (ROIs
-  without a value in gray).
+- **ROI mean spectra:** one line per ROI on its own dataset's wavelengths,
+  colored by that value (ROIs without a value in gray).
 - **Selected ROI pixels:** the median and the 5–95 % band of the selected
   ROI's pixels.
 
@@ -540,7 +540,7 @@ the values it was fitted on (a value edited later does not change it);
 predictions below and above it have their own colors (violet, pink), so the
 substrate and other material the model never saw do not flatten the scale.
 **Color scale** in the Prediction settings (or **Color limits...** in the map's ⋯
-menu) sets your own limits, for one scale over a series of trays; the color
+menu, as ``0.5; 1.2`` or ``0,5; 1,2``) sets your own limits, for one scale over a series of trays; the color
 bar and the CSV record the scale. The prediction ROIs are outlined with
 their mean; with the pixel exclusion on, excluded pixels are grayed. **Map** in
 the Prediction settings turns the outlines and the graying off, and **Dim

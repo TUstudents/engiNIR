@@ -60,6 +60,9 @@ reference set:
                                name="Tray 1")   # the dataset's name; optional
    tray2 = project.add_dataset("tray2.eiff", references_from="tray1.eiff")
 
+A script can add the same file again: without references or levels the dataset keeps
+the ones it has. Other references or levels apply to ROIs drawn afterwards.
+
 ``project.set_value(roi, target, value)`` sets or replaces a target value;
 ``value=None`` removes it.
 
