@@ -8,7 +8,9 @@
   `Model.predict` average only the frames where the white tile lies, e.g.
   `white="teflon.eiff", white_frames=(1200, 1700)`. Before, a reference file was
   always averaged over all its frames.
-- A warning when the averaged frames of a reference differ from each other.
+- A warning when some of the averaged frames do not show the reference in every
+  camera row, as at the edges of a round white standard. It names the frames to use.
+  Add Dataset also plots the references across the camera rows.
 - **Project > Reference Correction...** (`Dataset.replace_reference_correction`)
   corrects a dataset and all its ROIs with other references or levels, as long as
   no model uses them. Before, existing ROIs always kept their first correction.

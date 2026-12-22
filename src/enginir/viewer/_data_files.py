@@ -54,11 +54,11 @@ from .._logging import get_logger
 from .._workflow import (
     _HEADER_FORMATS,
     data_file_labels,
-    frame_means,
     read_frames,
     read_header,
     reference_frame_warnings,
     reference_source,
+    row_means,
 )
 from ..io import BINNING_FACTORS, file_format, load_spectra
 from ..io import is_band_numbers, user_table_folder, wavelength_tables
@@ -132,12 +132,12 @@ def reference_summary(raw: np.ndarray, saturation: float | None) -> tuple[np.nda
 
 
 class _Summary(NamedTuple):
-    """A reference's mean spectrum, its share of saturated values (%), and the mean of
-    each frame with the number of the first one."""
+    """A reference's mean spectrum, its share of saturated values (%), and its mean per
+    frame and camera row with the number of the first frame."""
 
     mean: np.ndarray
     saturated: float
-    frames: tuple[np.ndarray, int]
+    rows: tuple[np.ndarray, int]
 
 
 class _ReferenceSource(QWidget):
@@ -592,7 +592,7 @@ class AddDataFileDialog(QDialog):
             if file is not None and frames is None:
                 source.set_file_frames(int(raw.shape[0]))
             self._summaries[key] = _Summary(*reference_summary(raw, self._saturation),
-                                            (frame_means(raw), 0 if frames is None else frames[0]))
+                                            (row_means(raw), 0 if frames is None else frames[0]))
         return self._summaries[key]
 
     def data_mean(self) -> np.ndarray | None:
@@ -617,12 +617,18 @@ class AddDataFileDialog(QDialog):
         """
         colors = panel_colors()
         self._figure.clear()
-        ax = self._figure.add_subplot(111)
+        choice = self.choice()
+        across = None  # the references across the camera rows
+        if choice == REFERENCES:
+            ax, across = self._figure.subplots(1, 2, width_ratios=(3, 2))
+            style_axes(across, colors)
+            across.set_xlabel("Camera row", color=colors["fg"], fontsize=8)
+        else:
+            ax = self._figure.add_subplot(111)
         style_axes(ax, colors)
         wavelengths = np.asarray(self._header.wavelengths)
         lines: list[str] = []
         ok = True
-        choice = self.choice()
         data = self.data_mean()
         if data is not None:
             ax.plot(wavelengths, data, color=colors["fg"], linewidth=1.0, label="Data (mean)")
@@ -635,12 +641,14 @@ class AddDataFileDialog(QDialog):
                     lines.append(f"{source.label}: {exc}")
                     ok = False
                     continue
-                mean, saturated, _frames = read[-1]
+                mean, saturated, (means, _first) = read[-1]
                 ax.plot(wavelengths, mean, color=color, label=source.label)
+                if across is not None:
+                    across.plot(means.mean(axis=0), color=color)
                 lines.append(f"{source.label}: mean {float(mean.mean()):.4g} counts, "
                              f"{saturated:.2f} % saturated")
             if len(read) == 2:
-                lines += reference_frame_warnings(read[0].frames, read[1].frames)
+                lines += reference_frame_warnings(read[0].rows, read[1].rows)
         elif choice == SHARED:
             if self._shared.count() == 0:
                 lines.append("No dataset of the project has reference spectra.")

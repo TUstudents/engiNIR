@@ -321,7 +321,8 @@ class Project:
             Inclusive ``(first, last)`` frames to average into the dark or white
             reference: of the file given as ``dark`` or ``white``, or without one
             of this file, e.g. a white tile or shutter-closed frames scanned in
-            the same image. A warning says when the averaged frames differ from each other.
+            the same image. A warning says when some of the frames do not show the
+            reference in every camera row, e.g. the edges of a round standard.
         references_from:
             A registered data file whose dark and white references this file
             uses too (one reference set for a session). Its arrays are copied
@@ -1201,7 +1202,7 @@ class Project:
             read = [self._one_reference(abs_path, file, frames, sensor, raw_frames, label, k)
                     for file, frames, label in ((dark, dark_frames, "dark"),
                                                 (white, white_frames, "white"))]
-            for warning in reference_frame_warnings(read[0].frames, read[1].frames):
+            for warning in reference_frame_warnings(read[0].rows, read[1].rows):
                 logger.warning("{}: {}", abs_path, warning)
             references = tuple((reference.data, reference.source) for reference in read)
         (dark_ref, dark_source), (white_ref, white_source) = references
@@ -1226,7 +1227,7 @@ class Project:
                 return _ReadReference()
             raw = file if isinstance(file, np.ndarray) else load_spectra(file).X
             return _ReadReference(_reference(raw, sensor, label, binning), _source(file),
-                                  (frame_means(raw), 0))
+                                  (row_means(raw), 0))
         if isinstance(file, np.ndarray):
             log_and_raise("The {} reference is an array; {}_frames choose frames of a file",
                           label, label, depth=2)
@@ -1237,7 +1238,7 @@ class Project:
         first, last = _frame_range(frames, n_frames, label)
         raw = read_frames(path, first, last)
         return _ReadReference(_reference(raw, sensor, label, binning),
-                              f"{path} frames {first}-{last}", (frame_means(raw), first))
+                              f"{path} frames {first}-{last}", (row_means(raw), first))
 
     def _references_of(self, path, sensor, binning=1):
         """The dark and white references of another registered data file, with their sources."""
@@ -3099,46 +3100,55 @@ def _frame_range(frames: tuple[int, int], n_frames: int, label: str) -> tuple[in
     return first, last
 
 
-#: Share of the counts between dark and white over which a reference's frames may spread.
+#: Share of the counts between dark and white by which a row may change over a reference's frames.
 UNEVEN_FRAME_SHARE = 0.05
 
 
 class _ReadReference(NamedTuple):
     """A dark or white reference as read: its spectra, its source, and the
-    :func:`frame_means` of the averaged frames with the number of the first one."""
+    :func:`row_means` of the averaged frames with the number of the first one."""
 
     data: np.ndarray | None = None
     source: str | None = None
-    frames: tuple[np.ndarray, int] | None = None
+    rows: tuple[np.ndarray, int] | None = None
 
 
-def frame_means(raw: np.ndarray) -> np.ndarray:
-    """The mean of each frame of a reference; one value for a single ``(rows, bands)``."""
+def row_means(raw: np.ndarray) -> np.ndarray:
+    """The mean counts of a reference per frame and camera row, ``(frames, rows)``."""
     raw = np.asarray(raw)
-    return raw.mean(axis=(1, 2)) if raw.ndim == 3 else np.array([raw.mean()])
+    return (raw if raw.ndim == 3 else raw[np.newaxis]).mean(axis=2)
 
 
 def reference_frame_warnings(dark: tuple[np.ndarray, int] | None,
                              white: tuple[np.ndarray, int] | None) -> list[str]:
-    """What to check when the averaged frames of a reference differ from each other.
+    """What to check when the averaged frames of a reference do not show it in every row.
 
-    ``dark`` and ``white`` are the :func:`frame_means` of the two references, each
-    with the number of its first frame. The warning comes when the means of a
-    reference spread over more than :data:`UNEVEN_FRAME_SHARE` of the counts between
-    dark and white: the range then probably shows something else too, e.g. the
-    sample beside the white tile.
+    ``dark`` and ``white`` are the :func:`row_means` of the two references, each with
+    the number of its first frame. Every camera row is compared with itself, since rows
+    respond differently to light: a white frame is uneven when a row is darker than in
+    the row's brightest frame by more than :data:`UNEVEN_FRAME_SHARE` of the counts
+    between dark and white (a dark frame: brighter than in its darkest). At the edges of
+    a round white standard only the middle rows are white. The longest run of even
+    frames is named.
     """
     if dark is None or white is None:
         return []
     limit = UNEVEN_FRAME_SHARE * abs(float(np.max(white[0])) - float(np.min(dark[0])))
     warnings = []
-    for label, (means, first) in (("Dark", dark), ("White", white)):
-        low, high = int(np.argmin(means)), int(np.argmax(means))
-        if means[high] - means[low] > limit:
-            warnings.append(
-                f"{label} reference: its frames differ, from {means[low]:.4g} counts (frame "
-                f"{first + low}) to {means[high]:.4g} (frame {first + high}); check that they "
-                "show only the reference")
+    for label, change, (means, first), off in (
+            ("Dark", "brighter", dark, dark[0] - dark[0].min(axis=0)),
+            ("White", "darker", white, white[0].max(axis=0) - white[0])):
+        uneven = (off > limit).any(axis=1)
+        if not uneven.any():
+            continue
+        edges = np.flatnonzero(np.diff(np.concatenate(([True], uneven, [True])).astype(int)))
+        runs = edges.reshape(-1, 2)  # start and end of each run of even frames
+        advice = "no frame is even in every row"
+        if len(runs):
+            start, end = runs[np.argmax(runs[:, 1] - runs[:, 0])]
+            advice = f"frames {first + start} to {first + end - 1} are even in every row"
+        warnings.append(f"{label} reference: in {int(uneven.sum())} of {len(means)} frames some "
+                        f"rows are {change} than in the others; {advice}")
     return warnings
 
 

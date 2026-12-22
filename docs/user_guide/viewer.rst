@@ -603,9 +603,10 @@ later). The dialog asks how the file is corrected:
   reference** (or dark) is another file: **All frames** of it are averaged, or
   only the range you give, where the white tile lies. **Frames in dataset** are
   frames of the scan you are adding, such as a white tile or shutter-closed
-  frames at the start of the tray. A line under the plot says when the averaged
-  frames differ from each other: the range then probably shows something else
-  too. The average is taken over the frames only: every camera row keeps its own
+  frames at the start of the tray. The second plot shows both
+  references across the camera rows. A **round white standard** covers all rows
+  only in its middle frames; when the range includes others, a line under the
+  plots names the frames that are even in every row: use those. The average is taken over the frames only: every camera row keeps its own
   dark and white spectrum, so rows with a different response to light are
   corrected. Detector levels are one value for all rows and do not correct
   that. All datasets of a model need the same white material, because every

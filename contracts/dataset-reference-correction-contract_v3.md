@@ -438,11 +438,15 @@ Required behavior:
 - `dark_ref_source` and `white_ref_source` record the source, for example
   `white.eiff` or `tray03.eiff frames 0-20`; for copied references they keep
   the original source
-- the library and the UI warn, and never refuse, when the means of the averaged
-  frames of a reference spread over more than 5 % of the counts between dark and
-  white (`UNEVEN_FRAME_SHARE`): the frames then probably show something else too
-- before a reference is accepted, the UI shows its mean spectrum and the share
-  of saturated values
+- the library and the UI warn, and never refuse, when averaged frames of a
+  reference do not show it in every camera row: a row is darker than in the row's
+  brightest white frame (dark: brighter than in its darkest) by more than 5 % of the
+  counts between dark and white (`UNEVEN_FRAME_SHARE`). Rows are compared with
+  themselves only, since they respond differently to light. The warning names the
+  longest run of frames that are even in every row, e.g. those a round white
+  standard covers completely
+- before a reference is accepted, the UI shows its mean spectrum, its mean across
+  the camera rows and the share of saturated values
 - scalar `black_level`/`white_level` remain the fallback without references
 - the levels are, in this order: those given, those of the file, the defaults
   (128 / 3100; in the viewer those of the preferences). An ENVI file of

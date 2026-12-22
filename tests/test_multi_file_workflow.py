@@ -381,7 +381,8 @@ def test_the_dialog_blocks_ok_until_the_references_are_valid(qapp, tray_c):
 
     dialog.white_source().use_file(str(path_c), (12, 15))  # frames 12 and 13 are the sample
     assert dialog.check_references(), "a warning, not a refusal"
-    assert "White reference: its frames differ" in dialog.check_text()
+    assert "White reference: in 2 of 4 frames some rows are darker" in dialog.check_text()
+    assert "frames 14 to 15 are even in every row" in dialog.check_text()
     request = dialog.build_request()
     assert (request.white, request.white_frames) == (str(path_c), (12, 15))
 
@@ -410,7 +411,7 @@ def test_the_dialog_plot_shows_the_data_and_what_each_choice_uses(qapp, tmp_path
 
     def drawn() -> dict[str, np.ndarray]:
         dialog.check_references()
-        (ax,) = dialog._figure.axes
+        ax = dialog._figure.axes[0]
         assert ax.get_ylabel() == "Counts"
         return {line.get_label(): np.asarray(line.get_ydata()) for line in ax.get_lines()}
 

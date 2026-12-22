@@ -74,9 +74,30 @@ def test_a_reference_is_a_frame_range_of_another_file(tmp_path, files):
     np.testing.assert_allclose(correction.white_ref_data, tray[17:20].mean(axis=0), rtol=1e-6)
     assert correction.white_ref_source == f"{paths['tray'].resolve()} frames 17-19"
     assert warnings == []
-    _correction, (warning,) = add((15, 19))  # two frames of the sample beside the tile
-    assert "White reference: its frames differ" in warning
-    assert "(frame 15)" in warning or "(frame 16)" in warning, "the darkest frame is named"
+
+
+def test_the_frames_a_round_white_standard_covers_in_every_row_are_named(tmp_path, files):
+    """At its left and right edge only the middle rows are white."""
+    paths, _tray = files
+    frames, rows = np.mgrid[:60, :HEIGHT]
+    standard = (frames - 30.0) ** 2 + (4 * (rows - 2.5)) ** 2 <= 20 ** 2
+    covered = np.flatnonzero(standard.all(axis=1))
+    response = np.linspace(0.6, 1.0, HEIGHT)  # rows respond differently to light: no warning
+    counts = np.where(standard, 3500, 1200) * response
+    disc = np.repeat(counts[..., np.newaxis], N_BANDS, axis=2).astype(np.uint16)
+    save_hdf5(str(tmp_path / "disc.h5"), disc, np.linspace(1000.0, 1700.0, N_BANDS))
+    project = Project.create(tmp_path / "p.h5")
+
+    def warnings(first, last):
+        return warnings_during(lambda: project.add_dataset(
+            paths["tray2"], dark=paths["dark"], white=tmp_path / "disc.h5",
+            white_frames=(first, last)))[1]
+
+    first, last = int(covered[0]), int(covered[-1])
+    assert warnings(first, last) == []
+    (warning,) = warnings(first - 2, last + 3)
+    assert "White reference: in 5 of" in warning
+    assert f"frames {first} to {last} are even in every row" in warning
 
 
 def test_a_session_shares_one_reference_set(tmp_path, files):
