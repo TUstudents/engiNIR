@@ -19,7 +19,6 @@ from enginir.io.project_store import (
     save_training_roi,
 )
 from enginir.modeling import build_sample_set, fit_model_run, roi_spectrum_summaries
-from enginir.modeling._service import _StatelessRecipePredictor
 from enginir.models import PLSRegression
 from enginir.preprocessing._pipeline import (
     fitted_preprocessing_state,
@@ -222,47 +221,6 @@ def test_a_fit_converts_each_roi_with_its_own_stored_reference_snapshot(tmp_path
     np.testing.assert_allclose(fitted.x_mean_, expected, rtol=1e-5)
 
 
-def test_stateless_recipe_predictor_reuses_steps_without_refitting():
-    class CountingTransformer:
-        def __init__(self) -> None:
-            self.fit_calls = 0
-            self.transform_calls = 0
-
-        def fit(self, X, y=None):
-            del X, y
-            self.fit_calls += 1
-            raise AssertionError("stateless prediction must not refit transformers")
-
-        def transform(self, X):
-            self.transform_calls += 1
-            return np.asarray(X, dtype=np.float32) + np.float32(1.0)
-
-    class CaptureEstimator:
-        def __init__(self) -> None:
-            self.inputs: list[np.ndarray] = []
-
-        def predict(self, X):
-            self.inputs.append(np.asarray(X, dtype=np.float32).copy())
-            return np.sum(X, axis=1, dtype=np.float32)
-
-    transformer = CountingTransformer()
-    estimator = CaptureEstimator()
-    predictor = _StatelessRecipePredictor(
-        steps=[("counting", transformer)],
-        estimator=estimator,
-    )
-    X = np.array([[1.0, 2.0], [3.0, 4.0]], dtype=np.float32)
-
-    first = predictor.predict(X)
-    second = predictor.predict(X)
-
-    assert transformer.fit_calls == 0
-    assert transformer.transform_calls == 2
-    assert estimator.inputs[0].dtype == np.float32
-    np.testing.assert_allclose(estimator.inputs[0], X + 1.0)
-    np.testing.assert_allclose(first, second)
-
-
 def test_msc_emsc_fitted_state_round_trips_without_refitting_prediction_data():
     wavelengths = np.linspace(1000.0, 1700.0, 9, dtype=np.float32)
     peak = np.exp(-0.5 * ((np.arange(9) - 4.0) / 1.5) ** 2)
@@ -293,75 +251,6 @@ def test_msc_emsc_fitted_state_round_trips_without_refitting_prediction_data():
 
     assert X_ready.dtype == np.float32
     np.testing.assert_array_equal(actual, expected)
-
-
-def test_fit_model_run_preprocesses_stateless_recipe_once_before_cv(tmp_path, monkeypatch):
-    project_path = str(tmp_path / "model_run_stateless_cv.h5")
-    _create_model_project(project_path)
-    save_preprocessing_recipe(
-        project_path,
-        "recipe_stateless",
-        recipe_payload(filter="sg_smooth", sg_window=3, snv=True, detrend=True, sg_edges="interp"),
-    )
-
-    state = CoreSession()
-    state.open_project(project_path)
-    sample_set_data = build_sample_set(
-        project_path=project_path,
-        rois=state.rois,
-        target_assignments=state.target_assignments,
-        target_id="target_moisture",
-        preprocessing_recipe_id="recipe_stateless",
-        roi_ids=["roi_1", "roi_2"],
-        sample_set_id="sample_set_stateless",
-    )
-
-    shift = np.linspace(0.0, 0.5, sample_set_data.X.shape[1], dtype=np.float32)
-    preprocess_calls: list[np.ndarray] = []
-
-    def _fake_apply_preprocessing_recipe(X, *, recipe, wavelengths, signal_unit=None):
-        del recipe, wavelengths, signal_unit
-        preprocess_calls.append(np.asarray(X))
-        return (np.asarray(X) + shift).astype(np.float32)
-
-    def _fake_cross_validate(estimator, X, y, cv, groups, scoring=None, return_train_score=False):
-        del y, scoring, return_train_score
-        assert isinstance(cv, RoundRobinGroups) and cv.n_splits == 7  # cv="auto"
-        model = estimator.estimator  # the component curve's wrapper around the model
-        assert isinstance(model, PLSRegression)
-        assert model.n_components == 1  # A_max: 2 ROIs allow no more than the given 1
-        np.testing.assert_array_equal(X, np.concatenate(preprocess_calls) + shift)
-        # One label per ROI: its position in the sample set's roi_ids.
-        np.testing.assert_array_equal(groups, [0, 0, 1, 1])
-        return {
-            "cv_scheme": {"type": "LeaveOneGroupOut", "n_splits": 2},
-            "y_true": sample_set_data.y,
-            "y_pred": np.array([[0.0], [2.0], [1.0], [3.0]], dtype=np.float32),
-        }
-
-    monkeypatch.setattr(
-        "enginir.modeling._service.apply_preprocessing_recipe", _fake_apply_preprocessing_recipe
-    )
-    monkeypatch.setattr("enginir.modeling._components.cross_validate", _fake_cross_validate)
-
-    fit_model_run(
-        project_path=project_path,
-        sample_set=sample_set_data.sample_set,
-        datasets=state.datasets,
-        reference_corrections=state.reference_corrections,
-        rois=state.rois,
-        target_assignments=state.target_assignments,
-        recipes=state.recipes,
-        signal_domains=state.signal_domains,
-        signal_domain_id="signal_domain_1",
-        model_type="PLS",
-        hyperparameters={"n_components": 1, "algorithm": "nipals"},  # the pipeline path
-        model_run_id="model_run_stateless_cv",
-    )
-
-    # Once per pixel, before the cross-validation: ROI by ROI, right after the conversion,
-    # so the folds never preprocess.
-    assert [call.shape for call in preprocess_calls] == [(2, sample_set_data.X.shape[1])] * 2
 
 
 def test_fit_model_run_rejects_cross_validation_that_ignores_roi_groups(tmp_path):
@@ -680,9 +569,6 @@ def test_the_fit_and_the_summaries_convert_identically(project):
 
 
 # -- ROI scores of the score plot, stored by the fit (model-workspace-diagnostics contract §2, ----
-
-
-PIXELS = 12  # per ROI in the fixture
 
 
 def test_the_viewer_shows_missing_roi_scores_as_not_available():

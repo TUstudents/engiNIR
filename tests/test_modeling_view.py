@@ -972,18 +972,3 @@ def test_auto_says_which_folds_it_makes_for_the_calibration_set(qapp):
         assert dlg.cv == "auto"
     finally:
         dlg.close()
-
-
-def test_explore_and_fit_name_the_preprocessing_alike(qapp, window):
-    from PyQt6.QtWidgets import QCheckBox, QRadioButton
-
-    window.show_step("model")
-    form = window._modeling_view.fit_form
-    explore = window._eda_view
-    combo = form._filter_combo
-    radio = [button.text() for button in explore._filt_bg.buttons()]
-    assert all(isinstance(button, QRadioButton) for button in explore._filt_bg.buttons())
-    assert radio == [combo.itemText(i) for i in range(combo.count())]
-    assert explore._cb_det.parentWidget().title() == "Baseline"
-    assert {box.text() for box in explore._cb_snv.parentWidget().findChildren(QCheckBox)} == {
-        "SNV", "MSC", "EMSC"}

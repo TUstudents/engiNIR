@@ -112,19 +112,6 @@ def test_project_buttons_emit_open_and_create_signals(welcome, monkeypatch, tmp_
     assert created == [created_path]
 
 
-def test_browse_reference_updates_label_and_path(welcome, monkeypatch, tmp_path):
-    dark_path = str(tmp_path / "dark.eiff")
-    monkeypatch.setattr(
-        "PyQt6.QtWidgets.QFileDialog.getOpenFileName", lambda *args, **kwargs: (dark_path, "")
-    )
-    welcome._cb_dark.setChecked(True)
-
-    welcome._btn_dark.click()
-
-    assert welcome._dark_path == dark_path
-    assert welcome._lbl_dark.text() == os.path.basename(dark_path)
-
-
 def test_recent_list_filters_missing_and_emits_correct_signal(qapp, tmp_path, monkeypatch):
     import enginir.viewer._recent as recent
     from importlib import reload

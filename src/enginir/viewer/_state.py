@@ -1575,13 +1575,6 @@ class ViewerState(QObject):
         self._image_cache = np.asarray(img, dtype=_WORKING_DTYPE, copy=False)
         return self._image_cache
 
-    def raw_band_image(self, band: int) -> np.ndarray:
-        """Return one raw band view as ``(height, n_frames)`` float32."""
-        if not self.has_dataset:
-            return np.zeros((0, 0), dtype=_WORKING_DTYPE)
-        b = int(np.clip(band, 0, self.n_bands - 1))
-        return self.cube[:, :, b].T.astype(_WORKING_DTYPE, copy=False)
-
     def raw_false_colour_rgb(
         self,
         *,

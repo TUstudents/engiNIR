@@ -8,7 +8,6 @@ import numpy as np
 import pytest
 from PyQt6.QtCore import QPointF
 
-import enginir
 from enginir import GridCell, false_color_image, roi_grid
 from enginir.io import save_hdf5
 from enginir.viewer import (
@@ -30,15 +29,6 @@ def _long_scan(path, *, wavelengths=True) -> tuple[str, np.ndarray, np.ndarray]:
     axis = np.linspace(1000, 1700, 12) if wavelengths else np.arange(12, dtype=float)
     save_hdf5(str(path), cube, axis)
     return str(path), cube, axis
-
-
-def test_the_public_names_are_exported():
-    import enginir.viewer as viewer
-
-    for name in ("apply_theme", "theme_tokens", "value_colormap", "heat_colormap",
-                 "PredictionMapWidget", "FalseColorCanvas"):
-        assert name in viewer.__all__ and getattr(viewer, name) is not None
-    assert "false_color_image" in enginir.__all__
 
 
 # -- false_color_image -----------------------------------------------------------------

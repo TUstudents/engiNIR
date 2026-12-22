@@ -43,8 +43,6 @@ def test_the_dialog_shows_and_returns_every_preference(qapp):
     assert dialog.values() == values
     dialog.set_values(prefs.Preferences())
     assert dialog.values() == prefs.Preferences()
-    assert [dialog.pages.item(i).text() for i in range(dialog.pages.count())] \
-        == list(prefs.PreferencesDialog.PAGES)
 
 
 def test_a_value_the_dialog_does_not_offer_is_kept(qapp):

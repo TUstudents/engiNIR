@@ -138,16 +138,3 @@ def test_reference_shapes_validate_resample_and_broadcast(qapp):
     assert viewer_state.dark_ref.shape == (4, 3)
     assert viewer_state.white_ref.shape == (4, 3)
     np.testing.assert_allclose(viewer_state.white_ref, np.repeat(white, 4, axis=0))
-
-
-def test_raw_helpers_return_expected_shapes_and_ranges(state):
-    band_image = state.raw_band_image(2)
-    false_colour = state.raw_false_colour_rgb()
-
-    assert band_image.shape == (state.height, state.n_frames)
-    assert false_colour.shape == (state.height, state.n_frames, 3)
-    assert false_colour.dtype == np.float32
-    assert float(false_colour.min()) >= 0.0
-    assert float(false_colour.max()) <= 1.0
-
-

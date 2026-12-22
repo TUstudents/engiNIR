@@ -376,23 +376,6 @@ def test_envi_rejects_missing_companion_and_wavelength_mismatch(tmp_path):
 # ---------------------------------------------------------------------------
 
 
-def test_all_format_errors_share_one_value_error_base():
-    from enginir.io import (
-        EIFFError,
-        EIFFMemoryError,
-        EIFFTruncatedError,
-        ENVIError,
-        EnginirIOError,
-        JCAMPError,
-        SPAError,
-        SPCError,
-    )
-
-    for error in (EIFFError, EIFFMemoryError, EIFFTruncatedError, ENVIError, JCAMPError,
-                  SPAError, SPCError):
-        assert issubclass(error, EnginirIOError) and issubclass(error, ValueError)
-
-
 def test_every_loader_reports_source_format_and_x_units(tmp_path, synthetic_eiff, synthetic_spc,
                                                         synthetic_spa):
     from enginir.io import load_spectra

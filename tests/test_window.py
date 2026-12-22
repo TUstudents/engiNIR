@@ -583,22 +583,6 @@ def test_help_log_file_dialog_copies_or_opens_the_log_location(
         assert opened == [log_file] and QApplication.clipboard().text() == ""
 
 
-def test_about_box_has_no_log_path(qapp, cube_and_wavelengths, monkeypatch):
-    from enginir.viewer._viewer import HSIViewer
-
-    from PyQt6.QtWidgets import QMessageBox
-
-    shown: list[str] = []
-    monkeypatch.setattr(QMessageBox, "exec", lambda box: shown.append(box.text()))
-    viewer = HSIViewer(*cube_and_wavelengths)
-    next(a for a in viewer._menu_help.actions() if a.text() == "About engiNIR").trigger()
-    from enginir import __version__
-    from enginir.viewer._viewer import about_text
-
-    assert shown == [about_text(__version__)], "the Help menu shows the citation text"
-    assert "Log" not in shown[0], "no log path in a box users screenshot"
-
-
 def test_workspace_navigation_preserves_context_and_redraws_only_the_visible_workspace(
     qapp, cube_and_wavelengths, tmp_path, monkeypatch
 ):

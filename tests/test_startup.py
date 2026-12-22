@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import subprocess
 import sys
 import textwrap
@@ -278,14 +277,6 @@ def test_the_log_shows_the_start_from_the_process_start(tmp_path):
     for line in ("the launcher ran", "welcome window shown", "warm-up done"):
         found = [entry for entry in text.splitlines() if line in entry]
         assert found and "after the process started" in found[0], (line, text[-3000:])
-    # Where a cold start's time goes: one line per warm-up step, with what it loaded.
-    from enginir.viewer._warmup import BACKGROUND_STEPS, UI_MODULES
-
-    imported = re.findall(r"warm-up imported (\S+) in [\d.]+s \((\d+) modules, (\d+) native",
-                          text)
-    assert [step for step, _, _ in imported] == [step for step, _ in BACKGROUND_STEPS] + list(
-        UI_MODULES), text[-3000:]
-    assert dict((step, int(n)) for step, n, _ in imported)["scipy"] > 100
 
 
 

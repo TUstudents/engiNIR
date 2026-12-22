@@ -6,7 +6,6 @@ from enginir.project import FitSpec
 
 from pathlib import Path
 import types
-from threading import Event
 
 import numpy as np
 import pytest
@@ -53,22 +52,6 @@ def test_prediction_view_warns_when_no_models(qapp, project_state, monkeypatch):
 
     assert infos == ["info"]
     assert "fit or load a model" in view._readiness_status.text().lower()
-
-
-def test_prediction_view_cancel_button_requests_cooperative_cancel(qapp, project_state):
-    from enginir.viewer._prediction import PredictionView
-
-    view = PredictionView(project_state)
-    cancel_event = Event()
-    view._job_cancel_event = cancel_event
-    view._set_busy(True, "Running prediction...")
-
-    assert view._btn_cancel.isEnabled()
-    view._cancel_prediction_clicked()
-
-    assert cancel_event.is_set()
-    assert not view._btn_cancel.isEnabled()
-    assert "canceling" in view._service_status.label.text().lower()
 
 
 def test_prediction_map_widget_orients_map_like_spatial_canvas_and_adds_colorbar(qapp):

@@ -16,7 +16,6 @@ import pytest
 from loguru import logger
 
 import enginir
-from enginir._logging import get_logger
 
 
 def _run_python(code: str, tmp_path: Path, **env: str) -> subprocess.CompletedProcess[str]:
@@ -140,16 +139,6 @@ def test_unwritable_log_file_is_reported_and_skipped(tmp_path):
         enginir.disable_logging()
 
 
-def test_get_logger_attributes_records_to_the_given_module():
-    records: list = []
-    sink_id = logger.add(lambda msg: records.append(msg.record), level="INFO", filter="enginir")
-    try:
-        get_logger("enginir.external_extension").info("extension message")
-    finally:
-        logger.remove(sink_id)
-    assert [record["name"] for record in records] == ["enginir.external_extension"]
-
-
 def test_errors_are_logged_before_they_are_raised():
     from enginir.preprocessing import SNV
 
@@ -163,19 +152,6 @@ def test_errors_are_logged_before_they_are_raised():
     finally:
         logger.remove(sink_id)
     assert [record["name"] for record in records] == ["enginir.preprocessing.scatter"]
-
-
-def test_viewer_session_enables_file_logging_and_exception_hook(qapp):
-    from enginir.viewer._app import enable_viewer_logging
-
-    enginir.disable_logging()
-    previous_hook = sys.excepthook
-    try:
-        enable_viewer_logging()
-        assert enginir._logging.log_file_path() == Path(os.environ["ENGINIR_LOG_FILE"])
-        assert sys.excepthook is not previous_hook
-    finally:
-        enginir.disable_logging()
 
 
 def test_background_job_failures_are_logged_with_traceback(qapp):

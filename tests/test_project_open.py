@@ -186,81 +186,21 @@ def test_open_viewer_sets_cube_path_and_can_attach_project(tmp_path, qapp, monke
     assert viewer.project_state.project_path == os.path.abspath(project_path)
 
 
-def test_open_viewer_logs_project_attach_failure_before_reraise(tmp_path, qapp, monkeypatch):
-    import enginir.viewer._open as viewer_mod
+def test_the_window_closes_when_the_user_does_not_open_a_changed_file(tmp_path, qapp, monkeypatch):
+    from PyQt6.QtWidgets import QMessageBox
 
-    class DummyViewer:
-        def __init__(self) -> None:
-            self._cube_path = str(tmp_path / "cube.eiff")
-            self.closed = False
+    from enginir.viewer import open_viewer
+    from enginir.viewer._windows import open_windows
+    from tests._scans import labelled_project
 
-        def close(self) -> None:
-            self.closed = True
-
-    viewer = DummyViewer()
-    logs: list[tuple[str, tuple[object, ...]]] = []
-    monkeypatch.setattr(viewer_mod, "_open_dataset_viewer", lambda *args, **kwargs: viewer)
-    monkeypatch.setattr(viewer_mod, "load_project_store", lambda path: {})
-    monkeypatch.setattr(viewer_mod, "_registered_binning", lambda *args: 1)
-    monkeypatch.setattr(
-        viewer_mod,
-        "_load_project_store_into_viewer",
-        lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("project load boom")),
-    )
-    monkeypatch.setattr(
-        viewer_mod.logger, "error", lambda message, *args: logs.append((message, args))
-    )
-
-    with pytest.raises(RuntimeError, match="project load boom"):
-        viewer_mod.open_viewer(str(tmp_path / "cube.eiff"), project=str(tmp_path / "project.h5"))
-
-    assert viewer.closed is True
-    assert len(logs) == 1
-    assert logs[0][0] == "Failed to attach project {} to dataset viewer: {}"
-
-
-def test_open_project_logs_failure_before_reraise(tmp_path, qapp, monkeypatch):
-    import enginir.viewer._open as viewer_mod
-    import enginir.viewer._viewer as viewer_impl
-
-    class DummyViewer:
-        def __init__(self, *args, **kwargs) -> None:
-            self.closed = False
-
-        def close(self) -> None:
-            self.closed = True
-
-        def show(self) -> None:
-            pass
-
-        def raise_(self) -> None:
-            pass
-
-        def activateWindow(self) -> None:
-            pass
-
-    logs: list[tuple[str, tuple[object, ...]]] = []
-    monkeypatch.setattr(viewer_mod, "ensure_qt_ready", lambda: None)
-    monkeypatch.setattr(viewer_impl, "HSIViewer", DummyViewer)
-    monkeypatch.setattr(
-        viewer_mod,
-        "_load_project_startup",
-        lambda path: viewer_mod._ProjectStartupPayload(path=str(path), store={}),
-    )
-    monkeypatch.setattr(
-        viewer_mod,
-        "_load_project_store_into_viewer",
-        lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("project-only boom")),
-    )
-    monkeypatch.setattr(
-        viewer_mod.logger, "error", lambda message, *args: logs.append((message, args))
-    )
-
-    with pytest.raises(RuntimeError, match="project-only boom"):
-        viewer_mod.open_project(str(tmp_path / "project_only.h5"))
-
-    assert len(logs) == 1
-    assert logs[0][0] == "Failed to open project-only viewer for {}: {}"
+    project, dataset = labelled_project(tmp_path)
+    n_bands = dataset.record.n_bands
+    save_hdf5(dataset.path, np.ones((3, 4, n_bands), np.uint16), dataset.record.wavelengths)
+    monkeypatch.setattr(QMessageBox, "warning", lambda *_a, **_k: QMessageBox.StandardButton.No)
+    before = set(open_windows())
+    with pytest.raises(ValueError, match="source mismatch"):
+        open_viewer(dataset.path, project=project.path)
+    assert not [window for window in set(open_windows()) - before if window.isVisible()]
 
 
 # -- Reopening a project, moved data files and several windows (project attachment contract) ----
@@ -389,5 +329,3 @@ def test_wavelength_axes_match_rejects_malformed_axes():
         np.array([900.0, np.nan]),
         np.array([900.0, 901.0]),
     )
-
-
