@@ -19,6 +19,15 @@ def test_holds_the_gil():
     re.match(r"(a+)+$", "a" * 40 + "b")
 '''
 
+# As on Windows, where the exit after the stacks can hang: here faulthandler prints them
+# and does not end the process, so only the helper process can.
+EXIT_HANGS_TOO = '''
+import faulthandler
+
+_print_later = faulthandler.dump_traceback_later
+faulthandler.dump_traceback_later = lambda seconds, exit, file: _print_later(seconds, file=file)
+''' + HOLDS_THE_GIL
+
 
 # The tests pass; the interpreter's exit then keeps the GIL (an atexit hook registered
 # before the watchdog's, so it runs after it, like engiNIR's waits for writes and jobs).
@@ -66,6 +75,14 @@ def test_a_test_stuck_while_holding_the_gil_ends_the_run_with_the_stacks(tmp_pat
     assert seconds < 40
     assert "Timeout (0:00:02)!" in output, output
     assert "test_holds_the_gil" in output, output
+
+
+@pytest.mark.timeout(90)
+def test_a_stuck_run_whose_exit_hangs_too_is_killed_from_outside(tmp_path):
+    output, seconds = _run_stuck(tmp_path, EXIT_HANGS_TOO)
+    assert seconds < 40
+    assert "test_holds_the_gil" in output, output
+    assert "killed by tests/_watchdog.py" in output, output
 
 
 @pytest.mark.timeout(90)

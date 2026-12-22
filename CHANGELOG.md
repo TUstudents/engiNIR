@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.10.0 (unreleased)
+
+### Fixed
+
+- **The viewer could freeze for good when a background job ended** (loading a dataset,
+  a fit, a prediction, the checks) at the moment the window made a button or a menu.
+  It was rare, on every system. The job's thread and the window waited for each other.
+
 ## 1.9.8 (2026-12-22)
 
 The other bugs of the review, the display on small screens and the wording. No

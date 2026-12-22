@@ -359,3 +359,46 @@ def test_asking_about_running_jobs_builds_no_page(qapp, example):
     assert window._prediction_page is None
     window.close()
     _deleted_later(qapp)
+
+
+# Buttons and menus made while the threads of many short jobs end.
+_JOBS_AND_WIDGETS = """
+import os, time
+from PyQt6.QtCore import QEvent
+from PyQt6.QtWidgets import QApplication, QHBoxLayout, QMenu, QPushButton, QWidget
+from enginir.viewer import _jobs
+
+app = QApplication([])
+owner, ended = QWidget(), []
+until = time.monotonic() + 20
+while len(ended) < 1500 and time.monotonic() < until:
+    if len(_jobs._RUNNING_JOBS) < 6:
+        _jobs.start_background_job(owner=owner, fn=lambda: time.sleep(0.001),
+                                   on_success=lambda _r: None, on_error=print,
+                                   on_finished=lambda: ended.append(1))
+    for _ in range(6):
+        holder = QWidget()
+        QHBoxLayout(holder).addWidget(QPushButton("Show"))
+        QMenu(holder).addAction("x")
+        holder.deleteLater()
+    app.processEvents()
+    app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+print("not hung")
+import sys; sys.stdout.flush()
+os._exit(0)
+"""
+
+
+@pytest.mark.timeout(90)
+def test_a_job_that_ends_while_a_widget_is_made_does_not_hang_the_window():
+    """1.10: the job's worker was deleted on its own thread, under a lock of Qt and waiting
+    for the GIL; the main thread, inside QPushButton() with the GIL, waited for that lock."""
+    import subprocess
+    import sys
+
+    try:
+        run = subprocess.run([sys.executable, "-c", _JOBS_AND_WIDGETS], capture_output=True,
+                             text=True, encoding="utf-8", errors="replace", timeout=60)
+    except subprocess.TimeoutExpired:
+        pytest.fail("the main thread hung while jobs ended")
+    assert "not hung" in run.stdout, run.stdout + run.stderr

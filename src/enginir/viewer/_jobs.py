@@ -42,7 +42,11 @@ def _is_cancellation(exc: BaseException) -> bool:
 
 
 class BackgroundWorker(QObject):
-    """Execute one callable in a worker thread and surface success/error."""
+    """Execute one callable in a worker thread and surface success/error.
+
+    The object stays on the thread that made it; only :meth:`run` is called on
+    the job's thread, and its signals reach their receivers' thread queued.
+    """
 
     succeeded = pyqtSignal(object)
     failed = pyqtSignal(str)
@@ -160,6 +164,24 @@ class _CallbackRelay(QObject):
         self._on_finished()
 
 
+class _JobThread(QThread):
+    """Runs a worker, without an event loop and without owning any Qt object.
+
+    A worker moved to the thread was deleted on it. Qt deletes an object while it holds
+    a lock of the objects connected to it and calls their ``disconnectNotify``, for which
+    PyQt takes the GIL; the main thread, holding the GIL, waits for the same lock when it
+    connects a signal, e.g. inside ``QPushButton()`` or ``QMenu()``: both hung for good
+    (until 1.9.8). So no Qt object may be deleted on this thread.
+    """
+
+    def __init__(self, worker: BackgroundWorker) -> None:
+        super().__init__()
+        self._worker = worker
+
+    def run(self) -> None:
+        self._worker.run()
+
+
 # Jobs whose thread is still running. Holding them here guarantees that a
 # QThread is never garbage-collected while it runs, which would make Qt abort
 # the process (for example when the view that started the job is closed).
@@ -191,18 +213,15 @@ def start_background_job(
         on_finished=on_finished,
         parent=owner,
     )
-    thread = QThread()
     worker = BackgroundWorker(fn)
-    worker.moveToThread(thread)
-    thread.started.connect(worker.run)
+    thread = _JobThread(worker)
     worker.succeeded.connect(relay.handle_success)
     worker.failed.connect(relay.handle_error)
-    worker.finished.connect(thread.quit)
-    worker.finished.connect(worker.deleteLater)
     job = (thread, worker, relay)
     _RUNNING_JOBS.add(job)
     thread.finished.connect(relay.handle_finished)
     thread.finished.connect(lambda: _RUNNING_JOBS.discard(job))
+    thread.finished.connect(worker.deleteLater)  # both on the thread that started the job
     thread.finished.connect(thread.deleteLater)
     thread.start()
     return job
@@ -239,8 +258,8 @@ def wait_for_running_jobs(stall: float = 60.0) -> bool:
 
     Called before the interpreter exits: a job thread that still reads a project
     file while Python shuts down crashes or hangs the process (h5py, Qt). Waits
-    for each job's function to return, then ends its thread with the thread-safe
-    ``quit``/``wait``; no Qt events are processed, so windows half torn down at
+    for each job's function to return, then for its thread to end with the thread-safe
+    ``wait``; no Qt events are processed, so windows half torn down at
     exit are not touched. Results are delivered if the event loop runs again.
 
     Gives up only when no job ends for ``stall`` seconds (a read that hangs on a
@@ -268,7 +287,6 @@ def wait_for_running_jobs(stall: float = 60.0) -> bool:
         if not worker.done.is_set():
             continue
         try:
-            thread.quit()
             if not thread.wait(int(stall * 1000)):
                 left += 1
         except RuntimeError:  # the C++ thread object is gone already

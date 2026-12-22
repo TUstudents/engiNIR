@@ -56,53 +56,17 @@ review of 1.8.5, the PRINT widgets and the PRINT requests of 1.8.6 and
     cold 19.3 s and 31.3 s. Per step on a second machine, fresh install:
     SciPy 12 of 20 s, half of it small files, half native libraries.
     A start after a reboot on the work laptop is not recorded yet.
-13. **Rare flakiness, not reproduced since:** a hang in garbage collection, a
-    hang of the two-window tests, a Qt `commitData` warning when editing the
-    ROI table, a stall of the full run. A fault in any later CI run reopens
-    `G37`. **Two new stalls on 2026-11-24 (1.8.1):** CI `gates (3.13)` on
-    tag `v1.8.1` hung 90 s in
-    `test_window.py::test_every_menu_shortcut_is_unique_and_go_to_opens_each_step`
-    at `_viewer.py` `_on_workspace_tab_changed`, the `QDockWidget.raise_()` of
-    the Models dock when Go To switches from Values (ROI table in front) to
-    Model; the rerun and the same commit on `main` passed. Locally the full
-    run hung in `test_project_rois.py::test_the_view_button_switches_layout_and_stretch`
-    inside a pyqtgraph resize, and the per-test timeout did not end the
-    process (killed after 24 min; the file passed 5 times alone). Both under
-    `QT_QPA_PLATFORM=offscreen`, both in plain Qt calls, neither reproduced.
-    Next: find out whether raising a tabified dock can block outside
-    offscreen too (the real window on Windows), and why the 60 s
-    `pytest-timeout` (method `thread`, already set) did not end the local run.
-    **Answered 2026-11-29 (1.8.4):** the main thread was stuck in a Qt call that
-    keeps the GIL, so pytest-timeout's Python timer thread never ran (the
-    Windows log of 2026-11-23: its `Timer.wait` still waiting at 90 s, when
-    faulthandler printed the stacks). `tests/_watchdog.py` now ends such a run
-    30 s after the test's timeout with faulthandler's C timer (checked with a
-    regex that holds the GIL: without it the run was not ended). The cause of
-    the blocking Qt calls is still unknown; each new stack the watchdog prints
-    is a lead (a worker thread ending while the main thread is in Qt is
-    common to the `dialog.close()` case). The CI failures of the docs (an
-    unreachable intersphinx inventory) and of the band-range test (closing
-    the dialog while its load ended) are handled in the same change.
-    **First stack from the watchdog (2026-11-29, local full run, Linux,
-    offscreen):** the main thread in `QApplication.setStyle("Fusion")`
-    (`_theme.apply_qt_theme`, from
-    `test_theme.py::test_icons_and_properties_take_the_colours_of_a_new_theme`);
-    the other threads were about 15 idle write-queue threads (waiting in
-    `_write_queue._run`) and one thread without a Python frame (Qt's own or a
-    job's QThread ending). No Python worker held anything, so the wait is
-    inside Qt. The run ended after 90 s; the rerun passed (804) and the file
-    passed alone three times. Next lead: what `setStyle` waits for while a
-    thread without Python frames runs (a QThread finishing, the offscreen
-    platform's font database).
-    **Second stack (2026-12-02, CI `gates (3.14)` on PR 35, phase D commit
-    aa1d4a0):** the main thread in `QMenu(self)` of `PlotPanel.__init__`
-    (`_plot_panel.py`, building the unopened model pages in
-    `test_plot_panels.py::test_export_plots_writes_every_model_plot_including_unopened_pages`);
-    again about 11 idle write-queue threads and one `QThread` without Python
-    frames. 3.12, 3.13, Windows and macOS passed the same commit, which did not
-    touch the plot panels. Both stacks: a widget being created (style, menu)
-    while a Qt thread runs; a common lead is Qt's style or font setup waiting
-    for that thread.
+13. **Hangs inside plain Qt calls: found and fixed (2026-12-22, 1.10).** Since 1.7
+    test runs hung now and then in `QPushButton()`, `QMenu()`, `setStyle()`,
+    `dialog.close()` or `QDockWidget.raise_()`, on Linux and Windows. gdb showed
+    the cause: `worker.deleteLater` deleted a job's worker on its own thread,
+    where Qt holds a signal lock while PyQt waits for the GIL; the main thread held
+    the GIL and waited for that lock. The worker now stays on the main
+    thread (`_jobs._JobThread`). Before, 7 of 7 stress processes hung
+    within 250 jobs; after, none in 90 000. A new hang needs a new stack:
+    `gdb -p PID -batch -ex "thread apply all bt"`. Not explained by this and not
+    seen again: a hang in garbage collection and a Qt `commitData` warning when
+    editing the ROI table.
 
 14. **Python 3.15:** h5py 3.16.0 has no cp315 wheels (2026-11-24), so
     `uv tool install enginir` on a machine whose newest Python is 3.15 tried to
