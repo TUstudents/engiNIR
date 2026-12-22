@@ -43,6 +43,17 @@ def test_the_public_names_are_exported():
 
 # -- false_color_image -----------------------------------------------------------------
 
+def test_reflectance_uses_the_whole_range_of_the_false_color_image():
+    """A smallest range of 1, made for counts, left images of reflectance nearly black."""
+    from enginir._false_color import stretch_rgb
+
+    counts = np.random.default_rng(0).integers(500, 3500, (30, 40, 3)).astype(np.float32)
+    image = stretch_rgb(counts)
+    np.testing.assert_allclose(stretch_rgb(counts / 10_000), image, atol=1e-4)
+    assert image.min() == 0 and image.max() == 1
+    assert not stretch_rgb(np.full((4, 4, 3), 0.4)).any(), "one value everywhere: black"
+
+
 def test_the_false_color_image_is_the_viewers_image_of_the_scan(tmp_path):
     path, cube, axis = _long_scan(tmp_path / "scan.h5")
     image = false_color_image(path)

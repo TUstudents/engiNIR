@@ -443,9 +443,12 @@ def test_sensor_frame_and_spatial_profile_share_the_image_rows(viewer, qapp):
     # Upright: the value along x, the row down; the red line is the row.
     x, y = spatial._curve.getData()
     np.testing.assert_allclose(x, viewer.state.get_spatial_profile(viewer.state.band), rtol=1e-6)
-    np.testing.assert_array_equal(y, np.arange(viewer.state.height))
+    np.testing.assert_array_equal(y, np.arange(viewer.state.height) + 0.5)
     viewer.state.set_row(5)
-    assert spatial._marker.value() == 5
+    # The same pixel in all three: row 5 covers 5 to 6, its line runs through the middle.
+    assert spatial._marker.value() == sensor._hline.value() == image._hline.value() == 5.5
+    drawn = sensor._image.mapRectToParent(sensor._image.boundingRect())
+    assert (drawn.top(), drawn.bottom()) == pytest.approx((0, viewer.state.height))
     spatial._marker.setValue(2.2)  # dragged
     assert viewer.state.row == 2
 

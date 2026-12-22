@@ -64,7 +64,7 @@ logger = get_logger(__name__)
 
 #: Reference correction choices of the dialog.
 REFERENCES, SHARED, LEVELS, RAW = "references", "shared", "levels", "raw"
-#: Working signal stored with calibrated counts; Explore and Fit model choose the shown one.
+#: Working signal stored with corrected counts; Explore and Fit model choose the shown one.
 WORKING_SIGNAL = "Absorbance"
 
 
@@ -582,7 +582,7 @@ class AddDataFileDialog(QDialog):
         choice = self.choice()
         if choice == RAW:
             return DataFileRequest(self._path, unit="DN")
-        # Counts are calibrated to reflectance; absorbance is the working default (as in
+        # Counts are corrected to reflectance; absorbance is the working default (as in
         # Project.add_dataset). Floating-point files hold the unit chosen for them.
         unit = self._unit.currentText() if self._already_corrected else WORKING_SIGNAL
         if choice == SHARED:

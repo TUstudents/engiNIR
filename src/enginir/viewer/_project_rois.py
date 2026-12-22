@@ -1030,6 +1030,10 @@ class ProjectRoisView(QWidget):
         self._summaries_recipe: Any = None
         self._skipped: dict[str, str] = {}
         self._tile_job: Any = None
+        #: Tiles that could not be read, and why; tried again when the ROIs are laid out
+        #: again or the tab is opened again, not in a loop (a network drive is gone).
+        self._failed_tiles: set[str] = set()
+        self._tile_error = ""
         self._spectra_job: Any = None
         self._spectra_stale = True
         self._rebuild_pending = True
@@ -1124,8 +1128,12 @@ class ProjectRoisView(QWidget):
         if self._rebuild_pending:
             self._rebuild_pending = False
             self._rebuild_timer.start()
-        elif self._plots_waiting:
+            return
+        if self._plots_waiting:
             self._update_means_plot()
+        if self._failed_tiles:
+            self._failed_tiles.clear()
+            self._load_next_tiles()
 
     def _set_summaries(self, summaries: dict[str, Any], skipped: dict[str, str]) -> None:
         self._summaries, self._skipped = summaries, skipped
@@ -1137,6 +1145,7 @@ class ProjectRoisView(QWidget):
             self._rebuild_pending = True
             return
         self._generation += 1
+        self._failed_tiles.clear()
         rois = self._shown_rois()
         self.mosaic.set_rois(rois, self._file_names(), self._labels(), self._values(),
                              flips={dataset_id: (dataset.flip_frames, dataset.flip_rows)
@@ -1170,15 +1179,21 @@ class ProjectRoisView(QWidget):
         if self._spectra_stale:
             self._compute_spectra()
 
+    def _tiles_to_load(self) -> list[str]:
+        """The ROIs without a tile that can still get one."""
+        return [roi_id for roi_id in self.mosaic.missing_patches()
+                if roi_id not in self._failed_tiles and roi_id in self.project_state.rois]
+
     def _load_next_tiles(self) -> None:
         if self._tile_job is not None or self.project_state.project_path is None \
                 or self.project_state.writing:
             return
-        missing = self.mosaic.missing_patches()[:_TILE_BATCH]
-        if not missing:
+        # An ROI deleted a moment ago still has its tile until the next layout.
+        rois = {roi_id: self.project_state.rois[roi_id] for roi_id in self._tiles_to_load()
+                [:_TILE_BATCH]}
+        if not rois:
             self._update_status()
             return
-        rois = {roi_id: self.project_state.rois[roi_id] for roi_id in missing}
         path = str(self.project_state.project_path)
         generation = self._generation
 
@@ -1199,8 +1214,13 @@ class ProjectRoisView(QWidget):
                 self.mosaic.add_patches({k: v for k, v in patches.items()
                                          if k in self.mosaic.missing_patches()})
 
+        def failed(message: str) -> None:
+            self._failed_tiles.update(rois)
+            self._tile_error = message
+            logger.error("The tiles of {} ROIs could not be loaded: {}", len(rois), message)
+
         self._tile_job = start_background_job(owner=self, fn=load, on_success=loaded,
-                                              on_error=self._job_failed, on_finished=done)
+                                              on_error=failed, on_finished=done)
         self._update_status()
 
     def _compute_spectra(self) -> None:
@@ -1353,15 +1373,20 @@ class ProjectRoisView(QWidget):
     def _update_status(self) -> None:
         shown = len(self._shown_rois())
         parts = [f"{shown} ROIs"]
-        loading = self.mosaic.missing_patches()
+        loading = self._tiles_to_load()
         if loading:
             parts.append(f"loading {len(loading)} tiles")
+        reasons = list(self._skipped.values())
+        if self._failed_tiles:
+            parts.append(f"{len(self._failed_tiles)} images could not be read (open the tab "
+                         "again to retry)")
+            reasons.insert(0, self._tile_error)
         if self._spectra_job is not None:
             parts.append("computing spectra")
         if self._skipped:
             parts.append(f"{len(self._skipped)} not shown as {self.state.y_unit}")
         self._status.setText(" | ".join(parts))
-        self._status.setToolTip("\n".join(dict.fromkeys(self._skipped.values())))
+        self._status.setToolTip("\n".join(dict.fromkeys(reasons)))
 
     def _on_tile_selected(self, roi_id: str) -> None:
         self._update_pixels_plot()

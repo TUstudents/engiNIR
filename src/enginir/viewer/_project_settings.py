@@ -20,43 +20,45 @@ _FILE = "project_ui.json"
 
 def load_last_data_file(project_id: str) -> str | None:
     """The dataset id last shown for the project ``project_id``, if any."""
-    value = _read().get("last_data_file", {}).get(project_id)
+    value = _part("last_data_file").get(project_id)
     return value if isinstance(value, str) else None
 
 
 def save_last_data_file(project_id: str, dataset_id: str) -> None:
     """Remember ``dataset_id`` as the last shown data file of ``project_id``."""
-    data = _read()
-    last = data.setdefault("last_data_file", {})
-    if last.get(project_id) == dataset_id:
-        return
-    last[project_id] = dataset_id
-    path = config_dir() / _FILE
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(data), encoding="utf-8")
-    except OSError as exc:
-        logger.warning("Could not save project settings {}: {}", path, exc)
+    if load_last_data_file(project_id) != dataset_id:
+        _save("last_data_file", project_id, dataset_id)
 
 
 def load_prediction_default(dataset_key: str) -> bool:
     """Whether new ROIs of a data file start as prediction ROIs (the last choice there)."""
-    return bool(_read().get("prediction_rois", {}).get(dataset_key, False))
+    return _part("prediction_rois").get(dataset_key) is True
 
 
 def save_prediction_default(dataset_key: str, prediction: bool) -> None:
     """Remember the Prediction only choice for new ROIs of a data file (user settings)."""
+    if load_prediction_default(dataset_key) != prediction:
+        _save("prediction_rois", dataset_key, prediction)
+
+
+def _save(part: str, key: str, value: Any) -> None:
     data = _read()
-    choices = data.setdefault("prediction_rois", {})
-    if choices.get(dataset_key, False) == prediction:
-        return
-    choices[dataset_key] = prediction
+    data[part] = {**_part(part), key: value}
     path = config_dir() / _FILE
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(data), encoding="utf-8")
     except OSError as exc:
         logger.warning("Could not save project settings {}: {}", path, exc)
+
+
+def _part(name: str) -> dict[str, Any]:
+    """One table of the file; empty when it is missing or no table (a damaged file)."""
+    part = _read().get(name, {})
+    if not isinstance(part, dict):
+        logger.warning("Ignoring '{}' in {}: not a table", name, config_dir() / _FILE)
+        return {}
+    return part
 
 
 def _read() -> dict[str, Any]:
@@ -68,9 +70,7 @@ def _read() -> dict[str, Any]:
     except (OSError, ValueError) as exc:
         logger.warning("Ignoring unreadable project settings {}: {}", path, exc)
         return {}
-    if not isinstance(data, dict) or not isinstance(data.get("last_data_file", {}), dict):
-        return {}
-    return data
+    return data if isinstance(data, dict) else {}
 
 
 __all__ = ["load_last_data_file", "load_prediction_default", "save_last_data_file",

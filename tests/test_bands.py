@@ -185,7 +185,7 @@ def _dialog(recipe, band_source=None):
                              readiness=lambda _t: ("ready", True), band_source=band_source)
 
 
-def test_the_fit_dialog_reads_keeps_and_suggests_band_ranges():
+def test_the_fit_dialog_reads_keeps_and_suggests_band_ranges(boxes):
     preset = PreprocessingRecipe(snv=True, bands_keep=[(1100, 1350)],
                                  bands_exclude=[(1200, 1250)])
     dialog = _dialog(preset)
@@ -194,6 +194,11 @@ def test_the_fit_dialog_reads_keeps_and_suggests_band_ranges():
     dialog._exclude_edit.setText("")
     dialog._add_exclude((1400.0, 1500.0))  # the water-band suggestion, only when chosen
     assert dialog.recipe.bands_exclude == ((1400.0, 1500.0),)
+    dialog._exclude_edit.setText("1400-")
+    dialog._add_exclude((1900.0, 1950.0))
+    assert boxes.warning and "not a range" in boxes.warning[0]
+    assert dialog._exclude_edit.text() == "1400-", "the text stays, to be corrected"
+    dialog._exclude_edit.setText("")
     dialog._keep_edit.setText("1100-")
     with pytest.raises(ValueError, match="not a range"):
         dialog.recipe  # noqa: B018
@@ -220,7 +225,13 @@ def test_the_range_dialog_turns_regions_into_ranges(qapp):
     dialog.close()
 
 
+def _loaded(source):
+    assert source is not None
+    return source.load()
+
+
 def test_the_band_source_and_explore_follow_the_fit_dialog(tmp_path):
+    from enginir.io.project_store import load_roi_spectra
     from enginir.viewer._app import ensure_app
     from enginir.viewer._modeling import ModelingView
     from enginir.viewer._state import ProjectState, ViewerState
@@ -240,6 +251,17 @@ def test_the_band_source_and_explore_follow_the_fit_dialog(tmp_path):
     assert axis.shape == mean.shape == (N_BANDS,)
     assert np.allclose(mean.mean(), 0.0, atol=1e-5), "SNV-corrected means average to zero"
     assert view._band_source("missing", "Absorbance", recipe) is None
+
+    # The mean is that of the ROIs a fit uses: a prediction ROI with a value is none.
+    rois = list(project_state.rois.values())
+    project_state.set_roi_jobs([(rois[0].roi_id, "prediction")])
+    raw = PreprocessingRecipe()
+    _axis, without = _loaded(view._band_source(target_id, "DN", raw))
+    stored = [load_roi_spectra(str(project.path), roi.spectra_storage_key) for roi in rois[1:]]
+    expected = np.mean([spectra.mean(axis=0) for spectra in stored], axis=0)
+    np.testing.assert_allclose(without, expected, rtol=1e-5)
+    project_state.set_roi_jobs([(roi.roi_id, "prediction") for roi in rois])
+    assert view._band_source(target_id, "DN", raw) is None
     chosen = PreprocessingRecipe(snv=True, bands_exclude=[(1100, 1200)])
     view._show_bands_in_explore(chosen)
     assert state.recipe.bands_exclude == chosen.bands_exclude
@@ -455,10 +477,13 @@ def test_the_viewer_proposes_through_the_project_and_fills_the_fit_dialog(tmp_pa
 
     cancelled = ProposeBandsDialog(lambda progress, cancel: project.propose_bands(
         "API", n_intervals=6, progress=progress, cancel=cancel))
-    cancelled._cancel_or_close()
+    cancelled.show()
+    cancelled.close()  # the window's X, as Esc and Cancel: the search is stopped, not left alone
     _wait(qapp, lambda: not cancelled._running)
     assert cancelled.proposal is None and "Canceled" in cancelled._status.text()
+    assert cancelled.isVisible(), "and says so"
     cancelled.close()
+    assert not cancelled.isVisible()
     view.close()
 
 

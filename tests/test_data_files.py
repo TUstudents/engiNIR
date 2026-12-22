@@ -490,3 +490,29 @@ def test_a_moved_file_with_pixels_without_data_is_found(tmp_path):
     cube[1, 1, 2], cube[1, 0, 2] = 0.5, np.nan  # another pixel without data
     save_hdf5(str(moved / "scan.h5"), cube, WAVELENGTHS)
     assert Project.open(moved / "demo.h5").find_data_file(dataset_id) is None
+
+
+def test_after_a_failed_load_the_selector_names_the_shown_dataset(qapp, tmp_path, boxes):
+    from enginir.viewer import open_project
+
+    project = Project.create(tmp_path / "p.h5")
+    ids = []
+    for name in ("good", "bad"):
+        path = tmp_path / f"{name}.h5"
+        save_hdf5(str(path), np.full((8, 4, 6), 1000, np.uint16), np.linspace(1000.0, 1500.0, 6))
+        ids.append(project.add_dataset(path).record.dataset_id)
+    window = open_project(str(project.path))
+    try:
+        window.show_data_file(ids[0])
+        window.wait_for_data_file()
+        combo = window._data_file_combo
+        assert combo.currentData() == ids[0]
+        (tmp_path / "bad.h5").write_bytes(b"no HDF5 file")
+        combo.setCurrentIndex(combo.findData(ids[1]))
+        combo.activated.emit(combo.currentIndex())
+        window.wait_for_data_file()
+        qapp.processEvents()
+        assert boxes.critical, "the reason is shown"
+        assert combo.currentData() == ids[0]
+    finally:
+        window.close()

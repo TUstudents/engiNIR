@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from importlib import reload
 import json
+from dataclasses import replace
 import os
 from pathlib import Path
 import sys
@@ -44,6 +45,57 @@ def test_the_dialog_shows_and_returns_every_preference(qapp):
     assert dialog.values() == prefs.Preferences()
     assert [dialog.pages.item(i).text() for i in range(dialog.pages.count())] \
         == list(prefs.PreferencesDialog.PAGES)
+
+
+def test_a_value_the_dialog_does_not_offer_is_kept(qapp):
+    """Set by hand in the file; the dialog showed the first entry and stored it on OK."""
+    values = prefs.Preferences(interface_scale=1.6, log_level="ERROR")
+    dialog = prefs.PreferencesDialog(values)
+    assert dialog.scale.currentText() == "160 %" and dialog.log_level.currentText() == "ERROR"
+    assert dialog.values() == values
+
+
+def test_view_theme_and_preferences_agree(qapp, window, monkeypatch):
+    """OK in Preferences switched back a theme chosen in the View menu."""
+    from enginir.viewer import _theme
+
+    before = _theme.is_dark()
+    monkeypatch.setattr(prefs.PreferencesDialog, "exec", lambda self: 1)  # OK, no change
+    try:
+        for action, dark in ((window._theme_light_action, False),
+                             (window._theme_dark_action, True)):
+            action.trigger()
+            assert _theme.is_dark() is dark
+            assert window.edit_preferences()
+            assert _theme.is_dark() is dark and _theme.preferred_dark() is dark
+        # Up to 1.9.7 View > Theme did not tell Preferences: the theme on screen counts.
+        window._preferences = replace(window._preferences, theme="light")
+        assert _theme.is_dark() and window.edit_preferences() and _theme.is_dark()
+        # Follow the system: at the start too, not only on OK.
+        for dark in (False, True):
+            monkeypatch.setattr(_theme, "system_is_dark", lambda dark=dark: dark)
+            prefs.save(prefs.Preferences(theme="system"))
+            assert _theme.preferred_dark() is dark
+    finally:
+        window._set_theme_mode(before)
+
+
+def test_a_damaged_part_of_the_project_settings_counts_as_empty():
+    from enginir.viewer import _project_settings as settings
+    from enginir.viewer._recent import config_dir
+
+    config_dir().mkdir(parents=True, exist_ok=True)
+    path = config_dir() / "project_ui.json"
+    path.write_text(json.dumps({"prediction_rois": 3, "last_data_file": {"p": "d"}}),
+                    encoding="utf-8")
+    assert settings.load_prediction_default("tray") is False
+    assert settings.load_last_data_file("p") == "d", "the other part is kept"
+    settings.save_prediction_default("tray", True)
+    assert settings.load_prediction_default("tray") is True
+    assert settings.load_last_data_file("p") == "d"
+    path.write_text("[1]", encoding="utf-8")
+    settings.save_last_data_file("p", "e")
+    assert settings.load_last_data_file("p") == "e"
 
 
 def test_threads_and_scale_act_through_the_environment(monkeypatch):

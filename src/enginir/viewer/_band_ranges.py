@@ -220,7 +220,7 @@ class ProposeBandsDialog(QDialog):
         if self._use is not None:
             self._use.setEnabled(False)
         self._buttons.accepted.connect(self.accept)
-        self._buttons.rejected.connect(self._cancel_or_close)
+        self._buttons.rejected.connect(self.reject)
         layout.addWidget(self._buttons)
         self._timer = QTimer(self)
         self._timer.setInterval(100)
@@ -242,12 +242,13 @@ class ProposeBandsDialog(QDialog):
             self._status.setText(f"{done} of at most {total} candidate evaluations "
                                  "(each a cross-validated fit per fold)")
 
-    def _cancel_or_close(self) -> None:
-        if self._running:
+    def reject(self) -> None:
+        """Cancel, Esc and the window's X stop a running search; the next one closes."""
+        if self._running and not self._cancelled:
             self._cancelled = True
             self._status.setText("Canceling...")
             return
-        self.reject()
+        super().reject()
 
     def _finished(self) -> None:
         self._running = False

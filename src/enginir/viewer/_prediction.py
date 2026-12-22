@@ -1440,7 +1440,7 @@ class PredictionView(QWidget):
         return choices
 
     def _training_reference_correction(self, run: Any) -> str:
-        """How the model's calibration ROIs were calibrated, in words."""
+        """The reference correction of the model's calibration ROIs, in words."""
         state = self.project_state
         sample_set = state.sample_sets.get(run.sample_set_id)
         texts = {describe_reference_correction(state.reference_corrections[state.rois[roi_id].reference_correction_id])
@@ -1463,6 +1463,10 @@ class PredictionView(QWidget):
             return False
         if not self.project_state.model_runs:
             QMessageBox.information(self, "No models", "Fit a model before predicting.")
+            return False
+        if self.project_state.newest_model_id() is None:
+            QMessageBox.information(self, "No models", "Every model of the project is retired. "
+                                    "Fit a model before predicting.")
             return False
         return True
 

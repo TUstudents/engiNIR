@@ -290,10 +290,11 @@ def _render_target_distribution(fig: Figure, payload: Any, colors: Mapping[str, 
     levels = _target_counts(pairs[0])
     if levels is not None:
         values, counts = levels
-        # Thick vertical lines, as the sorted VIP: the drawn data are the values and counts.
-        ax.vlines(values, 0, counts, colors=colors["accent"], linewidth=14, alpha=0.85)
-        span = float(values[-1] - values[0]) or 1.0
-        ax.set_xlim(values[0] - 0.12 * span - 0.5, values[-1] + 0.12 * span + 0.5)
+        # Margin and width follow the values, which can be 0.01 to 0.05 or 10 to 500.
+        span = float(values[-1] - values[0]) or 0.2 * abs(float(values[0])) or 1.0
+        width = min(0.06 * span, 0.7 * float(np.diff(values).min(initial=span)))
+        ax.bar(values, counts, width=width, color=colors["accent"], alpha=0.85)
+        ax.set_xlim(values[0] - 0.15 * span, values[-1] + 0.15 * span)
         ax.set_ylim(0, float(counts.max()) * 1.08)
         ax.set_xticks(values)
         ax.set_xticklabels([f"{v:g}" for v in values])

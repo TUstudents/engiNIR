@@ -122,3 +122,43 @@ def test_an_image_opens_fitted_as_reset_view_fits_it(qapp):
         np.testing.assert_allclose(shown, np.array(canvas.view_box.viewRange()), atol=1e-6)
     finally:
         canvas.close()
+
+
+def test_the_mouse_picks_the_pixel_under_it_also_right_after_drawing(qapp):
+    """Real mouse events: pixel (f, r) covers [f, f + 1) x [r, r + 1)."""
+    from PyQt6.QtCore import QPointF
+    from PyQt6.QtTest import QTest
+
+    canvas = FalseColorCanvas()
+    canvas.resize(900, 500)
+    canvas.show()
+    try:
+        canvas.set_image(np.random.default_rng(0).random((20, 40, 3)).astype(np.float32))
+        qapp.processEvents()
+        picked, drawn = [], []
+        canvas.clicked.connect(lambda frame, row: picked.append((frame, row)))
+        canvas.roi_draw_finished.connect(lambda *bounds: drawn.append(bounds))
+        area = canvas._gw.viewport()
+
+        def at(frame, row):
+            return canvas._gw.mapFromScene(canvas.view_box.mapViewToScene(QPointF(frame, row)))
+
+        def click(frame, row):
+            QTest.mouseMove(area, at(frame, row))
+            QTest.mouseClick(area, Qt.MouseButton.LeftButton, pos=at(frame, row))
+
+        click(3.8, 2.8)
+        assert picked == [(3, 2)]
+        canvas.set_crosshair(3, 2)
+        assert (canvas._vline.value(), canvas._hline.value()) == (3.5, 2.5)
+
+        canvas.enter_roi_draw_mode()
+        QTest.mousePress(area, Qt.MouseButton.LeftButton, pos=at(10.7, 5.7))
+        QTest.mouseMove(area, at(15, 8))
+        QTest.mouseMove(area, at(20.7, 12.7))
+        QTest.mouseRelease(area, Qt.MouseButton.LeftButton, pos=at(20.7, 12.7))
+        assert drawn == [(10, 20, 5, 12)]
+        click(30.2, 15.2)
+        assert picked == [(3, 2), (30, 15)], "the first click after drawing counts"
+    finally:
+        canvas.close()

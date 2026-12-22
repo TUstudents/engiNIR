@@ -654,3 +654,60 @@ def test_mean_spectra_are_drawn_and_exported_on_their_own_wavelengths(qapp, came
         np.testing.assert_allclose(mean, np.mean(same, axis=0), rtol=1e-5)
     finally:
         window.close()
+
+
+def test_tiles_that_cannot_be_read_are_not_requested_in_a_loop(qapp, trays, monkeypatch):
+    """The project's drive is gone: one try, a message, and another try when the tab opens."""
+    from enginir.viewer import _project_rois
+
+    tries: list[int] = []
+    gone = True
+    original = _project_rois.load_roi_band_images
+
+    def read(*args, **kwargs):
+        tries.append(1)
+        if gone:
+            raise OSError("the drive is gone")
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(_project_rois, "load_roi_band_images", read)
+    window = _open(qapp, trays[0])
+    try:
+        view = window._project_rois
+        window.show_step("rois")
+        deadline = time.monotonic() + 1.0
+        while time.monotonic() < deadline:
+            qapp.processEvents()
+            time.sleep(0.005)
+        assert len(tries) == 1 and not view.busy()
+        assert "3 images could not be read" in view._status.text()
+        assert "the drive is gone" in view._status.toolTip()
+
+        gone = False
+        window._explore_tabs.setCurrentWidget(window._data_file_page)
+        window.show_step("rois")
+        window._explore_tabs.setCurrentWidget(view)
+        _settle(qapp, view)
+        assert "could not be read" not in view._status.text()
+    finally:
+        window.close()
+
+
+def test_an_roi_deleted_while_tiles_load_is_left_out(qapp, trays):
+    window = _open(qapp, trays[0])
+    try:
+        view = window._project_rois
+        window.show_step("rois")
+        _settle(qapp, view)
+        view.mosaic._patches.clear()  # all three wait for their tile
+        deleted = trays[0].roi("tray_a-A1").roi_id
+        monkey = dict(window.project_state.rois)
+        del monkey[deleted]
+        window.project_state.rois = monkey  # deleted; the layout follows 150 ms later
+        view._load_next_tiles()
+        assert view.busy() and deleted not in view._tiles_to_load()
+        while view.busy():
+            qapp.processEvents()
+        assert view.mosaic.missing_patches() == [deleted]
+    finally:
+        window.close()

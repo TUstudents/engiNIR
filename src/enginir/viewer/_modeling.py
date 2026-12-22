@@ -715,7 +715,11 @@ class FitModelRunDialog(QDialog):
                 self._components_spin.setValue(dialog.proposal.n_components)
 
     def _add_exclude(self, bounds: tuple[float, float]) -> None:
-        current = parse_ranges(self._exclude_edit.text(), "Exclude")
+        try:
+            current = parse_ranges(self._exclude_edit.text(), "Exclude")
+        except ValueError as exc:
+            QMessageBox.warning(self, "Bands", str(exc))
+            return
         self._exclude_edit.setText(format_ranges(current + (bounds,)))
 
     def _select_bands_on_plot(self) -> None:
@@ -730,7 +734,7 @@ class FitModelRunDialog(QDialog):
             return
         source = self._band_source(self.target_id, self.signal_unit, base)
         if source is None:
-            QMessageBox.information(self, "Bands", "No ROI has a value for this target.")
+            QMessageBox.information(self, "Bands", "No calibration ROI has a value for this target.")
             return
         dialog = BandRangeDialog(source, keep=keep, exclude=exclude, parent=self)
         if dialog.exec() == QDialog.DialogCode.Accepted:
@@ -1711,10 +1715,10 @@ class ModelingView(QWidget):
 
     def _band_source(self, target_id: str, signal_unit: str,
                      recipe: PreprocessingRecipe) -> BandSource | None:
-        """Mean spectrum of the target's ROIs and the selected model's VIP or coefficients."""
+        """Mean spectrum of the ROIs a fit of the target uses, and the selected model's VIP or coefficients."""
         state = self.project_state
-        rois = [roi for roi_id, roi in state.rois.items()
-                if (assignment := state.target_assignments.get((roi_id, target_id))) is not None
+        rois = [roi for roi_id, roi in state.rois.items() if roi.job != "prediction"
+                and (assignment := state.target_assignments.get((roi_id, target_id))) is not None
                 and assignment.value is not None]
         path = state.project_path
         if not rois or path is None:
@@ -1723,9 +1727,8 @@ class ModelingView(QWidget):
         from ..modeling import roi_spectrum_summaries
         from ..modeling._service import same_axis
 
-        # A model has one axis: only the ROIs that share the first calibration ROI's.
-        roi_axis = np.asarray(next((roi for roi in rois if roi.job != "prediction"),
-                                   rois[0]).wavelengths)
+        # A model has one axis: only the ROIs that share the first one's.
+        roi_axis = np.asarray(rois[0].wavelengths)
         rois = [roi for roi in rois if same_axis(roi.wavelengths, roi_axis)]
 
         def load() -> tuple[np.ndarray, np.ndarray]:

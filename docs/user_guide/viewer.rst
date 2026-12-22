@@ -142,7 +142,7 @@ created on first use in the settings folder; the fastest way to see how
 everything works.
 
 **Preferences** (Edit > Preferences) set the theme (dark, light or follow
-the system), the interface scale, the plot help, the folders the project and
+the system; **View > Theme** changes the same setting), the interface scale, the plot help, the folders the project and
 dataset file dialogs start in, the defaults of the Fit and Prediction
 settings, the PNG resolution of exports, the threads of a fit and the log
 level (INFO by default): the **Log** tab shows that level and above at
@@ -174,8 +174,8 @@ left.
 Explore
 -------
 
-The **Spatial Image** canvas is the center of Explore: click to move the
-cursor, pan and zoom, and draw ROIs. Docked panels show the data at the
+The **Spatial Image** canvas is the center of Explore: click a pixel to move
+the cursor there, pan and zoom, and draw ROIs. Docked panels show the data at the
 cursor:
 
 .. list-table::
@@ -330,7 +330,11 @@ Project ROIs they are hidden, and they come back as you left them.
 
 A project with ROIs opens on this tab. Clicking a tile selects the ROI
 everywhere; double-clicking it opens its dataset with the ROI selected.
+**ROI > Find ROI...** selects one by its name; ROIs that share a name are
+listed with their dataset.
 Tiles and spectra load in the background, and only while the tab is shown.
+When images cannot be read (a network drive that is gone), the status line
+counts them; opening the tab again tries once more.
 
 Model
 -----
@@ -457,7 +461,7 @@ settings it started with), and **Load Model Settings** shows the model's
 settings again. **Bands** sets **Keep** and **Exclude**
 ranges (``1100-1350, 1500-2300``, applied after every other step), with a
 **Water bands** menu, **Select on plot...** to drag the ranges on the mean
-spectrum of the target's ROIs, and **Propose...** to run the band proposal
+spectrum of the target's calibration ROIs, and **Propose...** to run the band proposal
 with nested validation and take its ranges (:doc:`band_selection`); the
 Explore preview then shows the left-out bands as missing. **Components** takes a number, or **Auto**
 to choose it from the component curve by a rule (one SE by default; also
@@ -766,7 +770,8 @@ white references recorded once. From an empty project to a model:
    ROI table and the Target dialog) defines the target with its unit (for
    example ``API`` in ``% w/w``) and opens the ROI table on its column.
    **Target Values...** opens the ROI table later:
-   type each value and press **Enter**, or paste a column from a spreadsheet
+   type each value and press **Enter** for the next ROI (also with **Only ROIs
+   without a value**, where the filled row leaves the table), or paste a column from a spreadsheet
    with **Ctrl+V**. Cells left empty are samples without a value.
 6. **Look at what you collected.** The **Project ROIs** tab shows every ROI
    of every tray, with its value, and the mean spectra colored by value in

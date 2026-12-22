@@ -142,7 +142,10 @@ workspace, also where they meant nothing):
 - current dataset identity or `none`, and the current signal unit: Data,
   ROIs, Values
 - current cursor position (frame, row, band): the Dataset page only, whose
-  image has the crosshair
+  image has the crosshair. The position is the pixel under the cursor: pixel
+  *f* covers *f* to *f* + 1 on the image, and so do the corners of a drawn
+  ROI and the rows of the sensor frame and the spatial profile beside it
+  (engiNIR 1.9.8; before, the nearest pixel edge, half a pixel off)
 - the model shown, its target and its calibration set: Model
 - the shown map, its signal, model and target: Predict
 
@@ -427,6 +430,9 @@ Stable ids are the only identity of project objects
   (`headless-workflow-contract_v3.md`, Names and ids)
 - names are display text and may repeat; the viewer creates and stores ROIs
   whose names repeat other ROIs' names without asking
+- ROI > **Find ROI…** lists ROIs that share a name with their dataset (and
+  their position, when the dataset is the same too) and says when no ROI has
+  the name typed (engiNIR 1.9.8)
 - a dataset is shown by its file name; when several datasets of the
   project share a file name, each is shown as `file name (folder)`, with the
   full path as tooltip. This label is used wherever a dataset is shown: the
@@ -677,7 +683,9 @@ Required controls:
   Plot...**): the mean spectrum of the
   calibration set's ROIs on the recipe's axis after Savitzky-Golay, with the
   selected model's VIP (PLS) or coefficients as a guide when one is
-  selected, where dragged regions become keep or exclude ranges. The
+  selected, where dragged regions become keep or exclude ranges. The mean
+  spectrum is that of the calibration ROIs the fit would use, never of
+  prediction ROIs. The
   common NIR water bands (1400-1500 and 1900-2000 nm) are offered as
   suggestions and added to Exclude only when clicked, never automatically.
   **Load Model Settings** keeps the stored ranges. In the Explore preview,
@@ -687,7 +695,8 @@ Required controls:
   target and recipe, with its cost estimate, progress and cancel; it shows
   the proposed ranges, the RMSECV (per ROI) over the steps, the nested RMSECV (per ROI) and the
   RMSECV (per ROI) with all bands, and can put the ranges into the Fit settings as keep
-  ranges. The proposal is not stored
+  ranges. Cancel, `Esc` and closing the dialog stop a running search. The
+  proposal is not stored
 - `Properties` shows how a model was fitted: folds and fold groups,
   pixel subsample, scaling, exclusion settings, excluded pixels per ROI,
   flagged ROIs and DCrit, and the software versions of the fit
@@ -948,7 +957,9 @@ bringing Checks to the front and for the plot help),
 Data and paths (the folders every project and dataset file dialog starts
 in, ignored when missing; the drive mapping of stored paths shown as
 applied, not set), Fitting defaults, Prediction defaults, Plots and export,
-Performance, Logging, Keyboard. Preferences belong to the user, never to a
+Performance, Logging, Keyboard. View > Theme changes the same setting as
+Appearance; "Follow the system" is looked up at every start; a stored value
+the dialog does not offer is shown and kept (engiNIR 1.9.8). Preferences belong to the user, never to a
 project: defaults only pre-fill the settings docks, and a model stores what
 it was fitted with.
 

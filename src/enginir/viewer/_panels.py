@@ -268,7 +268,7 @@ class _ImagePanel(_PanelBase):
                         else (0.0, 1.0))
         self._image.setImage(data, levels=self._levels, autoLevels=False)
         left, width = self._column_span()
-        self._image.setRect(QRectF(left, -0.5, width, data.shape[0]))
+        self._image.setRect(QRectF(left, self._first_row_edge(), width, data.shape[0]))
         self._set_crosshair(*crosshair)
         if new_shape:
             if self._rows_linked:
@@ -277,6 +277,10 @@ class _ImagePanel(_PanelBase):
                 self._view.autoRange(padding=0.02)
         self._stack.setCurrentWidget(self._plot_widget)
         self._has_drawn_once = True
+
+    def _first_row_edge(self) -> float:
+        """Where row 0 starts: at 0 as in the linked image, else at -0.5 (rows on the ticks)."""
+        return 0.0 if self._rows_linked else -0.5
 
     def _column_span(self) -> tuple[float, float]:
         """Left edge and width of the image along x (columns or their x values)."""
@@ -317,9 +321,9 @@ class _ImagePanel(_PanelBase):
 
     def _set_crosshair(self, column: float, row: float) -> None:
         x = self._x_of(column)
-        self._crosshair = (x, float(row))
+        self._crosshair = (x, self._first_row_edge() + 0.5 + row)
         self._vline.setPos(x)
-        self._hline.setPos(row)
+        self._hline.setPos(self._crosshair[1])
 
     def _set_labels(self, x_label: str, y_label: str) -> None:
         if (x_label, y_label) != (self._x_label, self._y_label):
@@ -356,7 +360,7 @@ class _ImagePanel(_PanelBase):
         point = self._view.mapSceneToView(scene_pos())
         rows = self._data.shape[0]
         column = self._column_at(point.x())
-        row = int(np.clip(round(point.y()), 0, rows - 1))
+        row = int(np.clip(np.floor(point.y() - self._first_row_edge()), 0, rows - 1))
         self._picked(column, row)
 
     def _picked(self, column: int, row: int) -> None:
@@ -374,10 +378,10 @@ class _ImagePanel(_PanelBase):
         style_axes(ax, colors)
         if self._data is not None:
             left, width = self._column_span()
-            rows = self._data.shape[0]
+            rows, top = self._data.shape[0], self._first_row_edge()
             ax.imshow(self._data, aspect="auto", origin="upper", interpolation="nearest",
                       cmap=heat_colormap(), vmin=self._levels[0], vmax=self._levels[1],
-                      extent=(left, left + width, rows - 0.5, -0.5))
+                      extent=(left, left + width, top + rows, top))
             ax.axvline(self._crosshair[0], color="yellow", linewidth=0.8)
             ax.axhline(self._crosshair[1], color="yellow", linewidth=0.8)
             (x0, x1), (y0, y1) = self._view.viewRange()
@@ -589,6 +593,10 @@ class SpatialProfilePanel(_PanelBase):
     def view_box(self) -> ViewBox:
         return self._view
 
+    def _row_middle(self) -> float:
+        """Added to a row for its place on the axis: the middle of the linked image's pixel."""
+        return 0.5 if self._rows_linked else 0.0
+
     def _row_label(self) -> str:
         return "Row (mm)" if self._state.x_spatial_unit == "mm" else "Row (pixel)"
 
@@ -602,9 +610,9 @@ class SpatialProfilePanel(_PanelBase):
         values = np.asarray(self._state.get_spatial_profile(self._state.band), dtype=float)
         rows = np.arange(values.size, dtype=float)
         self._values = values
-        self._curve.setData(values, rows)
+        self._curve.setData(values, rows + self._row_middle())
         self._marker.blockSignals(True)
-        self._marker.setPos(self._state.row)
+        self._marker.setPos(self._state.row + self._row_middle())
         self._marker.blockSignals(False)
         # Rows stay in pixels (shared with the images); in mm only the labels scale.
         left = self._plot.getAxis("left")
@@ -622,7 +630,7 @@ class SpatialProfilePanel(_PanelBase):
 
     def _on_row_changed(self, row: int) -> None:
         self._marker.blockSignals(True)
-        self._marker.setPos(row)
+        self._marker.setPos(row + self._row_middle())
         self._marker.blockSignals(False)
 
     def _on_marker_moved(self, *_: object) -> None:
@@ -631,7 +639,8 @@ class SpatialProfilePanel(_PanelBase):
         position = self._marker.value()
         if not isinstance(position, (int, float)):
             return
-        row = int(np.clip(round(float(position)), 0, self._values.size - 1))
+        row = int(np.clip(round(float(position) - self._row_middle()), 0,
+                          self._values.size - 1))
         if row != self._state.row:
             self.row_pick.emit(row)
 
@@ -675,12 +684,13 @@ class SpatialProfilePanel(_PanelBase):
         style_axes(ax, colors)
         if self._values is not None:
             rows = self._state.spatial_x_axis()
+            middle = self._row_middle()
             ax.plot(self._values, rows, color=colors["accent"], linewidth=1)
             scale = rows[1] if rows.size > 1 else 1.0
             ax.axhline(self._state.row * scale, color="red", linewidth=1.2)
             (_x0, _x1), (y0, y1) = self._view.viewRange()
             # The rows as on screen: down, or up on a dataset shown flipped (linked rows).
-            low, high = y0 * scale, y1 * scale
+            low, high = (y0 - middle) * scale, (y1 - middle) * scale
             ax.set_ylim((high, low) if self._view.yInverted() else (low, high))
         value_label, row_label = self.axis_labels()
         ax.set_xlabel(value_label, color=colors["fg"])

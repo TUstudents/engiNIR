@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
 from typing import Any
 
@@ -14,7 +13,7 @@ from .._guidance import figure_text
 from ..project import ReferenceCorrection
 from ._icons import icon
 from ._state import ProjectState, signal_label
-from ._ui_helpers import with_unit, wrap_tooltip
+from ._ui_helpers import natural_key, with_unit, wrap_tooltip
 
 #: The icon of each section of the project tree.
 _SECTION_ICONS = {"datasets": "database", "reference_corrections": "adjustments-horizontal",
@@ -245,7 +244,7 @@ class ProjectBrowser(QTreeWidget):
         state = self.project_state
         rois = sorted(state.rois.items(), key=lambda pair: (
             state.data_file_label(pair[1].dataset_id).casefold(),
-            _natural(pair[1].name or pair[0])))
+            natural_key(pair[1].name or pair[0])))
         for roi_id, roi in rois:
             item = QTreeWidgetItem([roi.name or roi_id])
             item.setToolTip(0, wrap_tooltip(_with_id(state.data_file_label(roi.dataset_id), roi_id)))
@@ -273,7 +272,7 @@ class ProjectBrowser(QTreeWidget):
                     roi.name if roi is not None and roi.name else assignment.roi_id)
 
         assignments = sorted(state.target_assignments.values(), key=lambda a: (
-            names(a)[0].casefold(), _natural(names(a)[1])))
+            names(a)[0].casefold(), natural_key(names(a)[1])))
         for assignment in assignments:
             target_label, roi_label = names(assignment)
             item = QTreeWidgetItem([f"{roi_label}: {target_label} = "
@@ -367,9 +366,3 @@ def correction_text(reference_correction: ReferenceCorrection) -> str:
 def _with_id(text: str, object_id: str) -> str:
     """A tooltip: ``text`` and the stable id (for error reports)."""
     return f"{text}\nid {object_id}" if text else f"id {object_id}"
-
-
-def _natural(text: str) -> tuple[Any, ...]:
-    """Sort key that orders "L2" before "L10"."""
-    return tuple(int(part) if part.isdigit() else part.casefold()
-                 for part in re.split(r"(\d+)", text))

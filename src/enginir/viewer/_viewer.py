@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any, TypeVar
 from collections import Counter
+from dataclasses import replace
 import os
 import time
 
@@ -98,8 +99,9 @@ from ._panels import (
     SpatialProfilePanel,
     SpectrumPanel,
 )
-from ._theme import apply_qt_theme, is_dark, panel_colors, secondary_text_style
-from ._ui_helpers import (DATA_FILE_FILTER, reveal_in_file_manager, unique_labels, utc_time,
+from ._theme import (apply_qt_theme, is_dark, panel_colors, secondary_text_style,
+                     system_is_dark)
+from ._ui_helpers import (DATA_FILE_FILTER, natural_key, reveal_in_file_manager, unique_labels, utc_time,
                           wrap_tooltip)
 
 logger = get_logger(__name__)
@@ -1410,7 +1412,7 @@ class HSIViewer(QMainWindow):
         self._modeling_view.roi_table_requested.connect(self.show_roi_table)
         self._refresh_data_file_choices()
         saved = layout_settings.load_maximized().get("Explore", "")
-        if saved in ("explore.image", "explore.spectrum"):
+        if saved in ("explore.image", "explore.sensor", "explore.spatial", "explore.spectrum"):
             self._explore_maximized = saved.removeprefix("explore.")
         self._sync_workspace_content_host()
 
@@ -2084,21 +2086,45 @@ class HSIViewer(QMainWindow):
             if clipboard is not None:
                 clipboard.setText("\n".join("\t".join(cells) for cells in lines.values()))
 
+    def _roi_choices(self) -> dict[str, str]:
+        """Every ROI's name, with its dataset where the name repeats, and its id."""
+        state = self.project_state
+        count = Counter(roi.name for roi in state.rois.values())
+        texts = {roi_id: roi.name if count[roi.name] == 1 else
+                 f"{roi.name} ({state.data_file_labels.get(roi.dataset_id, roi.dataset_id)})"
+                 for roi_id, roi in state.rois.items()}
+        repeated = Counter(texts.values())  # one name twice in the same dataset
+        rois = state.rois
+        texts = {roi_id: text if repeated[text] == 1 else
+                 "{}, frames {}-{}, rows {}-{}".format(text, *rois[roi_id].spatial_bounds)
+                 for roi_id, text in texts.items()}
+        return {texts[roi_id]: roi_id
+                for roi_id in sorted(texts, key=lambda key: natural_key(texts[key]))}
+
     def _find_roi(self) -> None:
         """Ask for an ROI name and select it."""
         from PyQt6.QtWidgets import QInputDialog
 
-        names = sorted(roi.name for roi in self.project_state.rois.values())
-        if not names:
+        choices = self._roi_choices()
+        if not choices:
             QMessageBox.information(self, "Find ROI", "The project has no ROI.")
             return
-        name, ok = QInputDialog.getItem(self, "Find ROI", "ROI:", names, 0, True)
-        if ok:
-            found = [roi_id for roi_id, roi in self.project_state.rois.items()
-                     if roi.name == name]
-            if found:
-                self.show_roi_table()
-                self._on_canvas_roi_selected(found[0])
+        name, ok = QInputDialog.getItem(self, "Find ROI", "ROI:", list(choices), 0, True)
+        if not ok:
+            return
+        name = name.strip()
+        found = [choices[name]] if name in choices else [
+            roi_id for text, roi_id in choices.items()
+            if text.casefold() == name.casefold()
+            or self.project_state.rois[roi_id].name.casefold() == name.casefold()]
+        if not found:
+            QMessageBox.information(self, "Find ROI", f"The project has no ROI '{name}'.")
+        elif len(found) > 1:
+            QMessageBox.information(self, "Find ROI", f"{len(found)} ROIs are named '{name}'. "
+                                    "Choose one from the list, where each has its dataset.")
+        else:
+            self.show_roi_table()
+            self._on_canvas_roi_selected(found[0])
 
     def _locate_first_missing(self) -> None:
         missing = [dataset_id for dataset_id in self.project_state.datasets
@@ -2307,7 +2333,10 @@ class HSIViewer(QMainWindow):
 
     def edit_preferences(self) -> bool:
         """Edit > Preferences; ``True`` when the user applied new preferences."""
-        dialog = PreferencesDialog(self._preferences, shortcuts=self.menu_shortcuts(),
+        shown = self._preferences
+        if shown.theme != "system":  # what is on screen (up to 1.9.7 View > Theme did not tell)
+            shown = replace(shown, theme="dark" if is_dark() else "light")
+        dialog = PreferencesDialog(shown, shortcuts=self.menu_shortcuts(),
                                    parent=self)
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return False
@@ -2323,11 +2352,8 @@ class HSIViewer(QMainWindow):
         if getattr(self, "_log_sink_level", None) != preferences.log_level:
             self._attach_log_sink(preferences.log_level)
         if not startup:
-            dark = preferences.theme == "dark"
-            if preferences.theme == "system":
-                app = QApplication.instance()
-                hints = app.styleHints() if isinstance(app, QApplication) else None
-                dark = hints is not None and hints.colorScheme() == Qt.ColorScheme.Dark
+            dark = (system_is_dark() if preferences.theme == "system"
+                    else preferences.theme == "dark")
             if dark != is_dark():
                 self._set_theme_mode(dark)
         self._apply_plot_help()
@@ -2814,6 +2840,7 @@ class HSIViewer(QMainWindow):
     def _data_file_failed(self, message: str) -> None:
         self._after_shown = None
         logger.error("Cannot load dataset: {}", message)
+        self._refresh_data_file_choices()  # back to the dataset that is shown
         QMessageBox.critical(self, "Cannot open file", message)
 
     def wait_for_data_file(self, timeout_s: float = 30.0) -> None:
@@ -3296,10 +3323,10 @@ class HSIViewer(QMainWindow):
         self._theme_dark_action.setChecked(is_dark())
         self._theme_light_action.setChecked(not is_dark())
         self._theme_dark_action.triggered.connect(
-            lambda checked: self._set_theme_mode(True) if checked else None
+            lambda checked: self._choose_theme(True) if checked else None
         )
         self._theme_light_action.triggered.connect(
-            lambda checked: self._set_theme_mode(False) if checked else None
+            lambda checked: self._choose_theme(False) if checked else None
         )
 
         m.addSeparator()
@@ -3576,6 +3603,12 @@ class HSIViewer(QMainWindow):
         self._roi_table_visibility = dict(self._default_roi_table_visibility)
         self.restoreState(self._default_layout_state)
         self._sync_workspace_content_host()
+
+    def _choose_theme(self, dark: bool) -> None:
+        """View > Theme: also the choice Preferences shows, so its OK does not undo it."""
+        self._set_theme_mode(dark)
+        self._preferences = replace(preferences_store.load(), theme="dark" if dark else "light")
+        preferences_store.save(self._preferences)
 
     def _set_theme_mode(self, dark: bool) -> None:
         """Switch the application theme and restyle all open viewer surfaces."""

@@ -362,3 +362,134 @@ def test_colour_limits_are_two_numbers_with_a_point_or_a_comma(text, limits):
             parse_limits(text)
     else:
         assert parse_limits(text) == limits
+
+
+def test_enter_goes_on_when_the_stored_row_leaves_the_table(qapp, table, project):
+    """"Only ROIs without a value" takes a row away as soon as it has its value."""
+    from PyQt6.QtTest import QTest
+    from PyQt6.QtWidgets import QAbstractItemView
+
+    from tests._qt import wait_until
+
+    view, model, path = table.view, table.model, project[0].path
+    editing = QAbstractItemView.State.EditingState
+    table._missing.setChecked(True)  # no value for API: A2, A10, B1
+    assert [row[1] for row in _cells(table)] == ["A2", "A10", "B1"]
+    view.setCurrentIndex(model.index(0, 5))
+    view.edit(view.currentIndex())
+    for name, value in (("A2", "1.5"), ("A10", "2.5"), ("B1", "3.5")):
+        wait_until(qapp, lambda: view.state() == editing, timeout=5)
+        assert _cells(table)[view.currentIndex().row()][1] == name
+        QTest.keyClicks(view.focusWidget(), value)
+        QTest.keyClick(view.focusWidget(), Qt.Key.Key_Return)
+        qapp.processEvents()
+    assert model.rowCount() == 0 and view.state() != editing
+    assert [_stored(path, name, "API") for name in ("A2", "A10", "B1")] == [1.5, 2.5, 3.5]
+
+
+def test_a_long_table_stays_at_its_place_when_a_row_leaves_it(qapp, project):
+    from PyQt6.QtTest import QTest
+    from PyQt6.QtWidgets import QAbstractItemView
+
+    from enginir.viewer._roi_table import RoiTableWidget
+    from enginir.viewer._state import ProjectState
+    from tests._qt import wait_until
+
+    tray = next(iter(project[0].datasets.values()))
+    for i in range(45):
+        tray.add_roi(f"G{i:02d}", frames=(i % 19, i % 19 + 1), rows=(i // 19, i // 19 + 1))
+    state = ProjectState()
+    state.open_project(project[0].path)
+    widget = RoiTableWidget(state)
+    widget.resize(600, 300)
+    widget.show()
+    view = widget.view
+    editing = QAbstractItemView.State.EditingState
+    widget._missing.setChecked(True)
+    names = [row[1] for row in _cells(widget)]
+    view.setCurrentIndex(widget.model.index(30, 5))
+    view.edit(view.currentIndex())
+    bar = view.verticalScrollBar()
+    place, resets = bar.value(), []
+    widget.model.modelReset.connect(lambda: resets.append(True))
+    for name in names[30:33]:
+        wait_until(qapp, lambda: view.state() == editing, timeout=5)
+        assert _cells(widget)[view.currentIndex().row()][1] == name
+        QTest.keyClicks(view.focusWidget(), "1.5")
+        QTest.keyClick(view.focusWidget(), Qt.Key.Key_Return)
+        qapp.processEvents()
+    assert place > 0 and bar.value() == place
+    assert resets == [], "a reset drops the selection and the place"
+
+
+def test_enter_on_the_last_row_does_not_open_the_row_above(qapp, table):
+    from PyQt6.QtTest import QTest
+    from PyQt6.QtWidgets import QAbstractItemView
+
+    view = table.view
+    table._missing.setChecked(True)
+    view.setCurrentIndex(table.model.index(2, 5))
+    view.edit(view.currentIndex())
+    QTest.keyClicks(view.focusWidget(), "3.5")
+    QTest.keyClick(view.focusWidget(), Qt.Key.Key_Return)
+    for _ in range(5):
+        qapp.processEvents()
+    assert [row[1] for row in _cells(table)] == ["A2", "A10"]
+    assert view.state() != QAbstractItemView.State.EditingState
+
+
+def test_names_with_other_digits_are_sorted_and_not_an_error(qapp, project):
+    """ "²" is a digit to Python and not a number: opening such a project failed."""
+    from enginir.viewer import open_project
+    from enginir.viewer._ui_helpers import natural_key
+
+    assert sorted(["A10", "A1²", "A2", "A1"], key=natural_key) == ["A1", "A1²", "A2", "A10"]
+    tray = project[0].datasets[next(iter(project[0].datasets))]
+    for name, frame in (("10²", 6), ("A1²", 8)):
+        tray.add_roi(name, frames=(frame, frame + 1), rows=(0, 1))
+    window = open_project(project[0].path)
+    try:
+        names = {window._roi_table.model.data(window._roi_table.model.index(row, 1))
+                 for row in range(window._roi_table.model.rowCount())}
+        assert {"10²", "A1²"} <= names
+    finally:
+        window.close()
+
+
+def test_find_roi_says_what_it_did_not_find_and_tells_equal_names_apart(
+        qapp, project, boxes, monkeypatch):
+    from PyQt6.QtWidgets import QInputDialog
+
+    from enginir.viewer import open_project
+
+    trays = project[0]
+    second = next(tray for tray in trays.datasets.values()
+                  if tray.record.source_path.endswith("tray_b.h5"))
+    monkeypatch.setattr(trays, "_require_new_name", lambda *_args: None)  # as older files can
+    twin = second.add_roi("A2", frames=(4, 5), rows=(0, 1))
+    window = open_project(trays.path)
+    offered: list[str] = []
+    answer = ""
+
+    def get_item(_parent, _title, _label, items, *_args):
+        offered[:] = items
+        return answer, True
+
+    monkeypatch.setattr(QInputDialog, "getItem", get_item)
+    selected: list[str] = []
+    monkeypatch.setattr(window, "_on_canvas_roi_selected", selected.append)
+    try:
+        answer = "nowhere"
+        window._find_roi()
+        assert boxes.information == ["The project has no ROI 'nowhere'."] and not selected
+        assert {"A1", "A10", "B1"} < set(offered) and "A2" not in offered
+        answer = "a2"
+        window._find_roi()
+        assert "2 ROIs are named 'a2'" in boxes.information[1] and not selected
+        answer = next(text for text in offered if text.startswith("A2") and "tray_b" in text)
+        window._find_roi()
+        answer = "a10 "
+        window._find_roi()
+        assert selected == [twin.roi_id, trays.roi("A10").roi_id]
+    finally:
+        window.close()

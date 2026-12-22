@@ -298,6 +298,9 @@ def _drawn_values(fig) -> np.ndarray:
             if hasattr(patch, "get_data"):  # StepPatch (histograms)
                 data = patch.get_data()
                 values += [np.ravel(data.values), np.ravel(data.edges)]
+            elif hasattr(patch, "get_width"):  # a bar at a value
+                values.append(np.array([patch.get_x() + patch.get_width() / 2,
+                                        patch.get_height()]))
     return np.concatenate(values).astype(float) if values else np.array([])
 
 
@@ -456,6 +459,19 @@ def test_maximized_plots_are_restored_in_a_new_window_until_reset(fitted_viewer,
     qapp.processEvents()
     assert third._predict_graph_panel.maximized is None
     third.close()
+
+
+@pytest.mark.parametrize("which", ["image", "sensor", "spatial", "spectrum"])
+def test_every_maximized_explore_plot_is_restored(qapp, which):
+    first = _viewer(qapp)
+    first._toggle_explore_maximized(which)
+    first.close()
+    second = _viewer(qapp)
+    assert second._explore_maximized == which
+    frames = {"image": second._canvas_frame, "sensor": second._sensor_frame,
+              "spatial": second._spatial_frame, "spectrum": second._spectrum_panel}
+    assert [name for name, frame in frames.items() if not frame.isHidden()] == [which]
+    second.close()
 
 
 def test_layout_settings_tolerate_a_damaged_file():

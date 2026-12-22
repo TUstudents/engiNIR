@@ -44,7 +44,7 @@ def stretch_rgb(raw: np.ndarray, ignore: float | None = None) -> np.ndarray:
             return np.zeros(raw.shape, dtype=np.float32)
         pixels = pixels[~empty]
     lo, hi = np.percentile(pixels, [2, 98], axis=0)
-    scale = np.maximum(hi - lo, 1.0)
+    scale = np.maximum(hi - lo, 1e-9)  # one gray value: black; reflectance spans less than 1
     rgb = np.clip((raw - lo) / scale, 0.0, 1.0).astype(np.float32, copy=False)
     if empty is not None:
         rgb[empty.reshape(raw.shape[:-1])] = 0.0

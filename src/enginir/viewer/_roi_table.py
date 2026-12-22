@@ -17,7 +17,6 @@ only the project file, never the data files.
 from __future__ import annotations
 
 import math
-import re
 from pathlib import PureWindowsPath
 from typing import Any
 
@@ -47,7 +46,7 @@ from PyQt6.QtWidgets import (
 )
 
 from .._logging import get_logger
-from ._ui_helpers import with_unit, wrap_tooltip
+from ._ui_helpers import natural_key, with_unit, wrap_tooltip
 from ._state import ProjectState
 from ._theme import secondary_text_style
 
@@ -66,11 +65,6 @@ _RESULT_COLUMNS = (("mean", "mean", ".3g"), ("sd", "SD", ".2g"),
                    ("removed", "% excluded", ".0f"), ("dcrit", "% above DCrit", ".0f"),
                    ("residual", "residual", ".3g"))
 ModelIndex = QModelIndex | QPersistentModelIndex
-
-
-def _natural_key(text: str) -> list[Any]:
-    """Sort ``A2`` before ``A10``."""
-    return [int(part) if part.isdigit() else part.lower() for part in re.split(r"(\d+)", text)]
 
 
 def parse_value(text: str) -> float | None:
@@ -161,8 +155,8 @@ class RoiTableModel(QAbstractTableModel):
         if self._missing_target is not None:
             rois = [roi for roi in rois
                     if (roi.roi_id, self._missing_target) not in state.target_assignments]
-        rois.sort(key=lambda roi: (_natural_key(self._file_key(roi.dataset_id)),
-                                   _natural_key(roi.name or roi.roi_id)))
+        rois.sort(key=lambda roi: (natural_key(self._file_key(roi.dataset_id)),
+                                   natural_key(roi.name or roi.roi_id)))
         roi_ids = [roi.roi_id for roi in rois]
         self._results = {(summary.model_run_id, row.roi_id): row
                          for summary in state.roi_results for row in summary.rois}
@@ -174,6 +168,16 @@ class RoiTableModel(QAbstractTableModel):
             if roi_ids:
                 self.dataChanged.emit(self.index(0, 0),
                                       self.index(len(roi_ids) - 1, self.columnCount() - 1))
+            return
+        gone = [row for row, roi_id in enumerate(self._roi_ids) if roi_id not in set(roi_ids)]
+        if (len(gone) == 1 and len(roi_ids) == len(self._roi_ids) - 1
+                and self._roi_ids[gone[0]] in state.rois
+                and target_ids == self._target_ids and result_columns == self._result_columns):
+            # "Only ROIs without a value": the ROI just got one. Only its row goes, so the
+            # table stays at this place and Enter can open the next one.
+            self.beginRemoveRows(QModelIndex(), gone[0], gone[0])
+            del self._roi_ids[gone[0]]
+            self.endRemoveRows()
             return
         self.beginResetModel()
         self._target_ids, self._result_columns = target_ids, result_columns
@@ -207,14 +211,14 @@ class RoiTableModel(QAbstractTableModel):
         if column == _SET_COLUMN:
             return SET_LABELS[roi.job]
         if column == 0:
-            return _natural_key(self._file_key(roi.dataset_id))
+            return natural_key(self._file_key(roi.dataset_id))
         if column == 2:
             return float(roi.n_pixels)
         number = self._number(roi_id, column)
         if number is not None or column >= len(_FIXED):
             return number
         text = self._text(roi, column)
-        return _natural_key(text) if text else None
+        return natural_key(text) if text else None
 
     def _number(self, roi_id: str, column: int) -> float | None:
         """The value of a target or result cell, if any."""
@@ -436,6 +440,8 @@ class _RoiTableView(QTableView):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._next_edit: QPersistentModelIndex | None = None
+        self._edited: QPersistentModelIndex | None = None  # the cell being stored
+        self._edited_cell = (-1, -1)
         self._edit_timer = QTimer(self)
         self._edit_timer.setSingleShot(True)
         self._edit_timer.timeout.connect(self._edit_next)
@@ -448,6 +454,13 @@ class _RoiTableView(QTableView):
             return
         super().keyPressEvent(e)
 
+    def commitData(self, editor: QWidget | None) -> None:  # noqa: N802 (Qt API)
+        """Storing can take the row out of the table ("Only ROIs without a value")."""
+        current = self.currentIndex()
+        self._edited = QPersistentModelIndex(current)
+        self._edited_cell = (current.row(), current.column())
+        super().commitData(editor)
+
     def closeEditor(self, editor: QWidget | None,  # noqa: N802 (Qt API)
                     hint: QAbstractItemDelegate.EndEditHint) -> None:
         """Enter in a cell editor (``SubmitModelCache``) continues in the row below."""
@@ -455,8 +468,19 @@ class _RoiTableView(QTableView):
         if hint != QAbstractItemDelegate.EndEditHint.SubmitModelCache:
             super().closeEditor(editor, hint)
             return
+        model = self.model()
+        if model is not None and self._edited is not None and not self._edited.isValid():
+            # The row left the table: the next one is in its place, if there is one. (Qt has
+            # moved on by itself, but to another column, and from the last row upwards.)
+            below = model.index(*self._edited_cell)
+        else:
+            below = current.siblingAtRow(current.row() + 1)
         super().closeEditor(editor, QAbstractItemDelegate.EndEditHint.NoHint)
-        below = current.siblingAtRow(current.row() + 1)
+        if editor is not None:
+            # An editor whose row is gone keeps the focus, and reports once more that it is
+            # done when it loses it: here, before the next one opens and would be closed.
+            editor.hide()
+            self.setFocus()
         if below.isValid():
             self.setCurrentIndex(below)
             # Open the next editor once the closed one is gone; the timer is a

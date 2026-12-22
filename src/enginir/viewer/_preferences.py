@@ -425,7 +425,10 @@ class PreferencesDialog(QDialog):
             index = combo.findData(value)
             if index < 0:
                 index = combo.findText(str(value))
-            combo.setCurrentIndex(max(0, index))
+            if index < 0:  # set by hand in the file: kept until the user chooses another
+                combo.addItem(f"{100 * value:g} %" if combo is self.scale else str(value), value)
+                index = combo.count() - 1
+            combo.setCurrentIndex(index)
 
         select(self.theme, p.theme)
         select(self.scale, p.interface_scale)

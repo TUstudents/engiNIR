@@ -691,10 +691,10 @@ class ProjectState(QObject):
             log_and_raise("Unknown model_run_id '{}'", model_run_id)
         model_run = self.model_runs[model_run_id]
         if model_run.sample_set_id not in self.sample_sets:
-            log_and_raise("ModelRun '{}' references missing sample_set_id '{}'",
+            log_and_raise("Model '{}' references missing sample_set_id '{}'",
                           model_run_id, model_run.sample_set_id)
         if model_run.signal_domain_id not in self.signal_domains:
-            log_and_raise("ModelRun '{}' references missing signal_domain_id '{}'",
+            log_and_raise("Model '{}' references missing signal_domain_id '{}'",
                           model_run_id, model_run.signal_domain_id)
         sample_set = self.sample_sets[model_run.sample_set_id]
         stale_message = self.stale_sample_set_message(sample_set.sample_set_id)
@@ -703,7 +703,7 @@ class ProjectState(QObject):
                            stale_message, model_run_id)
         recipe_id = sample_set.preprocessing_recipe_id
         if recipe_id not in self.recipes:
-            log_and_raise("ModelRun '{}' references missing preprocessing_recipe_id '{}'",
+            log_and_raise("Model '{}' references missing preprocessing_recipe_id '{}'",
                           model_run_id, recipe_id)
         return PredictionJobContext(
             project_path=project_path,

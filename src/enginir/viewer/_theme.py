@@ -15,6 +15,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QColor, QPalette
 from PyQt6.QtWidgets import QApplication
 
@@ -203,7 +204,7 @@ def apply_theme(app: QApplication, *, dark: bool | None = None) -> QApplication:
     the theme before creating engiNIR widgets: they read its colors when they
     are made.
     """
-    return apply_qt_theme(app, dark=load_preference() if dark is None else dark,
+    return apply_qt_theme(app, dark=preferred_dark() if dark is None else dark,
                           remember=False)
 
 
@@ -229,6 +230,20 @@ def load_preference() -> bool:
         return True
     dark = data.get("dark") if isinstance(data, dict) else None  # `[]`, `null`: the default
     return True if not isinstance(dark, bool) else dark
+
+
+def system_is_dark() -> bool:
+    """Whether the desktop asks for dark windows; dark when it does not tell."""
+    app = QApplication.instance()
+    hints = app.styleHints() if isinstance(app, QApplication) else None
+    return hints is None or hints.colorScheme() != Qt.ColorScheme.Light
+
+
+def preferred_dark() -> bool:
+    """The user's theme: that of the desktop with "Follow the system", else the saved one."""
+    from ._preferences import load  # imports this module
+
+    return system_is_dark() if load().theme == "system" else load_preference()
 
 
 def _save_preference(dark: bool) -> None:

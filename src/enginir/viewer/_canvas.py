@@ -109,7 +109,6 @@ class FalseColorCanvas(QWidget):
         self._cell_items: list[Any] = []
         self._cell_bounds: list[tuple[str, int, int, int, int]] = []
         self._hovered_cell = ""
-        self._ignore_next_click = False
         self._selected_roi_id: str | None = None
         #: The display orientation (a dataset's flip_frames, flip_rows): axes run reversed,
         #: coordinates stay recorded frame and row.
@@ -177,8 +176,8 @@ class FalseColorCanvas(QWidget):
     def set_crosshair(self, frame: int, row: int) -> None:
         """Move crosshair to *(frame, row)* and make it visible."""
         self._crosshair = (frame, row)
-        self._vline.setPos(frame)
-        self._hline.setPos(row)
+        self._vline.setPos(frame + 0.5)  # the middle of the pixel
+        self._hline.setPos(row + 0.5)
         self._vline.setVisible(True)
         self._hline.setVisible(True)
 
@@ -263,7 +262,6 @@ class FalseColorCanvas(QWidget):
         self._clear_roi_preview()
         self._interaction_mode = "navigate"
         self._view.setMouseEnabled(x=True, y=True)
-        self._ignore_next_click = True
         self.roi_draw_canceled.emit()
 
     def add_roi_rect(
@@ -436,8 +434,8 @@ class FalseColorCanvas(QWidget):
             ax.text(*self._label_corner(f0, f1, r0, r1), entry.label, color=color,
                     fontsize=7, va="top")
         if self._crosshair is not None and self._vline.isVisible():
-            ax.axvline(self._crosshair[0], color="yellow", linewidth=0.8)
-            ax.axhline(self._crosshair[1], color="yellow", linewidth=0.8)
+            ax.axvline(self._crosshair[0] + 0.5, color="yellow", linewidth=0.8)
+            ax.axhline(self._crosshair[1] + 0.5, color="yellow", linewidth=0.8)
         (x0, x1), (y0, y1) = self._view.viewRange()
         # As on screen: rows grow downwards and frames to the right, unless flipped.
         ax.set_xlim((x1, x0) if self._flips[0] else (x0, x1))
@@ -522,9 +520,6 @@ class FalseColorCanvas(QWidget):
         return super().eventFilter(a0, a1)
 
     def _on_click(self, event) -> None:
-        if self._ignore_next_click:
-            self._ignore_next_click = False
-            return
         if self._interaction_mode != "navigate":
             return
         if event.button() != Qt.MouseButton.LeftButton:
@@ -549,7 +544,6 @@ class FalseColorCanvas(QWidget):
         name = ""
         if self._image_shape is not None and self._view.sceneBoundingRect().contains(pos):
             point = self._view.mapSceneToView(pos)
-            # Pixel (f, r) covers [f, f + 1) x [r, r + 1), as the cell outlines do.
             name = self.cell_at(int(np.floor(point.x())), int(np.floor(point.y())))
         self._set_hovered_cell(name)
 
@@ -564,9 +558,8 @@ class FalseColorCanvas(QWidget):
         if not self._view.sceneBoundingRect().contains(pos):
             return None
         mouse_point = self._view.mapSceneToView(pos)
-        frame = int(round(mouse_point.x()))
-        row = int(round(mouse_point.y()))
-        return self._clamp_point(frame, row)
+        # Pixel (f, r) covers [f, f + 1) x [r, r + 1), as in the cell outlines and labels.
+        return self._clamp_point(int(np.floor(mouse_point.x())), int(np.floor(mouse_point.y())))
 
     def _clamp_point(self, frame: int, row: int) -> tuple[int, int]:
         if self._image_shape is None:
@@ -612,7 +605,6 @@ class FalseColorCanvas(QWidget):
         self._clear_roi_preview()
         self._interaction_mode = "navigate"
         self._view.setMouseEnabled(x=True, y=True)
-        self._ignore_next_click = True
         self.roi_draw_finished.emit(f0, f1, r0, r1)
 
     def _normalized_bounds(self, f0: int, f1: int, r0: int, r1: int) -> tuple[int, int, int, int]:

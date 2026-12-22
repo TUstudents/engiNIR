@@ -13,7 +13,7 @@ from PyQt6.QtGui import QGuiApplication, QIcon
 from PyQt6.QtWidgets import QApplication, QComboBox, QDialog, QWidget
 
 from .._logging import enable_logging, get_logger, logging_enabled
-from ._theme import apply_qt_theme, load_preference, theme_applied
+from ._theme import apply_qt_theme, preferred_dark, theme_applied
 from ._windows_shell import WINDOWS_APP_ID
 
 __all__ = ["enable_viewer_logging", "ensure_app", "run"]
@@ -226,7 +226,7 @@ def ensure_app() -> QApplication:
         if existing.windowIcon().isNull():
             existing.setWindowIcon(app_icon())
         _install_dialog_centering(existing)
-        dark = load_preference()
+        dark = preferred_dark()
         if theme_applied(existing, dark=dark):
             # Restyling the application restyles every live widget; the theme
             # is already in place, so a second window does not repeat it.
@@ -241,7 +241,7 @@ def ensure_app() -> QApplication:
     _app = QApplication([])
     _app.setWindowIcon(app_icon())
     _install_dialog_centering(_app)
-    return apply_qt_theme(_app, dark=load_preference())
+    return apply_qt_theme(_app, dark=preferred_dark())
 
 
 def run() -> None:

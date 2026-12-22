@@ -729,7 +729,7 @@ def test_the_prediction_progress_bar_fills_when_the_totals_are_known(qapp, proje
     assert bar.maximum() == 0, "busy while the totals are unknown"
 
 
-def test_predict_starts_with_the_model_fitted_last(qapp, fitted_tray):
+def test_predict_starts_with_the_model_fitted_last(qapp, fitted_tray, boxes):
     """A reopened project lists its models by id; the last of them is any model."""
     from dataclasses import replace
 
@@ -750,6 +750,13 @@ def test_predict_starts_with_the_model_fitted_last(qapp, fitted_tray):
     assert view._default_model_id() == "m1", "a retired model predicts nothing"
     state.active_model_name = "m3"
     assert view._default_model_id() == "m3", "the model chosen or fitted in this session"
+    assert view._require_models()
+    state.model_runs = {run_id: replace(run, retired_enginir="1.9.7",
+                                        retired_at="2026-12-02T11:00:00+00:00")
+                        for run_id, run in state.model_runs.items()}
+    assert not view._require_models()
+    assert boxes.information == ["Every model of the project is retired. Fit a model before "
+                                 "predicting."]
 
 
 def test_the_colour_limits_dialog_takes_what_was_typed(qapp, fitted_tray, monkeypatch, boxes):

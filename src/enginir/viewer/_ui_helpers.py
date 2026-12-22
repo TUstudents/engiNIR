@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import platform
+import re
 import subprocess
 import textwrap
 import warnings
@@ -168,6 +169,12 @@ def ask_save_path(parent: QWidget | None, title: str, file_filter: str, suffix: 
     return str(path)
 
 
+def natural_key(text: str) -> tuple[Any, ...]:
+    """Sort key that orders ``A2`` before ``A10``; ``²`` is no number here."""
+    return tuple(int(part) if part.isdecimal() else part.casefold()
+                 for part in re.split(r"(\d+)", text))
+
+
 def with_unit(name: str, unit: str | None) -> str:
     """``"API (%)"``; the name alone for a dimensionless unit (``1`` or empty).
 
@@ -285,6 +292,7 @@ __all__ = [
     "spectral_axis_label",
     "style_axes",
     "unique_labels",
+    "natural_key",
     "with_unit",
     "wrap_tooltip",
 ]

@@ -558,13 +558,24 @@ def test_few_reference_levels_get_one_bar_each_and_unit_1_is_not_printed():
     payload = {"y_true_roi": y, "y_pred_roi": y + 0.3, "target_unit": "1"}
     fig = Figure()
     _render_target_distribution(fig, payload, panel_colors())
-    (bars,) = fig.axes[0].collections
-    segments = bars.get_segments()
-    assert [float(seg[0][0]) for seg in segments] == [1.0, 4.0, 7.0, 10.0], "one bar per level"
-    assert [float(seg[1][1]) for seg in segments] == [5, 5, 5, 5]
-    assert not fig.axes[0].patches, "no binned block"
+    bars = fig.axes[0].patches
+    assert [bar.get_x() + bar.get_width() / 2 for bar in bars] == pytest.approx([1, 4, 7, 10])
+    assert [bar.get_height() for bar in bars] == [5, 5, 5, 5], "one bar per level"
     table = _table_target_distribution(payload)
     assert [c.name for c in table.columns] == ["value", "roi_count"]
+
+    for levels in ([0.01, 0.02, 0.03, 0.05], [1.0, 1.05, 10.0], [100.0, 300.0], [2.0]):
+        fig = Figure()
+        _render_target_distribution(fig, {"y_true_roi": np.repeat(levels, 3),
+                                          "y_pred_roi": np.repeat(levels, 3)}, panel_colors())
+        ax = fig.axes[0]
+        edges = [(bar.get_x(), bar.get_x() + bar.get_width()) for bar in ax.patches]
+        assert len(edges) == len(levels)
+        assert all(right < left for (_l, right), (left, _r) in zip(edges, edges[1:])), "apart"
+        low, high = ax.get_xlim()
+        assert low < edges[0][0] and edges[-1][1] < high
+        if len(levels) > 1:
+            assert levels[-1] - levels[0] > 0.7 * (high - low), "the values fill the axis"
 
     continuous = {"y_true_roi": np.linspace(0, 10, 40), "y_pred_roi": np.linspace(0, 10, 40)}
     assert _table_target_distribution(continuous).columns[0].name == "bin_start"
