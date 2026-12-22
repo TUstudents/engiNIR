@@ -1543,7 +1543,11 @@ def as_roi_storage_array(value: Any) -> np.ndarray:
         return array.astype(np.float32, copy=False)
     if array.dtype.kind not in "iu":
         log_and_raise("ROI spectra must be numeric, got dtype {}", array.dtype)
-    if array.dtype != np.uint16 and array.size and (array.min() < 0 or array.max() > 65535):
+    if array.dtype != np.uint16 and array.size and array.min() < 0:
+        log_and_raise("The spectra hold negative integers (values from {} to {}), so they are "
+                      "not raw counts. Save the data as floating-point reflectance or "
+                      "absorbance and add that file", array.min(), array.max())
+    if array.dtype != np.uint16 and array.size and array.max() > 65535:
         log_and_raise("Integer ROI spectra must fit into uint16 (0..65535), got values from {} "
                       "to {}", array.min(), array.max())
     return array.astype(np.uint16, copy=False)

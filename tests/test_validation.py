@@ -84,12 +84,28 @@ def test_cross_validate_chooses_the_splitter():
         assert result["cv_scheme"] == scheme
 
     check_all([
-        (8, "auto", {"type": "GroupKFold", "n_splits": 7}),
+        (8, "auto", {"type": "RoundRobinGroups", "n_splits": 7}),
         (5, "auto", {"type": "LeaveOneGroupOut", "n_splits": 5}),  # fewer groups than folds
         (5, "logo", {"type": "LeaveOneGroupOut", "n_splits": 5}),
-        (5, 3, {"type": "GroupKFold", "n_splits": 3}),
+        (5, 3, {"type": "RoundRobinGroups", "n_splits": 3}),
         (3, "loo", {"type": "LeaveOneOut", "n_splits": 12}),  # explicit: ignores groups
     ], check)
+
+
+@pytest.mark.parametrize("cv, n_folds", [("auto", 7), (4, 4)])
+def test_grouped_folds_are_those_of_a_project_fit(cv, n_folds):
+    """Groups of different sizes: scikit-learn's GroupKFold deals them otherwise."""
+    held_out: list[set] = []
+
+    class Recording(PLSRegression):
+        def predict(self, X):
+            held_out.append({int(label) for label in X[:, 0]})
+            return super().predict(X)
+
+    groups = np.repeat(np.arange(14), RNG.permutation(np.arange(3, 17)))
+    X = np.column_stack([groups, RNG.random((groups.size, 6))])
+    cross_validate(Recording(n_components=1), X, RNG.random(groups.size), cv=cv, groups=groups)
+    assert held_out == [set(range(fold, 14, n_folds)) for fold in range(n_folds)]
 
 
 def test_cross_validate_rejects_impossible_or_ambiguous_requests():

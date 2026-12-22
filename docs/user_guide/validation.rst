@@ -95,8 +95,8 @@ Cross-validation
 ----------------
 
 :func:`~enginir.validation.cross_validate` wraps scikit-learn's ``KFold`` /
-``StratifiedKFold`` (classifiers) / ``GroupKFold`` / ``LeaveOneOut`` /
-``LeaveOneGroupOut`` and computes chemometric metrics on the out-of-fold
+``StratifiedKFold`` (classifiers) / ``LeaveOneOut`` / ``LeaveOneGroupOut`` and
+engiNIR's :class:`~enginir.validation.RoundRobinGroups`, and computes chemometric metrics on the out-of-fold
 predictions. The default ``cv="auto"`` uses shuffled 7-fold splitting for
 ungrouped data (seeded by ``random_state=0``) and grouped splitting when
 ``groups`` is given. ``results["cv_scheme"]`` records the splitter that was
@@ -140,26 +140,29 @@ in the same fold:
    # groups[i] is the sample/ROI identity for spectrum i
    groups = np.array([0, 0, 0, 1, 1, 1, 2, 2, 2, ...])
 
-   # Auto grouped CV: 7-fold GroupKFold when >=7 groups are available,
-   # otherwise LeaveOneGroupOut.
+   # Auto grouped CV: 7 round-robin folds when >=7 groups are available,
+   # otherwise one group per fold. The i-th group (sorted labels) is held out
+   # in fold i mod 7, SIMCA's "every Nth" rule applied to groups.
    results = cross_validate(model, X, y, groups=groups)
 
-   # Explicit 7-fold grouped CV.
-   results_7 = cross_validate(model, X, y, cv=7, groups=groups)
+   # Another number of round-robin folds.
+   results_5 = cross_validate(model, X, y, cv=5, groups=groups)
 
    # leave-one-group-out (most conservative; one ROI withheld per fold)
    results_logo = cross_validate(model, X, y, cv="logo", groups=groups)
 
-   # Round-robin: the i-th group (sorted labels) is held out in fold i mod 7,
-   # SIMCA's "every Nth" rule applied to groups; what models use.
-   from enginir.validation import RoundRobinGroups
-   results_rr = cross_validate(model, X, y, cv=RoundRobinGroups(7), groups=groups)
+   # scikit-learn's folds of about equal numbers of spectra
+   from sklearn.model_selection import GroupKFold
+   results_gk = cross_validate(model, X, y, cv=GroupKFold(7), groups=groups)
 
-Explicit integer ``cv`` uses ``GroupKFold(n_splits=cv)`` and therefore requires
-at least that many unique groups. ``GroupKFold`` assigns groups to folds by size
-and, among groups of equal size, by the order of their labels, so use labels
-whose order is reproducible (for example sample numbers, not random ids); models label each ROI with its position in the calibration set and use
-:class:`~enginir.validation.RoundRobinGroups`. ``cv="loo"`` remains available for explicit
+An integer ``cv`` requires at least that many groups. The groups are dealt to
+the folds in the order of their labels, so use labels whose order is
+reproducible (for example sample numbers, not random ids). ``project.fit``
+uses the same rule, but deals the ROIs in the order of the calibration set. The
+folds, and so the RMSECV, agree when the labels sort in that order: number
+the groups by it, since as text ``"S10"`` sorts before ``"S2"``.
+engiNIR up to 1.9.7 used ``GroupKFold`` here; the folds differ when the groups
+have different numbers of spectra. ``cv="loo"`` remains available for explicit
 observation-level leave-one-out, but it ignores groups, logs that choice when
 groups are present, and is not the default.
 

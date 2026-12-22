@@ -224,7 +224,7 @@ def test_refitting_reuses_sample_set_recipe_and_signal_domain(tmp_path):
 def test_cross_validation_does_not_depend_on_the_random_roi_ids(tmp_path, monkeypatch):
     """Repeating an analysis in a new project (new ids) reproduces its CV metrics.
 
-    With 8 ROIs, ``cv="auto"`` is a 7-fold GroupKFold, so two ROIs share a fold;
+    With 8 ROIs, ``cv="auto"`` gives 7 round-robin folds, so two ROIs share a fold;
     which two must follow the recorded ROI order, not the sort order of the ids.
     """
     content = np.linspace(1, 9, 8)

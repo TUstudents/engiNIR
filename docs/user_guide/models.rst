@@ -108,6 +108,13 @@ with the smallest Q residual wins; a sample accepted by no class is reported
 as not assigned. ``model.q_residuals(X)`` returns the Q residuals of every
 sample for every class.
 
+The Q residuals are compared as they are, in the scaled units of each class
+(``scale=True``) and not relative to its limit. For a sample that several
+overlapping classes accept, the smallest Q residual is therefore not always the
+best relative fit: compare ``model.q_residuals(X)`` with ``model.boundaries_``.
+The numbers of engiNIR's PLS models were compared with those of Sartorius
+SIMCA 18; these class models were not.
+
 .. code-block:: python
 
    from enginir.models import SIMCA

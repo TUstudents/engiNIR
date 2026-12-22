@@ -168,6 +168,23 @@ def test_simca_limit_uses_exact_discarded_eigenvalues():
     assert model.boundaries_[0] == pytest.approx(jackson_mudholkar_limit(eigenvalues[3:], 0.05))
 
 
+def test_two_fits_of_a_class_model_are_identical():
+    """scikit-learn picks a randomized PCA above 500 samples; two fits then differ."""
+    rng = np.random.default_rng(0)
+    X = rng.normal(size=(1200, 6)) @ rng.normal(size=(6, 150)) + rng.normal(size=(1200, 150))
+    y = np.repeat(["a", "b"], 600)
+
+    def fits(make):
+        for seed in (1, 2):
+            np.random.seed(seed)
+            yield make().fit(X, y)
+
+    first, second = fits(lambda: SIMCA(n_components=3))
+    np.testing.assert_array_equal(first.q_residuals(X), second.q_residuals(X))
+    first, second = fits(lambda: LDAClassifier(n_pca_components=4))
+    np.testing.assert_array_equal(first.predict_proba(X), second.predict_proba(X))
+
+
 def test_simca_accepts_about_95_percent_of_new_class_members():
     rng = np.random.default_rng(3)
     loadings = rng.standard_normal((3, P))

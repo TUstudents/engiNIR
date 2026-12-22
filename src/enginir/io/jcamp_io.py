@@ -1,8 +1,9 @@
 """Reader for JCAMP-DX spectra (``.dx`` / ``.jdx``).
 
 Supported: JCAMP-DX 4.24 and 5.x files with uncompressed (AFFN) tables in the
-``(X++(Y..Y))`` or ``(XY..XY)`` form, single blocks and compound files whose
-data blocks share one X axis. Not supported: compressed ASDF tables
+``(X++(Y..Y))`` or ``(XY..XY)`` form, also packed
+(separated by their signs only), single blocks and compound files whose data
+blocks share one X axis. Not supported: compressed ASDF tables
 (SQZ/DIF/DUP characters) and peak tables; such files raise
 :class:`JCAMPError`.
 
@@ -30,6 +31,10 @@ from ._types import SpectralData
 logger = get_logger(__name__)
 
 _X_UNITS = {"1/CM": "cm-1", "NANOMETERS": "nm", "MICROMETERS": "um", "SECONDS": "s"}
+#: An AFFN number; the exponent belongs to it (``1.5E+03``).
+_NUMBER = re.compile(r"[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?")
+#: One number, or several where every further one starts with its sign.
+_PACKED = re.compile(rf"{_NUMBER.pattern}(?:(?=[+-]){_NUMBER.pattern})*")
 
 
 class JCAMPError(EnginirIOError):
@@ -200,13 +205,20 @@ def _read_x_plus_y(
 
 
 def _numbers(line: str) -> list[float]:
-    """Parse the space- or comma-separated numbers of an uncompressed (AFFN) table line."""
+    """Parse the numbers of an uncompressed (AFFN) table line.
+
+    They are separated by spaces, commas or semicolons, or only by their signs
+    (packed form, ``1000+200-300``).
+    """
     values: list[float] = []
-    for token in re.split(r"[\s,]+", line):
+    for token in re.split(r"[\s,;]+", line):
         if not token:
             continue
+        if _PACKED.fullmatch(token):
+            values.extend(float(number) for number in _NUMBER.findall(token))
+            continue
         try:
-            values.append(float(token))
+            values.append(float(token))  # NaN
         except ValueError:
             log_and_raise(
                 "Unsupported JCAMP-DX token {!r}: compressed (SQZ/DIF/DUP) tables are not "

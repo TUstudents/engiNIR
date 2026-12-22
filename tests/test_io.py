@@ -463,6 +463,27 @@ def test_jcamp_reports_compressed_tables_as_unsupported(tmp_path):
         load_jcamp(path)
 
 
+@pytest.mark.parametrize("table", [
+    "1000 1.5E+01-20.5+30\n1003+4e1 -5;60",            # packed, an exponent, mixed separators
+    "1000, 15; -20.5; 30\n1003; 40; -5, 60",
+])
+def test_jcamp_numbers_may_be_separated_by_signs_and_semicolons(tmp_path, table):
+    from enginir.io import load_jcamp
+
+    path = tmp_path / "packed.dx"
+    path.write_text("##TITLE= t\n##JCAMP-DX= 4.24\n##XUNITS= 1/CM\n##NPOINTS= 6\n"
+                    f"##FIRSTX= 1000\n##LASTX= 1005\n##XYDATA= (X++(Y..Y))\n{table}\n##END=\n")
+    data = load_jcamp(path)
+    np.testing.assert_allclose(data.X, [[15, -20.5, 30, 40, -5, 60]])
+
+    pairs = tmp_path / "pairs.dx"
+    pairs.write_text("##TITLE= t\n##JCAMP-DX= 5.01\n##XUNITS= NANOMETERS\n"
+                     "##XYPOINTS= (XY..XY)\n1000, 1.5; 1001, 2.5;\n1002, 3.5;\n##END=\n")
+    data = load_jcamp(pairs)
+    np.testing.assert_allclose(data.wavelengths, [1000, 1001, 1002])
+    np.testing.assert_allclose(data.X, [[1.5, 2.5, 3.5]])
+
+
 # ---------------------------------------------------------------------------
 # SPC
 # ---------------------------------------------------------------------------
@@ -1094,7 +1115,10 @@ def test_roi_storage_rejects_integers_outside_uint16():
 
     assert as_roi_storage_array(np.array([[0, 65535]], dtype=np.int32)).dtype == np.uint16
     with pytest.raises(ValueError, match="fit into uint16"):
-        as_roi_storage_array(np.array([[-1, 70000]], dtype=np.int32))
+        as_roi_storage_array(np.array([[1, 70000]], dtype=np.int32))
+    # Not raw counts, whatever they are: say so, and what to do.
+    with pytest.raises(ValueError, match=r"from -35 to 9800\), so they are not raw counts"):
+        as_roi_storage_array(np.array([[-35, 9800]], dtype=np.int16))
 
 
 def test_an_envi_file_without_wavelengths_has_band_numbers_like_an_hdf5_file(tmp_path):

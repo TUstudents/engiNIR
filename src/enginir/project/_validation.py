@@ -78,9 +78,9 @@ def validate_project_relationships(
         ("roi", rois, "roi_id"),
         ("target", targets, "target_id"),
         ("signal domain", signal_domains, "signal_domain_id"),
-        ("sample set", sample_sets, "sample_set_id"),
-        ("model run", model_runs, "model_run_id"),
-        ("prediction run", predictions, "prediction_run_id"),
+        ("calibration set", sample_sets, "sample_set_id"),
+        ("model", model_runs, "model_run_id"),
+        ("prediction", predictions, "prediction_run_id"),
     ):
         for key, item in objects.items():
             if getattr(item, id_field) != key:
@@ -88,7 +88,7 @@ def validate_project_relationships(
                       getattr(item, id_field))
 
     for reference_correction in reference_corrections.values():
-        _require(reference_correction.dataset_id, datasets, "Calibration", reference_correction.reference_correction_id,
+        _require(reference_correction.dataset_id, datasets, "Reference correction", reference_correction.reference_correction_id,
                  "dataset_id")
     for dataset_id, reference_correction_id in (active_reference_correction_ids or {}).items():
         _require(dataset_id, datasets, "Active reference correction entry", dataset_id, "dataset_id")
@@ -111,42 +111,42 @@ def validate_project_relationships(
         _check_sample_set(sample_set, datasets=datasets, rois=rois, targets=targets,
                           recipes=recipes, allow_stale_rois=allow_stale_sample_set_rois)
     for model_run in model_runs.values():
-        _require(model_run.sample_set_id, sample_sets, "ModelRun", model_run.model_run_id,
+        _require(model_run.sample_set_id, sample_sets, "Model", model_run.model_run_id,
                  "sample_set_id")
-        _require(model_run.signal_domain_id, signal_domains, "ModelRun", model_run.model_run_id,
+        _require(model_run.signal_domain_id, signal_domains, "Model", model_run.model_run_id,
                  "signal_domain_id")
         if model_run.fit_spec is not None:
             spec = FitSpec.from_dict(model_run.fit_spec)
             sample_set = sample_sets[model_run.sample_set_id]
             problem = fold_groups_problem(spec.groups, spec.group_by, len(sample_set.roi_ids))
             if problem is not None:
-                _fail("ModelRun '{}': fit_spec/folds/groups is not well-formed: {}",
+                _fail("Model '{}': fit_spec/folds/groups is not well-formed: {}",
                       model_run.model_run_id, problem)
             stored_n = model_run.hyperparameters.get("n_components")
             if spec.components_selected and spec.components_selected != stored_n:
-                _fail("ModelRun '{}': fit_spec/components/selected {} differs from "
+                _fail("Model '{}': fit_spec/components/selected {} differs from "
                       "hyperparameters/n_components {}", model_run.model_run_id,
                       spec.components_selected, stored_n)
     for prediction in predictions.values():
         owner = prediction.prediction_run_id
-        _require(prediction.dataset_id, datasets, "PredictionRun", owner, "dataset_id")
-        _require_owned_reference_correction("PredictionRun", owner, prediction.dataset_id,
+        _require(prediction.dataset_id, datasets, "Prediction", owner, "dataset_id")
+        _require_owned_reference_correction("Prediction", owner, prediction.dataset_id,
                                    prediction.reference_correction_id, reference_corrections)
-        _require(prediction.model_run_id, model_runs, "PredictionRun", owner, "model_run_id")
-        _require(prediction.signal_domain_id, signal_domains, "PredictionRun", owner,
+        _require(prediction.model_run_id, model_runs, "Prediction", owner, "model_run_id")
+        _require(prediction.signal_domain_id, signal_domains, "Prediction", owner,
                  "signal_domain_id")
-        _require(prediction.preprocessing_recipe_id, recipes, "PredictionRun", owner,
+        _require(prediction.preprocessing_recipe_id, recipes, "Prediction", owner,
                  "preprocessing_recipe_id")
         # a prediction records the chain its model ran with, never another one
         model_run = model_runs[prediction.model_run_id]
         if prediction.signal_domain_id != model_run.signal_domain_id:
-            _fail("PredictionRun '{}': signal_domain_id '{}' differs from '{}' of its model "
-                  "run '{}'", owner, prediction.signal_domain_id, model_run.signal_domain_id,
+            _fail("Prediction '{}': signal_domain_id '{}' differs from '{}' of its "
+                  "model '{}'", owner, prediction.signal_domain_id, model_run.signal_domain_id,
                   model_run.model_run_id)
         recipe_id = sample_sets[model_run.sample_set_id].preprocessing_recipe_id
         if prediction.preprocessing_recipe_id != recipe_id:
-            _fail("PredictionRun '{}': preprocessing_recipe_id '{}' differs from '{}' of its "
-                  "model run '{}'", owner, prediction.preprocessing_recipe_id, recipe_id,
+            _fail("Prediction '{}': preprocessing_recipe_id '{}' differs from '{}' of its "
+                  "model '{}'", owner, prediction.preprocessing_recipe_id, recipe_id,
                   model_run.model_run_id)
 
 
@@ -160,15 +160,15 @@ def _check_sample_set(
     allow_stale_rois: bool,
 ) -> None:
     owner = sample_set.sample_set_id
-    _require(sample_set.target_id, targets, "SampleSet", owner, "target_id")
-    _require(sample_set.preprocessing_recipe_id, recipes, "SampleSet", owner,
+    _require(sample_set.target_id, targets, "Calibration set", owner, "target_id")
+    _require(sample_set.preprocessing_recipe_id, recipes, "Calibration set", owner,
              "preprocessing_recipe_id")
     for dataset_id in sample_set.dataset_ids:
-        _require(dataset_id, datasets, "SampleSet", owner, "dataset_id")
+        _require(dataset_id, datasets, "Calibration set", owner, "dataset_id")
     deleted = [roi_id for roi_id in sample_set.roi_ids if roi_id not in rois]
     if deleted:
         if not allow_stale_rois:
-            _fail("SampleSet '{}' references missing roi_id(s) {}", owner, deleted)
+            _fail("Calibration set '{}' references missing roi_id(s) {}", owner, deleted)
         logger.warning(
             "Calibration set '{}' references {} deleted ROI(s) {}; its models remain usable for "
             "prediction, but it cannot be changed or refitted until it is recreated",
@@ -178,7 +178,7 @@ def _check_sample_set(
         if roi_id not in rois:
             continue
         if rois[roi_id].dataset_id not in sample_set.dataset_ids:
-            _fail("SampleSet '{}' does not list dataset_id '{}' of ROI '{}'", owner,
+            _fail("Calibration set '{}' does not list dataset_id '{}' of ROI '{}'", owner,
                   rois[roi_id].dataset_id, roi_id)
 
 

@@ -33,6 +33,7 @@ from .io import project_store as store
 # Through the package, never a submodule first: a thread importing a submodule while
 # another runs the package's __init__ deadlocks Python's import locks.
 from .io import SpectralData, WavelengthTable, is_band_numbers, wavelength_table
+from .io import wavelength_table as _wavelength_table  # where a parameter has its name
 from .io import hdf5_io  # through the package (see above)
 from .modeling import (
     BandProposal,
@@ -306,14 +307,14 @@ class Project:
         dark, white:
             Reference spectra: files or arrays, ``(height, n_bands)``; cubes
             are averaged over frames. Without them, raw counts of a new file
-            are calibrated with the file's ``black_level`` and ``white_level``
+            are corrected with the file's ``black_level`` and ``white_level``
             metadata, or :data:`DEFAULT_BLACK_LEVEL` and
             :data:`DEFAULT_WHITE_LEVEL`; a registered file keeps its active
             reference correction.
         unit:
             Signal to work with: ``"Absorbance"``, ``"Reflectance"`` or
             ``"DN"`` (raw counts). Floating-point files are taken as already
-            calibrated in this unit. ``None`` is absorbance, or the unit of the
+            corrected and in this unit. ``None`` is absorbance, or the unit of the
             active reference correction when a registered file is added without
             references or levels; another unit then keeps its references and levels.
         dark_frames, white_frames:
@@ -327,7 +328,7 @@ class Project:
             into this file's own reference correction. Not combined with the other
             reference arguments.
         black_level, white_level:
-            Detector levels for raw counts calibrated without references,
+            Detector levels for raw counts corrected without references,
             instead of the file's metadata or the defaults. Not combined with
             references; ``white_level`` must exceed ``black_level``.
         wavelength_table:
@@ -1973,6 +1974,11 @@ class Model:
         """
         try:
             self._require_active("predict")
+            if wavelength_table is not None:
+                try:
+                    wavelength_table = _wavelength_table(wavelength_table)
+                except KeyError as exc:  # no table of this name
+                    return str(exc.args[0])
             self._prediction_inputs(
                 path, dark=dark, white=white, dark_frames=dark_frames,
                 white_frames=white_frames, black_level=black_level, white_level=white_level,
@@ -2596,7 +2602,7 @@ def make_reference_correction(
     """Build the reference correction of ``dataset`` by the contract rules.
 
     ``unit="DN"`` keeps raw counts; already corrected (floating-point) data are
-    imported as they are; otherwise counts are calibrated with the dark and
+    imported as they are; otherwise counts are corrected with the dark and
     white reference spectra ``(height, n_bands)`` or, without them, with
     ``black_level``/``white_level`` (default :data:`DEFAULT_BLACK_LEVEL` and
     :data:`DEFAULT_WHITE_LEVEL`).

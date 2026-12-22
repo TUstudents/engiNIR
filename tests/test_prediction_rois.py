@@ -251,6 +251,9 @@ def test_check_file_gives_the_refusal_of_predict_without_predicting(tray, tmp_pa
         assert reason is not None and without_ids(reason) == without_ids(str(raised.value)), \
             (file, choice, reason)
 
+    reason = model.check_file(new, wavelength_table="no such table")
+    assert reason is not None and reason.startswith("Unknown wavelength table 'no such table'")
+
     def no_prediction(**_kwargs):
         raise AssertionError("check_file predicted the file")
 

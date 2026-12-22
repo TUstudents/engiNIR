@@ -189,7 +189,8 @@ class SIMCA(ClassifierMixin, EnginirEstimator):
             eigenvalues = _covariance_eigenvalues(X_class)
             n_components = self._resolve_n_components(label, rank=eigenvalues.size)
             self.n_components_[label] = n_components
-            self.pca_models_[label] = PCA(n_components=n_components).fit(X_class)
+            self.pca_models_[label] = PCA(n_components=n_components,
+                                          svd_solver="full").fit(X_class)
             self.boundaries_[label] = jackson_mudholkar_limit(eigenvalues[n_components:], alpha)
 
         self.n_features_in_ = X.shape[1]
@@ -367,7 +368,8 @@ class LDAClassifier(ClassifierMixin, EnginirEstimator):
                     "LDAClassifier: reducing n_pca_components from {} to {}", requested, maximum
                 )
             self.scaler_ = StandardScaler().fit(X)
-            self.pca_ = PCA(n_components=min(requested, maximum)).fit(self.scaler_.transform(X))
+            self.pca_ = PCA(n_components=min(requested, maximum),
+                            svd_solver="full").fit(self.scaler_.transform(X))
         self.n_features_in_ = X.shape[1]
         self.lda_ = LinearDiscriminantAnalysis(solver=self.solver).fit(self._project(X), y)
         self.classes_ = self.lda_.classes_

@@ -100,12 +100,13 @@ def cross_validate(
     cv:
         Splitting strategy:
 
-        * ``"auto"`` (default): with ``groups``, 7-fold
-          :class:`~sklearn.model_selection.GroupKFold` if there are at least 7
-          groups and leave-one-group-out otherwise; without ``groups``,
-          shuffled 7-fold (stratified for classifiers).
-        * an integer ``k >= 2``: k-fold, grouped if ``groups`` is given,
-          otherwise shuffled (stratified for classifiers).
+        * ``"auto"`` (default): with ``groups``, 7 round-robin folds
+          (:class:`RoundRobinGroups`) if there are at least 7 groups and
+          leave-one-group-out otherwise; without ``groups``, shuffled 7-fold
+          (stratified for classifiers).
+        * an integer ``k >= 2``: *k* folds, round-robin over the groups if
+          ``groups`` is given (at least *k* groups), otherwise shuffled
+          (stratified for classifiers).
         * ``"logo"``: leave-one-group-out (requires ``groups``).
         * ``"loo"``: leave-one-sample-out (ignores ``groups`` with a warning).
         * a splitter object with ``split`` and ``get_n_splits``, e.g.
@@ -113,6 +114,10 @@ def cross_validate(
           calibration and test sets as 1-D arrays of integer row indices.
           The test sets must hold every sample exactly once and keep each
           group together.
+
+        Round-robin deals the groups in sorted label order ("S10" before
+        "S2"), :meth:`enginir.Project.fit` deals the ROIs in the order of the
+        calibration set; the folds are the same where the two orders are.
     groups:
         Group label of every sample, shape ``(n_samples,)``. Samples of one
         group (e.g. pixels of one ROI or replicate spectra of one physical
@@ -135,7 +140,7 @@ def cross_validate(
     dict
         ``"y_true"`` and ``"y_pred"`` (out-of-fold predictions in input order);
         ``"cv_scheme"``, the splitter used, e.g.
-        ``{"type": "GroupKFold", "n_splits": 7}``;
+        ``{"type": "RoundRobinGroups", "n_splits": 7}``;
         for regressors, one entry per requested metric (a float, or an array
         of shape ``(n_targets,)`` for 2-D ``y``); and, for regressors with
         ``return_train_score``, ``"fold_results"``, a list of
@@ -355,9 +360,9 @@ def _make_splitter(
     if groups is not None:
         n_groups = _check_group_count(groups, minimum=2, label="grouped cross-validation")
         if cv == _AUTO_CV:
-            return LeaveOneGroupOut() if n_groups < n_splits else GroupKFold(n_splits=n_splits)
+            return LeaveOneGroupOut() if n_groups < n_splits else RoundRobinGroups(n_splits)
         _check_group_count(groups, minimum=n_splits, label=f"{n_splits}-fold grouped validation")
-        return GroupKFold(n_splits=n_splits)
+        return RoundRobinGroups(n_splits)
 
     if n_samples < n_splits:
         log_and_raise(
