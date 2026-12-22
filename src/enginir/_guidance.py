@@ -446,16 +446,21 @@ def _roi_outcomes(model: Model, roi_ids: tuple[str, ...]
 
 
 def _validation_checks(model: Model) -> list[Check]:
-    """The stored fold warnings (sample-set-model-run contract §7.4) as checks."""
-    from .modeling._service import fold_warning_text
+    """The fold warnings (sample-set-model-run contract §7.4) as checks: the stored ones,
+    and whether the folds split a sample by the labels of today."""
+    from .modeling._service import fold_warning_text, samples_split_by_folds
 
     run = model.record
     codes = run.cv_spec.get("warnings") or ""
     if isinstance(codes, bytes):
         codes = codes.decode()
-    codes = [code for code in (codes.split(",") if isinstance(codes, str) else codes) if code]
+    codes = [code for code in (codes.split(",") if isinstance(codes, str) else codes)
+             if code and code != "sample_split"]
     ws = model.project.workspace
     sample_set = ws.sample_sets[run.sample_set_id]
+    split = samples_split_by_folds(run.fit_specification, sample_set.roi_ids, ws.rois)
+    if split:
+        codes.append("sample_split")
     checks = []
     for code, text in zip(codes, fold_warning_text(codes)):
         fix = None
@@ -470,9 +475,15 @@ def _validation_checks(model: Model) -> list[Check]:
                 fix = Fix("edit_samples", "Set Sample Labels",
                           {"roi_ids": tuple(roi.roi_id for roi in members
                                             if by_sample or not roi.sample)})
+        elif code == "sample_split":
+            fix = Fix("fit_again", "Hold Out by Sample",
+                      {"model_run_id": run.model_run_id, "group_by": "sample"})
         checks.append(Check(
             f"model.validation.{code}", "model", "attention",
             f"The cross-validation of '{model.name}' is likely optimistic: {text}.",
+            roi_ids=() if code != "sample_split" else tuple(
+                roi_id for roi_id in sample_set.roi_ids
+                if roi_id in ws.rois and ws.rois[roi_id].sample in split),
             model_run_id=run.model_run_id, fix=fix))
     return checks
 

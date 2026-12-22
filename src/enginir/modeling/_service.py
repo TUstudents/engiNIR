@@ -619,6 +619,7 @@ def fit_model_run(
         dataset_of={str(r): rois[str(r)].dataset_id for r in np.asarray(roi_ids)},
         value_of={str(r): float(target_assignments[(str(r), sample_set.target_id)].value)
                   for r in np.asarray(roi_ids)},
+        sample_of={str(r): rois[str(r)].sample for r in np.asarray(roi_ids)},
         n_groups=n_fold_groups)
     if cv_warnings:
         logger.warning("Cross-validation of calibration set '{}' is likely optimistic: {}",
@@ -938,28 +939,28 @@ _FOLD_WARNING_TEXT = {
     "one_level_per_file": "the ROIs of one dataset share one value but are held out in "
                           "different folds, so the model can learn the dataset; give "
                           "them one sample label",
+    "sample_split": "ROIs of one sample are held out in different folds, so the model has "
+                    "seen the samples it is tested with; hold out samples together",
 }
 
 
 def fold_warnings(*, roi_ids: Any, roi_index: np.ndarray, splitter: Any, X: np.ndarray,
                   cv_groups: np.ndarray, dataset_of: Mapping[str, str],
-                  value_of: Mapping[str, float], n_groups: int) -> list[str]:
+                  value_of: Mapping[str, float], n_groups: int,
+                  sample_of: Mapping[str, str | None] | None = None) -> list[str]:
     """Conditions that make the cross-validation optimistic (contract §7.4, fold warnings).
 
     ``few_groups``: fewer than 7 fold groups. ``one_level_per_file``: some
     data file has at least 2 ROIs that share one target value and are held
     out in more than one fold, so held-out ROIs have ROIs of their own data
-    file in the calibration part.
+    file in the calibration part. ``sample_split``: ROIs with one sample label
+    (``sample_of``) are held out in more than one fold.
     """
     warnings: list[str] = []
     if n_groups < 7:
         warnings.append("few_groups")
-    folds = LeaveOneGroupOut() if isinstance(splitter, str) else splitter
-    fold_of: dict[str, int] = {}
     ids = [str(roi_id) for roi_id in np.asarray(roi_ids)]
-    for fold, (_train, test) in enumerate(folds.split(X, None, cv_groups)):
-        for position in np.unique(roi_index[test]):
-            fold_of[ids[int(position)]] = fold
+    fold_of = _fold_of(ids, roi_index, splitter, X, cv_groups)
     by_file: dict[str, list[str]] = {}
     for roi_id in ids:
         by_file.setdefault(dataset_of[roi_id], []).append(roi_id)
@@ -969,7 +970,46 @@ def fold_warnings(*, roi_ids: Any, roi_index: np.ndarray, splitter: Any, X: np.n
                 and len({fold_of.get(roi_id) for roi_id in members}) > 1:
             warnings.append("one_level_per_file")
             break
+    if sample_of is not None and _split_samples(fold_of, sample_of):
+        warnings.append("sample_split")
     return warnings
+
+
+def _fold_of(ids: Sequence[str], roi_index: np.ndarray, splitter: Any, X: np.ndarray,
+             cv_groups: np.ndarray) -> dict[str, int]:
+    """The fold that holds out each ROI."""
+    folds = LeaveOneGroupOut() if isinstance(splitter, str) else splitter
+    return {ids[int(position)]: fold
+            for fold, (_train, test) in enumerate(folds.split(X, None, cv_groups))
+            for position in np.unique(roi_index[test])}
+
+
+def _split_samples(fold_of: Mapping[str, int], sample_of: Mapping[str, str | None]) -> list[str]:
+    """The sample labels whose ROIs are held out in more than one fold."""
+    folds: dict[str, set[int]] = {}
+    for roi_id, fold in fold_of.items():
+        label = sample_of.get(roi_id)
+        if label:
+            folds.setdefault(label, set()).add(fold)
+    return [label for label, used in folds.items() if len(used) > 1]
+
+
+def samples_split_by_folds(spec: FitSpec, roi_ids: Sequence[str],
+                           rois: Mapping[str, TrainingROI]) -> list[str]:
+    """The samples a stored fit held out in more than one fold, by the labels of today.
+
+    From the stored folds, so it holds for models of every version and follows labels
+    given or corrected after the fit (contract §7.4, ``sample_split``).
+    """
+    groups = np.asarray(spec.groups, dtype=np.int64)
+    n_groups = int(np.unique(groups).size)
+    if len(groups) != len(roi_ids) or n_groups < 2:
+        return []
+    ids = [str(roi_id) for roi_id in roi_ids]
+    fold_of = _fold_of(ids, np.arange(len(ids)), _splitter(spec, n_groups),
+                       np.zeros((len(ids), 1)), groups)
+    return _split_samples(fold_of, {roi_id: rois[roi_id].sample for roi_id in ids
+                                    if roi_id in rois})
 
 
 def predicted_fold_warnings(*, roi_ids: Sequence[str], target_id: str,
@@ -1007,7 +1047,7 @@ def predicted_fold_warnings(*, roi_ids: Sequence[str], target_id: str,
         X=np.zeros((len(roi_ids), 1)), cv_groups=np.asarray(groups),
         dataset_of={r: rois[r].dataset_id for r in roi_ids},
         value_of={r: float(target_assignments[(r, target_id)].value) for r in roi_ids},
-        n_groups=n_groups)
+        sample_of={r: rois[r].sample for r in roi_ids}, n_groups=n_groups)
 
 
 def fold_warning_text(codes: Any) -> list[str]:

@@ -472,3 +472,24 @@ def test_fewer_calibration_samples_than_astm_e1655_asks_are_named(tmp_path):
     model, [check] = checked("pairs", 24, 2, pairs=True)
     assert "12 calibration samples" in check.message, "replicate ROIs are one sample"
     assert model.verdict().level != "good", "an open check lowers the verdict"
+
+
+def test_replicates_held_out_in_different_folds_are_a_check_that_follows_the_labels(tmp_path):
+    contents = np.repeat(np.linspace(1, 6, 8), 2)  # two measurements of eight samples
+    project, scan = _project(tmp_path, contents)
+    model = project.fit("API", n_components=1)
+    assert "model.validation.sample_split" not in _by_id(model.checks())
+    assert "sample_split" not in str(model.record.cv_spec["warnings"])
+
+    for index, roi in enumerate(scan.rois.values()):  # labelled only after the fit
+        project.set_sample(roi, f"tablet {index // 2}")
+    (check,) = _by_id(model.checks())["model.validation.sample_split"]
+    assert check.severity == "attention" and len(check.roi_ids) == 16
+    assert check.fix is not None and check.fix.arguments == {
+        "model_run_id": model.record.model_run_id, "group_by": "sample"}
+
+    per_roi = project.fit("API", n_components=1)
+    assert "sample_split" in str(per_roi.record.cv_spec["warnings"])
+    together = project.fit("API", n_components=1, fit_spec={"folds": {"group_by": "sample"}})
+    assert "model.validation.sample_split" not in _by_id(together.checks())
+    assert together.record.cv_spec["n_groups"] == 8

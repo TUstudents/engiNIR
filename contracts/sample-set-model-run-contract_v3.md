@@ -772,6 +772,13 @@ optimistic; it warns in the log and does not refuse:
   one fold: held-out ROIs then have ROIs of their own dataset in calibration,
   so the model can learn the dataset instead of the target; giving each
   such dataset's ROIs one sample label holds them out together
+- `sample_split` (since 1.10.2): ROIs of the calibration set with one sample
+  label are held out in more than one fold, e.g. replicates with
+  `group_by = roi`: the model has seen the samples it is tested with. The
+  recorded code says how it was at the fit. The check of a model
+  (headless-workflow, Guidance) is computed from the stored folds and the labels
+  of today, so it also covers models of earlier versions and labels given
+  or corrected later
 
 ### 7.5 Calibration diagnostics
 

@@ -526,8 +526,8 @@ A model without `@algorithm` (written by 1.5) reads `nipals` (PLS) or `svd`
 @validation_unit         roi
 @reporting_level         roi
 @roi_aggregation         mean
-@warnings                comma-separated fold warnings: few_groups, one_level_per_file;
-                         empty string when none (§7.4 of the model-run contract)
+@warnings                comma-separated fold warnings: few_groups, one_level_per_file,
+                         sample_split; empty string when none (§7.4 of the model-run contract)
 ```
 
 #### `fit_spec/`

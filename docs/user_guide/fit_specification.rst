@@ -138,6 +138,12 @@ the cross-validation optimistic (``model.record.cv_spec["warnings"]``):
   scan in calibration, and the model can learn the scan instead of the target.
   Give each such scan's ROIs one **Sample** label so they are held out
   together.
+- ``sample_split``: ROIs with one sample label, e.g. three measurements of one
+  tablet, are held out in different folds. The model is then tested with samples
+  it has seen. Hold them out together:
+  ``fit_spec={"folds": {"group_by": "sample"}}``, or **Hold out** in the Fit
+  settings. The check of a model follows the labels of today, also for
+  models fitted before.
 
 No rule repairs an optimistic curve: with such folds RMSECV (per ROI) keeps falling as
 components fit what makes each scan different.

@@ -398,27 +398,13 @@ def save_target_assignments(
     open of the file costs about 0.8 s, so a pasted column of values is one open,
     not one per value.
     """
-    items = [(str(target_id), str(roi_id), payload) for target_id, roi_id, payload in assignments]
+    items = _checked_assignments(assignments)
     gone = [(str(target_id), str(roi_id)) for target_id, roi_id in removed]
-    for target_id, roi_id, payload in items:
-        _validate_payload("TargetAssignment", f"/target_assignments/{target_id}/{roi_id}",
-                          payload, {"target_id": target_id, "roi_id": roi_id})
     if not items and not gone:
         return
     removed_now: list[tuple[str, str]] = []
     with _open_project(path, writable=True) as f:
-        # Under the write lock: another handle may have removed the ROI or the target since
-        # this one read the project, and a value of neither makes the project unreadable.
-        for target_id, roi_id, _payload in items:
-            if roi_id not in f["rois"] or target_id not in f["targets"]:
-                log_and_raise("Not saved: the value of target '{}' for ROI '{}': {} no longer "
-                              "has that {} (removed in another window or program); reload the "
-                              "project", target_id, roi_id, path,
-                              "ROI" if roi_id not in f["rois"] else "target", error=KeyError)
-        for target_id, roi_id, payload in items:
-            target_group = child_group(f["target_assignments"], target_id, create=True)
-            with replacement_group(target_group, roi_id) as group:
-                write_mapping(group, payload, compression)
+        _write_assignments(f, path, items, compression)
         for target_id, roi_id in gone:
             stored = f["target_assignments"].get(target_id)
             if isinstance(stored, h5py.Group) and roi_id in stored:
@@ -429,6 +415,36 @@ def save_target_assignments(
     for target_id, roi_id in removed_now:
         logger.info("Removed target assignment target='{}' roi='{}' from {}", target_id, roi_id,
                     path)
+
+
+def _checked_assignments(assignments: Iterable[tuple[str, str, dict[str, Any]]]
+                         ) -> list[tuple[str, str, dict[str, Any]]]:
+    """Target values as ``(target_id, roi_id, payload)``, every payload validated."""
+    items = [(str(target_id), str(roi_id), payload) for target_id, roi_id, payload in assignments]
+    for target_id, roi_id, payload in items:
+        _validate_payload("TargetAssignment", f"/target_assignments/{target_id}/{roi_id}",
+                          payload, {"target_id": target_id, "roi_id": roi_id})
+    return items
+
+
+def _write_assignments(f: h5py.File, path: PathLike,
+                       items: list[tuple[str, str, dict[str, Any]]], compression: str) -> None:
+    """Write checked target values into the open project.
+
+    Under the write lock: another handle may have removed the ROI or the target since
+    this one read the project, and a value of neither makes the project unreadable.
+    """
+    for target_id, roi_id, _payload in items:
+        if roi_id not in f["rois"] or target_id not in f["targets"]:
+            log_and_raise("Not saved: the value of target '{}' for ROI '{}': {} no longer "
+                          "has that {} (removed in another window or program); reload the "
+                          "project", target_id, roi_id, path,
+                          "ROI" if roi_id not in f["rois"] else "target", error=KeyError,
+                          depth=2)
+    for target_id, roi_id, payload in items:
+        target_group = child_group(f["target_assignments"], target_id, create=True)
+        with replacement_group(target_group, roi_id) as group:
+            write_mapping(group, payload, compression)
 
 
 def save_preprocessing_recipe(
@@ -499,6 +515,70 @@ def save_training_roi(
     compression:
         HDF5 compression (default :data:`PROJECT_COMPRESSION`, Blosc-Zstandard).
     """
+    payload = _roi_payload(roi_dict, spectra, dark_ref_spectra, white_ref_spectra)
+    _save_object(path, "rois", roi_id, payload, "TrainingROI", compression,
+                 mutable_fields=frozenset({"name"}))  # sample, job: only their writers
+
+
+def save_training_rois(
+    path: PathLike,
+    rois: Sequence[tuple[dict[str, Any], np.ndarray, tuple[np.ndarray, np.ndarray] | None]],
+    assignments: Iterable[tuple[str, str, dict[str, Any]]] = (),
+    compression: str = PROJECT_COMPRESSION,
+) -> None:
+    """Save several new ROIs and target values, opening the file once: all of them or none.
+
+    Parameters
+    ----------
+    path:
+        Project file.
+    rois:
+        ``(roi_dict, spectra, references)`` per ROI as in :func:`save_training_roi`;
+        ``references`` are its ``(dark, white)`` pixels or ``None``. The ids must be new.
+    assignments:
+        ``(target_id, roi_id, assignment_dict)`` per target value.
+    compression:
+        HDF5 compression of the arrays.
+    """
+    payloads = {str(roi_dict["roi_id"]): _roi_payload(roi_dict, spectra, *(refs or (None, None)))
+                for roi_dict, spectra, refs in rois}
+    if len(payloads) != len(rois):
+        log_and_raise("ROI ids repeat within the batch")
+    for roi_id, payload in payloads.items():
+        _validate_payload("TrainingROI", f"/rois/{roi_id}", payload, {"roi_id": roi_id})
+    values = _checked_assignments(assignments)
+    if not payloads and not values:
+        return
+    made: list[str] = []
+    with _open_project(path, writable=True) as f:
+        stored = f["rois"]
+        existing = sorted(set(payloads) & set(stored))
+        if existing:
+            log_and_raise("Not saved: {} already has ROI(s) {}; reload the project", path, existing)
+        try:
+            for roi_id, payload in payloads.items():
+                _require_stored_references(f, "rois", roi_id, payload)
+                made.append(roi_id)
+                with replacement_group(stored, roi_id) as group:
+                    write_mapping(group, {key: value for key, value in payload.items()
+                                          if value is not None}, compression)
+            _write_assignments(f, path, values, compression)
+        except BaseException:
+            for target in f["target_assignments"].values():
+                for roi_id in made:
+                    if roi_id in target:
+                        del target[roi_id]
+            for roi_id in made:
+                if roi_id in stored:
+                    del stored[roi_id]
+            raise
+    logger.info("Saved {} ROI(s) with {} target value(s) to {}", len(payloads), len(values), path)
+
+
+def _roi_payload(roi_dict: dict[str, Any], spectra: np.ndarray,
+                 dark_ref_spectra: np.ndarray | None,
+                 white_ref_spectra: np.ndarray | None) -> dict[str, Any]:
+    """What :func:`save_training_roi` stores of an ROI, its arrays checked against each other."""
     spectra = as_roi_storage_array(spectra)
     if spectra.ndim != 2:
         log_and_raise("ROI spectra must be 2-D (n_pixels, n_bands), got shape {}", spectra.shape)
@@ -522,8 +602,7 @@ def save_training_roi(
             log_and_raise("ROI references must have shape {}, got dark={} white={}",
                           spectra.shape, dark.shape, white.shape)
         payload["reference_spectra"] = {"dark": dark, "white": white}
-    _save_object(path, "rois", roi_id, payload, "TrainingROI", compression,
-                 mutable_fields=frozenset({"name"}))  # sample, job: only their writers
+    return payload
 
 
 def save_roi_sample(path: PathLike, roi_id: str, sample: str | None) -> None:

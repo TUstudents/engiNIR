@@ -739,8 +739,8 @@ class Project:
 
         Every ROI and assignment is validated before anything is written; ROI
         ids must be new and differ from each other. Names are labels and are
-        not checked (headless-workflow contract, Names and ids). If a write
-        fails, the ROIs already written are removed again (ROI/target
+        not checked (headless-workflow contract, Names and ids). All of it is one
+        write of the file; if it fails, the project stays as it was (ROI/target
         contract, ROI grid).
         """
         ws = self.workspace
@@ -752,20 +752,11 @@ class Project:
                        target_assignments=list(assignments))
         for roi, spectra, _refs in rois:  # all of them, before the first is written
             self._check_pixels(roi, spectra)
-        written: list[str] = []
-        try:
-            for roi, spectra, refs in rois:
-                self.save_roi(roi, spectra, dark_ref_spectra=refs[0] if refs else None,
-                              white_ref_spectra=refs[1] if refs else None)
-                written.append(roi.roi_id)
-            for assignment in assignments:
-                self.save_assignment(assignment)
-        except Exception as exc:
-            logger.error("Writing {} ROIs failed after {}: {}; removing them again", len(rois),
-                         len(written), exc)
-            for roi_id in written:
-                self.remove_roi(roi_id)
-            raise
+        store.save_training_rois(
+            self.path, [(roi.to_dict(), spectra, refs) for roi, spectra, refs in rois],
+            [(a.target_id, a.roi_id, a.to_dict()) for a in assignments])
+        ws.rois.update({roi.roi_id: roi for roi, _spectra, _refs in rois})
+        ws.target_assignments.update({(a.roi_id, a.target_id): a for a in assignments})
 
     def save_recipe(self, recipe_id: str, recipe: PreprocessingRecipe | Mapping[str, Any]) -> None:
         """Store a preprocessing recipe under ``recipe_id``."""
@@ -1443,10 +1434,7 @@ class Dataset:
             targets=ws.targets, target_assignments=assignments, recipes={}, signal_domains={},
             sample_sets={}, model_runs={}, predictions={})
 
-        project.save_roi(roi, spectra, dark_ref_spectra=refs[0] if refs else None,
-                         white_ref_spectra=refs[1] if refs else None)
-        for assignment in assignments:
-            project.save_assignment(assignment)
+        project.save_rois([(roi, spectra, refs)], assignments)
         return roi
 
     def locate(self, path: str | os.PathLike[str]) -> Dataset:
