@@ -12,7 +12,6 @@ from __future__ import annotations
 from typing import Any
 
 import numpy as np
-from .._estimator import EnginirEstimator
 from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor
 from sklearn.metrics import accuracy_score, r2_score
 from sklearn.neural_network import MLPClassifier, MLPRegressor
@@ -22,6 +21,7 @@ from sklearn.utils.metaestimators import available_if
 from sklearn.utils.validation import check_is_fitted
 
 from enginir._checks import as_float_matrix, check_choice, check_n_features
+from enginir._estimator import EnginirEstimator
 from enginir._logging import get_logger
 
 from ._common import as_class_labels, as_target_array

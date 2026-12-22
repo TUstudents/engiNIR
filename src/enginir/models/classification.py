@@ -7,7 +7,6 @@ from typing import Any
 
 import numpy as np
 from scipy.stats import norm
-from .._estimator import EnginirEstimator
 from sklearn.base import ClassifierMixin
 from sklearn.decomposition import PCA
 from sklearn.discriminant_analysis import LinearDiscriminantAnalysis
@@ -21,6 +20,7 @@ from enginir._checks import (
     check_real,
     log_and_raise,
 )
+from enginir._estimator import EnginirEstimator
 from enginir._logging import get_logger
 
 from ._common import as_class_labels, check_n_components
@@ -98,7 +98,7 @@ class SIMCA(ClassifierMixin, EnginirEstimator):
     rejected (see :meth:`predict`). Only Q residuals are used; Hotelling's
     T² is not part of the decision rule.
 
-    The limit has no small-sample correction: with 20 to 30 training samples
+    The limit has no small-sample correction: with 20 to 30 calibration samples
     per class, fewer new samples of a class than ``1 - alpha`` are accepted by
     it (in simulations 66 to 86 % at a nominal 95 %); with 100 or more, about
     ``1 - alpha``. Check acceptance on independent samples of each class.

@@ -1,8 +1,7 @@
-"""Five matplotlib panel widgets for the HSI viewer.
+"""The four plot panels of the Explore page.
 
-Each widget is a QWidget containing a matplotlib Figure embedded via
-FigureCanvasQTAgg. Panels are driven by ``ViewerState``; the raw-band panel
-intentionally uses explicit raw-data accessors to show unprocessed cube data.
+The histogram and the spectrum are matplotlib figures, the sensor frame and the
+spatial profile pyqtgraph plots. All are driven by ``ViewerState``.
 
 Each panel is a :class:`~enginir.viewer._plot_panel.PlotSource`: the viewer
 shows it in a plot frame whose header carries the title (``plot_title``) and
@@ -47,11 +46,11 @@ __all__ = [
 # ------------------------------------------------------------------
 
 
-
 def _finite_histogram(values: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """256-bin histogram of the finite values (bands a recipe drops are NaN)."""
     finite = values[np.isfinite(values)]
     return np.histogram(finite if finite.size else np.zeros(1), bins=256)
+
 
 class _PanelBase(QWidget):
     """Shared behaviour of the Explore panels: header title, CSV provenance, deferral.
@@ -200,7 +199,6 @@ class _ImagePanel(_PanelBase):
     centres and a click picks the nearest pixel. Exports redraw the shown view
     with matplotlib in the print colors.
     """
-
 
     def __init__(self, state: ViewerState, *, x_label: str, y_label: str,
                  defer_initial_hidden_refresh: bool = True) -> None:

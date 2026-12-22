@@ -122,7 +122,7 @@ _ADD_DATA_FILE = "__add_data_file__"
 
 
 def _default_levels() -> tuple[float, float]:
-    """The detector levels of Tools > Preferences (default 128 / 3100)."""
+    """The detector levels of Edit > Preferences (default 128 / 3100)."""
     preferences = preferences_store.load()
     return float(preferences.black_level), float(preferences.white_level)
 
@@ -224,7 +224,7 @@ def _narrow_combos(widget: QWidget) -> None:
 
 
 def _apply_fit_defaults(form: Any, preferences: Any) -> None:
-    """The user's defaults (Tools > Preferences) in a new Fit settings form."""
+    """The user's defaults (Edit > Preferences) in a new Fit settings form."""
     form._model_type_combo.setCurrentText(preferences.model_type)
     form._components_spin.setValue(preferences.n_components)
     form._auto_check.setChecked(preferences.auto_components)
@@ -236,7 +236,7 @@ def _apply_fit_defaults(form: Any, preferences: Any) -> None:
 
 
 def _apply_predict_defaults(page: Any, preferences: Any) -> None:
-    """The user's defaults (Tools > Preferences) in a new Predict page."""
+    """The user's defaults (Edit > Preferences) in a new Predict page."""
     page._exclusion_level.setValue(preferences.dmodx_level)
     page._exclusion_check.setChecked(preferences.exclude_dmodx)
 
@@ -316,7 +316,7 @@ class LogPanel(QWidget):
 
 
 class HSIViewer(QMainWindow):
-    """5-panel interactive HSI viewer built on QMainWindow + pyqtgraph.
+    """The main window: spectral images, ROIs, modeling and prediction (Qt and pyqtgraph).
 
     Parameters
     ----------
@@ -1059,7 +1059,7 @@ class HSIViewer(QMainWindow):
         dock.setFeatures(QDockWidget.DockWidgetFeature.DockWidgetClosable)
 
     def size_class(self) -> str:
-        """``"full"`` for windows from 1800 px wide (Full HD), else ``"compact"`` (plan D4)."""
+        """``"full"`` for windows from 1800 px wide (Full HD), else ``"compact"``."""
         screen = self.screen()
         width = self.width() if self.isVisible() else (
             screen.availableGeometry().width() if screen is not None else self.width())
@@ -1237,7 +1237,7 @@ class HSIViewer(QMainWindow):
     def _attach_log_sink(self, level: str) -> None:
         """Send engiNIR's messages of ``level`` and above to the Log panel.
 
-        The level of Tools > Preferences (default INFO), so the panel never shows
+        The level of Edit > Preferences (default INFO), so the panel never shows
         DEBUG lines at INFO; a change applies at once.
         """
         self._teardown_log_sink()
@@ -1855,7 +1855,7 @@ class HSIViewer(QMainWindow):
         return None
 
     def edit_grid_defaults(self) -> bool:
-        """Tools > ROI Grid Defaults: the geometry every new ROI grid starts with."""
+        """ROI > ROI Grid Defaults: the geometry every new ROI grid starts with."""
         from ._grid_settings import load_grid_defaults
         from ._roi_grid import GridDefaultsDialog
 
@@ -1925,6 +1925,7 @@ class HSIViewer(QMainWindow):
             action.setShortcut(shortcut)
         if tip:
             action.setToolTip(wrap_tooltip(tip))
+
         def press(_checked: bool = False) -> None:
             if before is not None:
                 before()
@@ -1990,7 +1991,7 @@ class HSIViewer(QMainWindow):
         act.triggered.connect(lambda: self.new_target())
         # Both open the ROI table. Only ROI > ROI Table holds Ctrl+T: two actions with one
         # shortcut would be ambiguous in Qt and neither would fire; this item shows the
-        # key after a tab, which Qt draws in the shortcut column (plan menu-polish, P1).
+        # key after a tab, which Qt draws in the shortcut column.
         act = _add_required_action(m, "Target Values...\tCtrl+T")
         act.setIcon(icon("table"))
         act.setToolTip(wrap_tooltip("The ROI table, where target values are typed"))
@@ -2006,7 +2007,7 @@ class HSIViewer(QMainWindow):
         delete = self._menu_button_action(m, "Delete ROI", eda._btn_roi_delete,
                                           icon_name="trash")
         # Delete deletes the selected ROI only where ROIs are selected (the image and the
-        # mosaic), never while typing in the ROI table (plan menu-polish, R2).
+        # mosaic), never while typing in the ROI table.
         delete.setShortcut(QKeySequence(QKeySequence.StandardKey.Delete))
         delete.setShortcutContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
         self._canvas.addAction(delete)
@@ -2192,7 +2193,7 @@ class HSIViewer(QMainWindow):
         a background job, which replaces the Predict step's checks when it ends.
         """
         if self.project_state.writing:
-            return  # the checks read the project; they run at write_finished (P4)
+            return  # the checks read the project; they run at write_finished
         self._checks_generation += 1
         project = self.project_state.project
         if project is None:
@@ -2708,7 +2709,7 @@ class HSIViewer(QMainWindow):
         busy = self._viewer_busy_context(text)
         busy.begin()
         # The share of frames read, in the status bar: a scan on a slow network drive
-        # takes minutes (plan network-speed, P1). Reported from the job's thread.
+        # takes minutes. Reported from the job's thread.
         relay = LoadingProgressRelay(self)
         status_bar = _require_qt_object(self.statusBar(), "main status bar")
         relay.progressed.connect(lambda event: status_bar.showMessage(event.message))
@@ -2975,7 +2976,7 @@ class HSIViewer(QMainWindow):
             self.show_dataset(str(payload.get("id")))
 
     def show_dataset(self, dataset_id: str) -> None:
-        """Show a dataset's image: load it and bring the Data step to the front (review A5)."""
+        """Show a dataset's image: load it and bring the Data step to the front."""
         self.show_data_file(dataset_id)  # first, so the tab switch does not load another file
         self.show_step("data")
 
@@ -3070,7 +3071,7 @@ class HSIViewer(QMainWindow):
         return True
 
     def retire_model(self, model_run_id: str | None = None) -> bool:
-        """Model > Retire Model: the model stays as a record but predicts no more (D1-D5)."""
+        """Model > Retire Model: the model stays as a record but predicts no more."""
         from PyQt6.QtWidgets import QInputDialog
 
         model_run_id = model_run_id or self._choose_model("Retire model")
@@ -3097,7 +3098,7 @@ class HSIViewer(QMainWindow):
         """File > Compact Project: rewrite the project file without its free space.
 
         The rewrite runs in a job behind a progress window (minutes on a network
-        drive; plan network-speed, P4); returns whether it started.
+        drive); returns whether it started.
         """
         if self.project_state.project_path is None:
             QMessageBox.information(self, "Compact project", "No project is open.")
@@ -3304,8 +3305,8 @@ class HSIViewer(QMainWindow):
         act.triggered.connect(self.reset_layout)
 
     def _dock_toggle(self, dock: QDockWidget, text: str) -> QAction:
-        """A View item for a dock, in Title Case whatever the dock's title (plan
-        menu-polish, V1): it follows the dock's own toggle (checked, enabled)."""
+        """A View item for a dock, in Title Case whatever the dock's title:
+        it follows the dock's own toggle (checked, enabled)."""
         source = _require_qt_object(dock.toggleViewAction(), f"{text} toggle action")
         action = QAction(text, self)
         action.setCheckable(True)
@@ -3506,7 +3507,7 @@ class HSIViewer(QMainWindow):
         QMessageBox.information(self, "Export Plots", message)
 
     def _ask_colour_limits(self) -> None:
-        """The prediction map's colour limits: two numbers, or empty for the training range."""
+        """The prediction map's colour limits: two numbers, or empty for the calibration range."""
         widget = self._predict_map_widget
         if widget is None:
             return
@@ -3529,7 +3530,7 @@ class HSIViewer(QMainWindow):
         self._prediction_view.set_colour_limits(limits)  # the Controls dock shows them too
 
     def _add_prediction_data_file(self, model_run_id: str) -> str | None:
-        """Add a scan for prediction with the Add data file dialog, noting the model's training."""
+        """Add a scan for prediction with the Add data file dialog, noting the model's calibration."""
         model_run = self.project_state.model_runs[model_run_id]
         note = self._prediction_view._training_reference_correction(model_run)
         domain = self.project_state.signal_domains.get(model_run.signal_domain_id)
@@ -3636,7 +3637,7 @@ class HSIViewer(QMainWindow):
         self._refresh_panel_theme()
 
     def export_csv(self, path: str) -> None:
-        """Export persisted training ROIs from the active project to one CSV file."""
+        """Export persisted calibration ROIs from the active project to one CSV file."""
         self._eda_view.export_csv(path)
 
     def _quit_application(self) -> None:

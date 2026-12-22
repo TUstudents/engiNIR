@@ -4,7 +4,7 @@ An interval is ŷ ± q · s · √(1 + h) (ASTM E1655, ISO 12099), with s the
 model's RMSEE, q the two-sided Student t quantile with R − A − 1 degrees of
 freedom and h the leverage. A pixel's leverage comes from its T²PS with the
 ROIs as the independent samples, h = 1/R + T²PS / (R − 1); a ROI mean's from its mean scores against the
-training ROI scores, h̄ = 1/R′ + d² / (R′ − 1). Outside the model (above
+calibration ROI scores, h̄ = 1/R′ + d² / (R′ − 1). Outside the model (above
 the 0.95 limits) there is no interval (NaN). Nothing here is stored.
 """
 
@@ -27,7 +27,7 @@ DEFAULT_LEVEL = 0.95
 
 @dataclass(frozen=True)
 class RoiScoreStatistics:
-    """Mean, inverse covariance and ROI-level T² limit of the training ROI scores."""
+    """Mean, inverse covariance and ROI-level T² limit of the calibration ROI scores."""
 
     mean: np.ndarray
     cov_inv: np.ndarray
@@ -40,7 +40,7 @@ class IntervalInputs:
     """What a model run stores for its prediction intervals (``None`` parts: no such interval).
 
     ``n_rois`` is the metric R (degrees of freedom R − A − 1); ``roi_scores``
-    the statistics of the training ROI scores for mean intervals.
+    the statistics of the calibration ROI scores for mean intervals.
     """
 
     n_components: int
@@ -131,7 +131,7 @@ def pixel_half_width(t2: np.ndarray, dmodx: np.ndarray, inputs: IntervalInputs |
     """Half-width q · s · √(1 + h) of each pixel's interval, float32; NaN outside the model.
 
     h = 1/R + T²PS / (R − 1): the leverage of the standards with the R
-    training ROIs, not the N pixels, as the independent samples (the
+    calibration ROIs, not the N pixels, as the independent samples (the
     reference values come from the ROIs). NaN where T²PS (or ``y``) is not finite, T²PS >
     T²Crit or DModXPS > DCrit. ``None`` when the run has no pixel interval.
     """

@@ -25,7 +25,7 @@ Scatter correction
 Standard normal variate (SNV)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-SNV center and scales each spectrum independently:
+SNV centers and scales each spectrum independently:
 
 .. math::
 

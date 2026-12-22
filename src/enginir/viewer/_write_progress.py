@@ -1,4 +1,4 @@
-"""The progress window of a large project write (plan network-speed, P4).
+"""The progress window of a large project write.
 
 Storing a grid of ROIs, saving a fitted model or compacting a project takes
 seconds to minutes on a slow network drive. The write runs in a background

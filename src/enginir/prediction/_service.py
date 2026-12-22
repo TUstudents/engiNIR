@@ -166,7 +166,7 @@ class PredictionResult:
 
     Attributes
     ----------
-    dataset, reference correction : DatasetRecord, ReferenceCorrection
+    dataset, reference_correction : DatasetRecord, ReferenceCorrection
         The predicted dataset and the reference correction used.
     prediction_run : PredictionRun
         Metadata of the run (stored in the project when

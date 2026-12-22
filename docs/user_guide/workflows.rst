@@ -254,7 +254,7 @@ which follows the true contents 1 to 9::
    [1.7 2.7 3.7 4.4 5.4 6.3 7.4 8.4]
 
 ``project.fit`` validates with 7 round-robin folds over the ROIs (``cv=5``
-for five, ``cv="logo"`` to leave one ROI out), center the spectra and
+for five, ``cv="logo"`` to leave one ROI out), centers the spectra and
 scales the target values to unit variance. ``fit_spec`` controls the
 rest, and is stored with the model so that ``model.refit()`` repeats it:
 holding out the ROIs of one sample together, drawing the same number of

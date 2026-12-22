@@ -278,6 +278,7 @@ def wait_for_running_jobs(stall: float = 60.0) -> bool:
                        left, stall)
     return not left
 
+
 atexit.register(wait_for_running_jobs)
 
 

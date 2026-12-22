@@ -502,7 +502,7 @@ in `hyperparameters` as `x_scaling` and `y_scaling` (each `center`, `uv`
 or `pareto`; defaults for new runs: `x_scaling = center`, `y_scaling = uv`,
 the usual setting for spectra), so the estimator stays reconstructable as
 `Backend(**hyperparameters)`. PCR has `x_scaling` only. Every scaling
-center: scikit-learn's PLS and PCA always center, and uncentred models are
+centers: scikit-learn's PLS and PCA always center, and uncentred models are
 not used for spectra, so SIMCA's `none` is not offered (decided 2026-11-07;
 it was listed in Phase 0). `uv` divides by the standard deviation with
 N − 1, `pareto` by its square root. A fit that gives no scaling gets the

@@ -40,7 +40,7 @@ jobs:
         run: uv run python -m sphinx -W -E -b html docs docs/_build/html
 
   windows:
-    # The viewer is installed on Windows by PAT users (plan windows-1.5.2); the
+    # The viewer is installed on Windows by PAT users; the
     # suite runs there on the Python the installer uses. Lint, types and docs
     # give the same result everywhere and run only on Linux.
     runs-on: windows-latest
@@ -74,7 +74,7 @@ jobs:
         run: uv run python -X faulthandler -m pytest -q
 
   windows-install:
-    # The install a novice runs (plan windows-1.5.2, Phase 5), on a clean machine
+    # The install a novice runs, on a clean machine
     # in Windows PowerShell 5.1: no setup-uv, so the script installs uv itself.
     runs-on: windows-latest
     timeout-minutes: 20

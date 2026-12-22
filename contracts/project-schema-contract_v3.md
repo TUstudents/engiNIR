@@ -340,7 +340,8 @@ scientific content. Writers enforce, per object:
 Explicit exceptions, each already governed by its own contract rule:
 
 - `ReferenceCorrection`: replacing a dataset's single active reference correction
-  overwrites in place by design (`dataset-reference-correction-contract_v3.md`)
+  stores a new object and moves the dataset's
+  `active_reference_correction_id`; the old one stays for its ROIs (`dataset-reference-correction-contract_v3.md`)
 - `TargetAssignment`: updating the value of an existing `(roi_id, target_id)`
   pair is the documented editing model (`roi-target-contract_v3.md`)
 - prediction staging: `initialize`/`write`/`finalize`/`discard` mutate the
@@ -973,7 +974,8 @@ comparison but must not make a stored hash authoritative over that content.
 
 These are intentionally deferred:
 
-- migration from any earlier project format (Compatibility policy: none)
+- reading an earlier project format (Compatibility policy: none); `enginir-migrate`
+  converts an `enginir-1.5` project into a new file
 - multiple active reference correction variants per dataset
 - project-external object registries as a requirement
 - object-level history/version timelines

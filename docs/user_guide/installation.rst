@@ -117,7 +117,7 @@ Running tests
 .. code-block:: bash
 
    uv run pytest
-   uv run ruff check src/enginir tests docs/examples
+   uv run ruff check src/enginir tests benchmarks docs/examples
    uv run pyright src/enginir
 
 Set ``QT_QPA_PLATFORM=offscreen`` to run the viewer tests on a machine

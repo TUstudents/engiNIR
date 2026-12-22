@@ -119,7 +119,7 @@ reference corrections and ROIs with the shared functions of `enginir._workflow`
 Runtime collections include:
 
 - `project_path`, `project_meta`
-- Collections: `datasets`, `calibrations`, `rois`, `targets`, `target_assignments`, `recipes`, `signal_domains`, `sample_sets`, `model_runs`
+- Collections: `datasets`, `reference_corrections`, `rois`, `targets`, `target_assignments`, `recipes`, `signal_domains`, `sample_sets`, `model_runs`
 - `predictions`: the in-memory `PredictionResult`s of this session (newest last, at most `SESSION_PREDICTIONS` = 3, cleared on a project switch); stored `/predictions` runs are not shown
 - `roi_results`: the per-ROI prediction statistics of this session, one `RoiPredictionSummary` per model (`set_roi_results`, signal `roi_results_changed`); `PredictionView` sets them after every recompute and the ROI table shows them as read-only columns; cleared on a project switch, never stored
 - `model_registry` (in-memory fitted model objects)
@@ -255,7 +255,7 @@ ring is the `unusual` mark that `PredictionView` gives each result row from
 ```python
 {"kind": "section",            "id": "datasets",    "label": "Datasets"}
 {"kind": "dataset",            "id": "<uuid>"}
-{"kind": "calibration",        "id": "<uuid>"}
+{"kind": "reference_correction", "id": "<uuid>"}
 {"kind": "roi",                "id": "<uuid>"}
 {"kind": "target",             "id": "<uuid>"}
 {"kind": "target_assignment",  "target_id": "...", "roi_id": "..."}

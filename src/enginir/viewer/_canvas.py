@@ -372,6 +372,7 @@ class FalseColorCanvas(QWidget):
         return items
 
     def clear_grid_preview(self) -> None:
+        """Remove the preview of an ROI grid."""
         self._remove_items(self._grid_preview_items)
         self._grid_preview_items = []
 
@@ -398,6 +399,7 @@ class FalseColorCanvas(QWidget):
 
     @property
     def is_drawing_roi(self) -> bool:
+        """Whether the next drag draws an ROI."""
         return self._interaction_mode == "draw_roi"
 
     def plot_table(self) -> PlotTable | None:

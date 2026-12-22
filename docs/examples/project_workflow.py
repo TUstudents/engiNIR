@@ -14,7 +14,7 @@ cube = (2500 - 100 * np.repeat(content, 5)[:, None, None] * peak
 save_hdf5("scan.h5", cube, wavelengths)
 
 project = Project.create("tablets.h5")
-scan = project.add_dataset("scan.h5")                 # calibrated to absorbance
+scan = project.add_dataset("scan.h5")                 # converted to absorbance
 project.add_target("API content", unit="% w/w")
 for i, value in enumerate(content):
     scan.add_roi(f"tablet {i + 1}", frames=(5 * i, 5 * i + 4), rows=(0, 9),

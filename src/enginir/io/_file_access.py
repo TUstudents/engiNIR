@@ -4,7 +4,7 @@ HDF5 refuses to open a file for writing while the same process has it open
 for reading: ``OSError: Unable to synchronously open file (file is already
 open for read-only)``. The viewer reads a project in background jobs (tiles,
 spectra summaries, checks) while the window writes an edit, so without
-coordination an edit made during a read was lost (plan network-speed, P7).
+coordination an edit made during a read was lost.
 
 Every open of a project file goes through :func:`reading` or :func:`writing`:
 

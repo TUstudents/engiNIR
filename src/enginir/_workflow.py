@@ -457,7 +457,7 @@ class Project:
 
         Parameters
         ----------
-        target, recipe, model, fit_spec, **hyperparameters:
+        target, recipe, model, unit, fit_spec, **hyperparameters:
             As for :meth:`fit`; the folds, fold groups, pixel subsample and
             component rule of ``fit_spec`` are used (no DModX exclusion).
             Without a number of components the rule chooses it.
@@ -996,8 +996,7 @@ class Project:
 
         Stored objects never change in place (a save replaces them), so the
         objects are shared and only the collections are copied. On a network drive
-        this saves a whole read of the project (about 10 s for 70 MB; plan
-        project-io, I4).
+        this saves a whole read of the project (about 10 s for 70 MB).
         """
         if os.path.normcase(os.path.abspath(other.path)) != \
                 os.path.normcase(os.path.abspath(self.path)):
@@ -1236,7 +1235,7 @@ class Project:
 
     def _training_signal_domain(self, sample_set: SampleSet,
                                 unit: str | None = None) -> SignalDomainContract:
-        """The one signal domain of all training ROIs (:func:`training_signal_domain`)."""
+        """The one signal domain of all calibration ROIs (:func:`training_signal_domain`)."""
         ws = self.workspace
         return training_signal_domain(sample_set, ws.rois, ws.datasets, ws.reference_corrections,
                                       unit)
@@ -1795,7 +1794,7 @@ class Model:
         read once per session.
 
         The checks ask for them after every change; reading only this group, not the
-        per-pixel diagnostics, keeps that cheap on a network drive (plan network-speed, P2).
+        per-pixel diagnostics, keeps that cheap on a network drive.
         """
         run_id = self.record.model_run_id
         cache = self.project._cv_outputs
@@ -2482,7 +2481,7 @@ def preview_sample_set(
     The rules of :func:`resolve_sample_set` (every calibration ROI with a value,
     one wavelength axis), for a display of whether a fit is possible: it logs
     nothing, because asking is not a failed fit. The viewer asks after every
-    change (plan network-speed, P6); :func:`resolve_sample_set` logs and raises.
+    change; :func:`resolve_sample_set` logs and raises.
     """
     planned = _plan_sample_set(rois=dict(rois), target_assignments=dict(target_assignments),
                                target_id=target_id, preprocessing_recipe_id="recipe_preview",
@@ -2507,7 +2506,7 @@ def resolve_dataset(
     never registers a data file twice.
 
     ``data`` is the file's :class:`~enginir.io.SpectralData` (a header-only
-    load is enough). A registered file must still have its registered format,
+    load is enough). A registered file must still have its registered
     format, shape and (if the file states one) modality; wavelength values
     are not compared. ``dataset_id`` selects or names the dataset explicitly.
     """
@@ -2682,7 +2681,7 @@ def training_signal_domain(
     reference_corrections: Mapping[str, ReferenceCorrection],
     unit: str | None = None,
 ) -> SignalDomainContract:
-    """The one signal domain of every training ROI of ``sample_set``, in ``unit``.
+    """The one signal domain of every calibration ROI of ``sample_set``, in ``unit``.
 
     ``unit`` (``"Absorbance"``, ``"Reflectance"`` or ``"DN"``) defaults to the
     unit of the ROIs' reference corrections. Every ROI is checked: one that

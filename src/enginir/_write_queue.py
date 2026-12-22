@@ -1,4 +1,4 @@
-"""Small project edits written in order on one background thread (plan project-io, I5).
+"""Small project edits written in order on one background thread.
 
 On a network drive every write of a small edit (a target value, a sample label,
 an ROI job, a name) opens, writes and closes the project file: about 0.8 s on

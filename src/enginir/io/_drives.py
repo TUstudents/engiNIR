@@ -1,4 +1,4 @@
-"""Whether a file is on a network drive (plan project-io, I7 and I8).
+"""Whether a file is on a network drive.
 
 The local cache and the backups are only for projects on a network drive: on
 a local disk they would copy local data. Decided by the file system:

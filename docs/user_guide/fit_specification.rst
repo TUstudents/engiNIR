@@ -94,7 +94,7 @@ The rules (``fit_spec={"components": {"rule": ..., "max": ...}}``):
   scatter component that predicts nothing on its own.
 - ``f_test`` (Haaland and Thomas, 1988): the smallest number whose PRESS is not
   significantly larger than the lowest, by an F test over the independent
-  samples (fold groups) at α = 0.25. A standard in NIR reference correction software;
+  samples (fold groups) at α = 0.25. A standard in NIR calibration software;
   it does not need the standard error, which is unstable with few samples.
 - ``q2_lookahead``: as ``q2_limit``, but a component that fails is kept when the
   next one passes, so a scatter component does not stop the fit.
@@ -179,7 +179,7 @@ draws again and reports a different sample.
 
 Fitting reads the stored spectra in batches. It reads every pixel to
 compute each ROI's SHA-256 digest, then converts only the selected pixels
-and their matching reference values. A smaller sample reduces the size of
+and their matching white and dark reference pixels. A smaller sample reduces the size of
 the calibration matrix. The largest ROI must still fit in memory. Choose
 enough pixels to leave at least two in the calibration part of every fold.
 
@@ -237,7 +237,8 @@ precision:
 - the PLS model: scores, weights, loadings, coefficients, fitted values,
   VIP, R²X, R²Y, RMSEE (per ROI) (N − 1 − A), and predictions of a test set (RMSEP (per ROI))
 - SNV and the Savitzky-Golay first derivative (SIMCA drops the 7 edge
-  bands of a 15-point window, engiNIR extrapolates them)
+  bands of a 15-point window; so do engiNIR's recipes, while the transformer
+  alone extrapolates them by default)
 - Hotelling's T²Range and T²Crit, DModX (unweighted and weighted), DModXPS,
   DCrit and the modeling power
 
@@ -268,8 +269,9 @@ Differences:
      - round-robin over ROIs: the same partition on ROI means
    * - Scaling ``none``
      - offered
-     - every scaling center
+     - not offered: every scaling centers
    * - AsLS baseline correction
      - offered (Eilers' algorithm; the reference exports match it with
        λ 10000, p 0.001, 10 iterations)
-     - not offered yet
+     - offered in recipes (``asls=True``, the same algorithm); chosen in
+       scripts, not in the viewer

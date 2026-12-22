@@ -808,8 +808,8 @@ create_project("project.h5")
 
 This creates the full top-level layout and writes `project_meta` with
 `FileSchemaVersion`, `FileCreator`, `FileWriter` and the timestamps. Every
-later write updates `FileWriter` and `updated_at`. Object
-helpers replace the existing group for the same id:
+later write updates `FileWriter` and `updated_at`. The
+object writers:
 
 - `save_dataset_ref()`
 - `save_reference_correction()`
@@ -829,9 +829,10 @@ For normal work, use `enginir.Project`, which creates the bookkeeping objects
 and checks references before writing. The writers above validate each object
 on their own but not its references to other objects.
 
-Project object replacement is staged in a temporary HDF5 group and published
-only after serialization succeeds. A serialization failure therefore leaves
-the previously published object intact.
+An object is written into a temporary HDF5 group and published only after
+serialization succeeds, so a failure leaves no half-written object. Saving a
+stored id again with the same content changes nothing; other content is refused
+(labels, target values and the fields named in §3 can change, in place).
 
 Chunked prediction keeps one raw-source HDF5 handle and one project artifact
 writer session open for the duration of the chunk loop. The default image
@@ -972,7 +973,8 @@ enginir dependency.
 - `load_project_store()` is the canonical v3 read path.
 - `create_project()` creates a new file and refuses an existing one;
   `overwrite=True` replaces it.
-- Object-specific save helpers replace existing groups for the same id.
+- Object-specific save helpers never overwrite a stored object with other content;
+  a changed object needs a new id.
 - Project files do not embed full source datasets; they store dataset
   references plus persisted ROI spectra and project artifacts.
 - Project runtime model artifacts currently support reopened-project prediction

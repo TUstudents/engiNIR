@@ -17,7 +17,7 @@ Inputs must have matching non-empty shapes and finite numeric values.
      - Notes
    * - ``rmsec``
      - :math:`\sqrt{\frac{1}{n}\sum(y - \hat{y})^2}`
-     - Applied to reference correction-set predictions
+     - Applied to predictions of the calibration set
    * - ``rmsecv``
      - :math:`\sqrt{\frac{1}{n}\sum(y - \hat{y}_{cv})^2}`
      - Applied to cross-validated predictions
@@ -71,7 +71,7 @@ metrics_report
 ~~~~~~~~~~~~~~
 
 :func:`~enginir.validation.metrics_report` computes all figures of merit at once.
-Pass reference correction predictions for RMSEC/R2_cal, cross-validated predictions for
+Pass calibration predictions for RMSEC/R2_cal, cross-validated predictions for
 RMSECV/R2_cv, and independent test set predictions for RMSEP/SEP/bias/RPD/RPIQ:
 
 .. code-block:: python
@@ -198,7 +198,7 @@ group first, then compute the metrics on one value per ROI. This is how models r
 Kennard-Stone split
 -------------------
 
-Kennard-Stone selects a representative reference correction subset that spans the
+Kennard-Stone selects a representative calibration subset that spans the
 full range of spectral variation, maximizing coverage of the spectral space.
 
 .. code-block:: python

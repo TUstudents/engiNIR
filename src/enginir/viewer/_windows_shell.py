@@ -36,6 +36,7 @@ def _fail(message: str, *args: Any, error: type[Exception] = OSError,
 
     log_and_raise(message, *args, error=error, cause=cause, depth=2)
 
+
 #: The Windows taskbar groups windows by this id, not by python.exe, and shows
 #: the window icon for it (otherwise Python's icon, or none). Shortcuts carry
 #: the same id.

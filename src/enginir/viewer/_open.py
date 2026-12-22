@@ -409,7 +409,6 @@ def _load_project_store_into_viewer(
     _recent_add(project_path, "project")
 
 
-
 __all__ = [
     "ensure_app",
     "run",

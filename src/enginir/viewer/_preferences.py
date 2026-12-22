@@ -174,7 +174,6 @@ def startup_scale() -> None:
         os.environ["QT_SCALE_FACTOR"] = f"{scale:g}"
 
 
-
 def shortcut_table(shortcuts: Sequence[tuple[str, str]]) -> QTableWidget:
     """A read-only table of ``(menu item, shortcut)`` (Preferences > Keyboard and
     Help > Keyboard Shortcuts)."""
@@ -193,6 +192,7 @@ def shortcut_table(shortcuts: Sequence[tuple[str, str]]) -> QTableWidget:
             QKeySequence(keys).toString(QKeySequence.SequenceFormat.NativeText)))
     table.resizeColumnToContents(0)
     return table
+
 
 class PreferencesDialog(QDialog):
     """Edit > Preferences: pages on the left, the settings of the page on the right."""

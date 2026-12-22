@@ -39,8 +39,7 @@ follows the steps of a calibration. A tick marks a finished step, and the
    files, frames of the same scan or another scan) or detector levels.
 2. **ROIs.** Draw regions of interest on the samples, one by one or as a grid
    over a tray.
-3. **Values.** Define targets with units and enter the reference value of each
-   ROI.
+3. **Values.** Define targets with units and enter the target value of each ROI.
 4. **Model.** Preprocess with Savitzky-Golay smoothing and derivatives, SNV,
    MSC, EMSC, detrending, AsLS baseline correction and band selection, and fit
    PLS or PCR, cross-validated by ROI so that no sample's pixels are split
@@ -64,8 +63,9 @@ Every plot exports PNG, SVG and CSV.
 
 **Sound by construction.** Calibration and prediction run through one
 pipeline. Models are validated by sample, not by pixel: ROIs are the unit of
-cross-validation and of every reported metric. A scan that does not match the
-model is refused, and every predicted pixel states whether it lies inside the
+cross-validation and of every reported metric. A scan with another number
+of bands than the model is refused, another wavelength axis is reported, and
+every predicted pixel states whether it lies inside the
 model and how precise it is.
 
 **Traceable for regulated work.** One project file links data, references,
@@ -154,7 +154,7 @@ from enginir.preprocessing import SNV
 from enginir.validation import cross_validate
 
 X = load_spectra("spectra.csv").X          # (n_samples, n_bands)
-# y: reference values, samples: one label per spectrum
+# y: target values, samples: one label per spectrum
 model = make_pipeline(SNV(), PLSRegression(n_components=4))
 cv = cross_validate(model, X, y, cv="logo", groups=samples)   # cv["rmsecv"], cv["y_pred"]
 ```
@@ -173,6 +173,8 @@ Clone the repository, then:
 ```bash
 uv sync --all-extras
 uv run pytest
+uv run ruff check src/enginir tests benchmarks docs/examples
+uv run pyright src/enginir
 uv run python -m sphinx -W -E -b html docs docs/_build/html
 ```
 

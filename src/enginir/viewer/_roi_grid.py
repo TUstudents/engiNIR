@@ -1,7 +1,7 @@
 """ROI grid dialogs: a tray of equal ROIs laid out by number, size, origin and spacing.
 
 The cells come from :func:`enginir.roi_grid`, the same rule scripts
-use. :class:`RoiGridDialog` starts from the defaults of Tools > ROI Grid
+use. :class:`RoiGridDialog` starts from the defaults of ROI > ROI Grid
 Defaults (:class:`GridDefaultsDialog`); its changes apply to that grid only.
 Every change is reported through :attr:`RoiGridDialog.preview_changed`, so
 the image shows the cells while the dialog is open. Clicking a cell button
@@ -127,7 +127,7 @@ class GridGeometryForm(QWidget):
 
 
 class GridDefaultsDialog(QDialog):
-    """Tools > ROI Grid Defaults: the geometry every new ROI grid starts with."""
+    """ROI > ROI Grid Defaults: the geometry every new ROI grid starts with."""
 
     def __init__(self, values: GridDefaults, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -199,7 +199,7 @@ class RoiGridDialog(QDialog):
         select_none.clicked.connect(lambda: self._select_all(False))
         self._make_defaults = QPushButton("Make Defaults")
         self._make_defaults.setToolTip(wrap_tooltip("Use this geometry and these names for every new ROI grid "
-                                       "(Tools > ROI Grid Defaults)"))
+                                       "(ROI > ROI Grid Defaults)"))
         self._make_defaults.clicked.connect(self.make_defaults)
         select_row = QHBoxLayout()
         hint = QLabel("Click a cell to mark an empty position.")

@@ -7,7 +7,7 @@ plain dicts; this package turns those dicts into validated objects
 (:func:`hydrate_project_store`) and checks the references between them
 (:func:`validate_project_relationships`). :func:`transform_spectra_to_signal_domain`
 converts raw spectra into the signal domain of a model, identically for
-training and prediction. The normative specification is in
+calibration and prediction. The normative specification is in
 ``contracts/*_v3.md`` and ``docs/workspace_domain_model.md``.
 """
 

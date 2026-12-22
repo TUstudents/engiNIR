@@ -86,7 +86,7 @@ sees the selected bands:
 Common reasons to leave bands out: noisy detector ends, saturated or very
 strong water bands (around 1450 and 1940 nm in the NIR; offered in the
 viewer as suggestions, never applied automatically), or regions that carry
-an interference which differs between reference correction and use.
+an interference which differs between calibration and use.
 
 In the viewer, the Fit settings' **Bands** row has **Keep** and **Exclude**
 fields (``1100-1350, 1500-2300``), a **Water bands** menu, **Select on

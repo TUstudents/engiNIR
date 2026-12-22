@@ -6,7 +6,6 @@ import numpy as np
 import scipy.sparse as sp
 import scipy.sparse.linalg as spla
 from scipy.ndimage import uniform_filter1d
-from .._estimator import EnginirEstimator
 from sklearn.base import TransformerMixin
 
 from enginir._checks import (
@@ -17,6 +16,7 @@ from enginir._checks import (
     check_real,
     log_and_raise,
 )
+from enginir._estimator import EnginirEstimator
 from enginir._logging import get_logger
 
 logger = get_logger(__name__)
@@ -87,7 +87,7 @@ class AsLSBaseline(TransformerMixin, EnginirEstimator):
     """Asymmetric least-squares (AsLS) baseline correction.
 
     For every spectrum z a smooth baseline b is fitted by minimizing
-    Σ wᵢ (zᵢ − bᵢ)² + λ Σ (Δ²b)ᵢ, where Δ² is the second difference. The
+    Σ wᵢ (zᵢ − bᵢ)² + λ Σ (Δ²b)ᵢ², where Δ² is the second difference. The
     weights start at 1 and are then set from the previous baseline:
     with ``direction="up"`` (peaks point up, e.g. absorbance) wᵢ = p where
     zᵢ > bᵢ and 1 − p otherwise, so the baseline lies under the spectrum;

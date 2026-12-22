@@ -142,7 +142,7 @@ class ModelRunResult:
         ``estimator`` combined with the fitted preprocessing; predicts
         signal-domain spectra.
     sample_set_data : SampleSetData
-        Training data. For stateless recipes, ``X`` has zero columns because the
+        Calibration data. For stateless recipes, ``X`` has zero columns because the
         fit converts raw spectra in batches. Use :func:`build_sample_set`
         to load the raw spectra separately.
     pixel_y_true, pixel_y_pred : numpy.ndarray
@@ -235,7 +235,7 @@ def _plan_sample_set(
     Returns the sample set with the ids of the ROIs left out for lack of a value
     and the names of stored-selection ROIs that are prediction ROIs now, or the
     reason there is no sample set. The caller logs: a fit refuses and logs the
-    reason; a readiness display only shows it (plan network-speed, P6).
+    reason; a readiness display only shows it.
     """
     target_label = target_name or target_id
     explicit = roi_ids is not None
@@ -490,8 +490,8 @@ def fit_model_run(
     calibration), cross-validated with ROI groups, and a final model is
     fitted on all of them. A recipe without MSC/EMSC works spectrum by spectrum
     and is applied once beforehand. A recipe with MSC or EMSC runs completely
-    inside every training fold, so that their references are fitted on
-    training pixels only.
+    inside every calibration fold, so that their references are fitted on
+    calibration pixels only.
 
     Parameters
     ----------
@@ -502,7 +502,7 @@ def fit_model_run(
     datasets, reference_corrections, rois, target_assignments, recipes, signal_domains:
         Project objects by id (as in :class:`~enginir.project.ProjectWorkspace`).
     signal_domain_id:
-        Signal domain of the training spectra; its wavelengths must match
+        Signal domain of the calibration spectra; its wavelengths must match
         the sample set.
     model_type:
         ``"PLS"`` or ``"PCR"``.
@@ -637,7 +637,7 @@ def fit_model_run(
         max_fraction=spec.exclusion_max_fraction, formula=spec.exclusion_formula)
     if curve_result is not None and stats is not None:
         if spec.exclusion == "dmodx":
-            # Inside every fold, on that fold's training pixels only (contract §7.2).
+            # Inside every fold, on that fold's calibration pixels only (contract §7.2).
             coefficients = []
             for fold in fold_list:
                 stop_if_cancelled("the cross-validation")
@@ -650,7 +650,7 @@ def fit_model_run(
                                                               coefficients),
                      "cv_scheme": curve_scheme}
     elif spec.exclusion == "dmodx":
-        # Inside every fold, on that fold's training pixels only (contract §7.2).
+        # Inside every fold, on that fold's calibration pixels only (contract §7.2).
         cv_result = cross_validate(_excluding(model_with(hyperparameters), spec, roi_index),
                                    X_cv, data.y, cv=splitter, groups=cv_groups)
     else:  # without exclusion the curve's column A is the run's cross-validation
@@ -706,7 +706,7 @@ def fit_model_run(
         predictor if recipe.requires_fitting else estimator, X_cv, data.y, kept, roi_index,
         y_divisor=y_divisor, with_scores=True)
     del X_cv, roi_index
-    if on_statistics:  # the stored training scores: the pass computed them
+    if on_statistics:  # the stored calibration scores: the pass computed them
         setattr(estimator, "x_scores_" if isinstance(estimator, PLSRegression) else "scores_",
                 scores[kept] if n_excluded else scores)
     del scores, kept
@@ -866,7 +866,7 @@ def _components_request(plan: _TrainingPlan, hyperparameters: dict[str, Any], mo
     if auto and requested != "auto":
         log_and_raise("n_components must be a number or 'auto', got {!r}", requested)
     # Only GroupKFold balances by pixel count. For the other splitters,
-    # use one row per ROI and sum the sizes of the training ROIs.
+    # use one row per ROI and sum the sizes of the calibration ROIs.
     folds = LeaveOneGroupOut() if isinstance(plan.splitter, str) else plan.splitter
     if isinstance(folds, GroupKFold):
         labels = plan.cv_groups
@@ -951,7 +951,7 @@ def fold_warnings(*, roi_ids: Any, roi_index: np.ndarray, splitter: Any, X: np.n
     ``few_groups``: fewer than 7 fold groups. ``one_level_per_file``: some
     data file has at least 2 ROIs that share one target value and are held
     out in more than one fold, so held-out ROIs have ROIs of their own data
-    file in training.
+    file in the calibration part.
     """
     warnings: list[str] = []
     if n_groups < 7:
@@ -1207,7 +1207,7 @@ def _preprocessing_state_entry(predictor: Any, recipe: PreprocessingRecipe) -> d
 def _diagnostics_artifact(model: Any, wavelengths: np.ndarray) -> dict[str, Any]:
     """Arrays for the diagnostics of a saved run (model-workspace diagnostics contract).
 
-    Coefficients, loadings and training scores for every model; PLS adds the X
+    Coefficients, loadings and calibration scores for every model; PLS adds the X
     weights and Y loadings, from which VIP can be computed without a refit.
     """
     names = (("coef_", "x_loadings_", "x_weights_", "y_loadings_", "x_scores_")
@@ -1285,7 +1285,7 @@ def roi_spectrum_summaries(
     reference correction and stored references) and preprocessed pixel by pixel with
     ``recipe``; pixels without data are left out. ``signal_unit="DN"`` shows the stored raw counts of every ROI
     that has them. MSC and EMSC learn their reference here from the mean
-    spectra of ``rois`` (model fitting learns it from the training pixels).
+    spectra of ``rois`` (model fitting learns it from the calibration pixels).
     ROIs are read in small batches. For MSC and EMSC, a second pass reads
     the pixels that did not fit in the 64 MiB cache.
 
@@ -1415,7 +1415,7 @@ def _signal_domain_matrix(
     *,
     retain_raw: bool = False,
 ) -> tuple[SampleSetData, np.ndarray, str]:
-    """Draw and convert each ROI directly into its rows of the training matrix.
+    """Draw and convert each ROI directly into its rows of the calibration matrix.
 
     The SHA-256 draw needs every stored pixel, but only the chosen ones and
     their matching reference rows need converting. The low-level stateful

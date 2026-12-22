@@ -177,7 +177,7 @@ Choosing a model
 Fitting speed
 -------------
 
-A fit in a project (:meth:`enginir.Project.fit`, or **Fit** in the viewer)
+A fit in a project (:meth:`enginir.Project.fit`, or **Fit Model** in the viewer)
 with a recipe without MSC or EMSC works on sums: one pass over the pixels
 builds XᵀX per fold group, and every fold, every component count of the
 component curve and the final model are fitted from those sums. Held-out
@@ -223,7 +223,7 @@ and the fitted model. Calibration converts each ROI's raw spectra with its own
 reference correction before the recipe is applied (raw counts stay ``uint16`` until
 then). A model therefore fixes three pieces of input provenance:
 
-- the sample-set contract
+- the calibration set
 - the input contract
 - the preprocessing recipe
 

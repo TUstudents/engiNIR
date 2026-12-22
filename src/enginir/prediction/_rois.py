@@ -74,7 +74,7 @@ class RoiPrediction:
     :func:`~enginir.validation.dmodx_limit` (``None`` without projection
     data); ``default_exclusion`` the DModX level of the run's own fit
     specification (``None``: no exclusion); ``training_share_range`` the
-    10th, 50th and 90th percentile of the training ROIs' shares of pixels
+    10th, 50th and 90th percentile of the calibration ROIs' shares of pixels
     above DCrit (0.95): their typical range and median (the extremes are
     single unusual ROIs); ``intervals`` the run's prediction-interval inputs
     (``None`` without them).
@@ -325,7 +325,7 @@ def scan_roi_prediction(*, project_path: str, model_run: ModelRun, model_name: s
 
 
 def _training_diagnostics(project_path: str, model_run: ModelRun) -> dict[str, Any]:
-    """The per-ROI training diagnostics an ROI prediction uses (empty when the model has
+    """The per-ROI calibration diagnostics an ROI prediction uses (empty when the model has
     none); not the per-pixel arrays of the group, which grow with the calibration pixels."""
     return load_model_run_diagnostics(project_path, model_run.model_run_id,
                                       ("roi_share_above_dcrit", "roi_scores"))
@@ -333,7 +333,7 @@ def _training_diagnostics(project_path: str, model_run: ModelRun) -> dict[str, A
 
 def _empty_prediction(model_run: ModelRun, model_name: str, target_id: str,
                       training: Mapping[str, Any]) -> RoiPrediction:
-    """A :class:`RoiPrediction` with the model's exclusion and training shares, no pixels yet."""
+    """A :class:`RoiPrediction` with the model's exclusion and calibration shares, no pixels yet."""
     spec = model_run.fit_specification
     return RoiPrediction(
         model_run_id=model_run.model_run_id, model_name=model_name, target_id=target_id,
@@ -464,7 +464,7 @@ def _nanmean(values: np.ndarray) -> float:
 
 
 def _share_percentiles(shares: Any) -> tuple[float, float, float] | None:
-    """10th, 50th and 90th percentile of the training ROIs' share above DCrit (0.95)."""
+    """10th, 50th and 90th percentile of the calibration ROIs' share above DCrit (0.95)."""
     if shares is None or not np.size(shares):
         return None
     values = np.asarray(shares, dtype=np.float64)

@@ -161,7 +161,7 @@ v3 requires one stable high-level frame shared by all workspaces (engiNIR
 1.6):
 
 1. the menu bar, holding every action (File, Edit, View, Project, ROI, Model,
-   Predict, Tools, Help); there is no toolbar of actions
+   Predict, Help); there is no toolbar of actions
 2. the workflow strip
 3. left: the project browser (`Project`) above `Properties` of the selection
 4. center: the pages of the workspace, with no bar above them
@@ -176,7 +176,7 @@ v3 requires one stable high-level frame shared by all workspaces (engiNIR
 7. the status strip
 
 Docks keep their places: they can be resized and closed, not floated or
-moved (plan decision Q6). The window is designed for 1920 × 1080 and keeps
+moved. The window is designed for 1920 × 1080 and keeps
 every function at 1536 × 864; smaller screens use the interface scale
 (Edit > Preferences).
 
@@ -478,8 +478,7 @@ Primary content region, as two tabs:
 
 Secondary content region:
 
-- in `Dataset`: sensor frame, spectral profile, spatial profile, histogram,
-  band image (one band of the raw counts (DN))
+- in `Dataset`: sensor frame, spectral profile, spatial profile, histogram
 - in `Project ROIs`: the mean spectra of the shown ROIs and the pixel spectra
   of the selected ROI, both in the current signal unit and preprocessing
   preview, converted with each ROI's own stored references
@@ -488,7 +487,6 @@ Required visual elements:
 
 - spatial image
 - histogram
-- band image
 - sensor-frame view
 - spatial profile
 - spectral profile
@@ -963,7 +961,6 @@ Must prioritize:
 - spectral profile
 - spatial profile
 - histogram
-- band image
 
 ### Model
 
@@ -1171,7 +1168,7 @@ Additional prediction requirement:
 - prediction status must expose at least these phases:
   - `Preflight`
   - `Loading`
-  - `Reference correction` (phase `calibrating`)
+  - `Reference correction` (phase `correcting`)
   - `Preprocessing`
   - `Predicting`
   - `Writing`

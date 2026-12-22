@@ -224,7 +224,7 @@ class PlotSource(Protocol):
 class _ElidedLabel(QLabel):
     """A one-line label that ends in "…" when it is too narrow, with the whole text as tooltip.
 
-    Plot titles were cut off mid-word in narrow plot slots (review A3).
+    Plot titles were cut off mid-word in narrow plot slots.
     """
 
     def __init__(self, text: str = "", parent: QWidget | None = None) -> None:

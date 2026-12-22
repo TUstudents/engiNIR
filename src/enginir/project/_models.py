@@ -644,13 +644,13 @@ class SignalDomainContract(SerializableModel):
     signal_domain_id : str
         Stable id.
     input_format : str
-        Source format of the training data, e.g. ``"eiff"``.
+        Source format of the calibration data, e.g. ``"eiff"``.
     source_modality : str
         Measurement modality, e.g. ``"NIR"``.
     required_signal_unit : str
         ``"DN"``, ``"Reflectance"`` or ``"Absorbance"``.
     required_correction_mode : str
-        Reference correction mode of the training data.
+        Reference correction mode of the calibration data.
     requires_dark_ref, requires_white_ref : bool
         Whether prediction data need dark/white reference context; only
         allowed for ``"dark_white_reference"``.
@@ -669,7 +669,7 @@ class SignalDomainContract(SerializableModel):
     created_at : str
         ISO 8601 creation time.
     binning : int
-        The binning of the training datasets (:attr:`DatasetRecord.binning`);
+        The binning of the calibration datasets (:attr:`DatasetRecord.binning`);
         a scan is binned the same way to be predicted. Stored only when above 1
         (engiNIR 1.7.5).
     """
@@ -749,7 +749,7 @@ class SignalDomainContract(SerializableModel):
         dataset's format, modality, bands and wavelengths; the reference correction's
         mode; dark/white references required when the reference correction has any
         reference context; already corrected input allowed exactly when the
-        training data were already corrected; an ``"exact"`` band mapping, a
+        calibration data were already corrected; an ``"exact"`` band mapping, a
         wavelength tolerance of 0 and ``float32`` output.
         """
         from ._ids import new_id, now_iso
@@ -883,7 +883,7 @@ class ModelRun(SerializableModel):
     model_run_id : str
         Stable id.
     sample_set_id, signal_domain_id : str
-        Training data and their spectral domain.
+        Calibration data and their spectral domain.
     model_type : str
         ``"PLS"`` or ``"PCR"``.
     hyperparameters : dict

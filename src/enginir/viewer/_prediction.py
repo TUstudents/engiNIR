@@ -76,9 +76,6 @@ def _phase_label(phase: str) -> str:
     return _PHASE_LABELS.get(phase, phase.replace("_", " ").capitalize())
 
 
-#: Colours of predictions below and above the map's colour range.
-
-
 def shown_unit(unit: str) -> str:
     """The unit as shown in labels: "1" (dimensionless) and "" are not shown."""
     return "" if unit in ("", "1") else unit
@@ -317,7 +314,7 @@ class PredictionMapWidget(QWidget):
                                      "prediction interval, none outside the model"))
         self._layer_combo.currentIndexChanged.connect(self._on_output_changed)
         self._overlay: Any = None
-        #: Colour limits the user set (⋯ menu); ``None``: the training range of the target.
+        #: Colour limits the user set (⋯ menu); ``None``: the calibration range of the target.
         self.user_limits: tuple[float, float] | None = None
         self._shown_limits: tuple[float, float] | None = None
         # Drives pan and zoom from the plot header; the toolbar itself is not shown.
@@ -393,6 +390,7 @@ class PredictionMapWidget(QWidget):
 
     @property
     def figure(self) -> Figure:
+        """The matplotlib figure of the map."""
         return self._fig
 
     def update_data(self, payload: dict[str, Any] | None, *, empty_reason: str = "") -> None:
@@ -893,6 +891,7 @@ class PredictionMapWidget(QWidget):
                          metadata=self.plot_table_metadata())
 
     def plot_table_metadata(self) -> dict[str, Any]:
+        """What the shown map holds (layer, output, unit, limits), for the header of its CSV file."""
         payload = self._last_payload or {}
         metadata: dict[str, Any] = {"layer": self.layer, "output": self._output_name(),
                                     "target_unit": str(payload.get("target_unit", ""))}
@@ -1361,14 +1360,14 @@ class PredictionView(QWidget):
 
     @property
     def colour_limits(self) -> tuple[float, float] | None:
-        """The user's colour limits, or ``None`` for the training range."""
+        """The user's colour limits, or ``None`` for the calibration range."""
         if self._colour_mode.currentData() != "own":
             return None
         low, high = self._colour_low.value(), self._colour_high.value()
         return (low, high) if high > low else None
 
     def set_colour_limits(self, limits: tuple[float, float] | None) -> None:
-        """Set own colour limits (``None``: the training range), e.g. from the map's menu."""
+        """Set own colour limits (``None``: the calibration range), e.g. from the map's menu."""
         for widget in (self._colour_mode, self._colour_low, self._colour_high):
             widget.blockSignals(True)
         if limits is not None:
@@ -1384,7 +1383,7 @@ class PredictionView(QWidget):
     def _on_colour_mode_changed(self, *_args: Any) -> None:
         own = self._colour_mode.currentData() == "own"
         if own and not self._colour_high.value() > self._colour_low.value():
-            # Start from the training range, so the map does not jump.
+            # Start from the calibration range, so the map does not jump.
             payload = self.workspace_visual_payload() or {}
             low, high = payload.get("colour_range") or (0.0, 1.0)
             for spin, value in ((self._colour_low, low), (self._colour_high, high)):
@@ -1442,7 +1441,7 @@ class PredictionView(QWidget):
         return choices
 
     def _training_reference_correction(self, run: Any) -> str:
-        """How the model's training ROIs were calibrated, in words."""
+        """How the model's calibration ROIs were calibrated, in words."""
         state = self.project_state
         sample_set = state.sample_sets.get(run.sample_set_id)
         texts = {describe_reference_correction(state.reference_corrections[state.rois[roi_id].reference_correction_id])
@@ -1656,7 +1655,7 @@ class PredictionView(QWidget):
         return lines
 
     def _rois_waiting(self) -> str:
-        """Before ROI predictions: how many prediction ROIs wait (review A6), not "none"."""
+        """Before ROI predictions: how many prediction ROIs wait, not "none"."""
         waiting = sum(1 for roi in self.project_state.rois.values() if roi.job == "prediction")
         return ("no prediction ROI" if not waiting else
                 f"none predicted yet ({waiting} prediction ROI{'s' if waiting != 1 else ''})")
@@ -1881,7 +1880,7 @@ class PredictionView(QWidget):
         result = self._resolved_workspace_prediction()
         run = None if result is None else result.prediction_run
         # The chain is the map's, or else the (first) model of the ROI results.
-        # Before any prediction, the model a prediction would use (review A6: "Model: none"
+        # Before any prediction, the model a prediction would use ("Model: none"
         # while the project has one).
         model_run_id = (run.model_run_id if run is not None else
                         self._roi_predictions[0].model_run_id if self._roi_predictions else
@@ -2029,7 +2028,7 @@ class PredictionView(QWidget):
         return payload
 
     def _map_extras(self, model_run_id: str, dataset_id: str) -> dict[str, Any]:
-        """Colour range (the training values), ROI outlines with their means, removal limit."""
+        """Colour range (the calibration values), ROI outlines with their means, removal limit."""
         state = self.project_state
         extras: dict[str, Any] = {}
         dataset = state.datasets.get(dataset_id)

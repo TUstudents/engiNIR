@@ -1,6 +1,6 @@
 """Band proposal by forward interval PLS with nested validation (headless contract).
 
-:func:`propose_bands` prepares the training data like a fit (signal domain,
+:func:`propose_bands` prepares the calibration data like a fit (signal domain,
 pixel subsample, fold groups) and searches for band ranges on the recipe's axis
 after Savitzky-Golay: forward selection of contiguous intervals, the number
 of components of every candidate chosen by the component rule, stopped by
@@ -147,7 +147,7 @@ def _split(splitter: Any, groups: np.ndarray) -> Iterator[tuple[np.ndarray, np.n
 def _preprocessed_folds(X: np.ndarray, splits: Iterator[tuple[np.ndarray, np.ndarray]],
                         recipe: PreprocessingRecipe, wavelengths: np.ndarray,
                         signal_unit: str | None, X_all: np.ndarray | None = None) -> _Folds:
-    """Stateless recipes were applied on read. Fit MSC/EMSC once per training part."""
+    """Stateless recipes were applied on read. Fit MSC/EMSC once per calibration part."""
     if not recipe.requires_fitting:
         return _Folds([test for _train, test in splits], X, [])
     tests = []
@@ -167,7 +167,7 @@ def _preprocessed_folds(X: np.ndarray, splits: Iterator[tuple[np.ndarray, np.nda
         else:
             transformed.append(_Replay(X, steps))
         del block
-    # For inner searches the fit on all training rows is already the outer fold's fit.
+    # For inner searches the fit on all calibration rows is already the outer fold's fit.
     if X_all is None:
         X_all = apply_preprocessing_recipe(X, recipe=recipe, wavelengths=wavelengths,
                                            signal_unit=signal_unit)
@@ -199,7 +199,7 @@ def _curve_values(oof: np.ndarray, y: np.ndarray, roi_index: np.ndarray
 
 @dataclass
 class _Search:
-    """The search problem on one set of ROIs (all, or an outer training part)."""
+    """The search problem on one set of ROIs (all, or an outer calibration part)."""
 
     folds: _Folds
     y: np.ndarray
@@ -278,7 +278,7 @@ class _StatsSearch:
     stats: GramStats
     blocks: np.ndarray               # the blocks (fold groups) of this search
     rois: np.ndarray                 # ROI positions of this search
-    folds: list[tuple[np.ndarray, np.ndarray]]   # (training blocks, held-out ROI positions)
+    folds: list[tuple[np.ndarray, np.ndarray]]   # (calibration blocks, held-out ROI positions)
     n_groups: int
     model_type: str
     params: dict[str, Any]
@@ -484,7 +484,7 @@ def propose_bands(
         held_out_roi = np.empty(stats.roi_n.size)
         for train_blocks, test_rois in whole.folds:
             last = _forward(stats_search_on(train_blocks), intervals, max_steps)[-1]
-            if not last.intervals:  # no interval beat the mean: predict the training mean
+            if not last.intervals:  # no interval beat the mean: predict the calibration mean
                 held_out_roi[test_rois] = whole._mean_y(train_blocks)
                 continue
             columns = np.sort(np.concatenate([intervals[i] for i in last.intervals]))
@@ -517,7 +517,7 @@ def propose_bands(
     for i, train, test in outer.split():
         inner = _forward(search_on(train, outer.inner_spectra(i, train)), intervals, max_steps)
         last = inner[-1]
-        if not last.intervals:  # no interval beat the mean: predict the training mean
+        if not last.intervals:  # no interval beat the mean: predict the calibration mean
             held_out[test] = y[train].mean()
             continue
         columns = np.sort(np.concatenate([intervals[i] for i in last.intervals]))

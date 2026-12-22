@@ -118,7 +118,7 @@ From top to bottom:
   project and the model shown in every step.
 
 The checks and verdicts come from :meth:`enginir.Project.checks` and
-:meth:`enginir._workflow.Model.verdict`; a script sees the same.
+``Model.verdict()`` (the models of a project, :doc:`workflows`); a script sees the same.
 
 The window is made for 1920 × 1080 and keeps everything at 1536 × 864. On a
 smaller screen choose a smaller **Interface scale** in **Edit > Preferences**.
@@ -234,14 +234,14 @@ fitted with it shows "AsLS" in its name, and **Load Model Settings** keeps it.
 
 To record calibration data:
 
-1. Create or open a project (**Project > New** or **Open**). A new project
+1. Create or open a project (**File > New Project...** or **Open Project...**). A new project
    gets the ``.h5`` extension even when you type the name without it.
 2. Define the target to model with **New Target...** (a name and a unit, e.g.
-   ``API`` in ``% w/w``), or choose an existing one with **Target...**.
+   ``API`` in ``% w/w``), or choose an existing one with **Targets...**.
 3. Click **Add ROI** and drag a rectangle on the Spatial Image.
 4. Name the ROI and, optionally, enter its target value.
 
-For a tray of samples, **Add ROI grid** creates them in one go. The dialog
+For a tray of samples, **Add ROI Grid** creates them in one go. The dialog
 opens at once with the defaults from **ROI > ROI Grid Defaults** and
 lays out equal ROIs in pixels, with x along frames and y along rows:
 
@@ -325,8 +325,8 @@ and share the rows of the scan: zooming the image zooms the other two, and
 the selected row is one line through all three. The Spectral Profile is
 below. **View > Sensor Frame**, **Spatial Profile** and **Spectral Profile**
 show or hide them; each one's header maximizes it on the page (Esc
-restores). The Histogram dock belongs to the Dataset tab: on Project
-ROIs they are hidden, and they come back as you left them.
+restores). These plots and the Histogram dock belong to the Dataset tab: on
+Project ROIs they are hidden, and they come back as you left them.
 
 A project with ROIs opens on this tab. Clicking a tile selects the ROI
 everywhere; double-clicking it opens its dataset with the ROI selected.
@@ -445,7 +445,7 @@ The **Fit settings** in the Settings dock hold everything a fit needs, in
 six parts that fold to their headers (a folded part says what it holds, for
 example "all bands"): **Data** (the target, the signal unit and how many
 ROIs the model uses), **Preprocessing** (it follows changes of the Explore
-preview, but what the settings show is what the model is trained with),
+preview, but what the settings show is what the model is fitted with),
 **Bands**, **Model** (PLS or PCR and the number of components),
 **Validation** (the folds and which ROIs are held out together under
 **Hold out**: each ROI, ROIs with the same **Sample** label, or ROIs with
@@ -469,8 +469,8 @@ scan share one value but are held out in different folds. The
 model is fitted: the same number of pixels from every ROI (at most the
 smallest ROI, with a seed so the draw repeats), the scaling of X and Y, and
 leaving out outlying pixels by DModX (level, one or two rounds, at most a
-share of every ROI, unweighted or weighted as in SIMCA). The Project
-browser's inspector shows these settings for a stored model, with its
+share of every ROI, unweighted or weighted as in SIMCA). **Properties**
+in the Project dock shows these settings for a stored model, with its
 algorithm (kernel PLS or NIPALS, PCA from XᵀX or by full SVD; **Load Model Settings**
 keeps it), the excluded pixels per ROI and the flagged ROIs. The line under the target says how many ROIs the model uses, or why a fit
 cannot run yet (its tooltip counts the ROIs with a value per dataset). The model uses all ROIs with a
@@ -675,7 +675,7 @@ backup (its name has the time in UTC) and save it under the project's name. A pr
 moved data files next to the project) and copy the project back when done.
 
 The dialog asks for no signal unit: DN, reflectance and absorbance are
-chosen in Explore and in **Fit Model**. Only a file that already holds
+chosen in Explore and in the Fit settings. Only a file that already holds
 corrected values (floating point) asks what it holds, reflectance or
 absorbance.
 
@@ -741,10 +741,10 @@ what the viewer does, use :class:`enginir.Project` (:doc:`workflows`).
 Walkthrough: one model from several trays
 -----------------------------------------
 
-A typical reference correction session scans several trays of samples, with dark and
+A typical calibration session scans several trays of samples, with dark and
 white references recorded once. From an empty project to a model:
 
-1. **Create the project.** On the welcome screen choose **Create Project...** and
+1. **Create the project.** On the welcome screen choose **New Project...** and
    pick where the project file goes. The window opens on Explore with no dataset.
 2. **Add the first tray.** **Project > Add Dataset...** opens the file and
    asks for its reference correction. **Detector calibrated with dark and white
@@ -754,7 +754,7 @@ white references recorded once. From an empty project to a model:
    of saturated values, then **OK**: the dataset and its reference correction are
    stored together.
 3. **Draw the samples.** Set your tray holder once in **ROI > ROI Grid
-   Defaults** (rows, columns, ROI size, spacing). **Add ROI grid** then
+   Defaults** (rows, columns, ROI size, spacing). **Add ROI Grid** then
    shows the grid on the tray; correct the origin if the tray sits elsewhere,
    click empty positions, and **OK**. Every cell becomes an ROI named after the file and its position,
    e.g. ``tray01-B04``, with its raw pixels and reference pixels.
@@ -773,14 +773,14 @@ white references recorded once. From an empty project to a model:
    the signal unit and preprocessing chosen in Explore. An outlying spectrum
    or a misplaced cell shows up here; double-click its tile to see it on its
    tray.
-7. **Fit.** **Fit Model** shows, per tray, how many ROIs have a value. Choose
-   the signal unit, preprocessing, PLS or PCR, the number of components and
-   the validation, and **OK**. The fit uses every ROI with a value from all
+7. **Fit.** In the Model step the **Fit settings** say how many ROIs have a
+   value. Choose the signal unit, preprocessing, PLS or PCR, the number of
+   components and the validation, then **Fit Model** (F5). The fit uses every ROI with a value from all
    trays; cross-validation keeps the pixels of one sample together.
 8. **Come back later.** Opening the project shows the Project ROIs tab at
    once, without reading any tray. Values, models and predictions work even if
    the tray files are gone; a moved tray file is found again with **Locate
-   file...**, which accepts it only if its pixels match.
+   File...**, which accepts it only if its pixels match.
 
 The same session from Python is in :doc:`workflows`.
 

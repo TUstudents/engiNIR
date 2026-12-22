@@ -1,4 +1,4 @@
-"""How fast this computer reads and writes engiNIR files on a drive (plan network-speed and the project I/O review).
+"""How fast this computer reads and writes engiNIR files on a drive.
 
 No viewer and no Qt: it times what the viewer does with a scan and a project,
 so two computers, or a share and a local disk, can be compared. Run it with
@@ -53,7 +53,7 @@ import enginir
 from enginir.io import project_store as store
 
 BLOCK_FRAMES = 256
-CHUNK_BYTES = 1 << 20  # P4: chunks of whole spectra, about 1 MB
+CHUNK_BYTES = 1 << 20  # chunks of whole spectra, about 1 MB
 
 
 def _row(label: str, seconds: float, extra: str = "") -> None:
@@ -118,7 +118,7 @@ def _describe(scan: str) -> float:
 
 def check_scans(scan: str, other: str | None, probe_file: str) -> None:
     one_call = ("in one call (1.8.1)", _read_whole)
-    blocks = (f"in blocks of {BLOCK_FRAMES} frames (P1)", _read_blocks)
+    blocks = (f"in blocks of {BLOCK_FRAMES} frames", _read_blocks)
     sizes = {scan: _describe(scan)}
     if other:
         sizes[other] = _describe(other)
@@ -389,7 +389,7 @@ def check_project(project: str, other: str | None) -> None:
                  f"{mb:.0f} MB")
             seconds, batch = _timed(lambda: store.load_roi_spectra_batch(path, keys[half:]))
             mb = sum(a.nbytes for a in batch.values()) / 1e6
-            _row(f"read {len(keys) - half} ROIs' spectra, one open (P3), cold", seconds,
+            _row(f"read {len(keys) - half} ROIs' spectra, one open, cold", seconds,
                  f"{mb:.0f} MB")
             again = "from the local cache (1.8.3)" if _rois_cached(path) else "warm"
             seconds, _ = _timed(lambda: store.load_roi_spectra_batch(path, keys))
@@ -398,7 +398,7 @@ def check_project(project: str, other: str | None) -> None:
         for model_id in sorted(contents["model_runs"])[:3]:  # the small read first: cold
             seconds, _ = _timed(lambda m=model_id: store.load_model_run_artifact_refs(
                 path, m, keys=("cv_outputs",)))
-            _row(f"model {model_id[:8]}: CV outputs only (P2), cold", seconds)
+            _row(f"model {model_id[:8]}: CV outputs only, cold", seconds)
             seconds, _ = _timed(lambda m=model_id: store.load_model_run_artifact_refs(
                 path, m, keys=("cv_outputs", "diagnostics")))
             _row(f"model {model_id[:8]}: CV outputs and diagnostics (1.8.1)", seconds)
@@ -436,7 +436,7 @@ def check_project(project: str, other: str | None) -> None:
 
             options = dict(hdf5plugin.Blosc(cname="zstd", clevel=5, shuffle=hdf5plugin.Blosc.SHUFFLE))
             for label, chunks in (("h5py's own chunks (1.8.1)", True),
-                                  ("1 MB chunks of whole spectra (P4)",
+                                  ("1 MB chunks of whole spectra",
                                    _chunked(spectra.shape, spectra.dtype.itemsize))):
                 def write(chunks=chunks):
                     with h5py.File(scratch, "w") as f:

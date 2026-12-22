@@ -312,7 +312,7 @@ Many samples in one dataset (a tray) may be created as a grid:
   kept in the user settings; built in: 5 columns x 1 row, ROI 180 x 110,
   origin 150, 64, spacing 214, 10); changes in the grid dialog apply to that
   grid only, unless the user makes them the defaults from the dialog
-  (`Make defaults`)
+  (`Make Defaults`)
 - on a dataset shown flipped (`project-dataset-attachment`, Display
   orientation), the grid covers the same pixels but counts its rows and
   columns as shown: `A1` is the cell at the operator's top-left
@@ -510,7 +510,7 @@ Minimum expectation:
 v3 note:
 
 - a single `@y_value` stored on an ROI is not a target representation; the
-  project reader rejects ROI groups that carry one
+  project reader ignores it with a warning, like any other extra field
 
 ## Required UI behavior
 

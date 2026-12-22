@@ -17,8 +17,8 @@ All loaders return a :class:`~enginir.io.SpectralData` named tuple::
    data.meta         # format-specific metadata dict
 
 For point spectra ``X`` has shape ``(n_samples, n_wavelengths)``.
-For image formats ``X`` has shape ``(rows, cols, n_wavelengths)`` (ENVI) or
-``(n_frames, height, n_wavelengths)`` (EIFF) — see :ref:`image-cubes`.
+For image formats ``X`` has shape ``(lines, samples, n_wavelengths)`` (ENVI) or
+``(n_frames, height, n_wavelengths)`` (EIFF, HDF5): see :ref:`image-cubes`.
 
 ``load_spectra`` returns the axis in the file's unit: nm for the imaging
 formats, often wavenumbers (``meta["x_units"] == "cm-1"``) for JCAMP-DX, SPA
@@ -170,27 +170,11 @@ A project file (HDF5, format ``enginir-1.7``) records a whole analysis:
 
 See :doc:`/hdf5_format` for the schema overview and object layout.
 
-Projects from engiNIR 1.5 and 1.6
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Writing the objects one by one
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-engiNIR 1.7 reads only its own format, ``enginir-1.7``. A project written by
-engiNIR 1.5.1 to 1.6.1 (format ``enginir-1.5``) is refused when you open it;
-the message names the command that converts it into a new file:
-
-.. code-block:: bash
-
-   enginir-migrate "tablets.h5" "tablets (enginir-1.7).h5"
-
-or, from Python, :func:`enginir.io.migrate_project`. The conversion renames
-the stored names of the reference correction, which said "calibration" in
-``enginir-1.5`` (``calibrations/`` becomes ``reference_corrections/``,
-``calibration_id`` becomes ``reference_correction_id``, and so on; the table
-is in :doc:`/hdf5_format`). Nothing else changes: every dataset, ROI, value,
-model and id is kept, and the converted model predicts exactly as before.
-The original file is never changed. Keep the new file in the same folder,
-so that its data files are found next to it.
-
-Projects written before engiNIR 1.5 cannot be converted; create them again.
+:class:`enginir.Project` is the normal way to write a project (:doc:`workflows`). The
+writers below it take plain dicts, for tools that keep their own bookkeeping:
 
 .. code-block:: python
 
@@ -361,3 +345,25 @@ location in the file (for example ``/rois/roi_1``).
 The services below :class:`~enginir.Project` live in :mod:`enginir.modeling`
 and :mod:`enginir.prediction`; see :doc:`/api/modeling` and
 :doc:`/api/prediction`.
+
+Projects from engiNIR 1.5 and 1.6
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+engiNIR 1.7 reads only its own format, ``enginir-1.7``. A project written by
+engiNIR 1.5.1 to 1.6.1 (format ``enginir-1.5``) is refused when you open it;
+the message names the command that converts it into a new file:
+
+.. code-block:: bash
+
+   enginir-migrate "tablets.h5" "tablets (enginir-1.7).h5"
+
+or, from Python, :func:`enginir.io.migrate_project`. The conversion renames
+the stored names of the reference correction, which said "calibration" in
+``enginir-1.5`` (``calibrations/`` becomes ``reference_corrections/``,
+``calibration_id`` becomes ``reference_correction_id``, and so on; the table
+is in :doc:`/hdf5_format`). Nothing else changes: every dataset, ROI, value,
+model and id is kept, and the converted model predicts exactly as before.
+The original file is never changed. Keep the new file in the same folder,
+so that its data files are found next to it.
+
+Projects written before engiNIR 1.5 cannot be converted; create them again.

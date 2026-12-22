@@ -2,16 +2,16 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 import numpy as np
-from .._estimator import EnginirEstimator
 from sklearn.base import RegressorMixin
 from sklearn.decomposition import PCA
 from sklearn.linear_model import LinearRegression
 from sklearn.utils.validation import check_is_fitted
 
-from dataclasses import dataclass
-
 from enginir._checks import as_float_matrix, check_n_features, log_and_raise
+from enginir._estimator import EnginirEstimator
 from enginir._logging import get_logger
 
 from ._common import (
@@ -63,7 +63,7 @@ class GramPCA:
 
 @dataclass
 class ScoreRegression:
-    """The least-squares regression of y on the training scores (``coef_``, ``intercept_``)."""
+    """The least-squares regression of y on the calibration scores (``coef_``, ``intercept_``)."""
 
     coef_: np.ndarray
     intercept_: float | np.ndarray
@@ -107,14 +107,14 @@ class PCR(RegressorMixin, EnginirEstimator):
     x_mean_, x_std_ : numpy.ndarray, shape (n_wavelengths,)
         Centring and divisor applied before the PCA. For centring only both
         are neutral (zeros and ones): the PCA centres the spectra itself.
-    pca_ : sklearn.decomposition.PCA
-        Fitted PCA of the (scaled) spectra.
-    reg_ : sklearn.linear_model.LinearRegression
+    pca_ : GramPCA or sklearn.decomposition.PCA
+        Fitted PCA of the (scaled) spectra; a ``GramPCA`` after ``gram``.
+    reg_ : ScoreRegression or sklearn.linear_model.LinearRegression
         Fitted regression of the targets on the PCA scores.
     loadings_ : numpy.ndarray, shape (n_wavelengths, n_components)
         PCA loadings, ``pca_.components_.T``.
     scores_ : numpy.ndarray, shape (n_samples, n_components)
-        PCA scores of the training spectra.
+        PCA scores of the calibration spectra.
     explained_variance_ratio_ : numpy.ndarray, shape (n_components,)
         Fraction of the (scaled) spectral variance explained by each component.
     algorithm_ : str
@@ -232,7 +232,7 @@ class PCR(RegressorMixin, EnginirEstimator):
 
         ``blocks`` selects the blocks (default all), ``columns`` the bands
         (default all). ``auto`` fits ``gram`` here (no rows for an SVD); a
-        model run decides the guard once on the whole set. The training
+        model run decides the guard once on the whole set. The calibration
         scores are not computed: ``scores_`` is not set.
         """
         if self._algorithm() == "svd":
@@ -279,7 +279,7 @@ class PCR(RegressorMixin, EnginirEstimator):
         self.algorithm_ = "gram"
 
     def _scores(self, X: np.ndarray) -> np.ndarray:
-        """Training scores in float64, chunk by chunk (no full working copy of X)."""
+        """Calibration scores in float64, chunk by chunk (no full working copy of X)."""
         components = np.asarray(self.pca_.components_, dtype=np.float64)
         mean = np.asarray(self.pca_.mean_, dtype=np.float64)
         scores = np.empty((X.shape[0], components.shape[0]))
@@ -330,7 +330,7 @@ class PCR(RegressorMixin, EnginirEstimator):
     def predict_components(self, X: np.ndarray, n_components: int | None = None) -> np.ndarray:
         """Predictions of the models with 1, 2, ... ``n_components`` components, from this fit.
 
-        The training PCA scores are centred and orthogonal, so the regression
+        The calibration PCA scores are centred and orthogonal, so the regression
         on the first *a* scores has the first *a* coefficients of the full
         regression: every smaller model's predictions come from one fit.
 

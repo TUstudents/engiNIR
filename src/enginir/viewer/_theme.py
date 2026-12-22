@@ -121,15 +121,6 @@ HEAT_STOPS = ("#1a0f12", "#5c1a1b", ICON_BANDS[4], ICON_BANDS[3], ICON_BANDS[2],
 #: on dark backgrounds and without its yellow end on white.
 VALUE_RANGE = {True: (0.12, 1.0), False: (0.0, 0.88)}
 
-#: Backwards-compatible view of the tokens under the keys of engiNIR 1.5.
-_SURFACE_COLORS = {
-    dark: {**tokens, "surface": tokens["panel"], "surface_alt": tokens["header"],
-           "surface_hover": tokens["hover"], "surface_pressed": tokens["pressed"],
-           "muted": tokens["text_secondary"], "accent_active": tokens["accent_hover"],
-           "progress": tokens["accent"]}
-    for dark, tokens in TOKENS.items()
-}
-
 
 def _plot_colors(dark: bool) -> dict[str, str]:
     tokens = TOKENS[dark]

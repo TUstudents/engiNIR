@@ -48,7 +48,7 @@ Guidelines and evidence
    * - Performance characteristics
      - ICH Q2(R2), USP <1119>, FDA guidance on NIR analytical procedures
      - RMSEE, RMSECV, bias, R², Q² and RPD per ROI; RMSEP and bias on
-       independent prediction ROIs with reference values
+       independent prediction ROIs with target values
    * - Detection of samples outside the calibration
      - USP <1039>, FDA PAT guidance
      - Hotelling's T² and DModX with limits for the calibration; DModXPS and

@@ -40,7 +40,7 @@ from __future__ import annotations
 import datetime as dt
 import os
 import uuid
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import lru_cache
@@ -390,10 +390,12 @@ def save_target_assignments(
     removed:
         ``(target_id, roi_id)`` per value to delete; a value that does not
         exist is skipped.
+    compression:
+        HDF5 compression of array values.
 
     Every value is validated before anything is written. On a network drive each
     open of the file costs about 0.8 s, so a pasted column of values is one open,
-    not one per value (plan project-io, I3).
+    not one per value.
     """
     items = [(str(target_id), str(roi_id), payload) for target_id, roi_id, payload in assignments]
     gone = [(str(target_id), str(roi_id)) for target_id, roi_id in removed]
@@ -1628,7 +1630,7 @@ def _validate_payload(label: str, location: str, payload: dict[str, Any],
 
 @contextmanager
 def _read_file(path: PathLike) -> Iterator[h5py.File]:
-    """Open a project file read-only, sharing it with other reads of this process (P7)."""
+    """Open a project file read-only, sharing it with other reads of this process."""
     with _file_access.reading(path), h5py.File(path, "r") as f:
         yield f
 
@@ -1643,8 +1645,8 @@ def _open_project(path: PathLike, *, writable: bool = False) -> Iterator[h5py.Fi
     writing while the process reads it.
     """
     if writable and not _file_access.writing_here(path):  # a nested write: done by the outer one
-        wait_for_queued_writes(path)  # nothing overtakes a queued small edit (I5)
-        _backups.back_up_before_write(path)  # a session's first write to a network project (I8)
+        wait_for_queued_writes(path)  # nothing overtakes a queued small edit
+        _backups.back_up_before_write(path)  # a session's first write to a network project
     access = _file_access.writing(path) if writable else _file_access.reading(path)
     with access, h5py.File(path, "r+" if writable else "r") as f:
         _check_project_file(f, path)
@@ -1659,7 +1661,7 @@ def _read_metadata(path: PathLike) -> Iterator[h5py.File]:
     """Open a project read-only through a cache of 64 KB blocks, for reading its objects.
 
     About 50 reads instead of about a thousand small ones, which on a network drive
-    each cost a round trip (plan project-io, I2). Not for ROI pixels or other large
+    each cost a round trip. Not for ROI pixels or other large
     arrays: they are read with HDF5's own driver (:func:`_read_file`).
     """
     if _file_access.writing_here(path):
@@ -1669,7 +1671,7 @@ def _read_metadata(path: PathLike) -> Iterator[h5py.File]:
         with _open_project(path) as f:
             yield f
         return
-    wait_for_queued_writes(path)  # the objects include every queued small edit (I5)
+    wait_for_queued_writes(path)  # the objects include every queued small edit
     with _file_access.reading(path):
         cache = _block_cache.BlockCacheFile(path)
         try:
@@ -1726,7 +1728,6 @@ def _save_object(
     *,
     mutable_fields: frozenset[str] = frozenset(),
     child_members: frozenset[str] = frozenset(),
-    same_content: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
 ) -> None:
     """Validate ``payload`` and write it to ``/{collection}/{object_id}``.
 
@@ -1736,8 +1737,7 @@ def _save_object(
     Re-saving identical content is a no-op; only ``mutable_fields`` (scalar
     labels) may change, and are updated in place. ``child_members`` are
     written by other functions (e.g. a dataset's reference corrections) and are
-    neither compared nor touched. ``same_content`` reduces both sides before
-    the comparison, for values that have several stored forms.
+    neither compared nor touched.
     """
     if label != "PreprocessingRecipe":  # validated by its writer
         _validate_payload(label, f"/{collection}/{object_id}", payload,
@@ -1758,9 +1758,8 @@ def _save_object(
                       if key not in child_members}
             fixed = set(stored) | set(payload)
             fixed -= mutable_fields
-            reduce = same_content or (lambda values: values)
-            if not values_equal(reduce({k: stored.get(k) for k in fixed}),
-                                reduce({k: payload.get(k) for k in fixed})):
+            if not values_equal({k: stored.get(k) for k in fixed},
+                                {k: payload.get(k) for k in fixed}):
                 log_and_raise(
                     "Refusing to overwrite {} '{}' with different content; stable ids are "
                     "immutable, use a new id",
@@ -1918,16 +1917,19 @@ def _now_iso() -> str:
 
 __all__ = [
     "FILE_SCHEMA_VERSION",
-    "has_project_meta",
     "PROJECT_TOP_LEVEL_GROUPS",
     "PredictionArtifactWriter",
     "as_roi_storage_array",
+    "compact_project",
     "copy_project_objects",
     "create_project",
     "discard_prediction_run_artifacts",
     "discard_staged_predictions",
-    "has_prediction_run",
+    "file_writer_label",
     "finalize_prediction_run_artifacts",
+    "format_refusal",
+    "has_prediction_run",
+    "has_project_meta",
     "initialize_prediction_run_artifacts",
     "is_project_file",
     "iter_roi_reference_spectra",
@@ -1937,26 +1939,34 @@ __all__ = [
     "load_prediction_run_artifact_refs",
     "load_prediction_spatial_map_preview",
     "load_project_store",
+    "load_roi_band_images",
     "load_roi_spectra",
     "load_roi_spectra_batch",
     "load_roi_spectra_dtypes",
     "load_roi_spectra_matrix",
     "open_prediction_run_artifact_writer",
     "relocate_dataset_ref",
-    "set_dataset_wavelengths",
+    "remove_dataset",
     "remove_roi_from_project",
     "remove_target_assignment",
-    "load_roi_band_images",
-    "save_reference_correction",
+    "retire_model_run",
+    "save_dataset_label",
+    "save_dataset_orientation",
     "save_dataset_ref",
     "save_model_run",
+    "save_model_run_name",
     "save_prediction_run",
     "save_preprocessing_recipe",
-    "save_roi_sample",
+    "save_reference_correction",
     "save_roi_job",
+    "save_roi_jobs",
+    "save_roi_sample",
+    "save_roi_samples",
     "save_sample_set",
     "save_signal_domain_contract",
     "save_target_assignment",
+    "save_target_assignments",
     "save_target_definition",
     "save_training_roi",
+    "set_dataset_wavelengths",
 ]

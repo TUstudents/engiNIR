@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import numpy as np
-from .._estimator import EnginirEstimator
 from sklearn.base import RegressorMixin
 from sklearn.cross_decomposition import PLSRegression as _SklearnPLSRegression
 from sklearn.utils.validation import check_is_fitted
 
 from enginir._checks import as_float_matrix, check_n_features, log_and_raise
+from enginir._estimator import EnginirEstimator
 from enginir._logging import get_logger
 
 from ._common import (
@@ -79,14 +79,14 @@ class PLSRegression(RegressorMixin, EnginirEstimator):
     y_loadings_ : numpy.ndarray, shape (n_targets, n_components)
         Y loadings ``Q``.
     x_scores_ : numpy.ndarray, shape (n_samples, n_components)
-        Training X scores ``T``.
+        Calibration X scores ``T``.
     y_scores_ : numpy.ndarray, shape (n_samples, n_components)
-        Training Y scores ``U``.
+        Calibration Y scores ``U``.
     x_rotations_ : numpy.ndarray, shape (n_wavelengths, n_components)
         Projection ``W (P^T W)^-1`` that maps scaled spectra to scores, used
         by :meth:`transform`.
     x_score_ss_ : numpy.ndarray, shape (n_components,)
-        Sum of squares of every column of the training X scores, ``t_a^T t_a``.
+        Sum of squares of every column of the calibration X scores, ``t_a^T t_a``.
     n_features_in_ : int
         Number of wavelengths seen during :meth:`fit`.
 
@@ -205,7 +205,7 @@ class PLSRegression(RegressorMixin, EnginirEstimator):
 
         ``blocks`` selects the blocks to fit on (default all), e.g. the
         calibration part of a fold; ``columns`` the bands (default all, e.g.
-        a candidate of the band proposal). The training scores are not computed
+        a candidate of the band proposal). The calibration scores are not computed
         (no rows are seen): ``x_scores_`` and ``y_scores_`` are not set,
         ``x_score_ss_`` is.
         """
@@ -236,7 +236,7 @@ class PLSRegression(RegressorMixin, EnginirEstimator):
         self.n_features_in_ = int(factors.x_mean.shape[0])
 
     def _y_scores(self, y: np.ndarray) -> np.ndarray:
-        """Training Y scores U as scikit-learn's NIPALS defines them (regression mode)."""
+        """Calibration Y scores U as scikit-learn's NIPALS defines them (regression mode)."""
         ys = (np.asarray(y, dtype=np.float64).reshape(len(y), -1) - self.y_mean_) / self.y_std_
         t, q = np.asarray(self.x_scores_), np.asarray(self.y_loadings_)
         u = np.zeros_like(t)

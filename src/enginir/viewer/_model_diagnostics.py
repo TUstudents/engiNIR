@@ -367,7 +367,7 @@ def _render_scores(fig: Figure, payload: Any, colors: Mapping[str, str]
     ax.axhline(0.0, color=GUIDE_COLOR, linewidth=0.6, linestyle="--")
     ax.axvline(0.0, color=GUIDE_COLOR, linewidth=0.6, linestyle="--")
     variances = payload.get("score_variances")
-    if variances is not None:  # Hotelling T² ellipses of the training pixels (§7.5)
+    if variances is not None:  # Hotelling T² ellipses of the calibration pixels (§7.5)
         angle = np.linspace(0.0, 2.0 * np.pi, 200)
         for key, style, level in (("t2_crit_2_095", ":", 95), ("t2_crit_2_099", "--", 99)):
             limit = payload.get(key)
@@ -813,7 +813,7 @@ def _table_selectivity(payload: Any) -> PlotTable:
 
 #: Share of the pixels the distance histograms show bin by bin; the rest is one overflow bar.
 _SHOWN_QUANTILE = 99.5
-#: The share of training pixels expected above the limit in use (0.95: 5 %).
+#: The share of calibration pixels expected above the limit in use (0.95: 5 %).
 _EXPECTED_ABOVE = 1.0 - LIMIT_LEVEL
 
 

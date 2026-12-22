@@ -21,7 +21,6 @@ logger = get_logger(__name__)
 _EPS = 1e-10
 
 
-
 def _as_float64_matrix(value: Any, name: str) -> np.ndarray:
     return as_float_matrix(value, name).astype(np.float64, copy=False)
 
@@ -284,7 +283,7 @@ def dmodx(residuals: np.ndarray, n_components: int, *, centred: bool = True,
     Parameters
     ----------
     residuals:
-        X residuals of the training observations after *A* components, in
+        X residuals of the calibration observations after *A* components, in
         the scaled units of the model, shape ``(N, K)``.
     n_components:
         Number of components *A*.

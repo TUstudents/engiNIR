@@ -8,7 +8,6 @@ correct each spectrum against a reference spectrum learned in ``fit``.
 from __future__ import annotations
 
 import numpy as np
-from .._estimator import EnginirEstimator
 from sklearn.base import TransformerMixin
 from sklearn.utils.validation import check_is_fitted
 
@@ -20,6 +19,7 @@ from enginir._checks import (
     check_n_features,
     log_and_raise,
 )
+from enginir._estimator import EnginirEstimator
 from enginir._logging import get_logger
 
 logger = get_logger(__name__)
@@ -133,13 +133,13 @@ class MSC(TransformerMixin, EnginirEstimator):
 
     Each spectrum ``x`` is regressed on a reference spectrum ``r`` by ordinary
     least squares, ``x = a + b r + e``, and replaced by ``(x - a) / b``. The
-    reference is the mean training spectrum unless one is supplied.
+    reference is the mean calibration spectrum unless one is supplied.
 
     Parameters
     ----------
     reference:
         Optional reference spectrum, shape ``(n_wavelengths,)``. If ``None``
-        (default), the mean of the training spectra is used.
+        (default), the mean of the calibration spectra is used.
 
     Attributes
     ----------
@@ -169,7 +169,7 @@ class MSC(TransformerMixin, EnginirEstimator):
         Parameters
         ----------
         X:
-            Training spectra, shape ``(n_samples, n_wavelengths)``.
+            Calibration spectra, shape ``(n_samples, n_wavelengths)``.
         y:
             Ignored.
 
@@ -238,7 +238,7 @@ class EMSC(TransformerMixin, EnginirEstimator):
     ----------
     method:
         How to estimate the reference spectrum when ``reference`` is ``None``:
-        ``"mean"`` (default) or ``"median"`` of the training spectra.
+        ``"mean"`` (default) or ``"median"`` of the calibration spectra.
     order:
         Polynomial baseline degree ``d``. ``0`` fits a constant offset, ``1``
         adds a linear slope, ``2`` (default) adds curvature.
@@ -311,7 +311,7 @@ class EMSC(TransformerMixin, EnginirEstimator):
         Parameters
         ----------
         X:
-            Training spectra, shape ``(n_samples, n_wavelengths)``.
+            Calibration spectra, shape ``(n_samples, n_wavelengths)``.
         y:
             Ignored.
         """

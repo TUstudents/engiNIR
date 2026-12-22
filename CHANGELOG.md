@@ -48,6 +48,12 @@ Bugs found in a review of the whole repository. No change of the file format
   (`values.constant`) and refused before the fit, which ended in "VIP is
   undefined".
 
+### Documentation
+
+- The user guide says "calibration" again where it had wrongly said "reference
+  correction", and the viewer walkthrough and the SIMCA comparison describe the
+  current version. The contracts no longer name a removed panel and menu.
+
 ## 1.9.6 (2026-12-22)
 
 One viewer bug that could lead to models fitted without the preprocessing shown

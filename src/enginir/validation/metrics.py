@@ -82,7 +82,7 @@ def _ratio_to_rmse(spread: float, true: np.ndarray, pred: np.ndarray, label: str
 
 
 def rmsec(y_true: np.ndarray, y_pred: np.ndarray) -> float:
-    """Root mean square error of calibration (predictions on the training samples)."""
+    """Root mean square error of calibration (predictions on the calibration samples)."""
     return _rmse(*_validated_pair(y_true, y_pred))
 
 

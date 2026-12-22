@@ -80,12 +80,12 @@ def cross_validate(
 ) -> dict[str, Any]:
     """Return out-of-fold predictions and figures of merit of ``estimator``.
 
-    Each fold fits a fresh clone of ``estimator`` on the training part and
+    Each fold fits a fresh clone of ``estimator`` on the calibration part and
     predicts the held-out part, so every sample is predicted exactly once by a
     model that did not see it. Preprocessing that learns from data (MSC, EMSC,
     scaling) must be part of ``estimator`` (e.g. a
     :class:`sklearn.pipeline.Pipeline`) to avoid leaking test information into
-    training.
+    the fit.
 
     Parameters
     ----------
@@ -110,21 +110,21 @@ def cross_validate(
         * ``"loo"``: leave-one-sample-out (ignores ``groups`` with a warning).
         * a splitter object with ``split`` and ``get_n_splits``, e.g.
           :class:`RoundRobinGroups`. Each fold must give disjoint, nonempty
-          training and test sets as 1-D arrays of integer row indices.
+          calibration and test sets as 1-D arrays of integer row indices.
           The test sets must hold every sample exactly once and keep each
           group together.
     groups:
         Group label of every sample, shape ``(n_samples,)``. Samples of one
         group (e.g. pixels of one ROI or replicate spectra of one physical
-        sample) never appear in both the training and the test part of a fold.
+        sample) never appear in both the calibration and the test part of a fold.
         An estimator with ``uses_sample_index = True`` also gets the indices
-        of its training samples, as ``fit(X, y, sample_index=...)``.
+        of its calibration samples, as ``fit(X, y, sample_index=...)``.
     scoring:
         Regression metrics to compute, any of ``"rmsecv"``, ``"r2"``,
         ``"rpd"`` and ``"rpiq"`` (see :mod:`enginir.validation.metrics`).
         Default: all of them. Ignored for classifiers.
     return_train_score:
-        If ``True``, also report per-fold training and test errors
+        If ``True``, also report per-fold calibration and test errors
         (regression only).
     random_state:
         Seed for shuffling the samples in ungrouped k-fold splitting.
@@ -171,10 +171,10 @@ def cross_validate(
     split_groups = None if cv == "loo" else groups_array
     # An estimator that needs to know which samples it is trained on (e.g.
     # the DModX pixel exclusion, which caps the exclusion per ROI) declares
-    # ``uses_sample_index``; it gets the indices of the training part only.
+    # ``uses_sample_index``; it gets the indices of the calibration part only.
     pass_index = bool(getattr(estimator, "uses_sample_index", False))
     # The splits first, so a splitter that is no partition is refused before any fold is
-    # fitted; a training part that is the sorted rest of its test part is not kept (it is
+    # fitted; a calibration part that is the sorted rest of its test part is not kept (it is
     # rebuilt per fold), so leave-one-group-out over many ROIs holds n indices, not n per fold.
     splits = _compact_splits(splitter.split(X, y, split_groups), X.shape[0])
     _require_partition(np.concatenate([test for _train, test in splits]) if splits

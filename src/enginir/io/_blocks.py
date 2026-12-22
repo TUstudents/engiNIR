@@ -5,7 +5,7 @@ other h5py call of the process waits, whatever file it reads. On a slow
 network drive (1-2 MB/s) a scan or a ROI's pixels read in one call kept the
 window's other reads and saves waiting for the whole read (6 s for a 7 MB ROI,
 a minute for a scan). Read in blocks of about :data:`BLOCK_BYTES`, a wait is
-about one block (plan network-speed, P1 for scans and P8 for ROIs).
+about one block.
 """
 # pyright: reportIndexIssue=false
 # h5py's stubs do not describe Dataset item access.

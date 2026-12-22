@@ -55,6 +55,7 @@ def __getattr__(name: str) -> Any:
 def __dir__() -> list[str]:
     return sorted({*globals(), *_LAZY})
 
+
 try:
     __version__ = _metadata_version("enginir")
 except PackageNotFoundError:  # running from a source tree that was never installed

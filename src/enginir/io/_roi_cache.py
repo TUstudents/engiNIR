@@ -1,4 +1,4 @@
-"""Local copies of a network project's ROI pixels (plan project-io, I7).
+"""Local copies of a network project's ROI pixels.
 
 ``load_roi_spectra_batch``, ``load_roi_spectra_matrix`` and
 ``load_roi_band_images`` read a ROI's stored pixels from here when the project

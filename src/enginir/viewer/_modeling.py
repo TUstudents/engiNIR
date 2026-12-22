@@ -84,7 +84,7 @@ def _finite_float_from_text(text: str) -> float | None:
 
 
 class NewROIDialog(QDialog):
-    """Dialog for naming a new training ROI and optionally assigning one target value."""
+    """Dialog for naming a new calibration ROI and optionally assigning one target value."""
 
     def __init__(
         self,
@@ -1023,17 +1023,7 @@ class FitModelRunDialog(QDialog):
 
     def set_recipe(self, recipe: PreprocessingRecipe) -> None:
         """Choose a preprocessing (for scripts and tests)."""
-        self._filter_combo.setCurrentIndex(max(0, self._filter_combo.findData(recipe.filter)))
-        self._window_spin.setValue(recipe.sg_window)
-        self._poly_spin.setValue(recipe.sg_polyorder)
-        for box, value in ((self._snv, recipe.snv), (self._msc, recipe.msc),
-                           (self._emsc, recipe.emsc), (self._detrend, recipe.detrend)):
-            box.setChecked(value)
-        self._detrend_order.setValue(recipe.detrend_order)
-        self._keep_edit.setText(format_ranges(recipe.bands_keep))
-        self._exclude_edit.setText(format_ranges(recipe.bands_exclude))
-        self._kept_recipe = recipe
-        self._show_kept_recipe()
+        self.apply_recipe(recipe)
 
     @property
     def model_type(self) -> str:
@@ -1102,7 +1092,7 @@ class FitModelRunDialog(QDialog):
 
 
 def _component_payload(model_run: ModelRun, artifact: dict[str, Any]) -> dict[str, Any]:
-    """Curve, loadings of the first components, CoeffCS and training distances (§7.4, §7.5).
+    """Curve, loadings of the first components, CoeffCS and calibration distances (§7.4, §7.5).
 
     Presentation only: every value comes from the stored run.
     """
@@ -2364,7 +2354,7 @@ class ModelingView(QWidget):
     def _invalidate_diagnostics_payload(self) -> None:
         """Build the payload again (ROI names, sample labels) from the results already read:
         an ROI or sample-set change leaves a stored model's results as they are, and reading
-        them again costs seconds on a network drive (plan network-speed, P2)."""
+        them again costs seconds on a network drive."""
         self._cached_workspace_diagnostics_token = None
         self._cached_workspace_diagnostics_payload = None
 
@@ -2517,7 +2507,7 @@ class ModelingView(QWidget):
             self._update_fit_changed_mark()
 
         # The model's per-pixel diagnostics take seconds to write on a network drive: in a
-        # job behind a progress window (plan network-speed, P4).
+        # job behind a progress window.
         state.write_in_background(window=self.window(), text="Saving the model in the project…",
                                   write=write, on_done=stored,
                                   on_error=lambda message: self._on_job_error("Fit model failed",

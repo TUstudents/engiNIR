@@ -1,9 +1,9 @@
-"""Component curve and training diagnostics (sample-set-model-run contract §5, §7.4, §7.5).
+"""Component curve and calibration diagnostics (sample-set-model-run contract §5, §7.4, §7.5).
 
 The component curve shows, for 1 … A_max components, how cross-validated
 prediction (RMSECV, Q²) and fit (R²Y, R²X) change; the rules of
 :func:`enginir.validation.choose_components` pick a number from it. The
-training diagnostics project every drawn pixel onto the final model: T², the
+calibration diagnostics project every drawn pixel onto the final model: T², the
 distance to the model (DModX) and their limits.
 """
 
@@ -132,7 +132,7 @@ def _roi_means(values: np.ndarray, roi_index: np.ndarray, n_rois: int) -> np.nda
 
 
 def rank_limit(n_rows: list[int], n_variables: int) -> int:
-    """The largest number of components every training set can fit: min(n - 1, K)."""
+    """The largest number of components every calibration set can fit: min(n - 1, K)."""
     if min(n_rows) < 2:
         log_and_raise("The calibration part of every fold needs at least 2 pixels")
     return min(min(n_rows) - 1, n_variables)

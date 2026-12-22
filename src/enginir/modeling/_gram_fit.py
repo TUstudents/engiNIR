@@ -5,7 +5,7 @@ model, :func:`enginir.modeling.fit_model_run` builds one
 :class:`~enginir.models._gram.GramStats` with a block per fold group (folds
 never split one) and works on it:
 
-- every fold's model is fitted on the sum of its training blocks;
+- every fold's model is fitted on the sum of its calibration blocks;
 - held-out ROI predictions are the predictions of the ROI mean spectra (the
   model is linear in the preprocessed spectrum, contract §5), so the
   component curve needs no pass over the pixels;

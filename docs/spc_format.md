@@ -54,7 +54,7 @@ All multi-byte integers are **little-endian** unless stated otherwise.
 | 248    | 4    | u32 LE  | flogoff  | Byte offset to log block; 0 = no log |
 | 252    | 4    | u32 LE  | fmods    | File modification flags |
 | 256    | 1    | u8      | fprocs   | Processing code |
-| 257    | 1    | u8      | flevel   | Reference correction level |
+| 257    | 1    | u8      | flevel   | Calibration plug-in level |
 | 258    | 2    | u16 LE  | fsampin  | Sub-method sample injection number |
 | 260    | 4    | f32 LE  | ffactor  | Floating-point scaling factor |
 | 264    | 48   | char[]  | fmethod  | Method/program file name |

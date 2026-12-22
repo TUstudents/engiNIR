@@ -122,8 +122,8 @@ file manager (**Open Location**; under WSL in Windows Explorer, with the file
 selected).
 
 A **Log** dock widget at the bottom of the viewer window shows all ``enginir``
-messages at DEBUG level and above in real time (read-only, 1000-line ring
-buffer). It can be hidden via the **View** menu.
+messages at the level chosen in **Edit > Preferences** (INFO by default) and
+above in real time (read-only, 1000-line ring buffer). It can be hidden via the **View** menu.
 
 What gets logged where
 ----------------------

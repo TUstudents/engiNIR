@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import numpy as np
 from scipy.signal import savgol_filter
-from .._estimator import EnginirEstimator
 from sklearn.base import TransformerMixin
 
 from enginir._checks import (
@@ -14,12 +13,12 @@ from enginir._checks import (
     check_real,
     log_and_raise,
 )
+from enginir._estimator import EnginirEstimator
 from enginir._logging import get_logger
 
 from ._options import SG_EDGES
 
 logger = get_logger(__name__)
-
 
 
 class SavitzkyGolay(TransformerMixin, EnginirEstimator):

@@ -151,7 +151,7 @@ Required v3 pages, in this order:
    - their Hotelling T² with T²Crit (0.95), drawn the same way
    - per ROI: the share of its calibration pixels above DCrit (bars, colored
      by target value) and above T²Crit (markers), sorted from the largest
-     DModX share, with the expected 1 % as a line; a bar selects its ROI
+     DModX share, with the expected 5 % as a line; a bar selects its ROI
 
 Every model stores every diagnostic of these pages; there are no "refit"
 placeholders. A value that is not defined in a case (NaN, e.g. DCrit when

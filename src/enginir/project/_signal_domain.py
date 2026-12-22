@@ -1,6 +1,6 @@
 """Conversion of raw spectra into the signal domain of a model.
 
-Training (:func:`enginir.modeling.fit_model_run`) and prediction
+Calibration (:func:`enginir.modeling.fit_model_run`) and prediction
 (:func:`enginir.prediction.predict_with_model_run`) both use
 :func:`transform_spectra_to_signal_domain`, so a model always sees spectra
 computed in exactly the same way.

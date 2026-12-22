@@ -1,4 +1,4 @@
-"""A backup of a network project before a session's first write (plan project-io, I8).
+"""A backup of a network project before a session's first write.
 
 HDF5 has no journal: a write cut off by a lost network connection can damage
 the whole project file, not one object. Before a viewer session writes to a

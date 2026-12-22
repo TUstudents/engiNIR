@@ -2,7 +2,7 @@
 
 A :class:`PreprocessingRecipe` is the single definition of how a recipe turns
 into scikit-learn transformers (:meth:`PreprocessingRecipe.build_steps`), so the
-viewer preview, model training and prediction replay always apply identical
+viewer preview, model fitting and prediction replay always apply identical
 preprocessing.
 """
 
@@ -258,7 +258,7 @@ class PreprocessingRecipe:
 
     @property
     def requires_fitting(self) -> bool:
-        """``True`` if a step (MSC, EMSC) learns a reference from training data."""
+        """``True`` if a step (MSC, EMSC) learns a reference from calibration data."""
         return self.msc or self.emsc
 
     def build_steps(self, wavelengths: np.ndarray, *,

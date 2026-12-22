@@ -3,8 +3,8 @@
 Recipes are turned into transformers by
 :meth:`enginir.preprocessing.PreprocessingRecipe.build_steps`. This module
 composes those steps with an estimator, applies them to matrices, and saves and
-restores the fitted state of the two steps that learn from training data (MSC
-and EMSC) so that saved models replay exactly the training-time preprocessing.
+restores the fitted state of the two steps that learn from calibration data (MSC
+and EMSC) so that saved models replay exactly the preprocessing of the fit.
 """
 
 from __future__ import annotations
@@ -52,7 +52,7 @@ def apply_preprocessing_recipe(
     """Fit and apply every recipe step to ``X`` in ``float32``.
 
     Only leakage-free for cross-validation when ``recipe.requires_fitting`` is
-    ``False``; MSC and EMSC must otherwise be fitted inside each training fold.
+    ``False``; MSC and EMSC must otherwise be fitted inside each calibration fold.
     The result has the recipe's output bands
     (:meth:`PreprocessingRecipe.output_wavelengths`).
     """

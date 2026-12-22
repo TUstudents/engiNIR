@@ -1,4 +1,4 @@
-"""Read a project's metadata through a cache of 64 KB blocks (plan project-io, I2).
+"""Read a project's metadata through a cache of 64 KB blocks.
 
 HDF5 reads a project's objects in about a thousand small reads on some two
 hundred 4 KB pages spread over the file (object headers between the ROI

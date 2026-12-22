@@ -2,9 +2,9 @@
 
 :class:`DModXExclusion` wraps a model (a PLS or PCR estimator, or a pipeline
 ending in one). Its ``fit`` fits the model, computes the normalised DModX of
-every training pixel and DCrit, leaves out the pixels above DCrit (at most a
+every calibration pixel and DCrit, leaves out the pixels above DCrit (at most a
 share of each ROI), and refits. Cross-validation fits a clone in every fold
-on that fold's training pixels only, so held-out pixels are never excluded.
+on that fold's calibration pixels only, so held-out pixels are never excluded.
 """
 
 from __future__ import annotations
@@ -110,7 +110,7 @@ class DModXExclusion(BaseEstimator):
     rounds:
         Exclusion rounds, 1 or 2.
     max_fraction:
-        Largest share of an ROI's training pixels that may be excluded over
+        Largest share of an ROI's calibration pixels that may be excluded over
         all rounds (⌊max_fraction × n⌋ pixels).
     formula:
         ``"dmodx-1"`` (unweighted residuals) or ``"dmodx-2"`` (weighted by
@@ -121,7 +121,7 @@ class DModXExclusion(BaseEstimator):
     estimator_ :
         The model refitted on the kept pixels.
     excluded_ : numpy.ndarray of bool
-        Which training rows were excluded (union over all rounds).
+        Which calibration rows were excluded (union over all rounds).
     dcrit_ : float
         DCrit of the last round.
     flagged_rois_ : numpy.ndarray of int
@@ -129,7 +129,7 @@ class DModXExclusion(BaseEstimator):
         their remaining budget in some round.
     """
 
-    #: :func:`enginir.validation.cross_validate` passes the training rows.
+    #: :func:`enginir.validation.cross_validate` passes the calibration rows.
     uses_sample_index = True
 
     def __init__(self, estimator: Any = None, roi_index: Any = None, level: float = LIMIT_LEVEL,

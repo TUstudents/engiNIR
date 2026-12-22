@@ -372,7 +372,6 @@ class RoiTableModel(QAbstractTableModel):
             logger.error("Target values not stored: {}", exc)
             self.edit_failed.emit(str(exc))
 
-
     def write_samples(self, changes: list[tuple[str, str | None]]) -> None:
         """Store sample labels (``None`` removes); the table reloads afterwards."""
         try:

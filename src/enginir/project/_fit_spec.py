@@ -74,7 +74,8 @@ class FitSpec:
     components_rule : str
         How the number of components is chosen (§7.4): ``"fixed"`` (the given
         number; with ``n_components="auto"`` it means the default rule
-        ``"one_se"``), ``"one_se"``, ``"min_rmsecv"`` or ``"q2_limit"``.
+        ``"one_se"``), ``"one_se"``, ``"min_rmsecv"``, ``"q2_limit"``,
+        ``"f_test"`` or ``"q2_lookahead"``.
     components_max : int or None
         Largest number of components of the component curve; ``None`` in a
         request takes the default.

@@ -221,7 +221,6 @@ class PredictMapDialog(QDialog):
 # ----------------------------------------------------------------------
 
 
-
 def _rows(payload: Mapping[str, Any]) -> list[dict[str, Any]]:
     return list(payload.get("roi_rows") or [])
 

@@ -171,7 +171,7 @@ class ProjectState(QObject):
         self.model_registry: dict[str, Any] = {}
         self.active_model_name: str | None = None
         # Another window's write to the same project: its objects are taken at once and the
-        # views refreshed on the next event loop pass (plan project-io, I4).
+        # views refreshed on the next event loop pass.
         self._refresh_timer = QTimer(self)
         self._refresh_timer.setSingleShot(True)
         self._refresh_timer.setInterval(0)
@@ -231,7 +231,7 @@ class ProjectState(QObject):
             progress.close()
 
     def _behind(self, project: Project) -> Any:
-        """Write the small edits of the block behind (plan project-io, I5)."""
+        """Write the small edits of the block behind."""
         if self._queue is None:
             log_and_raise("No write queue for {}", project.path, error=RuntimeError, depth=2)
         return project.writing_behind(self._queue)
@@ -751,7 +751,7 @@ class ProjectState(QObject):
         return self.project
 
     def _back_up_first(self, path: str) -> None:
-        """Make a due backup (plan project-io, I8) on a helper thread, behind a progress window.
+        """Make a due backup on a helper thread, behind a progress window.
 
         Only on the UI thread: a write in a job's or the write queue's thread makes the
         backup itself (``project_store``), and the window keeps painting meanwhile.
@@ -1135,18 +1135,22 @@ class ViewerState(QObject):
 
     @property
     def n_frames(self) -> int:
+        """Number of frames of the dataset (0 without one)."""
         return int(self.cube.shape[0])
 
     @property
     def height(self) -> int:
+        """Number of rows (pixels across the scan line)."""
         return int(self.cube.shape[1])
 
     @property
     def n_bands(self) -> int:
+        """Number of bands."""
         return int(self.cube.shape[2])
 
     @property
     def has_dataset(self) -> bool:
+        """Whether a dataset is shown."""
         return self.n_frames > 0 and self.height > 0 and self.n_bands > 0
 
     # ------------------------------------------------------------------
@@ -1155,17 +1159,21 @@ class ViewerState(QObject):
 
     @property
     def frame(self) -> int:
+        """The frame of the crosshair."""
         return self._frame
 
     @property
     def row(self) -> int:
+        """The row of the crosshair."""
         return self._row
 
     @property
     def band(self) -> int:
+        """The band shown in the spatial image."""
         return self._band
 
     def set_frame(self, f: int) -> None:
+        """Move the crosshair to frame ``f`` (clipped to the scan)."""
         if not self.has_dataset:
             return
         f = int(np.clip(f, 0, self.n_frames - 1))
@@ -1176,6 +1184,7 @@ class ViewerState(QObject):
             self.frame_changed.emit(f)
 
     def set_row(self, r: int) -> None:
+        """Move the crosshair to row ``r`` (clipped to the scan)."""
         if not self.has_dataset:
             return
         r = int(np.clip(r, 0, self.height - 1))
@@ -1184,6 +1193,7 @@ class ViewerState(QObject):
             self.row_changed.emit(r)
 
     def set_band(self, b: int) -> None:
+        """Show band ``b`` (clipped to the bands)."""
         if not self.has_dataset:
             return
         b = int(np.clip(b, 0, self.n_bands - 1))
@@ -1192,6 +1202,7 @@ class ViewerState(QObject):
             self.band_changed.emit(b)
 
     def set_y_unit(self, unit: str) -> None:
+        """Choose the signal unit: ``"DN"``, ``"Reflectance"`` or ``"Absorbance"``."""
         if unit != self.y_unit:
             self.y_unit = unit
             self._image_cache = None
@@ -1199,16 +1210,19 @@ class ViewerState(QObject):
             self.units_changed.emit()
 
     def set_x_spatial_unit(self, unit: str) -> None:
+        """Choose the unit of the spatial axis: ``"pixel"`` or ``"mm"``."""
         if unit != self.x_spatial_unit:
             self.x_spatial_unit = unit
             self.units_changed.emit()
 
     def set_x_spectral_unit(self, unit: str) -> None:
+        """Choose the spectral axis: ``"nm"`` or ``"band"``."""
         if unit != self.x_spectral_unit:
             self.x_spectral_unit = unit
             self.units_changed.emit()
 
     def set_pixel_size_mm(self, mm: float) -> None:
+        """Set the pixel size used by the axis in mm."""
         self.pixel_size_mm = float(mm)
         if self.x_spatial_unit == "mm":
             self.units_changed.emit()
@@ -1240,6 +1254,7 @@ class ViewerState(QObject):
         self.units_changed.emit()
 
     def set_dark_ref(self, ref: np.ndarray | None) -> None:
+        """Set or remove the dark reference (``(height, n_bands)``; other heights are resampled)."""
         if ref is not None:
             ref = self._prepare_ref(ref, "dark_ref")
         self.dark_ref = ref
@@ -1247,6 +1262,7 @@ class ViewerState(QObject):
         self.units_changed.emit()
 
     def set_white_ref(self, ref: np.ndarray | None) -> None:
+        """Set or remove the white reference; same forms as :meth:`set_dark_ref`."""
         if ref is not None:
             ref = self._prepare_ref(ref, "white_ref")
         self.white_ref = ref
@@ -1281,6 +1297,7 @@ class ViewerState(QObject):
     # Preprocessing setters -----------------------------------------------
 
     def set_preprocess_filter(self, mode: str) -> None:
+        """Choose the filter: ``"none"``, ``"sg_smooth"``, ``"sg_d1"`` or ``"sg_d2"``."""
         if mode != self.preprocess_filter:
             self.preprocess_filter = mode
             self._image_cache = None
@@ -1288,6 +1305,7 @@ class ViewerState(QObject):
             self.units_changed.emit()
 
     def set_sg_window(self, w: int) -> None:
+        """Set the Savitzky-Golay window (made odd, at least 3)."""
         w = max(3, int(w) | 1)  # enforce odd, minimum 3
         if w != self.sg_window:
             self.sg_window = w
@@ -1296,6 +1314,7 @@ class ViewerState(QObject):
                 self.units_changed.emit()
 
     def set_sg_polyorder(self, p: int) -> None:
+        """Set the Savitzky-Golay polynomial order (at least 1)."""
         p = max(1, int(p))
         if p != self.sg_polyorder:
             self.sg_polyorder = p
@@ -1304,30 +1323,35 @@ class ViewerState(QObject):
                 self.units_changed.emit()
 
     def set_preprocess_snv(self, enabled: bool) -> None:
+        """Switch SNV on or off."""
         if enabled != self.preprocess_snv:
             self.preprocess_snv = enabled
             self._image_cache = None
             self.units_changed.emit()
 
     def set_preprocess_msc(self, enabled: bool) -> None:
+        """Switch MSC on or off."""
         if enabled != self.preprocess_msc:
             self.preprocess_msc = enabled
             self._image_cache = None
             self.units_changed.emit()
 
     def set_preprocess_emsc(self, enabled: bool) -> None:
+        """Switch EMSC on or off."""
         if enabled != self.preprocess_emsc:
             self.preprocess_emsc = enabled
             self._image_cache = None
             self.units_changed.emit()
 
     def set_preprocess_detrend(self, enabled: bool) -> None:
+        """Switch detrending on or off."""
         if enabled != self.preprocess_detrend:
             self.preprocess_detrend = enabled
             self._image_cache = None
             self.units_changed.emit()
 
     def set_detrend_order(self, order: int) -> None:
+        """Set the polynomial order of detrending (at least 1)."""
         order = max(1, int(order))
         if order != self.detrend_order:
             self.detrend_order = order
@@ -1408,7 +1432,7 @@ class ViewerState(QObject):
         """The share of the shown file's values above white, clipped to reflectance 1.
 
         ``None`` for corrected files. Counted once per file and references, in
-        chunks of frames (review A8: the clipping was only in the log). The frames
+        chunks of frames (the clipping was only in the log). The frames
         the references were taken from are left out: half of a white reference's
         own values lie above its mean.
         """
@@ -1435,7 +1459,7 @@ class ViewerState(QObject):
         return share
 
     def _to_reflectance(self, raw: np.ndarray) -> np.ndarray:
-        """Convert one ``(height, n_bands)`` frame to reflectance like model training does.
+        """Convert one ``(height, n_bands)`` frame to reflectance like model fitting does.
 
         The conversion matches :func:`enginir.project.transform_spectra_to_signal_domain`
         for the reference_correction the viewer persists with an ROI:
@@ -1598,6 +1622,7 @@ class ViewerState(QObject):
         return self.current_frame_image()[:, b]
 
     def spatial_x_axis(self) -> np.ndarray:
+        """The spatial axis in the chosen unit, one value per row."""
         if not self.has_dataset:
             return np.zeros((0,), dtype=_WORKING_DTYPE)
         rows = np.arange(self.height, dtype=_WORKING_DTYPE)
@@ -1617,6 +1642,7 @@ class ViewerState(QObject):
                 else "Band")
 
     def spectral_x_axis(self) -> np.ndarray:
+        """The spectral axis in the chosen unit, one value per band."""
         if not self.has_dataset:
             return np.zeros((0,), dtype=_WORKING_DTYPE)
         if self.x_spectral_unit == "nm":

@@ -300,7 +300,7 @@ class EDAView(QWidget):
         self._btn_roi_grid = QToolButton()
         self._btn_roi_grid.setText("Add ROI Grid")
         self._btn_roi_grid.setToolTip(wrap_tooltip("Lay out a tray of equal ROIs by number, size, origin "
-                                      "and spacing (defaults in Tools > ROI Grid Defaults)"))
+                                      "and spacing (defaults in ROI > ROI Grid Defaults)"))
         self._btn_roi_grid.clicked.connect(self.open_roi_grid_dialog)
         place(self._btn_roi_grid)
 
@@ -387,8 +387,8 @@ class EDAView(QWidget):
         self.state.set_preprocess_detrend(checked)
 
     def _sync_spectral_axis(self, *_args: Any) -> None:
-        """Check the axis that is drawn: a file without wavelengths offers band numbers only
-        (review A1), the next one with wavelengths is drawn as chosen again."""
+        """Check the axis that is drawn: a file without wavelengths offers band numbers
+        only; the next one with wavelengths is drawn as chosen again."""
         has = self.state.has_wavelengths
         self._rb_nm.setEnabled(has)
         self._rb_nm.setToolTip(wrap_tooltip("" if has else "This file has no wavelengths; bands are "
@@ -650,7 +650,7 @@ class EDAView(QWidget):
             logger.error("ROI grid not stored: {}", message)
             QMessageBox.warning(self.window(), "ROI grid not stored", message)
 
-        # Seconds per ROI on a network drive: written in a job (plan network-speed, P4).
+        # Seconds per ROI on a network drive: written in a job.
         self.project_state.write_in_background(
             window=self.window(), text=f"Storing {len(built)} ROIs in the project…",
             write=lambda: self.project_state.add_rois(built),
@@ -755,7 +755,7 @@ class EDAView(QWidget):
             logger.error("ROI not stored: {}", message)
             QMessageBox.warning(self.window(), "ROI not stored", message)
 
-        # Seconds on a network drive: written in a job (plan network-speed, P4).
+        # Seconds on a network drive: written in a job.
         self.project_state.write_in_background(
             window=self.window(), text=f"Storing ROI '{roi.name}' in the project…",
             write=lambda: self.project_state.add_roi(

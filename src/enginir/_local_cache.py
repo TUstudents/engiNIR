@@ -1,4 +1,4 @@
-"""The local cache: copies of a project's ROI pixels on this computer (plan project-io, I7).
+"""The local cache: copies of a project's ROI pixels on this computer.
 
 On a network drive a session read every ROI's pixels again (65 s for the
 Project ROIs tab of a 15-ROI project at 2 MB/s, about 50 s per fit). Stored ROI

@@ -337,7 +337,7 @@ _STRETCH_SAMPLE = 200_000
 
 
 #: Bytes of stored ROI spectra (uint16 estimated) behind one file open of the tile
-#: loader; an edit waits for the read in progress (plan network-speed, P3 and P7).
+#: loader; an edit waits for the read in progress.
 _TILE_BATCH_BYTES = 4 << 20
 
 
@@ -664,7 +664,7 @@ class RoiMosaic(QWidget):
 
     def _color_outlines(self) -> None:
         norm = value_norm(self._values.get(roi_id) for roi_id in self._outlines)
-        cmap = value_colormap()  # once, not per tile (plan network-speed, P5)
+        cmap = value_colormap()  # once, not per tile
         for roi_id, outline in self._outlines.items():
             value = self._values.get(roi_id)
             pen = pg.mkPen(color=_value_color(value, norm, cmap),
@@ -1009,7 +1009,7 @@ class ProjectRoisView(QWidget):
 
         self._summaries: dict[str, Any] = {}
         #: Raised whenever :attr:`_summaries` is replaced; the plots redraw only when what
-        #: they show changed (plan network-speed, P5).
+        #: they show changed.
         self._summaries_version = 0
         self._means_drawn: Any = None
         self._pixels_drawn: Any = None
@@ -1123,7 +1123,7 @@ class ProjectRoisView(QWidget):
 
     def rebuild(self) -> None:
         """Lay out the shown ROIs and (re)load their tiles and spectra in the background."""
-        if self.project_state.writing:  # nothing is read while a large write runs (P4)
+        if self.project_state.writing:  # nothing is read while a large write runs
             self._rebuild_pending = True
             return
         self._generation += 1
@@ -1195,7 +1195,7 @@ class ProjectRoisView(QWidget):
 
     def _compute_spectra(self) -> None:
         if self.project_state.writing:
-            self._spectra_stale = True  # computed at the write's end (P4)
+            self._spectra_stale = True  # computed at the write's end
             return
         if self._spectra_job is not None or self.project_state.project_path is None:
             return
@@ -1212,7 +1212,7 @@ class ProjectRoisView(QWidget):
         keys = _summary_keys(rois, unit, recipe)
         # A stored ROI's spectra never change: only ROIs not summarized yet are read. MSC and
         # EMSC learn their reference from all shown ROIs, so with them all are read again
-        # and nothing is kept (plan network-speed, P3).
+        # and nothing is kept.
         missing = list(rois) if recipe.requires_fitting else [
             roi for roi in rois if keys[roi.roi_id] not in self._summary_cache]
         if not missing:
@@ -1302,7 +1302,7 @@ class ProjectRoisView(QWidget):
             payload["message"] = (f"None of the shown ROIs can be shown as {self.state.y_unit}"
                                   " (for example raw counts without references).")
         self._update_status()
-        if not self.isVisible():  # drawn when the tab is shown (plan network-speed, P5)
+        if not self.isVisible():  # drawn when the tab is shown
             self._plots_waiting = True
             return
         self._plots_waiting = False
