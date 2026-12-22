@@ -13,6 +13,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from .._workflow import SIGNAL_UNITS
 from ..preprocessing import PreprocessingRecipe
 from ._state import signal_label
 from ._theme import secondary_text_style
@@ -31,7 +32,7 @@ class RoiSpectraExportDialog(QDialog):
         self.setWindowTitle("Export ROI spectra")
         self._recipe = recipe
         self.signal = QComboBox()
-        for name in ("DN", "Reflectance", "Absorbance"):
+        for name in SIGNAL_UNITS:
             self.signal.addItem(signal_label(name), name)
         self.signal.setCurrentIndex(self.signal.findData(unit))
         self.rows = QComboBox()
