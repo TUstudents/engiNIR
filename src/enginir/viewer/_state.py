@@ -991,6 +991,22 @@ class ViewerState(QObject):
         super().__init__()
         #: Why the frame is shown without the preprocessing recipe ("" when it is not).
         self.recipe_problem = ""
+        # How the user looks at the data. The controls show these values, so they stay when
+        # another dataset is shown; _reset_dataset_state sets only what belongs to the file.
+        self.x_spatial_unit = "pixel"
+        self.pixel_size_mm = 1.0
+        self.x_spectral_unit = "nm"
+        self.preprocess_filter = "none"
+        self.sg_window = 11
+        self.sg_polyorder = 2
+        self.preprocess_snv = False
+        self.preprocess_msc = False
+        self.preprocess_emsc = False
+        self.preprocess_detrend = False
+        self.detrend_order = 1
+        #: Band selection of the preview (the last fit's ranges in this project).
+        self.bands_keep: tuple[tuple[float, float], ...] = ()
+        self.bands_exclude: tuple[tuple[float, float], ...] = ()
         self._reset_dataset_state(
             cube,
             wavelengths,
@@ -1022,7 +1038,10 @@ class ViewerState(QObject):
         dark_ref: np.ndarray | None = None,
         white_ref: np.ndarray | None = None,
     ) -> None:
-        """Replace the current dataset payload in-place and notify all panels."""
+        """Replace the current dataset payload in-place and notify all panels.
+
+        The preprocessing, the axis units and the pixel size stay as chosen.
+        """
         self._reset_dataset_state(
             cube,
             wavelengths,
@@ -1087,26 +1106,12 @@ class ViewerState(QObject):
         self.black_level = black_level
         self.white_level = white_level
         self.y_unit = "DN"
-        self.x_spatial_unit = "pixel"
-        self.pixel_size_mm = 1.0
-        self.x_spectral_unit = "nm"
         self.dark_ref = None
         self.white_ref = None
         #: Frames of this file that show the references, ``(first, last)`` included.
         self.reference_frames: tuple[tuple[int, int], ...] = ()
         #: The signal an already corrected (floating-point) file holds.
         self.corrected_unit = "Reflectance"
-        self.preprocess_filter = "none"
-        self.sg_window = 11
-        self.sg_polyorder = 2
-        self.preprocess_snv = False
-        self.preprocess_msc = False
-        self.preprocess_emsc = False
-        self.preprocess_detrend = False
-        self.detrend_order = 1
-        #: Band selection of the preview (the last fit dialog's ranges).
-        self.bands_keep: tuple[tuple[float, float], ...] = ()
-        self.bands_exclude: tuple[tuple[float, float], ...] = ()
         self._image_cache = None
 
     def use_axis(self, wavelengths: np.ndarray, meta: dict | None = None) -> None:

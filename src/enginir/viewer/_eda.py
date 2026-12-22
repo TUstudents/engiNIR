@@ -387,13 +387,14 @@ class EDAView(QWidget):
         self.state.set_preprocess_detrend(checked)
 
     def _sync_spectral_axis(self, *_args: Any) -> None:
-        """A file without wavelengths offers band numbers only (review A1)."""
+        """Check the axis that is drawn: a file without wavelengths offers band numbers only
+        (review A1), the next one with wavelengths is drawn as chosen again."""
         has = self.state.has_wavelengths
         self._rb_nm.setEnabled(has)
         self._rb_nm.setToolTip(wrap_tooltip("" if has else "This file has no wavelengths; bands are "
                                "numbered from 0."))
-        if not has and self._rb_nm.isChecked():
-            self._rb_band.setChecked(True)
+        nm = has and self.state.x_spectral_unit == "nm"
+        (self._rb_nm if nm else self._rb_band).setChecked(True)
 
     def _on_spectral_axis_changed(self, button) -> None:
         unit = "nm" if button is self._rb_nm else "band"

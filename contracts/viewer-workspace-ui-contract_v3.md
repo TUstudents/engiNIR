@@ -556,6 +556,11 @@ Required behavior:
   (`dataset-reference-correction-contract_v3.md`, Signal units of a reference correction); a
   disabled signal says why. A signal the user chose is kept when another dataset is shown, as long as that file can give it; otherwise the file's
   working signal is shown
+- the preprocessing, the axis units and the pixel size also stay when another
+  dataset is shown: the frame, the ROI spectra and the Fit settings use what the
+  controls show. So do the bands of the last fit, until another project is
+  opened. Preprocessing that does not fit the shown dataset is left out of the
+  frame, and the panel says why
 
 Required browser emphasis:
 

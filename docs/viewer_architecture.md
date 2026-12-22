@@ -93,6 +93,7 @@ Owns the loaded hyperspectral cube and all interactive settings:
 - Current position: `frame`, `row`, `band` (with setters that emit signals)
 - Signal unit: `y_unit` ("DN" / "Reflectance" / "Absorbance")
 - Preprocessing: `preprocess_filter`, `sg_window`, `sg_polyorder`, `preprocess_snv/msc/emsc/detrend`
+- The preprocessing, axis units, pixel size and band ranges are the user's choices: `load_dataset` keeps them and resets only what belongs to the file (position, signal unit, references)
 - Dark/white references, reference correction levels
 - Image cache: `_image_cache` (invalidated by any setter that affects the image)
 

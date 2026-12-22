@@ -223,6 +223,8 @@ The controls set what the panels show:
 - **Scatter correction**: SNV, MSC, EMSC and detrending, combinable.
 - **Axis**: wavelength or band index; pixels or millimeters.
 
+The preprocessing and the axis settings stay when you show another dataset.
+
 Processing is always applied in the same order as in model calibration: signal
 conversion, then smoothing and derivatives, then scatter correction (SNV, MSC,
 EMSC, detrend).

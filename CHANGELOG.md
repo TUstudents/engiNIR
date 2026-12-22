@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.9.6 (2026-12-22)
+
+One viewer bug that could lead to models fitted without the preprocessing shown
+in Explore. No change of the file format (`enginir-1.7`); the viewer-workspace-ui
+contract now says which settings stay when another dataset is shown.
+
+### Fixed
+
+- Showing another dataset silently dropped the preprocessing, the axis units
+  and the pixel size, while the Explore controls still showed them. The Fit
+  settings followed, so a model could be fitted without the preprocessing shown
+  in Explore; check the recipe of models fitted after switching datasets. All
+  of them now stay, and so do the bands of the last fit, until another project
+  is opened.
+- After a file without wavelengths, the Axis setting showed "band" for the next
+  file although it was drawn in nm.
+
 ## 1.9.5 (2026-12-17)
 
 For engiNIR-PRINT's request after 1.9.1. No change of the file format

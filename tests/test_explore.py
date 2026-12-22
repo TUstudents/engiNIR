@@ -706,3 +706,104 @@ def test_a_recipe_that_does_not_fit_the_dataset_is_refused_or_explained(viewer, 
     viewer.state.apply_recipe(PreprocessingRecipe(snv=True))
     qapp.processEvents()
     assert eda._recipe_problem.isHidden() and errors == []
+
+
+def _show(window, qapp, dataset_id) -> None:
+    window.show_dataset(dataset_id)
+    window.wait_for_data_file()
+    qapp.processEvents()
+
+
+def test_showing_another_dataset_keeps_the_preprocessing_and_the_axes(qapp, tmp_path):
+    """The controls kept showing SG and SNV while the frame, the ROI spectra and the Fit
+    settings silently went back to no preprocessing (2026-12-22)."""
+    from enginir._example import create_example_project
+    from enginir.viewer import open_project
+
+    window = open_project(create_example_project(tmp_path))
+    try:
+        first, second = sorted(window.project_state.datasets)[:2]
+        _show(window, qapp, first)
+        window.show_step("model")
+        qapp.processEvents()
+        form = window._modeling_view.fit_form
+        eda, state = window._eda_view, window.state
+        eda._rb_filt_sg1.click()
+        eda._spin_win.setValue(7)
+        eda._cb_snv.click()
+        eda._rb_band.click()
+        eda._rb_mm.click()
+        eda._spin_px.setValue(0.061)
+        qapp.processEvents()
+        chosen, fitted = state.recipe, form.recipe
+        assert (chosen.filter, chosen.sg_window, chosen.snv) == ("sg_d1", 7, True)
+        assert (fitted.filter, fitted.sg_window, fitted.snv) == ("sg_d1", 7, True)
+
+        frame = state.current_frame_image().copy()
+        _show(window, qapp, second)
+        assert state.recipe == chosen, "what is drawn is what the controls show"
+        assert state.recipe_problem == ""
+        assert np.isnan(state.current_frame_image()[:, 0]).all(), "drawn with the SG filter"
+        assert form.recipe == fitted, "the Fit settings keep it too"
+        assert (state.x_spectral_unit, state.x_spatial_unit, state.pixel_size_mm) \
+            == ("band", "mm", 0.061)
+        assert eda._rb_band.isChecked() and eda._rb_mm.isChecked()
+        # What belongs to the file is the file's: back on the first one, the same frame.
+        assert not np.array_equal(state.current_frame_image(), frame, equal_nan=True)
+        _show(window, qapp, first)
+        np.testing.assert_array_equal(state.current_frame_image(), frame)
+    finally:
+        window.close()
+
+
+def test_the_bands_of_a_fit_stay_with_its_project(qapp, tmp_path):
+    """The bands a fit shows in Explore stay, in the Fit settings too, when another dataset
+    is shown; another project does not start with them."""
+    from dataclasses import replace
+
+    from enginir._example import create_example_project
+    from enginir.viewer import open_project
+
+    path = create_example_project(tmp_path)
+    window = open_project(path)
+    try:
+        first, second = sorted(window.project_state.datasets)[:2]
+        _show(window, qapp, first)
+        window.show_step("model")
+        qapp.processEvents()
+        view, state = window._modeling_view, window.state
+        low, high = float(state.wavelengths[2]), float(state.wavelengths[-3])
+        recipe = replace(view.fit_form.recipe, bands_keep=((low, high),))
+        view.fit_form.apply_recipe(recipe, None)
+        view._show_bands_in_explore(recipe)  # as Fit Model does
+        _show(window, qapp, second)
+        assert state.bands_keep == view.fit_form.recipe.bands_keep == ((low, high),)
+
+        window.project_state.new_project(str(tmp_path / "other.h5"))
+        qapp.processEvents()
+        assert state.bands_keep == view.fit_form.recipe.bands_keep == ()
+    finally:
+        window.close()
+
+
+def test_the_axis_buttons_show_the_axis_drawn_after_a_file_without_wavelengths():
+    """A file with band numbers only is drawn over them; the next file with wavelengths is
+    drawn in nm again, and the button must say so."""
+    from enginir.viewer._canvas import FalseColorCanvas
+    from enginir.viewer._eda import EDAView
+    from enginir.viewer._state import ProjectState, ViewerState
+
+    ensure_app()
+    cube = np.zeros((2, 2, 4), dtype=np.uint16)
+    state = ViewerState(cube, np.linspace(1000, 1300, 4))
+    eda = EDAView(state, ProjectState(), canvas=FalseColorCanvas(),
+                  cube_path_provider=lambda: None, dataset_attached_provider=lambda: False,
+                  current_target_provider=lambda: None, selected_roi_id_provider=lambda: None)
+    state.load_dataset(cube, np.arange(4.0))
+    assert eda._rb_band.isChecked() and not eda._rb_nm.isEnabled()
+    state.load_dataset(cube, np.linspace(1000, 1300, 4))
+    assert state.spectral_axis_label() == "Wavelength (nm)"
+    assert eda._rb_nm.isChecked()
+    eda._rb_band.click()
+    state.load_dataset(cube, np.linspace(1000, 1300, 4))
+    assert state.spectral_axis_label() == "Band" and eda._rb_band.isChecked()

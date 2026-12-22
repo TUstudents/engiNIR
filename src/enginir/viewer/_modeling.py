@@ -1529,6 +1529,12 @@ class ModelingView(QWidget):
     def _on_project_loaded_for_form(self, *_args: Any) -> None:
         self._fitted_key = None
         self._fitted_run_id = None
+        # The bands a fit showed in Explore are of the project before.
+        state = self.state
+        if state.bands_keep or state.bands_exclude:
+            state.bands_keep = state.bands_exclude = ()
+            state._image_cache = None
+            state.units_changed.emit()
         self._show_selected_model_settings()
 
     def _show_selected_model_settings(self, *_args: Any) -> None:
