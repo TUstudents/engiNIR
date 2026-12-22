@@ -198,13 +198,18 @@ its heavy widgets.
 Pattern: `_jobs.py:start_background_job(owner, fn, on_success, on_error, on_finished)`
 
 1. Creates `_CallbackRelay` (parented to `owner` to prevent GC)
-2. Creates `QThread` + `BackgroundWorker`
-3. Moves worker to thread
-4. Wires: `thread.started → worker.run`, `worker.succeeded → relay.handle_success`, `worker.failed → relay.handle_error`, `worker.finished → thread.quit → thread.deleteLater`, `thread.finished → relay.handle_finished`
+2. Creates a `BackgroundWorker`, which stays on the main thread
+3. Creates a `_JobThread` that calls `worker.run` and has no event loop
+4. Wires: `worker.succeeded → relay.handle_success`, `worker.failed → relay.handle_error`, `thread.finished → relay.handle_finished`, then `deleteLater` of worker and thread, on the main thread
 5. Starts thread
 6. Returns `(thread, worker, relay)` — caller must store all three
 
 **Used by:** `_modeling.py` (fit model), `_prediction.py` (predict dataset), `_loading.py` (launcher startup jobs)
+
+**No Qt object belongs to a job's thread,** so none is deleted on it. Qt deletes a `QObject` while it holds a lock of the objects connected to it, and calls
+their `disconnectNotify`, for which PyQt takes the GIL. The main thread, holding the GIL, needs the
+same lock to connect a signal, for example inside `QPushButton()`: both waited forever (until 1.9.8).
+`tests/test_window_lifetime.py` checks where worker and thread live and are deleted.
 
 **No job starts while a window is built or shown.** A job that a window starts
 while it is built, or just before it is shown, uses

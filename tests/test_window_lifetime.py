@@ -359,3 +359,23 @@ def test_asking_about_running_jobs_builds_no_page(qapp, example):
     assert window._prediction_page is None
     window.close()
     _deleted_later(qapp)
+
+
+def test_a_job_is_deleted_on_the_main_thread(qapp):
+    """Deleted on its own thread, it could freeze the window for good (1.10)."""
+    import threading
+
+    from PyQt6.QtCore import QObject
+
+    from enginir.viewer._jobs import start_background_job
+    from tests._qt import wait_until
+
+    owner = QObject()
+    deleted_on = []
+    thread, worker, _relay = start_background_job(
+        owner=owner, fn=lambda: None, on_success=lambda _r: None, on_error=lambda _m: None,
+        on_finished=lambda: None)
+    for qt_object in (worker, thread):
+        qt_object.destroyed.connect(lambda: deleted_on.append(threading.current_thread()))
+    wait_until(qapp, lambda: (_deleted_later(qapp), len(deleted_on) == 2)[1])
+    assert set(deleted_on) == {threading.main_thread()}
