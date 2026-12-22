@@ -9,6 +9,9 @@
   `white="teflon.eiff", white_frames=(1200, 1700)`. Before, a reference file was
   always averaged over all its frames.
 - A warning when the averaged frames of a reference differ from each other.
+- **Project > Reference Correction...** (`Dataset.replace_reference_correction`)
+  corrects a dataset and all its ROIs with other references or levels, as long as
+  no model uses them. Before, existing ROIs always kept their first correction.
 
 ### Fixed
 

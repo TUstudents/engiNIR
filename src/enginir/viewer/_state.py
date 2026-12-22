@@ -356,6 +356,21 @@ class ProjectState(QObject):
                         else f"Reference correction of '{name}' saved to project")
         return dataset_id
 
+    def replace_reference_correction(self, dataset_id: str, **reference_correction: Any) -> None:
+        """Correct a dataset and all its ROIs with other references or levels.
+
+        See :meth:`enginir.Dataset.replace_reference_correction`.
+        """
+        project = self._require_project("replace_reference_correction")
+        Dataset(project, project.workspace.datasets[dataset_id]).replace_reference_correction(
+            **reference_correction)
+        self._written()
+        for signal in (self.reference_corrections_changed, self.rois_changed,
+                       self.target_assignments_changed):
+            self._emit(signal)
+        self._emit(self.saved, "Reference correction of "
+                               f"{self.data_file_label(dataset_id)} saved to project")
+
     def locate_data_file(self, dataset_id: str, path: str) -> None:
         """Record the new location of a moved data file after checking its pixels.
 

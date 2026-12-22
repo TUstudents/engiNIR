@@ -603,7 +603,10 @@ later). The dialog asks how the file is corrected:
   the tray. Of a file, **All frames** are averaged, or only the range you give
   (where the white tile lies). A line under the plot says when the averaged
   frames differ from each other: the range then probably shows something else
-  too. All datasets of a model need the same white material, because every
+  too. The average is taken over the frames only: every camera row keeps its own
+  dark and white spectrum, so rows with a different response to light are
+  corrected. Detector levels are one value for all rows and do not correct
+  that. All datasets of a model need the same white material, because every
   white counts as 100 % reflectance;
 - **Same references as another dataset**, for one reference set per session;
 - **Detector calibrated with dark and white reference levels**, black and
@@ -614,6 +617,11 @@ later). The dialog asks how the file is corrected:
   preselected choice;
 - **Raw counts**, without references or levels (only raw counts (DN) can be
   shown and modeled).
+
+**Project > Reference Correction...** changes this choice later, for the dataset and all
+its ROIs: they are corrected again and keep their pixels, names, target values and sample
+labels. It is possible as long as no model uses the dataset. For a dataset with a model, add a
+copy of the file as a new dataset.
 
 A file that stores no wavelengths, only band numbers (a Kestreleye
 ``stream_hsi.h5``), gets a **Wavelengths** choice: band numbers, or a

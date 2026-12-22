@@ -341,7 +341,9 @@ Explicit exceptions, each already governed by its own contract rule:
 
 - `ReferenceCorrection`: replacing a dataset's single active reference correction
   stores a new object and moves the dataset's
-  `active_reference_correction_id`; the old one stays for its ROIs (`dataset-reference-correction-contract_v3.md`)
+  `active_reference_correction_id`; the old one stays for its ROIs (`dataset-reference-correction-contract_v3.md`).
+  Replacing it together with the ROIs stores new ROIs under new ids and removes
+  the ones they replace, in one write and only while nothing uses them (engiNIR 1.10)
 - `TargetAssignment`: updating the value of an existing `(roi_id, target_id)`
   pair is the documented editing model (`roi-target-contract_v3.md`)
 - prediction staging: `initialize`/`write`/`finalize`/`discard` mutate the

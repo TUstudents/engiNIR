@@ -227,6 +227,48 @@ def test_new_references_on_a_file_with_rois_ask_first(qapp, two_file_project, mo
         window.close()
 
 
+def test_the_reference_correction_of_a_dataset_is_changed_with_its_rois(
+        qapp, tmp_path, tray_c, monkeypatch, boxes):
+    from enginir import Project
+    from enginir.viewer import open_project
+
+    path_c, cube = tray_c
+    project = Project.create(tmp_path / "p.h5")
+    project.add_target("API", unit="%")
+    dataset = project.add_dataset(path_c)  # the default levels
+    for i in range(3):
+        dataset.add_roi(f"T{i}", frames=(2 + 3 * i, 4 + 3 * i), rows=(0, 3),
+                        values={"API": float(i)})
+    window = open_project(project.path)
+    try:
+        window.show_data_file(dataset.record.dataset_id)
+        window.wait_for_data_file()
+        dialogs = _dialog_answers(monkeypatch, lambda d: (
+            d.set_choice("references"), d.dark_source().use_frames(0, 1),
+            d.white_source().use_frames(14, 15)))
+        window.change_reference_correction()
+        wait_for_writes(qapp, window.project_state)
+        assert "3 ROI(s)" in boxes.question[0]
+        np.testing.assert_allclose(window.state.white_ref, cube[14:].mean(axis=0), rtol=1e-6)
+        assert _drawn_roi_names(window) == ["T0", "T1", "T2"], "drawn again under their new ids"
+
+        def keep(dialog):  # opens with the choices the correction was made with
+            assert dialog.choice() == "references"
+            assert dialog.white_source().source() == (None, (14, 15))
+
+        dialogs.clear()
+        _dialog_answers(monkeypatch, keep)
+        window.change_reference_correction()
+        wait_for_writes(qapp, window.project_state)
+
+        window.project_state.project.fit("API", n_components=1, cv=3, name="API 1")
+        window.change_reference_correction()
+        assert "model 'API 1' was made with it" in boxes.information[0]
+        assert boxes.warning == boxes.critical == []
+    finally:
+        window.close()
+
+
 def test_switching_data_files_and_sharing_references(qapp, two_file_project, tray_c,
                                                      monkeypatch):
     from enginir.viewer import open_project

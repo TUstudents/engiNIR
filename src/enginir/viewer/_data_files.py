@@ -58,6 +58,7 @@ from .._workflow import (
     read_frames,
     read_header,
     reference_frame_warnings,
+    reference_source,
 )
 from ..io import BINNING_FACTORS, file_format, load_spectra
 from ..io import is_band_numbers, user_table_folder, wavelength_tables
@@ -98,12 +99,16 @@ class DataFileRequest:
     flip_frames: bool = False
     flip_rows: bool = False
 
-    def add_dataset_kwargs(self) -> dict[str, Any]:
-        """Keyword arguments for :meth:`enginir.Project.add_dataset` (besides the path)."""
+    def reference_kwargs(self) -> dict[str, Any]:
+        """Keyword arguments for :meth:`enginir.Dataset.replace_reference_correction`."""
         return {"unit": self.unit, "dark": self.dark, "white": self.white,
                 "dark_frames": self.dark_frames, "white_frames": self.white_frames,
                 "references_from": self.references_from, "black_level": self.black_level,
-                "white_level": self.white_level, "wavelength_table": self.wavelength_table,
+                "white_level": self.white_level}
+
+    def add_dataset_kwargs(self) -> dict[str, Any]:
+        """Keyword arguments for :meth:`enginir.Project.add_dataset` (besides the path)."""
+        return {**self.reference_kwargs(), "wavelength_table": self.wavelength_table,
                 "name": self.name, "binning": self.binning,
                 "flip_frames": self.flip_frames, "flip_rows": self.flip_rows}
 
@@ -283,7 +288,8 @@ class DatasetOrientationDialog(QDialog):
 
 
 class AddDataFileDialog(QDialog):
-    """Choose the reference correction of a data file before it is added to the project."""
+    """Choose the reference correction of a data file before it is added to the project,
+    or (``replacing``) another one for a dataset of the project."""
 
     def __init__(
         self,
@@ -297,9 +303,10 @@ class AddDataFileDialog(QDialog):
         binning: int = 1,
         flips: tuple[bool, bool] | None = None,
         corrected_unit: str | None = None,
+        replacing: ReferenceCorrection | None = None,
     ) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Add dataset")
+        self.setWindowTitle("Add dataset" if replacing is None else "Reference correction")
         self._path = os.path.abspath(path)
         self._header = header
         n_frames, height, n_bands = (int(n) for n in header.cube_shape)
@@ -322,18 +329,22 @@ class AddDataFileDialog(QDialog):
                       f"{n_bands} bands, {np.dtype(header.X.dtype).name}")
         layout = QVBoxLayout(self)
         layout.addWidget(info)
+        new_dataset = QWidget()  # what is chosen once, when the dataset is added
+        new_layout = QVBoxLayout(new_dataset)
+        new_layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(new_dataset)
         names = QFormLayout()
         self._name = QLineEdit()  # a new dataset: the dialog opens for unregistered files only
         self._name.setPlaceholderText(os.path.basename(path))
         self._name.setToolTip(wrap_tooltip("A short name shown instead of the file name, and {name} in "
                               "ROI grid names (e.g. 'Layer 7'). Empty: the file name."))
         names.addRow("Name:", self._name)
-        layout.addLayout(names)
+        new_layout.addLayout(names)
         self._wavelengths = self._wavelength_choice(header, n_bands)
         if self._wavelengths is not None:
             row = QFormLayout()
             row.addRow("Wavelengths:", self._wavelengths)
-            layout.addLayout(row)
+            new_layout.addLayout(row)
         self._binning = self._binning_choice(n_frames, height)
         if self._binning is not None and self._binning.findData(binning) >= 0:
             # Opened from Predict: the model's binning (a file is predicted binned like it).
@@ -341,14 +352,15 @@ class AddDataFileDialog(QDialog):
         if self._binning is not None:
             row = QFormLayout()
             row.addRow("Binning:", self._binning)
-            layout.addLayout(row)
+            new_layout.addLayout(row)
         if flips is None:  # Preferences; from Predict, the model's calibration datasets'
             preferences = load_preferences()
             flips = (preferences.flip_frames, preferences.flip_rows)
         self._flips = orientation_boxes(*flips)
         row = QFormLayout()
         row.addRow("Display:", self._flips[0])
-        layout.addLayout(row)
+        new_layout.addLayout(row)
+        new_dataset.setVisible(replacing is None)
         if trained_with:
             # Opened from Predict: say what the model used, never reuse it silently
             # (dataset-reference-correction contract).
@@ -472,9 +484,32 @@ class AddDataFileDialog(QDialog):
         self._buttons.rejected.connect(self.reject)
         layout.addWidget(self._buttons)
 
+        if replacing is not None:
+            self._show_correction(replacing)
         self._on_choice_changed()
 
     # -- state ----------------------------------------------------------
+
+    def _show_correction(self, correction: ReferenceCorrection) -> None:
+        """Start with the choices ``correction`` was made with, as far as its sources are found."""
+        if self._already_corrected:
+            self._unit.setCurrentText(correction.output_signal_unit)
+        elif correction.mode == "raw_dn":
+            self.set_choice(RAW)
+        elif correction.black_level is not None and correction.white_level is not None:
+            self.set_levels(correction.black_level, correction.white_level)
+            self.set_choice(LEVELS)
+        else:
+            self.set_choice(REFERENCES)
+            for widget, source in ((self._dark, correction.dark_ref_source),
+                                   (self._white, correction.white_ref_source)):
+                file, frames = reference_source(source)
+                if file is None or not os.path.isfile(file):
+                    continue
+                if frames is not None and os.path.samefile(file, self._path):
+                    widget.use_frames(*frames)
+                else:
+                    widget.use_file(file, frames)
 
     def choice(self) -> str:
         if self._already_corrected:

@@ -232,6 +232,8 @@ Saving objects
 
 .. autofunction:: enginir.io.project_store.set_dataset_wavelengths
 
+.. autofunction:: enginir.io.project_store.replace_dataset_reference_correction
+
 Writing large predictions incrementally
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 

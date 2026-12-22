@@ -40,7 +40,7 @@ from __future__ import annotations
 import datetime as dt
 import os
 import uuid
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import lru_cache
@@ -941,32 +941,96 @@ def remove_dataset(path: PathLike, dataset_id: str) -> None:
         if dataset_id not in datasets:
             log_and_raise("Dataset '{}' not found in project {}", dataset_id, path,
                           error=KeyError)
-        # Checked again in the file: another handle may have added an ROI meanwhile.
-        users = [f"{collection} '{object_id}'" for collection in ("rois", "predictions")
-                 for object_id, group in f[collection].items()
-                 if isinstance(group, h5py.Group)
-                 and decode(group.attrs.get("dataset_id", "")) == dataset_id]
-        users += [f"sample_sets '{object_id}'" for object_id, group in f["sample_sets"].items()
-                  if isinstance(group, h5py.Group)
-                  and dataset_id in _referenced_ids(read_mapping(group, keys={"dataset_ids"})
-                                                    .get("dataset_ids"))]
-        if users:
-            log_and_raise("Dataset '{}' is not removed: {} in {} refer to it (added in "
-                          "another window or program); reload the project", dataset_id,
-                          ", ".join(users), path)
-        # A prediction being written would be stored for a dataset that is gone.
-        staging = f.get(STAGING_GROUP)
-        staged = sorted(run_id for run_id, group in (
-            staging.items() if isinstance(staging, h5py.Group) else ())
-            if isinstance(group, h5py.Group)
-            and decode(group.attrs.get("dataset_id", "")) == dataset_id)
-        if staged:
-            log_and_raise("Dataset '{}' is not removed: prediction(s) {} of it are being "
-                          "written in {}; wait for them to end (one left by a crash is "
-                          "removed with discard_staged_predictions())", dataset_id,
-                          ", ".join(f"'{run_id}'" for run_id in staged), path)
+        _refuse_used_dataset(f, path, dataset_id, "removed", ("rois", "predictions"))
         del datasets[dataset_id]
     logger.info("Removed dataset '{}' and its reference corrections from {}", dataset_id, path)
+
+
+def _of_dataset(collection: Any, dataset_id: str) -> list[str]:
+    """The ids in ``collection`` (a group or ``None``) whose objects belong to a dataset."""
+    if not isinstance(collection, h5py.Group):
+        return []
+    return [object_id for object_id, group in collection.items() if isinstance(group, h5py.Group)
+            and decode(group.attrs.get("dataset_id", "")) == dataset_id]
+
+
+def _refuse_used_dataset(f: h5py.File, path: PathLike, dataset_id: str, what: str,
+                         collections: tuple[str, ...]) -> None:
+    """Refuse a change of a dataset (``what``) that objects in the file refer to.
+
+    The caller has checked its own objects: another handle may have added some meanwhile.
+    """
+    users = [f"{collection} '{object_id}'" for collection in collections
+             for object_id in _of_dataset(f[collection], dataset_id)]
+    users += [f"sample_sets '{object_id}'" for object_id, group in f["sample_sets"].items()
+              if isinstance(group, h5py.Group)
+              and dataset_id in _referenced_ids(read_mapping(group, keys={"dataset_ids"})
+                                                .get("dataset_ids"))]
+    if users:
+        log_and_raise("Dataset '{}' is not {}: {} in {} refer to it (added in "
+                      "another window or program); reload the project", dataset_id, what,
+                      ", ".join(users), path, depth=2)
+    # A prediction being written would be stored for a dataset that is gone or changed.
+    staged = sorted(_of_dataset(f.get(STAGING_GROUP), dataset_id))
+    if staged:
+        log_and_raise("Dataset '{}' is not {}: prediction(s) {} of it are being "
+                      "written in {}; wait for them to end (one left by a crash is "
+                      "removed with discard_staged_predictions())", dataset_id, what,
+                      ", ".join(f"'{run_id}'" for run_id in staged), path, depth=2)
+
+
+def replace_dataset_reference_correction(
+    path: PathLike,
+    dataset_id: str,
+    reference_correction_id: str,
+    reference_correction_dict: dict[str, Any],
+    rois: Mapping[str, tuple[str, dict[str, Any]]],
+    reference_spectra: Callable[[str], tuple[np.ndarray, np.ndarray] | None],
+    compression: str = PROJECT_COMPRESSION,
+) -> None:
+    """Make a reference correction active and make all ROIs of the dataset again with it.
+
+    ``rois`` maps the id of every stored ROI of the dataset to the new id and the
+    metadata of the ROI that takes its place; ``reference_spectra(old_id)`` gives its
+    per-pixel dark and white references, or ``None``. The raw spectra and the target
+    values pass to the new ROIs unchanged. All in one write, refused while a calibration
+    set or a stored prediction refers to the dataset; a failure leaves the project as it was.
+    """
+    for roi_id, payload in rois.values():
+        _validate_payload("TrainingROI", f"/rois/{roi_id}", payload, {"roi_id": roi_id})
+    with _open_project(path, writable=True) as f:
+        _refuse_used_dataset(f, path, dataset_id, "corrected again", ("predictions",))
+        stored = f["rois"]
+        if set(_of_dataset(stored, dataset_id)) != set(rois):
+            log_and_raise("The ROIs of dataset '{}' changed in {} (another window or program); "
+                          "reload the project", dataset_id, path)
+        made: list[str] = []
+        try:
+            for old_id, (roi_id, payload) in rois.items():
+                group = stored.create_group(roi_id)
+                made.append(roi_id)
+                references = reference_spectra(old_id)
+                members = {key: value for key, value in payload.items() if value is not None}
+                members.setdefault("sample", "")
+                if references is not None:
+                    members["reference_spectra"] = dict(zip(("dark", "white"), references))
+                write_mapping(group, members, compression)
+                group["spectra"] = stored[old_id]["spectra"]  # a second link: nothing is copied
+                _check_roi_arrays(group)
+            save_reference_correction(path, dataset_id, reference_correction_id,
+                                      reference_correction_dict, compression)
+        except BaseException:
+            for roi_id in made:
+                del stored[roi_id]
+            raise
+        for old_id, (roi_id, _payload) in rois.items():
+            for values in f["target_assignments"].values():
+                if old_id in values:
+                    values.move(old_id, roi_id)
+                    values[roi_id].attrs["roi_id"] = roi_id
+            del stored[old_id]
+    logger.info("Dataset '{}' has reference correction '{}'; its {} ROI(s) were made again in {}",
+                dataset_id, reference_correction_id, len(rois), path)
 
 
 def remove_roi_from_project(path: PathLike, roi_id: str) -> None:
@@ -1972,5 +2036,6 @@ __all__ = [
     "save_target_assignments",
     "save_target_definition",
     "save_training_roi",
+    "replace_dataset_reference_correction",
     "set_dataset_wavelengths",
 ]

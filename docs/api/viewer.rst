@@ -177,7 +177,7 @@ reads nothing from the project and takes no input (other windows do), and
 to meanwhile reads the project again before it hands its objects on.
 
 .. autoclass:: enginir.viewer.ProjectState
-   :members: new_project, open_project, reload, write_in_background, wait_for_writes, pending_writes, locate_data_file, set_dataset_wavelengths, register_dataset, set_active_reference_correction, define_target, assign_target_to_roi, add_roi, register_recipe, register_signal_domain, create_sample_set, register_model_run, add_prediction, remove_roi
+   :members: new_project, open_project, reload, write_in_background, wait_for_writes, pending_writes, locate_data_file, set_dataset_wavelengths, replace_reference_correction, register_dataset, set_active_reference_correction, define_target, assign_target_to_roi, add_roi, register_recipe, register_signal_domain, create_sample_set, register_model_run, add_prediction, remove_roi
    :exclude-members: staticMetaObject, project_loaded, datasets_changed, reference_corrections_changed, rois_changed, targets_changed, target_assignments_changed, recipes_changed, signal_domains_changed, sample_sets_changed, model_runs_changed, predictions_changed, model_fitted, active_model_changed, prediction_completed, write_finished, write_failed
 
 EDA view
@@ -327,7 +327,7 @@ HSIViewer
 .. autoclass:: enginir.viewer._viewer.HSIViewer
    :members: show, export_csv, export_workspace_plots, workspace_plot_frames, reset_layout,
              add_data_file, show_data_file, wait_for_data_file, apply_shown_reference_correction,
-             locate_data_file, set_wavelengths, use_registered_axis, show_roi_table, open_roi
+             locate_data_file, set_wavelengths, use_registered_axis, change_reference_correction, show_roi_table, open_roi
 
 Datasets
 --------

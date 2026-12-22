@@ -17,9 +17,8 @@ review of 1.8.5, the PRINT widgets and the PRINT requests of 1.8.6 and
    another number, but the curve is not clickable.
 2. **Store the wavelength table's camera as `sensor_name`** (reserved in the
    v3 contracts for calibration transfer in 2.0).
-3. **Change the reference correction of a registered dataset from the viewer.**
-   The library replaces it; the viewer asks only when a new ROI would need a
-   new one. Check that it is still wanted.
+3. **Replace the references of ROIs that a model uses:** with the "Excluded" set in 2.0
+   (without a model: built in 1.10, Project > Reference Correction).
 4. **Leave-one-data-file-out validation** (needs its own contract decision,
    because cross-validation groups are per ROI).
 5. **PCA, T² and Q of the ROI means on the Project ROIs tab.**

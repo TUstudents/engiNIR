@@ -48,6 +48,7 @@ from PyQt6.QtGui import (QAction, QActionGroup, QCloseEvent, QDesktopServices,
 
 from .._checks import log_and_raise
 from .._workflow import (
+    Dataset,
     calibration_file_unit,
     calibration_orientation,
     keeps_wavenumbers,
@@ -1990,6 +1991,10 @@ class HSIViewer(QMainWindow):
         act.setToolTip(wrap_tooltip("Show a dataset flipped left/right or top/bottom, as the "
                                     "samples look to you; only the display changes"))
         act.triggered.connect(lambda: self.orient_dataset())
+        act = _add_required_action(m, "Reference Correction...")
+        act.setToolTip(wrap_tooltip("Correct a dataset and its ROIs with other references or "
+                                    "levels, as long as no model uses them"))
+        act.triggered.connect(lambda: self.change_reference_correction())
         act = _add_required_action(m, "Set Wavelengths...")
         act.setToolTip(wrap_tooltip("Wavelengths from a table for datasets whose files have none"))
         act.triggered.connect(lambda: self.set_wavelengths())
@@ -3188,20 +3193,82 @@ class HSIViewer(QMainWindow):
             return False
         return True
 
+    def _shown_or_chosen_dataset(self, title: str) -> str | None:
+        """The shown dataset, the only one, or the one the user chooses."""
+        datasets = self.project_state.datasets
+        shown = self._eda_view.shown_dataset_id()
+        if shown in datasets:
+            return shown
+        if len(datasets) == 1:
+            return next(iter(datasets))
+        return self._choose_dataset(title, "Dataset:", list(datasets), shown)
+
+    def change_reference_correction(self, dataset_id: str | None = None) -> None:
+        """Project > Reference Correction: other references or levels for a dataset and its ROIs."""
+        title = "Reference correction"
+        state = self.project_state
+        if state.project is None or not state.datasets:
+            QMessageBox.information(self, title, "The project has no dataset.")
+            return
+        dataset_id = dataset_id or self._shown_or_chosen_dataset(title)
+        if dataset_id is None:
+            return
+        label = state.data_file_label(dataset_id)
+        users = Dataset(state.project, state.datasets[dataset_id]).reference_correction_users()
+        if users:
+            QMessageBox.information(
+                self, title, f"The reference correction of {label} cannot be changed: "
+                f"{', '.join(users)} was made with it.\n\nAdd a copy of the file as a new "
+                "dataset to use other references.")
+            return
+        found = state.find_data_file(dataset_id)
+        if found is None:
+            QMessageBox.warning(self, title, f"The file of {label} is not found. Locate it "
+                                             "first (Project > Locate Moved Datasets...).")
+            return
+        others = {other: ref for other, ref in state.datasets.items() if other != dataset_id}
+        try:
+            dialog = AddDataFileDialog(
+                found.path, read_header(found.path), others,
+                {other: correction for other in others
+                 if (correction := state.active_reference_correction(other)) is not None},
+                parent=self, replacing=state.active_reference_correction(dataset_id))
+        except (OSError, ValueError, KeyError) as exc:
+            logger.error("Cannot read dataset {}: {}", found.path, exc)
+            QMessageBox.critical(self, "Cannot open file", str(exc))
+            return
+        if dialog.exec() != QDialog.DialogCode.Accepted or dialog.request is None:
+            return
+        n_rois = sum(roi.dataset_id == dataset_id for roi in state.rois.values())
+        if n_rois and QMessageBox.question(
+                self, title, f"The {n_rois} ROI(s) of {label} get the new reference correction. "
+                "Their pixels, names, target values and sample labels stay.\n\nContinue?"
+        ) != QMessageBox.StandardButton.Yes:
+            return
+        request = dialog.request
+
+        def changed(_result: Any) -> None:
+            state.set_roi_results([])  # of the ROIs as they were corrected before
+            self.apply_shown_reference_correction()
+
+        def failed(message: str) -> None:
+            QMessageBox.critical(self, "Cannot change the reference correction", message)
+
+        state.write_in_background(
+            window=self, text="Changing the reference correction…",
+            write=lambda: state.replace_reference_correction(dataset_id,
+                                                             **request.reference_kwargs()),
+            on_done=changed, on_error=failed)
+
     def orient_dataset(self, dataset_id: str | None = None) -> bool:
         """Project > Dataset Orientation: show a dataset flipped, as the samples look."""
         state = self.project_state
         if not state.datasets:
             QMessageBox.information(self, "Dataset orientation", "The project has no dataset.")
             return False
-        if dataset_id is None:  # the shown dataset, the only one, or the one chosen
-            shown = self._eda_view.shown_dataset_id()
-            dataset_id = (shown if shown in state.datasets
-                          else next(iter(state.datasets)) if len(state.datasets) == 1
-                          else self._choose_dataset("Dataset orientation", "Dataset:",
-                                                    list(state.datasets), shown))
-            if dataset_id is None:
-                return False
+        dataset_id = dataset_id or self._shown_or_chosen_dataset("Dataset orientation")
+        if dataset_id is None:
+            return False
         ref = state.datasets[dataset_id]
         dialog = DatasetOrientationDialog(state.data_file_label(dataset_id), ref.flip_frames,
                                           ref.flip_rows, parent=self)

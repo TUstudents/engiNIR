@@ -65,6 +65,9 @@ reference set:
 
 A script can add the same file again: without references or levels the dataset keeps
 the ones it has. Other references or levels apply to ROIs drawn afterwards.
+``dataset.replace_reference_correction(white="teflon.eiff", white_frames=(1200, 1700),
+dark="dark.eiff")`` corrects the dataset together with all its ROIs, as long as no model
+uses them.
 
 ``project.set_value(roi, target, value)`` sets or replaces a target value;
 ``value=None`` removes it.

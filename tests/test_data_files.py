@@ -15,6 +15,7 @@ from tests._tables import check_all
 from enginir import Project
 from enginir._workflow import data_file_labels
 from enginir.io import save_hdf5
+from enginir.modeling import roi_spectrum_summaries
 from enginir.project import _data_paths
 from enginir.project._data_paths import (
     STORED,
@@ -90,6 +91,71 @@ def test_a_session_shares_one_reference_set(tmp_path, files):
     np.testing.assert_array_equal(own.white_ref_data, shared.white_ref_data)
     assert (own.dark_ref_source, own.white_ref_source) == (shared.dark_ref_source,
                                                            shared.white_ref_source)
+
+
+def _tray_project(path, files, **references):
+    """tray.h5 with three calibration ROIs (values, sample labels) and a prediction ROI."""
+    project = Project.create(path)
+    project.add_target("API", unit="%")
+    dataset = project.add_dataset(files["tray"], **references)
+    for i in range(3):
+        roi = dataset.add_roi(f"T{i}", frames=(3 + 4 * i, 5 + 4 * i), rows=(i, i + 2),
+                              values={"API": float(i)})
+        project.set_sample(roi, f"blend {i}")
+    dataset.add_roi("P", frames=(15, 16), rows=(0, 1), job="prediction")
+    return project, dataset
+
+
+def _contents(project):
+    """Name, bounds, job, sample, value and corrected spectra of every ROI, as stored."""
+    project = Project.open(project.path)
+    ws = project.workspace
+    summaries, skipped = roi_spectrum_summaries(
+        project.path, list(ws.rois.values()), datasets=ws.datasets,
+        reference_corrections=ws.reference_corrections, signal_unit="Absorbance")
+    assert not skipped
+    values = {roi_id: a.value for (roi_id, _target), a in ws.target_assignments.items()}
+    return {roi.name: (roi.spatial_bounds, roi.job, roi.sample, values.get(roi_id),
+                       summaries[roi_id].mean.tolist()) for roi_id, roi in ws.rois.items()}
+
+
+def test_replacing_the_references_corrects_the_rois_like_new_ones(tmp_path, files):
+    paths, _tray = files
+    right = {"dark_frames": (0, 2), "white_frames": (17, 19)}
+    project, dataset = _tray_project(tmp_path / "wrong.h5", paths)  # default levels
+    expected, _dataset = _tray_project(tmp_path / "right.h5", paths, **right)
+    before = _contents(project)
+    dataset.replace_reference_correction(**right)
+    assert _contents(project) == _contents(expected) != before
+    assert set(project.workspace.rois) == set(Project.open(project.path).workspace.rois)
+    fitted = [p.fit("API", n_components=1, cv=3).metrics["rmsecv"] for p in (project, expected)]
+    assert fitted[0] == fitted[1]
+
+
+def test_references_a_model_uses_are_not_replaced(tmp_path, files):
+    paths, _tray = files
+    project, dataset = _tray_project(tmp_path / "p.h5", paths)
+    project.fit("API", n_components=1, cv=3, name="API 1").retire("wrong references")
+    before = _contents(project)
+    with pytest.raises(ValueError, match=r"model 'API 1' \(retired\)"):
+        dataset.replace_reference_correction(dark=paths["dark"], white=paths["white"])
+    assert _contents(project) == before
+
+
+def test_a_failed_replacement_leaves_the_project_as_it_was(tmp_path, files, monkeypatch):
+    from enginir.io import project_store
+
+    paths, _tray = files
+    project, dataset = _tray_project(tmp_path / "p.h5", paths)
+    before = _contents(project)
+
+    def fail(*_args, **_kwargs):
+        raise OSError("the drive is gone")
+
+    monkeypatch.setattr(project_store, "save_reference_correction", fail)
+    with pytest.raises(OSError, match="the drive is gone"):
+        dataset.replace_reference_correction(dark=paths["dark"], white=paths["white"])
+    assert _contents(project) == before
 
 
 def test_invalid_reference_requests_write_nothing(tmp_path, files):

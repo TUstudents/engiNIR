@@ -459,12 +459,27 @@ Required behavior:
   (decided 2026-12-22, engiNIR 1.9.7; before, the default levels became
   active). Levels given explicitly replace references
 
-Replacing the active reference correction of a dataset that already has ROIs
-applies to ROIs drawn afterwards only:
+Adding a registered dataset again with another reference correction applies to
+ROIs drawn afterwards only:
 
 - existing ROIs keep the reference correction and the reference snapshot they were
   drawn with
 - the UI must say so before the change, with the number of affected ROIs
+
+Replacing the reference correction of a dataset together with its ROIs
+(`Dataset.replace_reference_correction`, `Project > Reference Correction...`;
+decided 2026-12-22, engiNIR 1.10):
+
+- refused, naming them, while a model (also a retired one), a calibration set or a
+  stored prediction uses the dataset: its record would no longer hold what it was
+  made from
+- otherwise every ROI of the dataset is made again with the new correction, under a
+  new id: raw spectra, bounds, name, target values, sample label, job and grid
+  position are kept, the reference snapshot and the provenance are new, and the ROI
+  it replaces is removed
+- one write: a failure leaves the project as it was
+- the UI starts with the sources of the present correction and asks before the
+  change, with the number of ROIs
 
 ## 3. Draw ROIs
 

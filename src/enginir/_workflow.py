@@ -1493,6 +1493,84 @@ class Dataset:
             ws.rois[roi.roi_id] = roi
         return self
 
+    def reference_correction_users(self) -> list[str]:
+        """What keeps the reference correction of this dataset: the models, calibration
+        sets without a model and stored predictions that use its pixels."""
+        ws, dataset_id = self.project.workspace, self.record.dataset_id
+        users = []
+        for sample_set in ws.sample_sets.values():
+            if dataset_id in sample_set.dataset_ids:
+                models = [f"model '{self.project._model_name(run)}'" + (
+                    " (retired)" if run.retired_at else "") for run in ws.model_runs.values()
+                    if run.sample_set_id == sample_set.sample_set_id]
+                users += models or [f"calibration set '{sample_set.sample_set_id}'"]
+        return users + [f"stored prediction '{run_id}'" for run_id, run in ws.predictions.items()
+                        if run.dataset_id == dataset_id]
+
+    def replace_reference_correction(
+        self,
+        *,
+        dark: str | os.PathLike[str] | np.ndarray | None = None,
+        white: str | os.PathLike[str] | np.ndarray | None = None,
+        unit: str | None = None,
+        dark_frames: tuple[int, int] | None = None,
+        white_frames: tuple[int, int] | None = None,
+        references_from: str | os.PathLike[str] | None = None,
+        black_level: float | None = None,
+        white_level: float | None = None,
+    ) -> Dataset:
+        """Correct this dataset and all its ROIs with other references or levels.
+
+        The parameters are those of :meth:`Project.add_dataset`. Unlike adding the
+        file again, which changes later ROIs only, every ROI of the dataset is made
+        again with the new correction: under a new id, with its name, bounds, raw
+        counts, target values, sample label, job and grid position. Without
+        parameters the ROIs get the dataset's active correction.
+
+        Refused while a model (also a retired one), a calibration set or a stored
+        prediction uses the dataset (:meth:`reference_correction_users`): its record
+        would no longer hold what it was made from. Everything is written at once
+        or not at all. The data file must be found, since it is read again.
+        """
+        project, ws = self.project, self.project.workspace
+        dataset_id = self.record.dataset_id
+        users = self.reference_correction_users()
+        if users:
+            log_and_raise("The reference correction of {} is not replaced: {} use(s) it",
+                          self.path, ", ".join(users))
+        path = project.data_file(dataset_id)
+        if path is None:
+            log_and_raise("The file of dataset {} is not found; locate it first", self.path,
+                          error=FileNotFoundError)
+        _dataset, correction, _new, _new_correction = project._resolve_dataset(
+            path, dark=dark, white=white, unit=unit, dark_frames=dark_frames,
+            white_frames=white_frames, references_from=references_from,
+            black_level=black_level, white_level=white_level)
+        correction_id, created_at = correction.reference_correction_id, now_iso()
+        old = {roi_id: roi for roi_id, roi in ws.rois.items() if roi.dataset_id == dataset_id}
+        if (correction_id == ws.active_reference_correction_ids[dataset_id]
+                and all(roi.reference_correction_id == correction_id for roi in old.values())):
+            return self
+        new = {roi_id: replace(
+            roi, roi_id=new_id(), reference_correction_id=correction_id, created_at=created_at,
+            provenance={**roi.provenance, "reference_correction_id": correction_id,
+                        "signal_unit": correction.output_signal_unit, "created_at": created_at})
+            for roi_id, roi in old.items()}
+        store.replace_dataset_reference_correction(
+            project.path, dataset_id, correction_id, correction.to_dict(),
+            {roi_id: (roi.roi_id, roi.to_dict()) for roi_id, roi in new.items()},
+            lambda roi_id: _roi_references(correction, old[roi_id].spatial_bounds))
+        ws.reference_corrections[correction_id] = correction
+        ws.active_reference_correction_ids[dataset_id] = correction_id
+        ws.rois = {roi.roi_id: roi for roi in (new.get(roi_id, roi)
+                                               for roi_id, roi in ws.rois.items())}
+        ws.target_assignments = {
+            (assignment.roi_id, target_id): assignment
+            for (roi_id, target_id), assignment in (
+                (key, replace(value, roi_id=new[key[0]].roi_id) if key[0] in new else value)
+                for key, value in ws.target_assignments.items())}
+        return self
+
     def add_rois(self, cells: Sequence[GridCell]) -> list[TrainingROI]:
         """Store the cells of an ROI grid (see :func:`roi_grid`), all or none.
 
@@ -2879,6 +2957,25 @@ def resolve_prediction_reference_correction(
                   dataset.dataset_id)
 
 
+def _roi_references(reference_correction: ReferenceCorrection, bounds: tuple[int, int, int, int]
+                    ) -> tuple[np.ndarray, np.ndarray] | None:
+    """The dark and white spectra of each pixel of an ROI (frames ``f0..f1``, rows
+    ``r0..r1``), or ``None`` for a correction without reference spectra."""
+    dark, white = reference_correction.dark_ref_data, reference_correction.white_ref_data
+    if dark is None or white is None:
+        return None
+    f0, f1, r0, r1 = bounds
+
+    def pixels_of(reference: np.ndarray) -> np.ndarray:
+        reference = np.asarray(reference, dtype=np.float32)
+        n_frames, n_rows = f1 - f0 + 1, r1 - r0 + 1
+        if reference.ndim == 1:  # one spectrum for every sensor pixel: a view, not copies
+            return np.broadcast_to(reference, (n_frames * n_rows, reference.size))
+        return np.tile(reference[r0:r1 + 1], (n_frames, 1))
+
+    return pixels_of(dark), pixels_of(white)
+
+
 def make_roi(
     dataset: DatasetRecord,
     reference_correction: ReferenceCorrection,
@@ -2909,15 +3006,7 @@ def make_roi(
         log_and_raise("pixels hold {} frames, but frames {}..{} are {}", np.shape(pixels)[0],
                       f0, f1, f1 - f0 + 1)
     spectra = np.asarray(pixels)[:, r0:r1 + 1].reshape(-1, n_bands)
-    refs: tuple[np.ndarray, np.ndarray] | None = None
-    if reference_correction.dark_ref_data is not None and reference_correction.white_ref_data is not None:
-        def pixels_of(ref: np.ndarray) -> np.ndarray:
-            ref = np.asarray(ref, dtype=np.float32)
-            if ref.ndim == 1:  # one spectrum for every sensor pixel: a view, not copies
-                return np.broadcast_to(ref, spectra.shape)
-            return np.tile(ref[r0:r1 + 1], (f1 - f0 + 1, 1))
-
-        refs = (pixels_of(reference_correction.dark_ref_data), pixels_of(reference_correction.white_ref_data))
+    refs = _roi_references(reference_correction, (f0, f1, r0, r1))
     created_at = created_at or now_iso()
     recipe = preview_recipe or PreprocessingRecipe()
     roi = TrainingROI(
@@ -2973,6 +3062,15 @@ def _source(reference) -> str | None:
 _FRAMES_SOURCE = re.compile(r"^(?P<path>.+) frames (?P<first>\d+)-(?P<last>\d+)$")
 
 
+def reference_source(source: str | None) -> tuple[str | None, tuple[int, int] | None]:
+    """The file and the frame range of a stored reference source ("<file> frames <first>-<last>";
+    the range is ``None`` for a whole file)."""
+    match = _FRAMES_SOURCE.match(source or "")
+    if match is None:
+        return source, None
+    return match["path"], (int(match["first"]), int(match["last"]))
+
+
 def own_reference_frames(reference_correction: ReferenceCorrection | None,
                          path: str | os.PathLike[str] | None) -> tuple[tuple[int, int], ...]:
     """The frames of the data file ``path`` its dark and white references were taken from.
@@ -2987,9 +3085,9 @@ def own_reference_frames(reference_correction: ReferenceCorrection | None,
     own = os.path.normcase(os.path.abspath(os.fspath(path)))
     frames = []
     for source in (reference_correction.dark_ref_source, reference_correction.white_ref_source):
-        match = _FRAMES_SOURCE.match(source or "")
-        if match and os.path.normcase(os.path.abspath(match["path"])) == own:
-            frames.append((int(match["first"]), int(match["last"])))
+        file, frame_range = reference_source(source)
+        if file and frame_range and os.path.normcase(os.path.abspath(file)) == own:
+            frames.append(frame_range)
     return tuple(frames)
 
 
