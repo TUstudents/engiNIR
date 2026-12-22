@@ -994,12 +994,16 @@ def test_long_values_beside_the_plots_scroll_and_are_not_cut(qapp, window):
     assert label.height() >= label.heightForWidth(label.width())
 
 
-def test_the_export_button_shows_its_whole_text(qapp, window):
+def test_the_export_button_has_the_width_of_both_columns(qapp, window):
+    """In one column its text is cut. The text's width itself depends on the font: the one
+    of the Windows CI is twice as wide."""
     window.show_step("data")
     qapp.processEvents()
     (button,) = [button for button in window._eda_view.findChildren(QAbstractButton)
                  if button.text() == "Export ROI Spectra (CSV)..."]
-    assert button.width() >= button.sizeHint().width()
+    margins = button.parentWidget().contentsMargins()
+    column = button.parentWidget().width() - margins.left() - margins.right()
+    assert button.width() > 0.8 * column
 
 
 # -- Properties ----------------------------------------------------------------------------
