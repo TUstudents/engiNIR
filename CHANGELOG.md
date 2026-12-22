@@ -1,6 +1,10 @@
 # Changelog
 
-## 1.10.1 (unreleased)
+## 1.10.1 (2026-12-23)
+
+The Spatial Image shows more than one band, images have true proportions, and exports
+hold all the data, also for Excel. No change of the file format (`enginir-1.7`); stored
+models predict as before.
 
 ### Added
 
