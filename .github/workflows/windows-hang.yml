@@ -1,0 +1,48 @@
+name: Windows hang (temporary)
+on:
+  push:
+    branches: [windows-hang]
+jobs:
+  old-code:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    env: {QT_QPA_PLATFORM: offscreen}
+    steps:
+      - uses: actions/checkout@v5
+        with: {fetch-depth: 0}
+      - uses: astral-sh/setup-uv@v10.3.3
+        with: {python-version: "3.13"}
+      - run: uv sync --all-extras
+      - name: The code of 1.9.8 must hang
+        shell: bash
+        run: |
+          git show v1.9.8:src/enginir/viewer/_jobs.py > src/enginir/viewer/_jobs.py
+          uv run python -m pytest -q tests/test_window_lifetime.py -k ends_while_a_widget && exit 1 || echo "hung, as expected"
+      - name: The watchdog must end a run that hangs like this
+        shell: bash
+        timeout-minutes: 3
+        run: |
+          uv run python - <<'P'
+          import re, pathlib
+          s = pathlib.Path("tests/test_window_lifetime.py").read_text(encoding="utf-8")
+          body = re.search(r'_JOBS_AND_WIDGETS = """(.*?)"""', s, re.S).group(1).replace("os._exit(0)", "")
+          body = body.replace("< 1500", "< 10**9").replace("+ 20", "+ 60")
+          pathlib.Path("tests/test_tmp_hang.py").write_text("def test_hang():\n" + "".join("    " + l + "\n" for l in body.splitlines()), encoding="utf-8")
+          P
+          date; uv run python -X faulthandler -m pytest -q tests/test_tmp_hang.py -o timeout=20 -o hang_grace=5 && exit 1 || echo "ended with $?"; date
+  new-code:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix: {os: [windows-latest, macos-latest]}
+    env: {QT_QPA_PLATFORM: offscreen}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v10.3.3
+        with: {python-version: "3.13"}
+      - run: uv sync --all-extras
+      - name: Twenty times the hang test
+        shell: bash
+        run: for i in $(seq 20); do uv run python -m pytest -q tests/test_window_lifetime.py -k ends_while_a_widget || exit 1; done
+      - run: uv run python -X faulthandler -m pytest -q
