@@ -148,8 +148,8 @@ class _ReferenceSource(QWidget):
                  on_change: Any, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.label = label
-        self._from_file = QRadioButton("File")
-        self._from_frames = QRadioButton("Frames of this file")
+        self._from_file = QRadioButton(f"External {label.lower()} reference")
+        self._from_frames = QRadioButton("Frames in dataset")
         group = QButtonGroup(self)
         group.addButton(self._from_file)
         group.addButton(self._from_frames)

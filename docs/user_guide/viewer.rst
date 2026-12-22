@@ -599,9 +599,11 @@ project in the same window. Its **Name** field gives the dataset a short name
 names; empty, the file name is shown (**Project > Rename Dataset...** changes it
 later). The dialog asks how the file is corrected:
 
-- **Dark and white references**, each from a file or from frames of the dataset itself, such as a white tile or shutter-closed frames at the start of
-  the tray. Of a file, **All frames** are averaged, or only the range you give
-  (where the white tile lies). A line under the plot says when the averaged
+- **Dark and white references**, each from one of two places. **External white
+  reference** (or dark) is another file: **All frames** of it are averaged, or
+  only the range you give, where the white tile lies. **Frames in dataset** are
+  frames of the scan you are adding, such as a white tile or shutter-closed
+  frames at the start of the tray. A line under the plot says when the averaged
   frames differ from each other: the range then probably shows something else
   too. The average is taken over the frames only: every camera row keeps its own
   dark and white spectrum, so rows with a different response to light are
@@ -768,8 +770,8 @@ white references recorded once. From an empty project to a model:
 2. **Add the first tray.** **Project > Add Dataset...** opens the file and
    asks for its reference correction. **Detector calibrated with dark and white
    reference levels** (the levels of Edit > Preferences) is preselected. If the tray has a white tile and shutter-closed frames,
-   choose **Dark and white references** and pick them as frame ranges of the
-   file itself, or choose the reference files. Check the mean spectra and the share
+   choose **Dark and white references** and pick them as **Frames in dataset**,
+   or choose external reference files. Check the mean spectra and the share
    of saturated values, then **OK**: the dataset and its reference correction are
    stored together.
 3. **Draw the samples.** Set your tray holder once in **ROI > ROI Grid
