@@ -239,6 +239,21 @@ def test_images_have_true_proportions_with_the_entered_pixel_size(qapp, scan):
         window.close()
 
 
+def test_the_roi_tiles_have_the_proportions_of_their_dataset(scan):
+    from enginir.viewer._project_rois import GRID, SCAN, mosaic_layout
+
+    dataset, _absorbance = scan
+    dataset.add_roi("a", frames=(0, 39), rows=(0, 3))
+    dataset.add_roi("b", frames=(100, 139), rows=(0, 3))
+    rois = {roi.name: roi for roi in dataset.project.workspace.rois.values()}
+    for mode in (GRID, SCAN):
+        layout = mosaic_layout(list(rois.values()), {}, mode,
+                               frame_widths={dataset.record.dataset_id: 0.25})
+        x, _y, width, height = layout.places[rois["b"].roi_id]
+        assert (width, height) == (10.0, 4.0), "40 frames of a quarter of a row each"
+    assert x == 25.0, "at its place in the scan"
+
+
 def test_a_prediction_map_has_the_proportions_of_its_dataset(qapp):
     from enginir.viewer import PredictionMapWidget
 

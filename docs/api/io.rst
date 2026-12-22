@@ -41,6 +41,11 @@ save_csv
 
 .. autofunction:: enginir.io.save_csv
 
+save_xlsx
+~~~~~~~~~
+
+.. autofunction:: enginir.io.save_xlsx
+
 Galactic SPC
 ------------
 

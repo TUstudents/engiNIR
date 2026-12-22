@@ -210,7 +210,8 @@ def _fitted_text(metrics: QFontMetricsF, text: str, width: float) -> str:
 def mosaic_layout(rois: list[TrainingROI], file_names: Mapping[str, str],
                   mode: str = GRID, *, label_chars: int = 0,
                   aspect: float | None = None,
-                  flips: Mapping[str, tuple[bool, bool]] | None = None) -> MosaicLayout:
+                  flips: Mapping[str, tuple[bool, bool]] | None = None,
+                  frame_widths: Mapping[str, float] | None = None) -> MosaicLayout:
     """Lay out the ROIs, one block per data file with a header each.
 
     The blocks are stacked down; with ``aspect`` (width / height of the view)
@@ -221,19 +222,25 @@ def mosaic_layout(rois: list[TrainingROI], file_names: Mapping[str, str],
     columns are at least that wide, so narrow tiles keep readable labels.
 
     ``GRID``: equal cells in the rows and columns of :func:`grid_cells`; each
-    tile keeps its size in pixels. ``SCAN``: each ROI at its frame (x) and row
+    tile keeps its size, one unit per row and ``frame_widths`` units per frame (per
+    dataset id: the frame size over the row size; 1 when not known). ``SCAN``: each ROI at its frame (x) and row
     (y) in its data file. Room for the header above a block and for the labels
     below each tile is reserved in the same units, so text never covers tiles.
     ``flips`` (per dataset id: ``flip_frames``, ``flip_rows``) places a data
     file's ROIs as the dataset is shown.
     """
-    flips = flips or {}
+    flips, frame_widths = flips or {}, frame_widths or {}
     by_file: dict[str, list[TrainingROI]] = {}
     for roi in rois:
         by_file.setdefault(roi.dataset_id, []).append(roi)
     if not rois:
         return MosaicLayout({}, [], 1.0)
-    cell_w = max(float(r.spatial_bounds[1] - r.spatial_bounds[0] + 1) for r in rois)
+
+    def width_of(roi: TrainingROI) -> float:
+        f0, f1, _r0, _r1 = roi.spatial_bounds
+        return (f1 - f0 + 1) * frame_widths.get(roi.dataset_id, 1.0)
+
+    cell_w = max(width_of(roi) for roi in rois)
     cell_h = max(float(r.spatial_bounds[3] - r.spatial_bounds[2] + 1) for r in rois)
     unit = 0.16 * max(cell_h, cell_w / 2.5)
     label_band, header_band, gap = 1.6 * unit, 2.0 * unit, 0.6 * unit
@@ -249,13 +256,14 @@ def mosaic_layout(rois: list[TrainingROI], file_names: Mapping[str, str],
         if mode == SCAN:
             top = min(roi.spatial_bounds[2] for roi in members)
             bottom = max(roi.spatial_bounds[3] for roi in members)
-            width = max(float(roi.spatial_bounds[1] + 1) for roi in members)
+            per_frame = frame_widths.get(dataset_id, 1.0)
+            width = max((roi.spatial_bounds[1] + 1) * per_frame for roi in members)
             for roi in members:
                 f0, f1, r0, r1 = roi.spatial_bounds
                 # As shown: the last frames on the left, the last rows on top when flipped.
-                x = width - (f1 + 1) if flip_frames else float(f0)
+                x = width - (f1 + 1) * per_frame if flip_frames else f0 * per_frame
                 offset = bottom - r1 if flip_rows else r0 - top
-                places[roi.roi_id] = (float(x), y + offset, float(f1 - f0 + 1),
+                places[roi.roi_id] = (float(x), y + offset, width_of(roi),
                                       float(r1 - r0 + 1))
             y += bottom - top + 1 + label_band
         else:
@@ -264,9 +272,9 @@ def mosaic_layout(rois: list[TrainingROI], file_names: Mapping[str, str],
             n_columns = 1 + max(j for _i, j in cells.values())
             for roi in members:
                 i, j = cells[roi.roi_id]
-                f0, f1, r0, r1 = roi.spatial_bounds
+                _f0, _f1, r0, r1 = roi.spatial_bounds
                 places[roi.roi_id] = (j * (cell_w + column_gap), y + i * (cell_h + label_band),
-                                      float(f1 - f0 + 1), float(r1 - r0 + 1))
+                                      width_of(roi), float(r1 - r0 + 1))
             # The last column's label may be wider than its tile.
             width = (n_columns - 1) * (cell_w + column_gap) + max(cell_w, label_width)
             y += n_rows * (cell_h + label_band)
@@ -457,6 +465,7 @@ class RoiMosaic(QWidget):
         self._view_button = self._make_view_button()
         self._rois: dict[str, TrainingROI] = {}
         self._flips: dict[str, tuple[bool, bool]] = {}
+        self._frame_widths: dict[str, float] = {}
         self._file_names: dict[str, str] = {}
         self._labels: dict[str, str] = {}
         self._values: dict[str, float | None] = {}
@@ -536,10 +545,13 @@ class RoiMosaic(QWidget):
     def set_rois(self, rois: list[TrainingROI], file_names: Mapping[str, str],
                  labels: Mapping[str, str],
                  values: Mapping[str, float | None] | None = None,
-                 flips: Mapping[str, tuple[bool, bool]] | None = None) -> None:
-        """Lay out ``rois`` (tiles stay empty until :meth:`add_patches`); ``flips`` shows
-        each dataset's ROIs as the dataset is shown (per dataset id)."""
+                 flips: Mapping[str, tuple[bool, bool]] | None = None,
+                 frame_widths: Mapping[str, float] | None = None) -> None:
+        """Lay out ``rois`` (tiles stay empty until :meth:`add_patches`); ``flips`` and
+        ``frame_widths`` show each dataset's ROIs as the dataset is shown
+        (:func:`mosaic_layout`)."""
         self._flips = dict(flips or {})
+        self._frame_widths = dict(frame_widths or {})
         self._patches = {k: v for k, v in self._patches.items() if k in {r.roi_id for r in rois}}
         self._rois = {roi.roi_id: roi for roi in rois}
         self._file_names = dict(file_names)
@@ -565,7 +577,8 @@ class RoiMosaic(QWidget):
         self._laid_out_aspect = self._view_aspect()
         self._layout = mosaic_layout(list(self._rois.values()), self._file_names,
                                      self.layout_mode, label_chars=chars,
-                                     aspect=self._laid_out_aspect, flips=self._flips)
+                                     aspect=self._laid_out_aspect, flips=self._flips,
+                                     frame_widths=self._frame_widths)
         unit = self._layout.unit
         self._label_width = (_CHAR_WIDTH * unit * min(chars, _MAX_LABEL_CHARS)
                              if self.layout_mode == GRID else 0.0)
@@ -1150,7 +1163,11 @@ class ProjectRoisView(QWidget):
         self.mosaic.set_rois(rois, self._file_names(), self._labels(), self._values(),
                              flips={dataset_id: (dataset.flip_frames, dataset.flip_rows)
                                     for dataset_id, dataset
-                                    in self.project_state.datasets.items()})
+                                    in self.project_state.datasets.items()},
+                             frame_widths={dataset_id: dataset.frame_size_mm / dataset.row_size_mm
+                                           for dataset_id, dataset
+                                           in self.project_state.datasets.items()
+                                           if dataset.row_size_mm})
         self._spectra_stale = True
         self._load_next_tiles()
         self._compute_spectra()

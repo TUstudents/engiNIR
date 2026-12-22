@@ -359,8 +359,8 @@ settings (Axis, mm) or with `Dataset.set_pixel_size` (engiNIR 1.10.1).
 - display only, like the orientation: ROI bounds, readouts, CSV files, models and
   predictions keep frames and rows
 - with a size, the spatial image, the sensor frame's and spatial profile's rows, the
-  prediction map and their PNG/SVG exports have axes in mm, and the images true
-  proportions; without one, or with "pixel" chosen in the view settings, the spatial
+  prediction map and their PNG/SVG exports have axes in mm, and the images and the
+  Project ROIs tiles true proportions; without one, or with "pixel" chosen in the view settings, the spatial
   image is stretched to its panel
 - a dataset with a size opens in mm; one without keeps the entries of the view settings
 

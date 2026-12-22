@@ -209,14 +209,23 @@ cursor:
   that joins them, without preprocessing, for example around an absorption band
   of a coating.
 
-A color bar gives the values, the status line the value under the cursor, and the ⋯ menu
+- **Similarity to ROI:** how much the shape of a pixel's spectrum is like the mean spectrum
+  of an ROI, from -1 to 1. The ROI may lie in another dataset with the same wavelengths,
+  for example a scan of the pure substance;
+- **PCA score:** the pixels' scores of one component. The PCA learns **of the ROIs** of this
+  dataset or **of the whole scan**; with the whole scan the first component is often only
+  the difference between samples and background.
+
+For the last two the Spectral Profile shows a dashed curve: the spectrum compared with, or
+the loading. A color bar gives the values, the status line the value under the cursor, and the ⋯ menu
 exports all of them as CSV. The ROI table shows the mean, SD, smallest and largest value of
 each ROI, so you see whether the empty tray scores like the product. The colors span the
-2nd to the 98th percentile. The image is relative: it shows where a
+2nd to the 98th percentile, without the frames of the references. The image is relative: it shows where a
 substance is, not how much, and two substances with bands at the same place cannot be
 told apart. MSC and EMSC use one reference for the whole image, while the Sensor
 Frame uses one per frame, so their values can differ. In Python:
-``dataset.image(area=(1180, 1240))`` or ``dataset.image(wavelength=1210, recipe=...)``.
+``dataset.image(area=(1180, 1240))``, ``wavelength=1210``, ``similar_to="pure wax"`` or
+``component=1, rois=["T1", "T2"]``.
 
 **Axis > mm** shows the scan in mm and in true proportions, so a round tablet looks round.
 Enter two sizes: **Frame size** is the distance from frame to frame (belt speed over frame
@@ -225,8 +234,9 @@ rows). They are stored with the dataset and also used by the prediction map and 
 images. With **pixel** the image fills its panel.
 
 Every plot has a header with its title, a maximize button and a ⋯ menu that
-saves the current view as PNG or SVG, exports the plotted values as CSV, or
-copies the image. The Spatial Image and the Spectral Profile maximize within
+saves the current view as PNG or SVG, exports the values as CSV or Excel, or
+copies the image. An image or a prediction map is exported with every frame and row, also
+where the screen shows only every n-th. The Spatial Image and the Spectral Profile maximize within
 Explore. A docked plot floats over the whole window instead. The same
 button, a double-click on the header or ``Esc`` restores it. The CSV records
 the project, the dataset, the signal unit and the frame, row or band shown.
@@ -306,9 +316,9 @@ the current values for every new grid (stored in your user settings).
 The ROI is stored at once with its raw spectra, its dark and white reference
 pixels and the reference correction in use, and appears in the browser. The status bar
 confirms each write, for example "✓ ROI 'tablet 3' saved to project".
-**Delete ROI** removes the selected ROI; **Export ROI Spectra (CSV)...** writes the ROI spectra
-to a CSV file, one row per pixel with the ROI's id (``sample_id``), name and
-dataset. A calibration ROI needs data in every pixel: one with masked pixels
+**Delete ROI** removes the selected ROI; **Export ROI Spectra...** asks for the signal, for pixels or ROI
+means and for the preprocessing, and writes a CSV file or an Excel workbook that names
+them, with the ROI's id (``sample_id``), name and dataset in every row. A calibration ROI needs data in every pixel: one with masked pixels
 (NaN, or the ENVI ``data ignore value``) is not stored, and the message says how
 many it has. Draw it smaller, or make it a prediction ROI.
 
@@ -592,8 +602,8 @@ the bar's range, or too close to one already shown, are left out; and **Predicti
 prediction interval with the pixels outside the model, which have none,
 marked; see :ref:`prediction-intervals`), the output selector (models with several targets), **Pan**,
 **Zoom** and **Reset View**. Large maps are shown as a preview that keeps
-every n-th frame and row; the axes, hover readout and CSV give the true
-frame and row. A value a model does not have is shown as "not available".
+every n-th frame and row; the axes and the hover readout give the true
+frame and row, and the CSV and Excel exports hold all of them. A value a model does not have is shown as "not available".
 
 The **Prediction Distribution** histogram shows the pixels behind the per-ROI
 numbers: the kept pixels of the prediction ROIs, one outline per model, and

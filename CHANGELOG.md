@@ -4,17 +4,28 @@
 
 ### Added
 
-- **The Spatial Image shows a band or a band area** (View settings > Image), with a
-  color bar and the value under the cursor; the CSV holds every pixel. The ROI table
-  gives mean, SD, min and max of each ROI in it. In Python: `Dataset.image`.
+- **The Spatial Image shows a band, a band area, the similarity to an ROI or a PCA score**
+  (View settings > Image), with a color bar and the value under the cursor; the CSV
+  holds every pixel. The ROI table gives mean, SD, min and max of each ROI in it, the
+  spectral profile the spectrum compared with or the loading. In Python: `Dataset.image`.
+- **Excel exports** of every plot, of the ROI spectra and of the ROI table
+  (`enginir.io.save_xlsx`).
+- **Export ROI Spectra...** asks for the signal, the preprocessing, and pixels or ROI
+  means, and the file names them (`Project.export_roi_spectra`). `HSIViewer.export_csv`
+  still writes the stored raw counts.
 - **Pixel size along and across the scan** (View settings > Axis > mm,
   `Dataset.set_pixel_size`), stored with the dataset.
+
+### Changed
+
+- **The CSV of a prediction map holds every frame and row.** On large scans it held
+  only every 2nd to 4th, as on the screen.
 
 ### Fixed
 
 - **The Spatial Image ignored the pixel size** and was always stretched to its panel. In
   mm it now has true proportions and axes in mm, and so have the prediction map and the
-  exported images. Only one size could be entered, for the rows.
+  exported images; the Project ROIs tiles have true proportions too. Only one size could be entered, for the rows.
 
 ## 1.10.0 (2026-12-22)
 

@@ -545,9 +545,16 @@ engiNIR 1.10.1); the choice is kept when another dataset is shown:
   reference for the whole image (the sensor frame: one per frame)
 - a band area: the area of the chosen signal between two wavelengths above the straight
   line that joins them, without preprocessing
-- a band and a band area have a color bar, a readout under the cursor, all values in the
+- the similarity to an ROI: the correlation, -1 to 1, of each pixel's spectrum with the mean
+  spectrum of an ROI of the project (of any dataset with the same wavelengths), in the chosen
+  signal and preprocessing
+- a PCA score: one component of a PCA of the centered spectra, in the chosen signal and
+  preprocessing, of the pixels in the dataset's ROIs or of the whole scan, with its R²X
+- all but the false colors have a color bar, a readout under the cursor, all values in the
   CSV, and per ROI of the dataset mean, SD, min and max as read-only columns of the ROI
-  table, never stored. `Dataset.image` gives the same values. They are calculated in a
+  table, never stored. The frames the references were taken from do not count for the
+  colors. The spectral profile shows the spectrum compared with, or the loading, on an
+  axis of its own. `Dataset.image` gives the same values. They are calculated in a
   background job; a newer choice replaces an older one. A choice the
   data cannot give keeps the false colors and says why
 
@@ -892,10 +899,10 @@ Required prediction-map interaction:
   predict is a project dataset the user added beforehand
 - pan and zoom must be available for the prediction map
 - the map is a plot panel (see Plot panel policy). Its CSV export is the
-  displayed output as a matrix, with one CSV row per map row and one column
-  per frame.
-- a subsampled preview labels its axes, hover readout and CSV with the true
-  frame and row indices, and the CSV records the subsampling step
+  displayed output as a matrix, with one CSV row per row of the scan and one
+  column per frame.
+- a subsampled preview labels its axes and hover readout with the true frame and
+  row indices; the CSV holds the complete map
 - clicking or hovering the map must expose frame, row, and predicted value
 - map interaction must not hydrate unrelated heavy artifacts
 - repeated map refreshes for unchanged payloads must be no-ops
@@ -1075,8 +1082,9 @@ Every plot panel offers these exports:
     flipped; decided 2026-12-10, 1.9.1).
   - It is rendered in a print style (light background, dark text), whatever
     the screen theme.
-- **CSV** of the plotted data, exactly as drawn: one row per point, bin or
-  band, and a frame × row matrix for images and maps.
+- **CSV** of the plotted data: one row per point, bin or band, exactly as drawn,
+  and for images and maps a matrix of every frame and row, also where the screen
+  shows a subsampled preview (decided 2026-12-22, 1.10.1).
   - Column names carry units where the plot has units.
   - ROI rows carry both the ROI name and its stable id.
   - The file starts with `# key: value` provenance lines:
@@ -1093,6 +1101,14 @@ workspace that shows data into one folder:
 - Pages that were not opened yet are included.
 - Replacing files, or writing more than 1 000 000 values in total, needs
   confirmation first.
+
+- **Excel** (`.xlsx`, 1.10.1): the same table, with the provenance on a second sheet, written
+  in a background job. Refused, naming CSV, when the table is larger than a sheet; a text
+  is never a formula.
+
+ROI spectra are exported by `Project.export_roi_spectra`, as CSV or Excel: pixels or ROI
+means, in a signal and with a preprocessing that the file names; ROIs that cannot give the
+signal are left out and named. The ROI table exports what it shows.
 
 Required behavior:
 
