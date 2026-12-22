@@ -15,6 +15,8 @@ import numpy as np
 from enginir._checks import log_and_raise
 from enginir._logging import get_logger
 
+from ._xlsx import sheet_cells, write_workbook
+
 from ._common import base_meta, require_file
 from ._types import SpectralData
 
@@ -195,6 +197,42 @@ def save_csv(
     """
     X = np.asarray(X)
     wavelengths = np.asarray(wavelengths)
+    text_columns = _text_columns(X, wavelengths, sample_names, columns, x_units)
+    with Path(path).open("w", encoding="utf-8", newline="") as file:
+        writer = csv.writer(file, lineterminator=os.linesep)
+        writer.writerow([*text_columns, *(str(w) for w in wavelengths)])
+        for index, row in enumerate(X):
+            writer.writerow([*(values[index] for values in text_columns.values()),
+                             *(_cell_text(value) for value in row)])
+    logger.info("Saved CSV: shape {} to {}", X.shape, path)
+
+
+def save_xlsx(
+    path: str | os.PathLike[str],
+    X: np.ndarray,
+    wavelengths: np.ndarray,
+    sample_names: list[str] | None = None,
+    columns: Mapping[str, Sequence[str]] | None = None,
+    x_units: str = "nm",
+    notes: Mapping[str, Any] | None = None,
+) -> None:
+    """Write spectra to an Excel workbook readable by :func:`load_csv`.
+
+    The parameters are those of :func:`save_csv`; ``notes`` go to a second sheet, "About".
+    Refused when the table has more rows or columns than an Excel sheet holds.
+    """
+    X = np.asarray(X)
+    wavelengths = np.asarray(wavelengths)
+    text_columns = _text_columns(X, wavelengths, sample_names, columns, x_units)
+    write_workbook(path, [*text_columns, *sheet_cells(wavelengths)],
+                   ([*(values[index] for values in text_columns.values()), *sheet_cells(row)]
+                    for index, row in enumerate(X)), len(X), notes)
+
+
+def _text_columns(X: np.ndarray, wavelengths: np.ndarray, sample_names: list[str] | None,
+                  columns: Mapping[str, Sequence[str]] | None,
+                  x_units: str) -> dict[str, Sequence[str]]:
+    """The checked text columns written before the spectra."""
     if X.ndim != 2:
         log_and_raise("X must be 2-D, got shape {}", X.shape)
     if wavelengths.shape != (X.shape[1],):
@@ -217,13 +255,7 @@ def save_csv(
         log_and_raise("Give the unit of the axis as x_units=, not as a column '{}'", _UNIT_COLUMN)
     if x_units != "nm":
         text_columns[_UNIT_COLUMN] = [x_units] * X.shape[0]
-    with Path(path).open("w", encoding="utf-8", newline="") as file:
-        writer = csv.writer(file, lineterminator=os.linesep)
-        writer.writerow([*text_columns, *(str(w) for w in wavelengths)])
-        for index, row in enumerate(X):
-            writer.writerow([*(values[index] for values in text_columns.values()),
-                             *(_cell_text(value) for value in row)])
-    logger.info("Saved CSV: shape {} to {}", X.shape, path)
+    return text_columns
 
 
 #: Text column with the unit of the axis, written when it is not nm.
@@ -400,4 +432,4 @@ def _is_number(value: object) -> bool:
     return True
 
 
-__all__ = ["load_csv", "save_csv"]
+__all__ = ["load_csv", "save_csv", "save_xlsx"]

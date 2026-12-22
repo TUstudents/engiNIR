@@ -21,6 +21,7 @@ import math
 from pathlib import PureWindowsPath
 from typing import Any
 
+import numpy as np
 from PyQt6.QtCore import (
     QAbstractTableModel,
     QModelIndex,
@@ -46,9 +47,13 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from .. import __version__
 from .._logging import get_logger
 from ..prediction import RoiStatistics
-from ._ui_helpers import natural_key, with_unit, wrap_tooltip
+from ..project._ids import now_iso
+from ._plot_panel import PlotColumn, PlotTable
+from ._roi_export import TABLE_FILTER
+from ._ui_helpers import ask_save_path, natural_key, with_unit, wrap_tooltip
 from ._state import ProjectState
 from ._theme import secondary_text_style
 
@@ -283,6 +288,21 @@ class RoiTableModel(QAbstractTableModel):
     def _file_key(self, dataset_id: str) -> str:
         """Orders the rows by data file, also when file names repeat in different folders."""
         return self.project_state.data_file_full_label(dataset_id)
+
+    def table(self) -> PlotTable:
+        """The shown rows and columns, numbers with all their digits, and the ROI ids."""
+        columns = [PlotColumn("roi_id", np.array(self._roi_ids, dtype=object))]
+        for column in range(self.columnCount()):
+            numeric = column == 2 or column >= len(_FIXED)
+            values = [self._sort_value(roi_id, column) if numeric
+                      else self.data(self.index(row, column)) or ""
+                      for row, roi_id in enumerate(self._roi_ids)]
+            columns.append(PlotColumn(
+                str(self.headerData(column, Qt.Orientation.Horizontal)),
+                np.array(values, dtype=np.float64 if numeric else object)))
+        label = self.project_state.image_values[0]
+        return PlotTable(columns=tuple(columns),
+                         metadata={"image": label} if self.project_state.image_values[1] else {})
 
     # -- Qt model -----------------------------------------------------------
 
@@ -570,6 +590,11 @@ class RoiTableWidget(QWidget):
         filters.addWidget(self._missing)
         filters.addWidget(self._missing_target)
         filters.addWidget(self._new_target)
+        self._export = QPushButton("Export...")
+        self._export.setToolTip(wrap_tooltip("The rows and columns shown here, as an Excel "
+                                             "workbook or CSV"))
+        self._export.clicked.connect(self._export_table)
+        filters.addWidget(self._export)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(4, 4, 4, 4)
         layout.addLayout(filters)
@@ -581,6 +606,23 @@ class RoiTableWidget(QWidget):
                        project_state.target_assignments_changed):
             signal.connect(self._refresh_choices)
         self._refresh_choices()
+
+    def _export_table(self) -> None:
+        path = ask_save_path(self, "Export ROI table", TABLE_FILTER, ".xlsx", (".csv",))
+        if path:
+            try:
+                self.export_table(path)
+            except (OSError, ValueError) as exc:
+                logger.error("Export of the ROI table failed: {}", exc)
+                QMessageBox.warning(self, "Export failed", str(exc))
+
+    def export_table(self, path: str) -> None:
+        """Write the shown table to an Excel workbook (``.xlsx``) or a CSV file."""
+        table = self.model.table()
+        about = {"project_id": self.project_state.project_meta.get("project_id", ""),
+                 "enginir_version": __version__, "exported_at": now_iso()}
+        (table.write_xlsx if path.lower().endswith(".xlsx") else table.write_csv)(path, about)
+        logger.info("Exported the ROI table to {}", path)
 
     # -- filters --------------------------------------------------------
 

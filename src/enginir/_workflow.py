@@ -26,7 +26,7 @@ from ._guidance import Check, Verdict, model_checks, model_verdict, project_chec
 from ._image_maps import Band, BandArea, PcaScore, Similarity, scan_image
 from ._logging import get_logger
 from ._write_queue import WriteQueue, wait_for_queued_writes
-from .io import bin_rows, file_format, load_spectra
+from .io import bin_rows, file_format, load_spectra, save_csv, save_xlsx
 from .io._binning import check_binning
 from .io.envi_io import WAVENUMBER_UNITS, reflectance_scale_factor
 from .io._no_data import check_calibration_pixels, ignore_value, pixels_without_data
@@ -44,7 +44,7 @@ from .modeling import (
     roi_spectrum_summaries,
     stored_hyperparameters,
 )
-from .modeling._service import _plan_sample_set, fold_groups
+from .modeling._service import _plan_sample_set, fold_groups, roi_pixel_spectra
 from .prediction import (
     PredictionResult,
     build_dataset_ref_from_spectral_data,
@@ -943,6 +943,78 @@ class Project:
                            "models remain usable for prediction, but they cannot be refitted",
                            roi_id, affected)
         return affected
+
+    def export_roi_spectra(self, path: str | os.PathLike[str], *, unit: str | None = None,
+                           recipe: PreprocessingRecipe | Mapping[str, Any] | None = None,
+                           means: bool = False) -> dict[str, str]:
+        """Write the spectra of all ROIs to a CSV file or an Excel workbook (``.xlsx``).
+
+        One row per pixel, or with ``means`` one per ROI, after the ROI's id, its name
+        and its data file. :func:`enginir.io.load_csv` reads both.
+
+        Parameters
+        ----------
+        path:
+            The file; its suffix chooses the format.
+        unit:
+            ``"Absorbance"``, ``"Reflectance"`` or ``"DN"`` (raw counts), every ROI
+            corrected with its own references. ``None`` writes the values as stored:
+            raw counts, or the values of an already corrected file.
+        recipe:
+            Preprocessing of the pixels; needs ``unit``. MSC and EMSC learn one
+            reference from the mean spectra of the ROIs.
+
+        Returns
+        -------
+        dict
+            The reason for every ROI left out, by name, e.g. raw counts without
+            references asked for absorbance.
+        """
+        from . import __version__
+
+        ws = self.workspace
+        rois = list(ws.rois.values())
+        if not rois:
+            log_and_raise("No ROIs defined yet.")
+        axis = np.asarray(rois[0].wavelengths, dtype=np.float32)
+        if not all(np.shape(roi.wavelengths) == axis.shape and np.allclose(
+                roi.wavelengths, axis, atol=1e-6, rtol=0.0) for roi in rois):
+            log_and_raise("The ROIs have different wavelengths; an export needs the same "
+                          "wavelength axis for all of them")
+        prepared, skipped = _as_recipe(recipe), dict[str, str]()
+        if unit is None:
+            if prepared != PreprocessingRecipe():
+                log_and_raise("Preprocessing needs the signal to start from: give unit=")
+            stored = store.load_roi_spectra_batch(self.path, [r.spectra_storage_key for r in rois])
+            spectra = {roi.roi_id: np.asarray(stored[roi.spectra_storage_key], dtype=np.float64)
+                       for roi in rois}
+        else:
+            spectra = dict(roi_pixel_spectra(
+                self.path, rois, skipped, datasets=ws.datasets,
+                reference_corrections=ws.reference_corrections, signal_unit=unit,
+                recipe=prepared))
+            axis = prepared.output_wavelengths(axis)
+        if not spectra:
+            log_and_raise("No ROI can be exported: {}", next(iter(skipped.values())))
+        if means:
+            spectra = {roi_id: pixels.mean(axis=0, dtype=np.float64, keepdims=True).astype(
+                pixels.dtype) for roi_id, pixels in spectra.items()}
+        labels = data_file_labels(ws.datasets)
+        rows = [ws.rois[roi_id] for roi_id, pixels in spectra.items() for _ in range(len(pixels))]
+        columns = {"roi_name": [roi.name for roi in rows],
+                   "data_file": [labels[roi.dataset_id] for roi in rows]}
+        if unit is not None:
+            columns |= {"signal": [unit] * len(rows),
+                        "preprocessing": [_recipe_label(prepared)] * len(rows)}
+        notes = {"project_id": ws.project_meta.get("project_id", ""),
+                 "enginir_version": __version__, "exported_at": now_iso(),
+                 "signal": unit or "as stored", "preprocessing": _recipe_label(prepared),
+                 "rows": "mean spectrum of each ROI" if means else "pixels"}
+        excel = os.fspath(path).lower().endswith(".xlsx")
+        (partial(save_xlsx, notes=notes) if excel else save_csv)(
+            path, np.concatenate(list(spectra.values())), axis,
+            sample_names=[roi.roi_id for roi in rows], columns=columns)
+        return {ws.rois[roi_id].name: reason for roi_id, reason in skipped.items()}
 
     def checks(self, *, files: bool = True, predict: bool = True) -> list[Check]:
         """What is done and what needs attention, per step of the workflow.

@@ -29,16 +29,17 @@ from PyQt6.QtWidgets import (
 from .._checks import log_and_raise
 from .._logging import get_logger
 from .._workflow import make_reference_correction, make_roi, resolve_reference_correction, resolve_dataset
-from ..io import SpectralData, save_csv
-from ..io.project_store import load_project_store, load_roi_spectra_batch
+from ..io import SpectralData
+from ..io.project_store import load_project_store
 from ..project import ReferenceCorrection, DatasetRecord, TargetDefinition
 from ._attachment import confirm_project_dataset_binding
-from ._data_helpers import wavelength_axes_match
 from ..io import file_format
+from ._jobs import start_background_job
 from ._loading import ViewerBusyContext
 from ._modeling import NewROIDialog
 from ._grid_settings import load_grid_defaults
 from ._project_settings import load_prediction_default, save_prediction_default
+from ._roi_export import TABLE_FILTER, RoiSpectraExportDialog
 from ._roi_grid import RoiGridDialog
 from ._preferences import start_folder
 from ._state import DEFAULT_SOURCE_MODALITY, ProjectState, ViewerState
@@ -340,8 +341,8 @@ class EDAView(QWidget):
         place(btn_table)
 
         btn_export = QToolButton()
-        btn_export.setText("Export ROI Spectra (CSV)...")
-        btn_export.clicked.connect(self.export_csv_btn_clicked)
+        btn_export.setText("Export ROI Spectra...")
+        btn_export.clicked.connect(self.export_spectra_btn_clicked)
         btn_export.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         buttons.addWidget(btn_export, buttons.rowCount(), 0, 1, 2)  # its text needs both columns
 
@@ -465,57 +466,38 @@ class EDAView(QWidget):
         self.state.set_pixel_size_mm(*size)
         self._use_mm(True)
 
-    def export_csv_btn_clicked(self) -> None:
-        path = ask_save_path(self, "Export ROI spectra (CSV)", "CSV (*.csv)", ".csv")
+    def export_spectra_btn_clicked(self) -> None:
+        """Ask what to export and where, then write it in a background job."""
+        project = self.project_state.project
+        if project is None or not self.project_state.rois:
+            QMessageBox.information(self, "Export ROI spectra", "The project has no ROIs yet.")
+            return
+        dialog = RoiSpectraExportDialog(self.state.y_unit, self.state.recipe, self)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        path = ask_save_path(self, "Export ROI spectra", TABLE_FILTER, ".xlsx", (".csv",))
         if not path:
             return
-        try:
-            self.export_csv(path)
-        except ValueError as exc:
-            message = str(exc)
-            if message == "No ROIs defined yet.":
-                QMessageBox.information(self, "Export ROI spectra", message)
-                return
-            QMessageBox.warning(self, "Export of ROI spectra failed", message)
+        choices: dict[str, Any] = dialog.choices()
+
+        def written(skipped: dict[str, str]) -> None:
+            left_out = "".join(f"\n{name}: {reason}" for name, reason in skipped.items())
+            QMessageBox.information(self, "Export ROI spectra", f"Written to {path}." + (
+                f"\n\nLeft out:{left_out}" if skipped else ""))
+
+        start_background_job(
+            owner=self, fn=lambda: project.export_roi_spectra(path, **choices),
+            on_success=written, on_finished=lambda: None,
+            on_error=self._export_failed)
+
+    def _export_failed(self, message: str) -> None:
+        QMessageBox.warning(self, "Export of ROI spectra failed", message)
 
     def export_csv(self, path: str) -> None:
-        if self.project_state.project_path is None:
+        """Write every stored pixel of the ROIs as stored (:meth:`Project.export_roi_spectra`)."""
+        if self.project_state.project is None:
             log_and_raise("Open a project before exporting CSV.")
-        rois = list(self.project_state.rois.values())
-        if not rois:
-            log_and_raise("No ROIs defined yet.")
-        wavelengths = np.asarray(rois[0].wavelengths, dtype=np.float32)
-        for roi in rois:
-            roi_wavelengths = np.asarray(roi.wavelengths, dtype=np.float32)
-            if not wavelength_axes_match(roi_wavelengths, wavelengths):
-                log_and_raise(
-                    "Export csv requires all persisted ROIs to share the same wavelength axis.",
-                )
-
-        spectra_by_key = load_roi_spectra_batch(
-            self.project_state.project_path,
-            [roi.spectra_storage_key for roi in rois],
-        )
-        total_rows = sum(
-            int(np.asarray(spectra_by_key[roi.spectra_storage_key]).shape[0]) for roi in rois
-        )
-        X = np.empty((total_rows, int(wavelengths.shape[0])), dtype=np.float64)
-        ids: list[str] = []
-        names: list[str] = []
-        files: list[str] = []
-        start = 0
-        for roi in rois:
-            spectra = np.asarray(spectra_by_key[roi.spectra_storage_key], dtype=np.float64)
-            stop = start + spectra.shape[0]
-            X[start:stop] = spectra
-            n = spectra.shape[0]
-            # The id identifies the ROI; name and data file are labels (they may repeat).
-            ids.extend([roi.roi_id] * n)
-            names.extend([roi.name] * n)
-            files.extend([self.project_state.data_file_label(roi.dataset_id)] * n)
-            start = stop
-        save_csv(path, X, wavelengths, sample_names=ids,
-                 columns={"roi_name": names, "data_file": files})
+        self.project_state.project.export_roi_spectra(path)
 
     def new_project_btn_clicked(self) -> None:
         # The dialog (or ask_save_path, for an added extension) confirms replacing a file.

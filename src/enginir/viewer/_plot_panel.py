@@ -15,7 +15,7 @@ import csv
 import io
 import pickle
 import warnings
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -46,7 +46,9 @@ from PyQt6.QtWidgets import (
 from .. import __version__
 from .._checks import log_and_raise
 from .._logging import get_logger
+from ..io._xlsx import sheet_cells, write_workbook
 from ._icons import icon
+from ._jobs import start_background_job
 from ._theme import panel_colors, print_colors
 from ._ui_helpers import style_axes, wrap_tooltip
 
@@ -127,24 +129,34 @@ class PlotTable:
 
     def write_csv(self, path: str | Path, provenance: Mapping[str, Any]) -> None:
         """Write ``# key: value`` provenance lines, then the table."""
+        header, rows, _n_rows = self._content(_format_values)
         with open(path, "w", encoding="utf-8", newline="") as handle:
             for key, value in {**provenance, **self.metadata}.items():
                 text = " ".join(str(value).split())  # one line per entry
                 handle.write(f"# {key}: {text}\n")
             writer = csv.writer(handle)
-            if self.matrix is not None:
-                matrix = np.asarray(self.matrix)
-                rows = (range(matrix.shape[0]) if self.row_index is None
-                        else np.ravel(self.row_index).tolist())
-                columns = (range(matrix.shape[1]) if self.column_index is None
-                           else np.ravel(self.column_index).tolist())
-                writer.writerow([f"{self.row_label}\\{self.column_label}", *columns])
-                for index, row in zip(rows, matrix, strict=True):
-                    writer.writerow([index, *_format_values(row)])
-                return
-            writer.writerow([column.header for column in self.columns])
-            columns = [_format_values(np.ravel(column.values)) for column in self.columns]
-            writer.writerows(zip(*columns, strict=True))
+            writer.writerow(header)
+            writer.writerows(rows)
+
+    def write_xlsx(self, path: str | Path, provenance: Mapping[str, Any]) -> None:
+        """Write the table as an Excel workbook, the provenance on a sheet of its own."""
+        write_workbook(path, *self._content(sheet_cells), {**provenance, **self.metadata})
+
+    def _content(self, cells: Callable[[np.ndarray], list[Any]]
+                 ) -> tuple[list[Any], Iterable[Sequence[Any]], int]:
+        """The header, the rows, whose values ``cells`` turns into cells, and their number."""
+        if self.matrix is None:
+            columns = [cells(np.ravel(column.values)) for column in self.columns]
+            return ([column.header for column in self.columns], zip(*columns, strict=True),
+                    len(columns[0]) if columns else 0)
+        matrix = np.asarray(self.matrix)
+        rows = (range(matrix.shape[0]) if self.row_index is None
+                else np.ravel(self.row_index).tolist())
+        named = (range(matrix.shape[1]) if self.column_index is None
+                 else np.ravel(self.column_index).tolist())
+        return ([f"{self.row_label}\\{self.column_label}", *named],
+                ([index, *cells(row)] for index, row in zip(rows, matrix, strict=True)),
+                matrix.shape[0])
 
 
 class _MmLocator(MaxNLocator):
@@ -323,6 +335,8 @@ class PlotFrame(QWidget):
         self._png_action = self._add_action("Save PNG...", lambda: self._save_image(".png"))
         self._svg_action = self._add_action("Save SVG...", lambda: self._save_image(".svg"))
         self._csv_action = self._add_action("Export CSV...", self._save_csv)
+        self._xlsx_action = self._add_action("Export Excel...", self._save_xlsx)
+        self._writing_xlsx = False
         self._copy_action = self._add_action("Copy image", self._copy_image)
         menu_button = self._header_button("dots")
         menu_button.setToolTip(wrap_tooltip("Export"))
@@ -463,9 +477,12 @@ class PlotFrame(QWidget):
 
     def export_csv(self, path: str | Path) -> None:
         """Write the plotted values with the provenance header."""
-        table = self._require_data()
+        self._require_data().write_csv(path, self._provenance_now())
+        logger.info("Exported data of plot '{}' to {}", self.plot_id, path)
+
+    def _provenance_now(self) -> dict[str, Any]:
         provided = {} if self._provenance_provider is None else self._provenance_provider()
-        provenance = {
+        return {
             "plot": self.plot_id,
             "title": self.title,
             "enginir_version": __version__,
@@ -473,8 +490,6 @@ class PlotFrame(QWidget):
             **provided,
             **self._provenance,
         }
-        table.write_csv(path, provenance)
-        logger.info("Exported data of plot '{}' to {}", self.plot_id, path)
 
     def _require_data(self) -> PlotTable:
         table = self.table()
@@ -491,9 +506,12 @@ class PlotFrame(QWidget):
     def _update_export_actions(self) -> None:
         reason = self.export_reason()
         for action in (self._png_action, self._svg_action, self._csv_action,
-                       self._copy_action):
+                       self._xlsx_action, self._copy_action):
             action.setEnabled(not reason)
             action.setToolTip(wrap_tooltip(reason))
+        if self._writing_xlsx:
+            self._xlsx_action.setEnabled(False)
+            self._xlsx_action.setToolTip(wrap_tooltip("The last workbook is still being written"))
 
     def _save_image(self, suffix: str) -> None:
         path = self._ask_path(suffix, "PNG image (*.png)" if suffix == ".png"
@@ -501,17 +519,39 @@ class PlotFrame(QWidget):
         if path is not None:
             self._run_export(lambda: self.export_image(path))
 
-    def _save_csv(self) -> None:
+    def _large_export_wanted(self) -> bool:
         table = self.table()
-        if table is not None and table.n_values > LARGE_EXPORT_VALUES:
-            answer = QMessageBox.question(
-                self, "Large export",
-                f"This export holds {table.n_values:,} values. Write it anyway?")
-            if answer != QMessageBox.StandardButton.Yes:
-                return
+        return (table is None or table.n_values <= LARGE_EXPORT_VALUES
+                or QMessageBox.question(
+                    self, "Large export", f"This export holds {table.n_values:,} values. Write "
+                    "it anyway?") == QMessageBox.StandardButton.Yes)
+
+    def _save_csv(self) -> None:
+        if not self._large_export_wanted():
+            return
         path = self._ask_path(".csv", "CSV (*.csv)")
         if path is not None:
             self._run_export(lambda: self.export_csv(path))
+
+    def _save_xlsx(self) -> None:
+        """Write the workbook in a background job: a whole map takes seconds."""
+        if not self._large_export_wanted():
+            return
+        path = self._ask_path(".xlsx", "Excel workbook (*.xlsx)")
+        if path is None:
+            return
+        table, provenance = self._require_data(), self._provenance_now()
+
+        def failed(message: str) -> None:
+            logger.error("Export of plot '{}' failed: {}", self.plot_id, message)
+            QMessageBox.warning(self, "Export failed", message)
+
+        def ended() -> None:
+            self._writing_xlsx = False
+
+        self._writing_xlsx = True
+        start_background_job(owner=self, fn=lambda: table.write_xlsx(path, provenance),
+                             on_success=lambda _result: None, on_error=failed, on_finished=ended)
 
     def _copy_image(self) -> None:
         def copy() -> None:

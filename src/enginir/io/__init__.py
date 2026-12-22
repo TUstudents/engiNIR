@@ -5,7 +5,8 @@ Spectral data formats (all loaders return :class:`SpectralData`)
 ==============  =========================================  ======================
 Format          Functions                                  Extensions
 ==============  =========================================  ======================
-CSV / Excel     :func:`load_csv`, :func:`save_csv`         ``.csv``, ``.xlsx``
+CSV / Excel     :func:`load_csv`, :func:`save_csv`,        ``.csv``, ``.xlsx``
+                :func:`save_xlsx`
 Galactic SPC    :func:`load_spc`                           ``.spc``
 Thermo SPA      :func:`load_spa`                           ``.spa``
 JCAMP-DX        :func:`load_jcamp`                         ``.dx``, ``.jdx``
@@ -40,7 +41,7 @@ from ._common import EnginirIOError
 from ._types import SpectralData
 from ._binning import (BINNING_FACTORS, bin_blocks, bin_frame_chunks, bin_rows,
                        bin_spectral_data, binned_frames, check_binning)
-from .csv_io import load_csv, save_csv
+from .csv_io import load_csv, save_csv, save_xlsx
 from .spa_io import load_spa, SPAError
 from .spc_io import load_spc, SPCError
 from .jcamp_io import load_jcamp, JCAMPError
@@ -197,6 +198,7 @@ __all__ = [
     "load_spa",
     "load_spc",
     "save_csv",
+    "save_xlsx",
     "save_envi",
     "save_hdf5",
     # wavelength tables (files without wavelengths)

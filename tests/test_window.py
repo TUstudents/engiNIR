@@ -984,7 +984,7 @@ def test_the_export_button_has_the_width_of_both_columns(qapp, window):
     window.show_step("data")
     qapp.processEvents()
     (button,) = [button for button in window._eda_view.findChildren(QAbstractButton)
-                 if button.text() == "Export ROI Spectra (CSV)..."]
+                 if button.text() == "Export ROI Spectra..."]
     margins = button.parentWidget().contentsMargins()
     column = button.parentWidget().width() - margins.left() - margins.right()
     assert button.width() > 0.8 * column

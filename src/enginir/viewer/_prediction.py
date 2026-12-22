@@ -247,9 +247,11 @@ def _map_previews(result: PredictionResult) -> dict[str, Any]:
     step = _preview_step(full, _MAP_PREVIEW_PIXELS)
     layers = {"DModXPS": result.diagnostic_map(result.dmodx), "T²PS": result.diagnostic_map(result.t2),
               "Prediction interval": result.diagnostic_map(result.half_width(INTERVAL_LEVEL))}
+    layers = {name: values for name, values in layers.items() if values is not None}
     return {"spatial_map": np.ascontiguousarray(spatial_map[::step, ::step, ...]),
             "layers": {name: np.ascontiguousarray(values[::step, ::step])
-                       for name, values in layers.items() if values is not None},
+                       for name, values in layers.items()},
+            "complete": {"spatial_map": spatial_map, "layers": layers},
             "interval": interval_summary(result),
             "map_step": step, "full_map_shape": full}
 
@@ -818,6 +820,7 @@ class PredictionMapWidget(QWidget):
             n_predicted = int(predicted.sum())
             excluded_count = (n_excluded, n_excluded / n_predicted if n_predicted else 0.0)
         layers: dict[str, np.ndarray] = {}
+        complete: dict[str, np.ndarray] = {}
         diagnostics: dict[str, Any] = {}
         for name, layer_values, crit in (("DModXPS", dmodx, dcrit), ("T²PS", t2, t2crit)):
             if layer_values is None:
@@ -826,6 +829,7 @@ class PredictionMapWidget(QWidget):
             if layer_values.shape != full:
                 log_and_raise("The {} map has shape {}, the prediction {}", name,
                               layer_values.shape, full)
+            complete[name] = layer_values
             layers[name] = np.ascontiguousarray(layer_values[::step, ::step])
             if crit is not None and np.isfinite(crit):
                 key, count, share, _label = _LAYER_LIMITS[name]
@@ -839,6 +843,7 @@ class PredictionMapWidget(QWidget):
         self.update_data({
             "spatial_map": np.ascontiguousarray(values[::step, ::step, ...]),
             "layers": layers, "diagnostics": diagnostics, "interval": None,
+            "complete": {"spatial_map": values, "layers": complete},
             "target_unit": unit, "map_step": step, "full_map_shape": full,
             "colour_range": None if color_range is None else tuple(map(float, color_range)),
             "excluded": None if mask is None else np.ascontiguousarray(mask[::step, ::step]),
@@ -884,14 +889,15 @@ class PredictionMapWidget(QWidget):
     # ------------------------------------------------------------------
 
     def plot_table(self) -> PlotTable | None:
-        """The shown map as a row x frame matrix, labelled with the true rows and frames."""
-        arr = self._current_display_map
-        if arr is None:
+        """The shown layer as a row x frame matrix with every row and frame of the scan, also
+        where the screen shows a subsampled preview."""
+        shown, payload = self._current_display_map, self._last_payload
+        if shown is None or payload is None:
             return None
-        return PlotTable(matrix=arr, row_label="row", column_label="frame",
-                         row_index=np.arange(arr.shape[0]) * self._step,
-                         column_index=np.arange(arr.shape[1]) * self._step,
-                         metadata=self.plot_table_metadata())
+        arr = self._layer_array(payload.get("complete") or payload, self.layer,
+                                self._rendered_output_index)
+        return PlotTable(matrix=shown if arr is None else arr, row_label="row",
+                         column_label="frame", metadata=self.plot_table_metadata())
 
     def plot_table_metadata(self) -> dict[str, Any]:
         """What the shown map holds (layer, output, unit, limits), for the header of its CSV file."""
@@ -905,12 +911,6 @@ class PredictionMapWidget(QWidget):
             low, high = self._shown_limits
             metadata["colour_scale"] = (f"{low:.6g} .. {high:.6g} "
                                         f"({'user limits' if self.user_limits else 'calibration range'})")
-        if self._step > 1:
-            metadata["preview_step"] = self._step
-            full_shape = payload.get("full_map_shape")
-            if full_shape is not None:
-                metadata["full_map_shape"] = (f"{int(full_shape[0])} frames x "
-                                              f"{int(full_shape[1])} rows")
         return metadata
 
     def print_figure(self) -> Figure:

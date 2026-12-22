@@ -84,14 +84,15 @@ def test_prediction_map_widget_orients_map_like_spatial_canvas_and_adds_colorbar
 
 
 def _subsampled_map_payload() -> dict:
-    frames, rows = np.meshgrid(np.arange(12), np.arange(5), indexing="ij")
-    spatial_map = np.stack([frames + 0.1 * rows, -frames.astype(float)], axis=-1)
-    return {"spatial_map": spatial_map.astype(np.float32), "target_unit": "%",
-            "output_names": ["moisture", "fat"], "map_step": 3, "full_map_shape": (36, 15)}
+    frames, rows = np.meshgrid(np.arange(36) / 3, np.arange(15) / 3, indexing="ij")
+    complete = np.stack([frames + 0.1 * rows, -frames], axis=-1).astype(np.float32)
+    return {"spatial_map": complete[::3, ::3], "complete": {"spatial_map": complete},
+            "target_unit": "%", "output_names": ["moisture", "fat"], "map_step": 3,
+            "full_map_shape": (36, 15)}
 
 
-def test_a_subsampled_map_shows_and_exports_true_frames_and_rows(qapp, tmp_path):
-    """The preview keeps every 3rd frame and row; axes, hover and CSV use true indices."""
+def test_a_subsampled_map_shows_true_frames_and_exports_all_of_them(qapp, tmp_path):
+    """The preview keeps every 3rd frame and row; the CSV holds the complete map."""
     import csv
 
     from enginir.viewer._plot_panel import PlotFrame
@@ -112,14 +113,12 @@ def test_a_subsampled_map_shows_and_exports_true_frames_and_rows(qapp, tmp_path)
     frame.export_csv(tmp_path / "map.csv")
     lines = (tmp_path / "map.csv").read_text(encoding="utf-8").splitlines()
     provenance = dict(line[2:].split(": ", 1) for line in lines if line.startswith("# "))
-    assert provenance["preview_step"] == "3"
-    assert provenance["full_map_shape"] == "36 frames x 15 rows"
     assert provenance["output"] == "moisture"
     header, *rows = list(csv.reader(line for line in lines if not line.startswith("# ")))
-    assert header == ["row\\frame", *(str(3 * i) for i in range(12))]
-    assert [row[0] for row in rows] == [str(3 * i) for i in range(5)]
+    assert header == ["row\\frame", *(str(i) for i in range(36))]
+    assert [row[0] for row in rows] == [str(i) for i in range(15)]
     np.testing.assert_allclose(np.array([row[1:] for row in rows], dtype=float),
-                               payload["spatial_map"][..., 0].T, rtol=1e-6)
+                               payload["complete"]["spatial_map"][..., 0].T, rtol=1e-6)
 
 
 def test_header_controls_select_the_output_and_pan_zoom_and_reset_the_view(qapp):

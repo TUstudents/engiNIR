@@ -2059,8 +2059,8 @@ class HSIViewer(QMainWindow):
         act.setIcon(icon("table"))
         act.setShortcut("Ctrl+T")
         act.triggered.connect(self.show_roi_table)
-        act = _add_required_action(m, "Export ROI Spectra (CSV)...")
-        act.triggered.connect(eda.export_csv_btn_clicked)
+        act = _add_required_action(m, "Export ROI Spectra...")
+        act.triggered.connect(eda.export_spectra_btn_clicked)
 
         m = self._menu_model
         self._menu_button_action(m, "Fit Model", model._btn_fit_model, icon_name="player-play",
@@ -2583,8 +2583,8 @@ class HSIViewer(QMainWindow):
 
         m.addSeparator()
 
-        act = _add_required_action(m, "Export ROI Spectra (CSV)...")
-        act.triggered.connect(self._eda_view.export_csv_btn_clicked)
+        act = _add_required_action(m, "Export ROI Spectra...")
+        act.triggered.connect(self._eda_view.export_spectra_btn_clicked)
         act = _add_required_action(m, "Export Plots...")
         act.setToolTip(wrap_tooltip("Save every plot of the current workspace as PNG and CSV"))
         act.triggered.connect(self._action_export_plots)

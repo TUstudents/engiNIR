@@ -1297,8 +1297,36 @@ def roi_spectrum_summaries(
         example raw-count ROIs asked for absorbance), or whose axis does not fit
         ``recipe`` while that of other ROIs does.
     """
-    recipe = recipe or PreprocessingRecipe()
+    summaries: dict[str, RoiSpectrumSummary] = {}
     skipped: dict[str, str] = {}
+    for roi_id, pixels in roi_pixel_spectra(
+            project_path, rois, skipped, datasets=datasets,
+            reference_corrections=reference_corrections, signal_unit=signal_unit, recipe=recipe,
+            cancelled=cancelled):
+        p05, median, p95 = np.percentile(pixels, [5, 50, 95], axis=0)
+        summaries[roi_id] = RoiSpectrumSummary(
+            roi_id, pixels.mean(axis=0, dtype=np.float64).astype(_WORKING_DTYPE),
+            p05.astype(_WORKING_DTYPE),
+            median.astype(_WORKING_DTYPE), p95.astype(_WORKING_DTYPE))
+        del pixels
+    return summaries, skipped
+
+
+def roi_pixel_spectra(
+    project_path: str,
+    rois: Sequence[TrainingROI],
+    skipped: dict[str, str],
+    *,
+    datasets: Mapping[str, DatasetRecord],
+    reference_corrections: Mapping[str, ReferenceCorrection],
+    signal_unit: str,
+    recipe: PreprocessingRecipe | None = None,
+    cancelled: Callable[[], bool] = lambda: False,
+) -> Iterator[tuple[str, np.ndarray]]:
+    """The corrected and preprocessed pixels ``(n_pixels, n_bands)`` of each ROI, one after
+    the other, as :func:`roi_spectrum_summaries` describes; ``skipped`` receives the
+    ROIs left out with the reason."""
+    recipe = recipe or PreprocessingRecipe()
     by_id = {roi.roi_id: roi for roi in rois}
     domains: dict[str, SignalDomainContract | None] = {}
     for roi_id, roi in by_id.items():
@@ -1316,9 +1344,8 @@ def roi_spectrum_summaries(
                 required_signal_unit=signal_unit)
         except ValueError as exc:
             skipped[roi_id] = str(exc)
-    summaries: dict[str, RoiSpectrumSummary] = {}
     if not domains:
-        return summaries, skipped
+        return
 
     def signals(replay: dict[str, np.ndarray] | None = None) -> Iterator[tuple[str, np.ndarray]]:
         # A window edit waits for the read in progress, so a batch stays short.
@@ -1389,7 +1416,7 @@ def roi_spectrum_summaries(
                 cached[roi_id] = values
             del values
         if not means or cancelled():
-            return summaries, skipped
+            return
         for axis, spectra in means.items():
             fitted = np.stack(spectra)
             for _name, step in steps[axis]:
@@ -1397,15 +1424,8 @@ def roi_spectrum_summaries(
 
     for roi_id, values in signals(cached):
         if cancelled():
-            break
-        pixels = transform_preprocessing_steps(values, steps[axis_of[roi_id]])
-        p05, median, p95 = np.percentile(pixels, [5, 50, 95], axis=0)
-        summaries[roi_id] = RoiSpectrumSummary(
-            roi_id, pixels.mean(axis=0, dtype=np.float64).astype(_WORKING_DTYPE),
-            p05.astype(_WORKING_DTYPE),
-            median.astype(_WORKING_DTYPE), p95.astype(_WORKING_DTYPE))
-        del pixels, values
-    return summaries, skipped
+            return
+        yield roi_id, transform_preprocessing_steps(values, steps[axis_of[roi_id]])
 
 
 def _axis_groups(rois: Sequence[TrainingROI]) -> dict[str, int]:
