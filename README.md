@@ -54,11 +54,11 @@ CSV/Excel, SPC, SPA and JCAMP-DX files, and fits PLS, PCR, O-PLS, PLS-DA and PCA
 
 ## What you can rely on
 
-- **Honest validation.** Models are tested on whole ROIs, never on pixels next to ones
-  they already know.
-- **Clear limits.** Every predicted pixel says whether the model knows such spectra, and
-  how precise the value is.
-- **Traceable work.** One project file holds the ROIs with their spectra, the models and an
+- **Validation for hyperspectral images:** by ROI, not by pixel. PLS results cross-checked
+  with SIMCA 18.
+- **Error bars for every pixel:** a 95 % prediction interval, or a mark where the model does
+  not apply.
+- **Traceability:** one project file holds the ROIs with their spectra, the models and an
   audit trail of the changes.
 
 engiNIR supports work under ICH, USP and FDA guidelines; it does not make a method
