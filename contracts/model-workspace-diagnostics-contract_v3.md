@@ -153,7 +153,33 @@ Required v3 pages, in this order:
      by target value) and above T²Crit (markers), sorted from the largest
      DModX share, with the expected 5 % as a line; a bar selects its ROI
 
-Every model stores every diagnostic of these pages; there are no "refit"
+5. `Contributions` (since 1.10.2): which bands make an ROI different. Four plots, for a
+   score, T², DModX and the predicted value, of the mean spectrum of the chosen ROI,
+   compared with the calibration average or another ROI
+   - as SIMCA 18: the difference in the model's scaled units times a weight. Score: |w*|
+     of the component (PCR: |p|), divided by its length. DModX: the residual of the ROI
+     times √R²VX(cum), whatever it is compared with. Predicted value: CoeffCS with its
+     sign, divided by its length. T²: |Σₐ w*ₐ Δtₐ / var(tₐ)|, divided by its length;
+     SIMCA's help does not say how its W*Range combines the components
+   - R²VX(cum) of a band is Σₐ pₐ² var(tₐ) over its variance in the fitted pixels,
+     read from the calibration spectra once per session (with a pixel subsample, all
+     pixels of its ROIs); nothing is stored. When a calibration ROI was deleted, the DModX
+     plot says that it needs it
+   - an ROI selected anywhere is explained while the page is shown; the spectra are read
+     only then, in a background job. The same plots explain a pixel of the prediction map
+     (`Why?`)
+6. `Compare` (since 1.10.2): two to five models of one target, one color each, chosen in
+   the Models panel: RMSECV by components with the used number marked, CoeffCS,
+   predicted against target value, and the error per ROI ordered by target value
+   - from stored values only; models of different targets are refused
+   - a line above the plots says when the models have different ROIs, target values or
+     folds. Nothing is ranked, the metrics stay in the Models panel
+
+A click on a point of the RMSECV or Q² curve of `Components` puts its number into the
+Fit settings and fits nothing. Settings of another model are replaced by those of the
+shown one first; changes made to its own settings stay.
+
+Every model stores every diagnostic of pages 1 to 4; there are no "refit"
 placeholders. A value that is not defined in a case (NaN, e.g. DCrit when
 K − A < 1 or RMSEE (per ROI) when R − 1 − A < 1) or missing is shown as "–"
 in its place, with the reason where it is known; the pages never fail on

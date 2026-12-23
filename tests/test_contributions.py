@@ -158,7 +158,7 @@ def test_a_comparison_says_what_the_models_do_not_share(fitted):
         assert "different ROIs" in comparison.notes[0] and "7 are in all" in comparison.notes[0]
         assert "different folds" in comparison.notes[1]
         first = comparison.models[0]
-        assert first.rmsecv[first.n_components - 1] == pytest.approx(model.metrics["rmsecv"])
+        assert first.rmsecv[first.components - 1] == pytest.approx(model.metrics["rmsecv"])
         np.testing.assert_allclose(first.wavelengths, np.delete(AXIS, 5), atol=1e-3)
         assert first.coef_cs.shape == (29,)
         with pytest.raises(ValueError, match="2 to 5 different"):

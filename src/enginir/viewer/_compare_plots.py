@@ -57,8 +57,8 @@ def _render_rmsecv(fig: Figure, comparison: ModelComparison, colors: Mapping[str
         a = np.arange(1, model.rmsecv.size + 1)
         longest = max(longest, a.size)
         ax.plot(a, model.rmsecv, marker=".", linewidth=1.2, color=color, label=model.name)
-        if 1 <= model.n_components <= a.size:  # the number the model uses
-            ax.plot([model.n_components], [model.rmsecv[model.n_components - 1]], marker="o",
+        if 1 <= model.components <= a.size:  # the number the model uses
+            ax.plot([model.components], [model.rmsecv[model.components - 1]], marker="o",
                     markersize=9, markerfacecolor="none", markeredgecolor=color, linestyle="none")
     ax.set_xticks(np.arange(1, longest + 1))
     legend_above(ax, colors)

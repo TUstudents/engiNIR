@@ -1,5 +1,42 @@
 # Changelog
 
+## 1.10.2 (unreleased)
+
+Tables from the laboratory, and answers to "why": rows become ROIs, target values come
+from a file, contribution plots show which bands make an ROI or a pixel different, and
+models are compared on one page. No change of the file format (`enginir-1.7`); stored
+models predict as before.
+
+**Please check**
+
+- Models of samples measured more than once: when ROIs with the same Sample label were
+  held out in different folds, a check now says so, also for older models. Their
+  cross-validation is likely optimistic, and they are not "Good" any more. **Hold Out by
+  Sample** loads the settings to fit again.
+
+### Added
+
+- **Add Dataset > Make the rows ROIs**, for a table of spectra (`.xlsx`, `.csv`): names,
+  sample labels and target values come from its columns, with a preview. Replicates
+  spread over the table stay ROIs of their own with the same sample label
+  (`Dataset.add_rois_from_rows`).
+- **ROI table > Import Values...**: target values and sample labels from a table, matched
+  by ROI name, id or sample. It shows the old and the new values before anything is written,
+  and an exported ROI table can be edited and read back (`Project.import_values`).
+- **A check for replicates held out in different folds**, with its fix.
+- **Contributions**, a page of the Model step, and **Why?** on the prediction map: which
+  bands make an ROI or a pixel different in a score, T², DModX or the predicted value,
+  as in SIMCA (`Model.contributions`, `Prediction.contributions`). How SIMCA weights T²
+  is not in its help; those bars may differ.
+- **Compare**, in the Models panel: two to five models of one target on one page
+  (`Project.compare_models`).
+- A click in the RMSECV or Q² curve puts that number of components into the Fit settings.
+
+### Changed
+
+- **Several ROIs are stored in one write**, also those of an ROI grid. On a network drive
+  each write takes most of a second. If it fails, the project stays as it was.
+
 ## 1.10.1 (2026-12-23)
 
 The Spatial Image shows more than one band, images have true proportions, and exports

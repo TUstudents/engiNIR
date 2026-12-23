@@ -150,3 +150,77 @@ colored by target value) and above the T² limit (markers), sorted from the
 largest. The dashed line is the 5 % a 0.95 limit expects. ROIs far above it
 have spectra the model does not describe: another substrate, saturation, drift
 along a scan. Click a bar to select the ROI.
+
+Contributions page
+------------------
+
+Why is this ROI different? Choose the ROI above the plots, or select it in any plot, the
+image or the ROI table, and what it is compared with. The spectra are read when the page
+is opened. In Predict, a click on a map pixel and **Why?** show the same plots for that
+pixel. From Python: :meth:`enginir._workflow.Model.contributions`.
+
+The figures follow SIMCA 18. Its help does not say how the weights of all components are
+combined for T²; engiNIR takes the combination that makes the difference in T², so these
+bars may differ from SIMCA's.
+
+**Contributions to the score**
+
+The chosen ROI's mean spectrum minus the calibration average (or another ROI),
+band by band in the model's scaled units, times how much the band counts for
+the score of the component (the size of its weight, for PCR of its loading),
+as SIMCA's contribution plot. Tall bars are the bands that make the ROI
+different; a bar's sign says whether its spectrum lies above or below there,
+not whether the score rises or falls.
+
+**Contributions to T²**
+
+As the contributions to the score, for all components together: each counts as
+much as it adds to the difference in T². An ROI with a high T² is an extreme
+of what the model knows; the bars show in which bands.
+
+**Contributions to DModX**
+
+What the model does not describe of the ROI's mean spectrum: the residual of
+each band times the square root of the share of the band the model explains
+(R²VX). Tall bars are bands that behave unlike the calibration, e.g. a
+substance or a defect it never saw. The residual is that of the ROI itself,
+whatever it is compared with.
+
+**Contributions to the predicted value**
+
+The difference of each band times its scaled coefficient, divided by the
+length of all coefficients. Here the sign counts: bars above zero raise the
+predicted value, bars below lower it, and together they give its whole
+difference.
+
+Compare page
+------------
+
+Two to five models of one target side by side: select them in the **Models** panel (Ctrl
+or Shift and click) and press **Compare**. A line above the plots says when the models
+have different ROIs, target values or folds. engiNIR ranks nothing. From Python:
+:meth:`enginir.Project.compare_models`.
+
+**RMSECV (per ROI) vs components**
+
+The cross-validated error of each model with 1, 2, ... components, per ROI;
+the circle marks the number the model uses. Curves of models with different
+ROIs or folds cannot be compared directly: the line above the plots says so.
+
+**Scaled coefficients (CoeffCS)**
+
+The coefficients of each model in its own scaled units (CoeffCS). Models with
+different preprocessing or signal have different scales: compare where the
+peaks lie, not how high they are.
+
+**Predicted vs target value, per ROI**
+
+Per ROI: the target value against the cross-validated prediction of each
+model. Points of all models should lie along the dashed line.
+
+**Error per ROI**
+
+Per ROI, ordered by target value: the cross-validated prediction minus the
+target value of each model. An ROI that is wrong in every model points to its
+target value or the sample; one that is wrong in a single model points to that
+model.

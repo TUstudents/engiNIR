@@ -128,6 +128,10 @@ and writes nothing they would reject.
 - `project.add_target(name, *, unit)` defines a target
 - `dataset.add_roi(name, *, frames, rows, values=None)` stores an ROI cut from
   the dataset, with its target values (`{target name: value}`)
+- `dataset.add_rois_from_rows(name=None, sample=True, values=None)` makes the rows
+  of a table ROIs; `project.import_values(path, ...)` matches a table of values with
+  the ROIs, writes nothing and returns a `ValueImport`, whose `apply(several=...)`
+  writes (`roi-target-contract_v3.md`)
 - `project.fit(target, *, recipe, model, name=None, cv=None, fit_spec=None,
   unit=None, **hyperparameters)` builds the calibration set, fits and cross-validates, and
   returns a model handle. `unit` is the signal the model works in
@@ -162,6 +166,11 @@ and writes nothing they would reject.
   (`sample-set-model-run-contract_v3.md` §4.1); `model.refit()` uses the
   groups stored with the run and warns when current labels or values would
   group differently
+- `model.contributions(roi, of="score", *, component=1, compared_with=None)` and
+  `prediction.contributions(frame, row, ...)` give the contribution of every band to a
+  score, T², DModX or the predicted value; `project.compare_models(models)` gives two to
+  five models of one target side by side (`model-workspace-diagnostics-contract_v3.md`).
+  Both write nothing
 - `model.predict(path, *, dark=None, white=None, unit=None, checksum=False)` predicts a
   dataset and returns an in-memory `Prediction` (`enginir._workflow.Prediction`: `map`, `y_pred`,
   `dmodx_map`, `t2_map`, `diagnostics` with limits and summary,
@@ -401,6 +410,7 @@ Checks (id, severity when not `ok`):
 | `values.differ_within_sample` | ROIs with one sample label and different values; the ROIs that differ from the majority are named, all of them without a majority | attention | `select_roi` |
 | `model.none` | no model, and a target with at least 2 values | info | `fit` |
 | `model.validation.<code>` | each stored fold warning of the model (`sample-set-model-run-contract_v3.md` §7.4) | attention | `fit_again` with `group_by = sample` when every ROI of the calibration set has a sample label, else `edit_samples` |
+| `model.validation.sample_split` | ROIs with one sample label (of today) were held out in different folds; computed from the stored folds, so also for models of earlier versions; names these ROIs (1.10.2) | attention | `fit_again` with `group_by = sample` |
 | `model.rois_deleted` | the calibration set lists deleted ROIs | attention | |
 | `model.values_changed` | current values differ from the values the model was fitted with (compared to float32 precision, relative 1e-6) | attention | `refit` (none after a deletion) |
 | `model.rois_added` | calibration ROIs with a value that the model does not use | info | `fit` |

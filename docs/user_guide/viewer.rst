@@ -426,7 +426,14 @@ Model shows the selected model and its diagnostics:
   bars colored by the target value: ROIs whose spectra the model does
   not describe (a different substrate, saturation, drift along a scan) stand
   out there. Click a bar to select the ROI.
+- the **Contributions** page: which bands make an ROI different in a score, T²,
+  DModX or its predicted value, compared with the calibration average or
+  another ROI (:doc:`model_plots`)
+- the **Compare** page: two to five models of one target side by side. Select them
+  in the **Models** panel and press **Compare**
 - click a point to select its ROI
+- click a point of the RMSECV or Q² curve on the Components page to put that number of
+  components into the Fit settings; **Fit Model** then fits with it
 
 Each plot has a header with its title. The maximize button, or a double-click
 on the header, makes the plot fill the page; the same button, a double-click
@@ -477,6 +484,13 @@ or opening it on either tab is kept for that tab.
 - **Ctrl+V** pastes a column of values downwards from the current cell. All
   values are checked first: one that is not a number, or more values than
   rows, writes nothing.
+- **Import Values...** reads target values and sample labels from an Excel or CSV
+  table with one row per ROI or per sample. The dialog matches the rows by ROI name,
+  ROI id or sample label and shows the stored and the new value of every change
+  before anything is written. A name that belongs to several ROIs is only
+  used when you tick it; names without an ROI are listed. An empty cell changes
+  nothing. An ROI table saved with **Export...** can be filled in and read back:
+  only what you changed changes in the project.
 - Selecting a row selects the ROI in the browser and on the image.
 - The table works from the project file alone; the datasets are not
   needed.
@@ -840,6 +854,25 @@ white references recorded once. From an empty project to a model:
    File...**, which accepts it only if its pixels match.
 
 The same session from Python is in :doc:`workflows`.
+
+A table of spectra instead of images
+------------------------------------
+
+Spectra of single samples often come as one table: a row per measurement, with the
+name, perhaps the laboratory value, and then one column per wavelength.
+**Project > Add Dataset...** takes such an ``.xlsx`` or ``.csv`` file and offers
+**Make the rows ROIs**:
+
+- **ROI name** is a column of the table, **Sample label** another one or the same
+  name, and the ticked columns of numbers become target values.
+- Rows next to each other with the same name and values become one ROI. The same
+  name elsewhere in the table is an ROI of its own with that name: a replicate.
+  Values are never averaged.
+- A preview says what will be made, for example "36 rows → 36 ROIs of 12 samples;
+  API: 36 values". Text among the values is refused, with its row.
+- When samples were measured more than once, **Hold out** in the Fit settings
+  then starts with **ROIs with the same Sample label**, so a model is never tested with a
+  sample it has seen.
 
 From Python
 -----------

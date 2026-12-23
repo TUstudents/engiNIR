@@ -102,7 +102,7 @@ MODEL_PLOT_HELP: dict[str, str] = {
     "contributions.score": (
         "The chosen ROI's mean spectrum minus the calibration average (or another ROI), band by "
         "band in the model's scaled units, times how much the band counts for the score of the "
-        "component (the length-normalized |w*|, for PCR the loading), as SIMCA's contribution "
+        "component (the size of its weight, for PCR of its loading), as SIMCA's contribution "
         "plot. Tall bars are the bands that make the ROI different; a bar's sign says whether "
         "its spectrum lies above or below there, not whether the score rises or falls."),
     "contributions.t2": (

@@ -289,6 +289,9 @@ Required behavior:
     choice, so references are always chosen deliberately
 - the `DatasetRecord` and its `ReferenceCorrection` are written together, before any
   ROI is drawn; if either fails, neither is written
+- a table with text columns before its spectra offers to make its rows ROIs, with a
+  preview (`roi-target`, Rows of a table); the dataset is stored first, then the ROIs in
+  one write
 - the added file becomes the shown dataset
 - a dataset is never opened in a separate window without the project
 

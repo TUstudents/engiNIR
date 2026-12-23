@@ -904,6 +904,8 @@ Required prediction-map interaction:
 - a subsampled preview labels its axes and hover readout with the true frame and
   row indices; the CSV holds the complete map
 - clicking or hovering the map must expose frame, row, and predicted value
+- a click marks a pixel, and `Why?` in the map's header then shows its contributions in
+  a window of their own (model-workspace-diagnostics, Contributions)
 - map interaction must not hydrate unrelated heavy artifacts
 - repeated map refreshes for unchanged payloads must be no-ops
 

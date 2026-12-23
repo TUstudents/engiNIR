@@ -40,6 +40,37 @@ StoredPrediction
 .. autoclass:: enginir._workflow.StoredPrediction
    :members:
 
+Tables and values from files
+----------------------------
+
+:meth:`enginir._workflow.Dataset.add_rois_from_rows` makes the rows of a table ROIs;
+:meth:`enginir.Project.import_values` matches a table of target values with the ROIs and
+returns:
+
+.. autoclass:: enginir._tables.ValueImport
+   :members:
+
+.. autoclass:: enginir._tables.ValueChange
+   :members:
+
+Contributions and comparison
+----------------------------
+
+What :meth:`enginir._workflow.Model.contributions` and
+:meth:`enginir.Project.compare_models` return:
+
+.. autoclass:: enginir._contributions.Contribution
+   :members:
+
+.. autoclass:: enginir._contributions.Explanation
+   :members:
+
+.. autoclass:: enginir._comparison.ModelComparison
+   :members:
+
+.. autoclass:: enginir._comparison.ComparedModel
+   :members:
+
 Checks and verdicts
 -------------------
 

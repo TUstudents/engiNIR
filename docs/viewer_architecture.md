@@ -30,6 +30,9 @@ Developer reference for the `src/enginir/viewer/` module.
 | `_windows.py` | The registry of open top-level windows (`keep_open`, `open_windows`); see Window lifetime |
 | `_recent.py` | MRU file list (`~/.config/enginir/recent.json`): each entry's path and kind (project or dataset); `check` (in a job) tells which exist |
 | `_spatial_image.py` | `SpatialImage` (calculates the chosen band, band area, similarity or PCA score with `enginir._image_maps` in a job and gives it to the canvas) and `ImageSettings`, its group in the View settings |
+| `_table_import.py` | `RowsGroup` (Add Dataset > Make the rows ROIs), `ImportValuesDialog` (ROI table > Import Values...) and their `TargetColumns`; the rules are in `enginir._tables` |
+| `_contribution_plots.py`, `_compare_plots.py` | the plots of the Contributions and Compare pages; `ContributionBar` (which ROI, compared with what), `PixelContributions` ("Why?" of a map pixel) |
+| `_explain.py` | `Explanations`: reads what these pages show in background jobs, the newest request wins |
 | `_roi_export.py` | `RoiSpectraExportDialog`: signal, rows and preprocessing of the exported ROI spectra |
 | `_eda.py` | `EDAView` — signal, preprocessing and ROI controls (project actions are menu items) |
 | `_attachment.py` | Project/dataset binding validation |

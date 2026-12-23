@@ -35,10 +35,18 @@ One call per step:
      - ``project.add_target("API content", unit="% w/w")``
    * - Record ROIs with target values
      - ``dataset.add_roi(name, frames=(first, last), rows=(first, last), values={...})``
+   * - Make the rows of a table ROIs
+     - ``project.add_dataset("tablets.xlsx").add_rois_from_rows(name="Tablet",
+       values={"API content": "Assay"})``
+   * - Read target values from a table
+     - ``found = project.import_values("lab.xlsx")``, look at ``found.changes``,
+       ``found.several`` and ``found.unmatched``, then ``found.apply()``
    * - Fit and cross-validate
      - ``project.fit(target, recipe=PreprocessingRecipe(...), model="PLS", n_components=...)``
    * - Review the model
-     - ``model.metrics``, ``model.diagnostics``
+     - ``model.metrics``, ``model.diagnostics``,
+       ``model.contributions("tablet 7", of="dmodx")`` (which bands make it
+       different), ``project.compare_models(["first", "second"])``
    * - Predict a new scan
      - ``model.predict(path)``, then ``prediction.map``, ``prediction.dmodx_map``,
        ``prediction.t2_map``, ``prediction.interval_map()`` or

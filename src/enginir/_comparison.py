@@ -26,7 +26,7 @@ class ComparedModel:
 
     model_run_id: str
     name: str
-    n_components: int
+    components: int
     #: RMSECV (per ROI) with 1, 2, ... components.
     rmsecv: np.ndarray
     wavelengths: np.ndarray

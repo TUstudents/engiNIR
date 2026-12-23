@@ -503,10 +503,13 @@ def _subscript(number: int) -> str:
     return str(number).translate(str.maketrans("0123456789", "₀₁₂₃₄₅₆₇₈₉"))
 
 
+_Q2_CUM = "Q²(cum)"
+
+
 def _component_points(ax: Any, a: np.ndarray, values: np.ndarray, name: str,
                       payload: Any) -> list[ComponentPoints]:
     """The points of a component curve: a click puts the number into the Fit settings."""
-    unit = _unit(payload) if name.startswith("RMSECV") else ""
+    unit = _unit(payload) if name != _Q2_CUM else ""
     labels = tuple(f"{n} component{'s' if n > 1 else ''}: {name} {figure_text(value)}"
                    f"{f' {unit}' if unit not in ('', '1') else ''}. Click to use "
                    f"{n} in the Fit settings." for n, value in zip(a, values, strict=True))
@@ -610,7 +613,7 @@ def _render_r2_q2(fig: Figure, payload: Any, colors: Mapping[str, str]
     ax.set_xticks(a)
     legend_above(ax, colors, ncols=3)
     _label(ax, "Number of components", "Fraction, per ROI", colors)
-    return None if q2 is None else _component_points(ax, a, q2, "Q²(cum)", payload)
+    return None if q2 is None else _component_points(ax, a, q2, _Q2_CUM, payload)
 
 
 def _per_component(payload: Mapping[str, Any]) -> dict[str, np.ndarray] | None:

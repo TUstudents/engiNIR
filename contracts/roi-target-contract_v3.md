@@ -330,6 +330,24 @@ Many samples in one dataset (a tray) may be created as a grid:
   dataset name. Only names repeated within one grid are refused, because
   such a pattern cannot tell its own cells apart
 
+### Rows of a table
+
+A table of spectra (`.csv`, `.xlsx`; a dataset of height 1) can become ROIs from its
+text columns (since 1.10.2; `Dataset.add_rois_from_rows`, viewer: Add Dataset >
+Make the rows ROIs):
+
+- one column holds the ROI names, another one the sample labels (or the label is
+  the name, or none), further ones target values of existing or new targets
+- neighboring rows with the same name, label and values are the pixels of one ROI;
+  the same name elsewhere, or with other values, is an ROI of its own with the
+  same name (a replicate). Values are never averaged, names may repeat
+- an empty value cell is no value; other text is refused, naming its rows; a row
+  without a name is refused
+- everything is validated before anything is written; new targets, ROIs and
+  values are one write of the file, all of it or nothing. The dataset itself is
+  added before
+- rows that are ROIs of the dataset already are refused
+
 ## 2. Define target
 
 When the user creates a new response variable such as `moisture` or `protein`,
@@ -398,6 +416,20 @@ nothing (decided 2026-12-22, engiNIR 1.9.7):
 - pasting a column of values fills consecutive rows; values that are not
   finite numbers are refused and nothing of that paste is written
 - the table works in project-only mode, without any dataset
+- **Import Values...** reads target values and sample labels from a file
+
+Values from a file (since 1.10.2; `Project.import_values`):
+
+- a row names an ROI by `roi_id` or name (with its dataset where given), or a sample
+  by its label, whose ROIs all get the value. The column is chosen or taken from the
+  headers of engiNIR's own export
+- nothing is guessed and nothing is written before it was shown: every change with
+  the stored and the new value; names that belong to several ROIs (written only for the
+  names the user chooses); names without an ROI; names whose rows contradict each other
+- an empty cell changes nothing, a value equal to the stored one is no change, other
+  text is refused, naming its rows
+- new targets, values and labels are one write, all of it or nothing
+- the exported ROI table can be changed and read back: exactly the changed cells change
 
 The contract requirement is:
 
@@ -565,7 +597,6 @@ Decision:
 
 Out of scope for v3:
 
-- importing target values from external files (CSV, spreadsheets)
 - undo of target edits
 
 ### 3. Fitting-unit interaction
