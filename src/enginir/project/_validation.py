@@ -103,6 +103,11 @@ def validate_project_relationships(
         _require(assignment.roi_id, rois, "Target assignment", assignment.target_id, "roi_id")
         _require(assignment.target_id, targets, "Target assignment", assignment.roi_id,
                  "target_id")
+        target = targets[assignment.target_id]
+        if target.is_class and not (float(assignment.value).is_integer()
+                                    and 0 <= assignment.value < len(target.classes or ())):
+            _fail("The value {} of ROI '{}' is no class of target '{}'", assignment.value,
+                  assignment.roi_id, target.name)
         key = (assignment.roi_id, assignment.target_id)
         if key in assigned:
             _fail("Duplicate target assignment for roi_id '{}' and target_id '{}'", *key)
@@ -160,7 +165,8 @@ def _check_sample_set(
     allow_stale_rois: bool,
 ) -> None:
     owner = sample_set.sample_set_id
-    _require(sample_set.target_id, targets, "Calibration set", owner, "target_id")
+    if sample_set.target_id:  # a PCA has no target
+        _require(sample_set.target_id, targets, "Calibration set", owner, "target_id")
     _require(sample_set.preprocessing_recipe_id, recipes, "Calibration set", owner,
              "preprocessing_recipe_id")
     for dataset_id in sample_set.dataset_ids:

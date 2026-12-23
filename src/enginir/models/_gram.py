@@ -210,6 +210,28 @@ class GramStats:
                     chunk = take[lo:lo + CHUNK_ROWS]
                     self._add(X[chunk], Y[chunk], int(block), int(roi), None, sign=-1.0)
 
+    def with_roi_values(self, values: np.ndarray) -> GramStats:
+        """The same rows with other targets, one value per ROI: ``values`` has shape ``(R, T)``.
+
+        Only what depends on the targets is summed again, from the sums per ROI; the
+        cross products of the spectra are shared, not copied.
+        """
+        values = np.asarray(values, dtype=np.float64).reshape(self.roi_n.size, -1)
+        shift = values.mean(axis=0)
+        shifted = values - shift
+        weighted = shifted * self.roi_n[:, None]
+        t = values.shape[1]
+        sy, sxy = np.zeros((self.n_blocks, t)), np.zeros((self.n_blocks, self.n_features, t))
+        syy = np.zeros((self.n_blocks, t, t))
+        for block in range(self.n_blocks):
+            inside = self.roi_block == block
+            sy[block] = weighted[inside].sum(axis=0)
+            sxy[block] = self.roi_sx[inside].T @ shifted[inside]
+            syy[block] = shifted[inside].T @ weighted[inside]
+        return GramStats(shift_x=self.shift_x, shift_y=shift, n=self.n, sx=self.sx, sy=sy,
+                         sxx=self.sxx, sxy=sxy, syy=syy, roi_n=self.roi_n, roi_sx=self.roi_sx,
+                         roi_sy=weighted, roi_block=self.roi_block)
+
     def copy(self) -> GramStats:
         """A copy with every array copied."""
         return GramStats(**{name: np.array(getattr(self, name), copy=True)

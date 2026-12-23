@@ -145,7 +145,7 @@ def hydrate_project_store(
 
     targets = {
         target_id: _build(TargetDefinition, f"/targets/{target_id}", payload,
-                          {"target_id": target_id})
+                          {"target_id": target_id}, optional=("classes",))
         for target_id, payload in store.get("targets", {}).items()
     }
     target_assignments = {
@@ -355,7 +355,9 @@ _WRITE_OPTIONS: dict[str, dict[str, Any]] = {
                    "optional": (*_DATASET_DISPLAY_FIELDS, *_DATASET_FLIPS, *_DATASET_PIXEL_SIZE,
                                    "binning")},
     "ReferenceCorrection": {"optional": _REFERENCE_FIELDS},
-    "TrainingROI": {"ignored": {"spectra", "reference_spectra"}, "optional": ("sample", "excluded_reason")},
+    "TrainingROI": {"ignored": {"spectra", "reference_spectra"},
+                    "optional": ("sample", "excluded_reason")},
+    "TargetDefinition": {"optional": ("classes",)},
     "ModelRun": {"optional": ("name", *_RETIREMENT_FIELDS)},
     "SignalDomainContract": {"optional": ("binning",)},
 }

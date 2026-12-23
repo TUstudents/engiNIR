@@ -60,13 +60,15 @@ class RoiPixels:
     """The pixel predictions of one ROI by one model, with DModXPS and T²PS (NaN without).
 
     ``scores`` are the pixels' scores ``(n, A)`` for the mean interval (``None``
-    without projection data).
+    without projection data). ``outputs`` are all predictions ``(n, C)`` of a model with
+    several, a value per class (PLS-DA) or the scores (PCA); ``y`` is the first of them.
     """
 
     y: np.ndarray
     dmodx: np.ndarray
     t2: np.ndarray
     scores: np.ndarray | None = None
+    outputs: np.ndarray | None = None
 
 
 @dataclass
@@ -98,6 +100,10 @@ class RoiPrediction:
     default_exclusion: float | None = None
     training_share_range: tuple[float, float, float] | None = None
     intervals: IntervalInputs | None = None
+    #: The classes of a PLS-DA model, in the order of its predictions, and their positions
+    #: in the target's list; empty for other models.
+    classes: tuple[str, ...] = ()
+    class_positions: tuple[int, ...] = ()
     wavelength_warnings: dict[str, str] = field(default_factory=dict)
 
     def dmodx_limit_at(self, level: float) -> float | None:
@@ -132,6 +138,12 @@ class RoiStatistics:
     #: Half-width of the mean's 0.95 prediction interval; NaN without one (outside the
     #: model at the ROI level, no kept pixel, or no interval inputs).
     interval: float = float("nan")
+    #: PLS-DA: the class given (``None``: none, most of its pixels are outside the model) and
+    #: the known one (``None`` without). ``mean`` is then the predicted value of the class.
+    assigned_class: str | None = None
+    reference_class: str | None = None
+    #: The share of the pixels outside the model, above DCrit or T²Crit at 0.95.
+    share_outside: float = float("nan")
 
 
 @dataclass(frozen=True)
@@ -279,7 +291,10 @@ def predict_rois(
             wavelength_warnings=result.wavelength_warnings, cancelled=cancelled):
         roi, X, invalid, preflight = pixels.roi, pixels.X, pixels.invalid, pixels.preflight
         del pixels
-        y = np.asarray(_predict_chunk(X, preflight), dtype=np.float32).reshape(-1)
+        y = np.asarray(_predict_chunk(X, preflight), dtype=np.float32)
+        outputs = None
+        if y.ndim == 2:  # the classes of a PLS-DA, the scores of a PCA
+            outputs, y = y.copy(), y[:, 0].copy()
         if preflight.projection is not None:
             projection = preflight.projection
             scores = np.empty((X.shape[0], projection.n_components), dtype=np.float32)
@@ -287,12 +302,15 @@ def predict_rois(
             result.limit_args = (int((preflight.model_blob or {}).get("n_train", 0)) or 1,
                                  int(projection.x_mean.size), projection.n_components)
             result.dcrit_095, result.t2_crit_095 = projection.dcrit, projection.t2_crit
+            _set_classes(result, model_run, preflight.model_blob)
         else:
             t2 = dmodx = np.full(y.shape, np.nan, dtype=np.float32)
             scores = None
         del X
         if invalid is not None:
             y[invalid] = np.nan
+            if outputs is not None:
+                outputs[invalid] = np.nan
             t2[invalid] = np.nan
             dmodx[invalid] = np.nan
             if scores is not None:
@@ -301,7 +319,8 @@ def predict_rois(
             result.intervals = interval_inputs(model_run.metrics, preflight.model_blob,
                                                training.get("roi_scores"))
         result.pixels[roi.roi_id] = RoiPixels(y=y, dmodx=np.asarray(dmodx, np.float32),
-                                              t2=np.asarray(t2, np.float32), scores=scores)
+                                              t2=np.asarray(t2, np.float32), scores=scores,
+                                              outputs=outputs)
     for dataset_id, warning in result.wavelength_warnings.items():
         logger.warning("Dataset '{}': {}", dataset_id, warning)
     return result
@@ -331,9 +350,8 @@ def layout_roi_prediction(
     cell's mean is NaN. Nothing is predicted again or written.
     """
     values = np.asarray(prediction_map)
-    if values.ndim != 2:
-        log_and_raise("Statistics per cell need a prediction of one target, got a map of shape "
-                      "{}", values.shape)
+    if values.ndim not in (2, 3):
+        log_and_raise("Statistics per cell need a map, got values of shape {}", values.shape)
     cells = list(layout)
     if not cells:
         log_and_raise("The layout has no cells")
@@ -341,8 +359,8 @@ def layout_roi_prediction(
     repeated = sorted(name for name, count in Counter(names).items() if count > 1)
     if repeated:
         log_and_raise("Cell names must be unique in a layout; repeated: {}", repeated)
-    n_frames, height = values.shape
-    missing = np.broadcast_to(np.float32(np.nan), values.shape)
+    n_frames, height = values.shape[:2]
+    missing = np.broadcast_to(np.float32(np.nan), (n_frames, height))
     dmodx = missing if dmodx_map is None else np.asarray(dmodx_map, dtype=np.float32)
     t2 = missing if t2_map is None else np.asarray(t2_map, dtype=np.float32)
     result = scan_roi_prediction(project_path=project_path, model_run=model_run,
@@ -354,9 +372,11 @@ def layout_roi_prediction(
             log_and_raise("Cell '{}' (frames {}-{}, rows {}-{}) is outside the scan of {} frames "
                           "x {} rows", name, f0, f1, r0, r1, n_frames, height)
         window = (slice(f0, f1 + 1), slice(r0, r1 + 1))
+        found = np.asarray(values[window], dtype=np.float32)
+        outputs = found.reshape(-1, values.shape[2]) if values.ndim == 3 else None
         result.pixels[name] = RoiPixels(
-            y=np.asarray(values[window], dtype=np.float32).reshape(-1),
-            dmodx=dmodx[window].reshape(-1), t2=t2[window].reshape(-1))
+            y=found.reshape(-1) if outputs is None else outputs[:, 0],
+            dmodx=dmodx[window].reshape(-1), t2=t2[window].reshape(-1), outputs=outputs)
     return result
 
 
@@ -374,7 +394,27 @@ def scan_roi_prediction(*, project_path: str, model_run: ModelRun, model_name: s
                              int(projection.x_mean.size), projection.n_components)
         result.dcrit_095, result.t2_crit_095 = projection.dcrit, projection.t2_crit
         result.intervals = intervals
+    _set_classes(result, model_run, blob if isinstance(blob, dict) else None)
     return result
+
+
+def _set_classes(result: RoiPrediction, model_run: ModelRun,
+                 blob: Mapping[str, Any] | None) -> None:
+    if model_run.model_type == "PLS-DA" and blob is not None and not result.classes:
+        result.classes = tuple(str(n) for n in np.asarray(blob["target_names"]).reshape(-1))
+        result.class_positions = tuple(int(p) for p in
+                                       np.asarray(blob["class_positions"]).reshape(-1))
+
+
+def outside_model(dmodx: np.ndarray | None, t2: np.ndarray | None, dcrit: float | None,
+                  t2_crit: float | None, shape: tuple[int, ...]) -> np.ndarray:
+    """Which pixels lie outside the model: above DCrit or T²Crit. A limit that is not
+    defined excludes none."""
+    outside = np.zeros(shape, dtype=bool)
+    for values, limit in ((dmodx, dcrit), (t2, t2_crit)):
+        if values is not None and limit is not None and np.isfinite(limit):
+            outside |= np.nan_to_num(values, nan=-np.inf) > limit
+    return outside
 
 
 def _training_diagnostics(project_path: str, model_run: ModelRun) -> dict[str, Any]:
@@ -456,8 +496,22 @@ def roi_prediction_statistics(
 
         assignment = target_assignments.get((roi_id, prediction.target_id))
         reference = None if assignment is None else float(assignment.value)
+        outside = outside_model(pixels.dmodx, pixels.t2, prediction.dcrit_095,
+                                prediction.t2_crit_095, pixels.y.shape)
+        share_outside = float(outside[valid].mean()) if n_valid else float("nan")
+        given = known = None
+        if prediction.classes and pixels.outputs is not None:
+            if reference is not None and int(reference) in prediction.class_positions:
+                known = prediction.classes[prediction.class_positions.index(int(reference))]
+            reference = None  # a class is no number: no residual, no RMSEP
+            inside = kept & ~outside
+            if share_outside <= 0.5 and inside.any():
+                best = int(pixels.outputs[inside].mean(axis=0).argmax())
+                given = prediction.classes[best]
+                values = pixels.outputs[kept][:, best].astype(np.float64)
         mean = float(values.mean()) if values.size else float("nan")
         rows.append(RoiStatistics(
+            assigned_class=given, reference_class=known, share_outside=share_outside,
             roi_id=roi_id, model_run_id=prediction.model_run_id, n_pixels=n_valid,
             n_removed=int(removed.sum()), mean=mean,
             median=float(np.median(values)) if values.size else float("nan"),

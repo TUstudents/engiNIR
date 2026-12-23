@@ -32,7 +32,10 @@ logger = get_logger(__name__)
 
 SIGNAL_UNITS = ("DN", "Reflectance", "Absorbance")
 CORRECTION_MODES = ("raw_dn", "dark_white_reference", "already_corrected")
-MODEL_TYPES = ("PLS", "PCR")
+MODEL_TYPES = ("PLS", "PCR", "OPLS", "PCA", "PLS-DA")
+#: The model types as people read them (terminology contract).
+MODEL_TYPE_NAMES = {"PLS": "PLS", "PCR": "PCR", "OPLS": "O-PLS", "PCA": "PCA",
+                    "PLS-DA": "PLS-DA"}
 #: The only allowed value of each modeling-semantics field of a :class:`SampleSet`.
 SAMPLE_SET_SEMANTICS = {
     "observation_unit": "pixel",
@@ -606,11 +609,15 @@ class TargetDefinition(SerializableModel):
     unit : str
         Unit of the values, may be empty.
     value_type : str
-        ``"float"``.
+        ``"float"``, or ``"class"`` for a target whose values are names.
     missing_value_policy : str
         ``"allowed"`` or ``"forbidden_for_modeling"``.
     created_at : str
         ISO 8601 creation time.
+    classes : list of str or None
+        The names of a class target; an ROI's value is the position of its class here, from
+        0. Classes are only added at the end, never removed or moved. ``None``, and then
+        not stored, for numbers.
     """
 
     target_id: str
@@ -619,15 +626,46 @@ class TargetDefinition(SerializableModel):
     value_type: str
     missing_value_policy: str
     created_at: str
+    classes: list[str] | None = None
 
     def __post_init__(self) -> None:
         self.target_id = _text(self.target_id, "target_id")
         self.name = _text(self.name, "target name")
         self.unit = _text(self.unit, "unit", required=False)
-        self.value_type = _choice(self.value_type, "value_type", ("float",))
+        self.value_type = _choice(self.value_type, "value_type", ("float", "class"))
+        if self.value_type == "class":
+            self.classes = [_text(name, "class name") for name in
+                            ([] if self.classes is None else self.classes)]
+            if len(set(self.classes)) != len(self.classes):
+                log_and_raise("Target '{}' lists a class twice: {}", self.name, self.classes)
+        elif self.classes is not None:
+            log_and_raise("Target '{}' has classes, but its values are numbers", self.name)
         self.missing_value_policy = _choice(self.missing_value_policy, "missing_value_policy",
                                             ("allowed", "forbidden_for_modeling"))
         self.created_at = _timestamp(self.created_at, "created_at")
+
+
+    @property
+    def is_class(self) -> bool:
+        """Whether the values are classes, not numbers."""
+        return self.value_type == "class"
+
+    def class_position(self, name: str) -> int:
+        """The stored value of a class; refused when the target has no such class."""
+        classes = self.classes or []
+        if name not in classes:
+            log_and_raise("Target '{}' has no class '{}'; its classes are {}", self.name, name,
+                          ", ".join(f"'{known}'" for known in classes) or "none yet")
+        return classes.index(name)
+
+    def value_text(self, value: float | None) -> str:
+        """A stored value as people read it: the class, or the number; ``""`` for none."""
+        if value is None:
+            return ""
+        if not self.is_class:
+            return f"{value:g}"
+        classes, position = self.classes or [], int(value)
+        return classes[position] if 0 <= position < len(classes) else f"class {position}"
 
 
 @dataclass(slots=True)
@@ -823,7 +861,7 @@ class SampleSet(SerializableModel):
     roi_ids : list of str
         ROIs in the sample set (non-empty, no duplicates).
     target_id : str
-        Modeled target.
+        Modeled target; empty for a PCA, which has none.
     observation_unit : str
         ``"pixel"``.
     target_level, grouping_unit, validation_unit, reporting_level : str
@@ -856,7 +894,7 @@ class SampleSet(SerializableModel):
 
     def __post_init__(self) -> None:
         self.sample_set_id = _text(self.sample_set_id, "sample_set_id")
-        self.target_id = _text(self.target_id, "target_id")
+        self.target_id = _text(self.target_id, "target_id", required=False)
         self.preprocessing_recipe_id = _text(self.preprocessing_recipe_id,
                                              "preprocessing_recipe_id")
         self.roi_ids = _text_list(self.roi_ids, "roi_ids")
@@ -911,7 +949,7 @@ class ModelRun(SerializableModel):
     sample_set_id, signal_domain_id : str
         Calibration data and their spectral domain.
     model_type : str
-        ``"PLS"`` or ``"PCR"``.
+        ``"PLS"``, ``"PCR"``, ``"OPLS"``, ``"PCA"`` or ``"PLS-DA"``.
     hyperparameters : dict
         Estimator parameters, e.g. ``{"n_components": 5}``.
     cv_spec : dict
@@ -1038,6 +1076,7 @@ __all__ = [
     "validate_project_meta",
     "CORRECTION_MODES",
     "MODEL_TYPES",
+    "MODEL_TYPE_NAMES",
     "SAMPLE_SET_SEMANTICS",
     "SIGNAL_UNITS",
     "ReferenceCorrection",

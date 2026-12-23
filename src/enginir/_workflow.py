@@ -57,6 +57,8 @@ from .modeling import (
     roi_spectrum_summaries,
     stored_hyperparameters,
 )
+from .modeling._classes import ClassReport, class_report, fit_class_run
+from .modeling._unsupervised import fit_pca_run, plan_pca_set
 from .modeling._service import _plan_sample_set, fold_groups, roi_pixel_spectra
 from .prediction import (
     PredictionResult,
@@ -82,7 +84,7 @@ from .project import (
     transform_spectra_to_signal_domain,
     validate_project_relationships,
 )
-from .project._models import pixel_size
+from .project._models import MODEL_TYPE_NAMES, MODEL_TYPES, pixel_size
 from .project._data_paths import (
     STORED,
     DataFileCandidate,
@@ -103,6 +105,7 @@ from .prediction._rois import (
     exclusion_level,
     exclusion_limit,
     model_pixels,
+    outside_model,
     predict_rois,
     roi_prediction_statistics,
     scan_roi_prediction,
@@ -475,16 +478,32 @@ class Project:
                 added.set_orientation(flip_frames=frames, flip_rows=rows)
         return added
 
-    def add_target(self, name: str, *, unit: str, value_type: str = "float",
+    def add_target(self, name: str, *, unit: str = "", classes: Sequence[str] | None = None,
                    missing_value_policy: str = "allowed") -> TargetDefinition:
-        """Define a property to model, e.g. ``add_target("API content", unit="% w/w")``."""
+        """Define a property to model, e.g. ``add_target("API content", unit="% w/w")``.
+
+        With ``classes``, e.g. ``add_target("Supplier", classes=["A", "B"])``, its values are
+        names, for a PLS-DA model. More can be added later (:meth:`add_class`).
+        """
         self._require_new_name(self.workspace.targets.values(), name, "target")
         target = TargetDefinition(target_id=new_id(), name=name, unit=unit,
-                                  value_type=value_type,
+                                  value_type="float" if classes is None else "class",
+                                  classes=None if classes is None else list(classes),
                                   missing_value_policy=missing_value_policy,
                                   created_at=now_iso())
         self.save_target(target)
         return target
+
+    def add_class(self, target: str | TargetDefinition, name: str) -> TargetDefinition:
+        """Add a class to a class target. Classes are never renamed or removed: models and
+        values refer to them by position."""
+        target_ref = self._target_of(target)
+        if not target_ref.is_class:
+            log_and_raise("Target '{}' has numbers, not classes", target_ref.name)
+        updated = replace(target_ref, classes=[*(target_ref.classes or []), str(name).strip()])
+        store.save_target_classes(self.path, target_ref.target_id, updated.classes or [])
+        self.workspace.targets[target_ref.target_id] = updated
+        return updated
 
     def set_sample(self, roi: str | TrainingROI, label: str | None) -> None:
         """Set the sample label of ``roi`` (name or object); ``None`` or blank text removes it.
@@ -506,8 +525,10 @@ class Project:
         self.save_roi_jobs([(self._roi_of(roi).roi_id, job)], reason=reason)
 
     def set_value(self, roi: str | TrainingROI, target: str | TargetDefinition,
-                  value: float | None, *, reason: str | None = None) -> None:
+                  value: float | str | None, *, reason: str | None = None) -> None:
         """Set (or replace) the reference value of ``target`` for ``roi``; ``None`` removes it.
+
+        For a target with classes, ``value`` is the name of one.
 
         Changing or removing a value that a model was fitted with needs a ``reason``.
 
@@ -520,7 +541,8 @@ class Project:
                                   reason=reason)
             return
         assignment = TargetAssignment(roi_id=roi_ref.roi_id, target_id=target_ref.target_id,
-                                      value=value, assigned_at=now_iso())
+                                      value=_stored_value(target_ref, value),
+                                      assigned_at=now_iso())
         self.save_assignments([assignment], reason=reason)
 
     def propose_bands(
@@ -585,10 +607,14 @@ class Project:
         recipe_obj = _as_recipe(recipe)
         recipe_id = _recipe_id(recipe_obj)
         recipes = {**ws.recipes, recipe_id: recipe_obj.to_dict()}
-        sample_set, _new = resolve_sample_set(
-            rois=ws.rois, target_assignments=ws.target_assignments,
-            target_id=target_ref.target_id, recipe_id=recipe_id, sample_sets=ws.sample_sets,
-            target_name=target_ref.name)
+        if target_ref is None:
+            planned = plan_pca_set(rois=ws.rois, preprocessing_recipe_id=recipe_id)
+            sample_set = _existing(ws.sample_sets.values(), planned, _same_sample_set)
+        else:
+            sample_set, _new = resolve_sample_set(
+                rois=ws.rois, target_assignments=ws.target_assignments,
+                target_id=target_ref.target_id, recipe_id=recipe_id, sample_sets=ws.sample_sets,
+                target_name=target_ref.name)
         domain = resolve_signal_domain(self._training_signal_domain(sample_set, unit),
                                        ws.signal_domains)
         return propose_bands(
@@ -602,14 +628,15 @@ class Project:
 
     def fit(
         self,
-        target: str | TargetDefinition,
+        target: str | TargetDefinition | None = None,
         *,
         recipe: PreprocessingRecipe | Mapping[str, Any] | None = None,
-        model: str = "PLS",
+        model: str | None = None,
         name: str | None = None,
         cv: int | str | None = None,
         fit_spec: FitSpec | Mapping[str, Any] | None = None,
         unit: str | None = None,
+        cancel: Callable[[], bool] | None = None,
         **hyperparameters: Any,
     ) -> Model:
         """Fit and cross-validate a model of ``target`` on every ROI with a value for it.
@@ -621,7 +648,9 @@ class Project:
         recipe:
             Preprocessing (default: none).
         model:
-            ``"PLS"`` or ``"PCR"``.
+            ``"PLS"``, ``"PCR"`` or ``"O-PLS"`` for a target with numbers, ``"PLS-DA"``
+            for one with classes, ``"PCA"`` without a target. ``None`` (default): PLS,
+            PLS-DA or PCA, as the target calls for.
         name:
             Model name (default: e.g. ``"PLS 2 LV, SNV"``).
         cv:
@@ -657,7 +686,8 @@ class Project:
         if fit_spec is not None and FitSpec.coerce(fit_spec).components_selected:
             log_and_raise("fit_spec components/selected is written by the fit; pass "
                           "n_components='auto' or a number instead")
-        target_ref = self._target_of(target)
+        target_ref = None if target is None else self._target_of(target)
+        model_type = self._fit_model_type(model, target_ref)
         recipe_obj = _as_recipe(recipe)
         recipe_id, recipe_dict = _recipe_id(recipe_obj), recipe_obj.to_dict()
         if name is not None:
@@ -665,33 +695,74 @@ class Project:
         recipes = {**ws.recipes, recipe_id: recipe_dict}
 
         # The fit reads the spectra; the sample set itself needs none.
-        sample_set, _new = resolve_sample_set(
-            rois=ws.rois, target_assignments=ws.target_assignments,
-            target_id=target_ref.target_id, recipe_id=recipe_id, sample_sets=ws.sample_sets,
-            target_name=target_ref.name)
+        if target_ref is None:
+            planned = plan_pca_set(rois=ws.rois, preprocessing_recipe_id=recipe_id)
+            sample_set = _existing(ws.sample_sets.values(), planned, _same_sample_set)
+        else:
+            sample_set, _new = resolve_sample_set(
+                rois=ws.rois, target_assignments=ws.target_assignments,
+                target_id=target_ref.target_id, recipe_id=recipe_id, sample_sets=ws.sample_sets,
+                target_name=target_ref.name)
         domain = resolve_signal_domain(self._training_signal_domain(sample_set, unit),
                                        ws.signal_domains)
-        result = fit_model_run(
+        inputs: dict[str, Any] = dict(
             project_path=self.path, sample_set=sample_set, datasets=ws.datasets,
-            reference_corrections=ws.reference_corrections, rois=ws.rois,
-            target_assignments=ws.target_assignments, recipes=recipes,
+            reference_corrections=ws.reference_corrections, rois=ws.rois, recipes=recipes,
             signal_domains={**ws.signal_domains, domain.signal_domain_id: domain},
-            signal_domain_id=domain.signal_domain_id, model_type=model,
-            hyperparameters=hyperparameters, cv=cv, fit_spec=fit_spec,
-            target_name=target_ref.name)
-        run = replace(result.model_run,
-                      name=name or self.default_model_name(result.model_run, recipe_obj))
+            signal_domain_id=domain.signal_domain_id, hyperparameters=hyperparameters,
+            fit_spec=fit_spec, cancel=cancel)
+        if model_type == "PCA":
+            run = fit_pca_run(**inputs)
+        elif target_ref is not None and model_type == "PLS-DA":
+            run = fit_class_run(classes=target_ref.classes or [], cv=cv,
+                                target_assignments=ws.target_assignments, **inputs)
+        else:
+            run = fit_model_run(target_assignments=ws.target_assignments, model_type=model_type,
+                                cv=cv, target_name="" if target_ref is None else target_ref.name,
+                                **inputs).model_run
+        run = replace(run, name=name or self.default_model_name(run, recipe_obj))
+        return self.save_fit(run, sample_set, domain, recipe_obj)
+
+    @staticmethod
+    def _fit_model_type(model: str | None, target: TargetDefinition | None) -> str:
+        """The model type of a fit: the one asked for, or what the target calls for."""
+        if target is None:
+            wanted = "PCA"
+        else:
+            wanted = "PLS-DA" if target.is_class else "PLS"
+        if model is None:
+            return wanted
+        text = str(model).strip().upper().replace("O-PLS", "OPLS").replace("PLSDA", "PLS-DA")
+        if text not in MODEL_TYPES:
+            log_and_raise("Unknown model type {!r}; use one of {}", model,
+                          ", ".join(MODEL_TYPE_NAMES.values()), depth=2)
+        if target is None and text != "PCA":
+            log_and_raise("A {} model needs a target; only a PCA has none",
+                          MODEL_TYPE_NAMES[text], depth=2)
+        if target is not None and (text == "PCA" or target.is_class != (text == "PLS-DA")):
+            log_and_raise("Target '{}' {}: fit {}, not {}", target.name,
+                          "has classes" if target.is_class else "has numbers",
+                          "PLS-DA" if target.is_class else "PLS, PCR or O-PLS (PCA without a "
+                                                           "target)", MODEL_TYPE_NAMES[text],
+                          depth=2)
+        return text
+
+    def save_fit(self, run: ModelRun, sample_set: SampleSet, domain: SignalDomainContract,
+                 recipe: PreprocessingRecipe) -> Model:
+        """Store a fitted model with its calibration set, input contract and recipe, those the
+        project does not have yet. Everything is validated before anything is written."""
+        ws, recipe_id = self.workspace, sample_set.preprocessing_recipe_id
         validate_project_relationships(
             datasets=ws.datasets, reference_corrections=ws.reference_corrections, rois=ws.rois,
             targets=ws.targets, target_assignments=ws.target_assignments.values(),
-            recipes=recipes, signal_domains={domain.signal_domain_id: domain},
+            recipes={**ws.recipes, recipe_id: recipe.to_dict()},
+            signal_domains={domain.signal_domain_id: domain},
             sample_sets={sample_set.sample_set_id: sample_set},
             model_runs={run.model_run_id: run}, predictions={},
         )
-
-        # Everything is computed and validated; write in dependency order.
+        # In dependency order.
         if recipe_id not in ws.recipes:
-            self.save_recipe(recipe_id, recipe_obj)
+            self.save_recipe(recipe_id, recipe)
         if sample_set.sample_set_id not in ws.sample_sets:
             self.save_sample_set(sample_set)
         if domain.signal_domain_id not in ws.signal_domains:
@@ -1632,7 +1703,7 @@ class Dataset:
                          if roi.dataset_id == self.record.dataset_id], "ROI", "roi_id")
 
     def add_roi(self, name: str, *, frames: tuple[int, int], rows: tuple[int, int],
-                values: Mapping[str, float] | None = None,
+                values: Mapping[str, float | str] | None = None,
                 job: str = "calibration") -> TrainingROI:
         """Store the pixels ``frames`` x ``rows`` as an ROI with its reference values.
 
@@ -1665,7 +1736,8 @@ class Dataset:
                                                          self.record.binning), job=job)
         created_at = roi.created_at
         assignments = [TargetAssignment(roi_id=roi.roi_id, target_id=target.target_id,
-                                        value=float(values[target_name]), assigned_at=created_at)
+                                        value=_stored_value(target, values[target_name]),
+                                        assigned_at=created_at)
                        for target_name, target in targets.items()] if values else []
         validate_project_relationships(
             datasets=ws.datasets, reference_corrections=ws.reference_corrections, rois={roi.roi_id: roi},
@@ -2190,7 +2262,10 @@ class Model:
 
         From the values stored with the fit, not the current target values: editing a
         value later does not change the range of a fitted model. Read once per session.
+        ``None`` for models without numbers, PCA and PLS-DA.
         """
+        if self.record.model_type in ("PCA", "PLS-DA"):
+            return None
         in_memory = (self.record.artifact_refs.get("cv_outputs") or {}).get("y_true_roi")
         outputs = {"y_true_roi": in_memory} if in_memory is not None \
             else self._stored_cv_outputs()  # a model fitted this session has them: no read
@@ -2206,9 +2281,34 @@ class Model:
 
     @property
     def target(self) -> TargetDefinition:
-        """The target the model predicts."""
+        """The target the model predicts; for a PCA, which has none, a stand-in named
+        "Scores" that is not in the project."""
         ws = self.project.workspace
-        return ws.targets[ws.sample_sets[self.record.sample_set_id].target_id]
+        target_id = ws.sample_sets[self.record.sample_set_id].target_id
+        return ws.targets[target_id] if target_id else _NO_TARGET
+
+    @property
+    def classes(self) -> tuple[str, ...]:
+        """The classes a PLS-DA model tells apart, in the order of its predictions; empty for
+        other models."""
+        if self.record.model_type != "PLS-DA":
+            return ()
+        blob = store.load_model_run_prediction_artifact(self.project.path,
+                                                        self.record.model_run_id)
+        return tuple(str(name) for name in np.asarray(blob["target_names"]).reshape(-1))
+
+    def class_report(self) -> ClassReport:
+        """The confusion table of a PLS-DA model, cross-validated and per ROI, with
+        sensitivity and specificity per class."""
+        if self.record.model_type != "PLS-DA":
+            log_and_raise("Model '{}' has no classes; it is {}", self.name,
+                          MODEL_TYPE_NAMES[self.record.model_type])
+        stored, target = self._stored_cv_outputs(), self.target
+        true, given = (np.asarray(stored[key], dtype=np.int64).reshape(-1)
+                       for key in ("y_true_roi", "y_pred_roi"))
+        present = np.unique(true)
+        return class_report([target.value_text(value) for value in present],
+                            np.searchsorted(present, true), np.searchsorted(present, given))
 
     @property
     def recipe(self) -> PreprocessingRecipe:
@@ -2269,8 +2369,9 @@ class Model:
         """
         return model_checks(self)
 
-    def verdict(self) -> Verdict:
-        """The model in one level: ``good``, ``usable_with_care`` or ``not_usable``.
+    def verdict(self) -> Verdict | None:
+        """The model in one level: ``good``, ``usable_with_care`` or ``not_usable``; ``None``
+        for a PCA, which has no error to judge.
 
         With one sentence, the reasons and the checks behind it
         (model-workspace-diagnostics contract, Verdict).
@@ -2317,36 +2418,42 @@ class Model:
             logger.warning("Model '{}' was fitted with {}, which engiNIR 2.0 no longer has; the "
                            "refit uses {}, the same model within rounding", self.name, algorithm,
                            hyperparameters["algorithm"])
-        result = fit_model_run(
+        inputs: dict[str, Any] = dict(
             project_path=project.path, sample_set=sample_set, datasets=ws.datasets,
-            reference_corrections=ws.reference_corrections, rois=ws.rois,
-            target_assignments=ws.target_assignments, recipes=ws.recipes,
+            reference_corrections=ws.reference_corrections, rois=ws.rois, recipes=ws.recipes,
             signal_domains=ws.signal_domains, signal_domain_id=self.record.signal_domain_id,
-            model_type=self.record.model_type, hyperparameters=hyperparameters,
-            fit_spec=spec, target_name=self.target.name)
+            hyperparameters=hyperparameters, fit_spec=spec)
+        if self.record.model_type == "PCA":
+            refitted = fit_pca_run(**inputs)
+        elif self.record.model_type == "PLS-DA":
+            refitted = fit_class_run(classes=self.target.classes or [],
+                                     target_assignments=ws.target_assignments, **inputs)
+        else:
+            refitted = fit_model_run(
+                target_assignments=ws.target_assignments, model_type=self.record.model_type,
+                target_name=self.target.name, **inputs).model_run
         if spec.exclusion == "dmodx":
-            self._warn_on_exclusion_drift(result.model_run)
-        drawn = result.model_run.fit_specification.checksum
+            self._warn_on_exclusion_drift(refitted)
+        drawn = refitted.fit_specification.checksum
         if spec.checksum and drawn != spec.checksum:
             logger.warning("Refit of '{}' drew a different pixel subsample than the model was "
                            "fitted on (checksum {} instead of {}): the stored spectra of an ROI "
                            "changed", self.name, drawn[:12], spec.checksum[:12])
-        run = replace(result.model_run,
-                      name=name or project.default_model_name(result.model_run, self.recipe))
+        run = replace(refitted, name=name or project.default_model_name(refitted, self.recipe))
         project.save_model_run(run)
-        refitted = Model(project, project.workspace.model_runs[run.model_run_id])
-        differences = _metric_differences(self.metrics, refitted.metrics)
+        again = Model(project, project.workspace.model_runs[run.model_run_id])
+        differences = _metric_differences(self.metrics, again.metrics)
         if differences:
             before = self.record.software or {}
             changed = [f"{package} {before.get(package, '?')} -> {version}"
-                       for package, version in (refitted.record.software or {}).items()
+                       for package, version in (again.record.software or {}).items()
                        if before.get(package) != version]
             logger.warning("Refit of '{}' differs in {}{}", self.name, differences,
                            f"; fitted with other software ({', '.join(changed)})" if changed
                            else "")
         else:
-            logger.info("Refit of '{}' reproduced its metrics as '{}'", self.name, refitted.name)
-        return refitted
+            logger.info("Refit of '{}' reproduced its metrics as '{}'", self.name, again.name)
+        return again
 
     def _warn_on_exclusion_drift(self, refitted: ModelRun) -> None:
         """Warn about ROIs whose excluded pixels differ from the stored ones (contract §6)."""
@@ -2792,6 +2899,18 @@ class Prediction:
     def t2_map(self) -> np.ndarray | None:
         """T²PS per pixel as an image, or ``None`` without projection data."""
         return self.result.diagnostic_map(self.result.t2)
+
+    def class_map(self) -> np.ndarray:
+        """The class of every pixel as an image: its position in :attr:`Model.classes`, -1 for
+        a pixel outside the model (above DCrit or T²Crit at 0.95) or without data."""
+        if self.model.record.model_type != "PLS-DA":
+            log_and_raise("Model '{}' has no classes", self.model.name)
+        values = self.map
+        limits = self.result.diagnostics or {}
+        outside = outside_model(self.dmodx_map, self.t2_map, limits.get("dcrit_095"),
+                                limits.get("t2_crit_095"), values.shape[:2])
+        valid = np.isfinite(values).all(axis=2) & ~outside
+        return np.where(valid, np.nan_to_num(values, nan=-np.inf).argmax(axis=2), -1)
 
     def contributions(self, frame: int, row: int, of: str = "score", *, component: int = 1,
                       compared_with: str | TrainingROI | None = None) -> Contribution:
@@ -3842,11 +3961,14 @@ def _recipe_id(recipe: PreprocessingRecipe) -> str:
 
 
 def _model_size_label(model_type: str, n_components: object) -> str:
-    """``"PLS 7 LV"`` or ``"PCR 5 PC"`` (terminology contract, LV, PC); the type alone without a size."""
-    if n_components is None:
-        return model_type
-    unit = "PC" if model_type == "PCR" else "LV"
-    return f"{model_type} {n_components} {unit}"
+    """``"PLS 7 LV"``, ``"O-PLS 1 + 6 LV"``, ``"PCR 5 PC"`` (terminology contract, LV, PC); the
+    type alone without a size."""
+    name = MODEL_TYPE_NAMES.get(model_type, model_type)
+    if not isinstance(n_components, (int, np.integer)):
+        return name
+    if model_type == "OPLS":
+        return f"{name} 1 + {int(n_components) - 1} LV"
+    return f"{name} {n_components} {'PC' if model_type in ('PCR', 'PCA') else 'LV'}"
 
 
 def _recipe_label(recipe: PreprocessingRecipe) -> str:
@@ -3875,6 +3997,12 @@ def _same_signal_domain(a: SignalDomainContract, b: SignalDomainContract) -> boo
     return values_equal(content(a), content(b))
 
 
+#: What :attr:`Model.target` gives for a PCA.
+_NO_TARGET = TargetDefinition(target_id="none", name="Scores", unit="", value_type="float",
+                              missing_value_policy="allowed",
+                              created_at="2026-01-01T00:00:00+00:00")
+
+
 def _existing(objects, candidate, same):
     """Return the stored object with the content of ``candidate``, or ``candidate``."""
     return next((obj for obj in objects if same(obj, candidate)), candidate)
@@ -3886,6 +4014,16 @@ def _by_id_or_name(name: object, object_id: str | None, kind: str) -> bool:
         log_and_raise("Give the {}'s name or its id, not both or neither", kind,
                       error=TypeError, depth=3)
     return object_id is not None
+
+
+def _stored_value(target: TargetDefinition, value: float | str) -> float:
+    """A value as it is stored: a class by its name becomes its position."""
+    if target.is_class:
+        return float(target.class_position(value) if isinstance(value, str) else value)
+    if isinstance(value, str):
+        log_and_raise("The values of target '{}' are numbers, got {!r}", target.name, value,
+                      depth=2)
+    return float(value)
 
 
 def _edits(count: int, what: str) -> str:
@@ -3944,5 +4082,6 @@ def _metric_differences(before: Mapping[str, Any], after: Mapping[str, Any]) -> 
 
 
 def _summary(metrics: Mapping[str, Any]) -> str:
-    return ", ".join(f"{key}={metrics[key]:.3g}" for key in ("rmsecv", "r2", "bias")
+    return ", ".join(f"{key}={metrics[key]:.3g}" for key in ("rmsecv", "r2", "bias",
+                                                             "balanced_accuracy", "r2x")
                      if isinstance(metrics.get(key), (int, float)))

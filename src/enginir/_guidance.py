@@ -46,6 +46,8 @@ DMODX_SHARE_ATTENTION = 3 * DMODX_SHARE_EXPECTED
 #: (model-workspace-diagnostics contract, Verdict). RPD = SD / RMSECV.
 RPD_GOOD, RPD_MIN = 2.5, 1.5
 Q2_GOOD, Q2_MIN = 0.8, 0.5
+#: Verdict thresholds of a PLS-DA on its cross-validated balanced accuracy per ROI.
+ACCURACY_GOOD, ACCURACY_MIN = 0.9, 0.7
 
 
 def figure_text(value: float) -> str:
@@ -130,14 +132,19 @@ def project_checks(project: Project, *, files: bool = True, predict: bool = True
 
 
 def model_checks(model: Model) -> list[Check]:
-    """The checks of one model: validation, calibration set, distance to the model, components."""
+    """The checks of one model: validation, calibration set, distance to the model, components.
+
+    A PCA has no target and no cross-validation, so only its set and distances are checked.
+    """
     run_id = model.record.model_run_id
-    checks = [*_validation_checks(model), *_calibration_set_checks(model)]
+    pca = model.record.model_type == "PCA"
+    checks = [*([] if pca else _validation_checks(model)), *_calibration_set_checks(model)]
     distance = _distance_check(model)
     if distance is not None:
         checks.append(distance)
-    for check in (_components_check(model), _supported_components_check(model),
-                  _calibration_size_check(model)):
+    for check in (*(() if pca else (_components_check(model),)),
+                  _supported_components_check(model),
+                  *(() if pca else (_calibration_size_check(model),))):
         if check is not None:
             checks.append(check)
     metrics = model.metrics
@@ -149,14 +156,19 @@ def model_checks(model: Model) -> list[Check]:
     return checks
 
 
-def model_verdict(model: Model) -> Verdict:
+def model_verdict(model: Model) -> Verdict | None:
     """``model`` in one level with its reasons (model-workspace-diagnostics contract, Verdict).
+
+    ``None`` for a PCA, which predicts nothing that could be right or wrong. A PLS-DA is
+    judged by its balanced accuracy (:data:`ACCURACY_MIN`, :data:`ACCURACY_GOOD`), the others:
 
     ``not_usable``: RPD below 1.5 or Q² below 0.5 (per ROI, cross-validated).
     ``good``: RPD at least 2.5, Q² at least 0.8 and no open check.
     ``usable_with_care``: everything between. A model without these figures
     of merit is judged by its checks alone.
     """
+    if model.record.model_type == "PCA":
+        return None
     checks = model_checks(model)
     open_checks = tuple(check for check in checks if check.is_open)
     metrics = model.metrics
@@ -172,6 +184,12 @@ def model_verdict(model: Model) -> Verdict:
             level = "usable_with_care"
             reasons.append(f"RPD {figure_text(rpd)} and Q² {figure_text(q2)} are below "
                            f"{RPD_GOOD} and {Q2_GOOD}")
+    accuracy = _finite(metrics.get("balanced_accuracy"))
+    if accuracy is not None and accuracy < ACCURACY_GOOD:
+        level = "not_usable" if accuracy < ACCURACY_MIN else "usable_with_care"
+        reasons.append(f"{int(metrics.get('n_wrong_rois', 0))} of {int(metrics['n_rois'])} ROIs "
+                       f"get a wrong class in cross-validation (balanced accuracy "
+                       f"{100 * accuracy:.0f} %)")
     if open_checks and level == "good":
         level = "usable_with_care"
     reasons.extend(_reason(check) for check in open_checks)
@@ -179,6 +197,8 @@ def model_verdict(model: Model) -> Verdict:
     figures = [] if "rmsecv" not in metrics else [f"RMSECV {figure_text(metrics['rmsecv'])}{unit}"]
     figures += [f"{name} {figure_text(value)}" for name, value in (("Q²", q2), ("RPD", rpd))
                 if value is not None]
+    if accuracy is not None:
+        figures = [f"Balanced accuracy {100 * accuracy:.0f} %"]
     label = {"good": "Good", "usable_with_care": "Usable with care",
              "not_usable": "Not usable"}[level]
     summary = f"{label}. {', '.join(figures)}." if figures else f"{label}."
@@ -511,7 +531,8 @@ def _calibration_set_checks(model: Model) -> list[Check]:
             roi_ids=changed, model_run_id=run.model_run_id, fix=None if deleted else refit))
     added = tuple(roi.roi_id for roi in ws.rois.values()
                   if roi.job == "calibration" and roi.roi_id not in sample_set.roi_ids
-                  and (roi.roi_id, sample_set.target_id) in ws.target_assignments)
+                  and (not sample_set.target_id
+                       or (roi.roi_id, sample_set.target_id) in ws.target_assignments))
     if added:
         checks.append(Check(
             "model.rois_added", "model", "info",

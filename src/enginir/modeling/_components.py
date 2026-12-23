@@ -19,7 +19,7 @@ from sklearn.pipeline import Pipeline
 
 from .._checks import log_and_raise
 from .._logging import get_logger
-from ..models import PCR, PLSRegression
+from ..models import OPLSRegression, PCR, PLSRegression
 from ..validation import choose_components, cross_validate
 from ..validation.components import (
     COMPONENT_CHOICE_RULES,
@@ -294,6 +294,9 @@ def band_importance(fitted: Any, X: np.ndarray, kept: np.ndarray) -> dict[str, n
         "mean_spectrum": projection_data(model)["x_mean"].astype(np.float32)}
     if isinstance(model, PLSRegression):
         result["vip"] = np.asarray(model.vip_scores(), dtype=np.float32)
+    if isinstance(model, OPLSRegression):
+        result["vip_predictive"] = np.asarray(model.vip_predictive(), dtype=np.float32)
+        result["vip_orthogonal"] = np.asarray(model.vip_orthogonal(), dtype=np.float32)
     coef = np.asarray(model.coef_, dtype=np.float64)
     if coef.ndim != 1 and not (coef.ndim == 2 and coef.shape[1] == 1):
         logger.debug("The selectivity ratio is computed for one target only")
@@ -335,14 +338,16 @@ def band_importance(fitted: Any, X: np.ndarray, kept: np.ndarray) -> dict[str, n
 
 def training_diagnostics(fitted: Any, X: np.ndarray, y: np.ndarray, kept: np.ndarray,
                          roi_index: np.ndarray, *, y_divisor: float,
-                         with_scores: bool = False) -> Any:
+                         with_scores: bool = False, regression: bool = True) -> Any:
     """Fit statistics (metrics), per-pixel diagnostics and projection data (§5, §7.5).
 
     ``kept`` marks the pixels the model was fitted on (all, unless DModX
     excluded some); excluded pixels get the same formulas. The projection
     data let predictions compute DModXPS and T²PS (prediction-runtime
     contract, Applicability diagnostics). With ``with_scores`` the scores
-    of every pixel (N, A) are returned as a fourth element.
+    of every pixel (N, A) are returned as a fourth element. ``regression=False`` (PCA,
+    several targets) leaves out what belongs to one regression: the fit statistics,
+    CoeffCS, VIP and the selectivity ratio.
     """
     model: Any = fitted[-1] if isinstance(fitted, Pipeline) else fitted
     projection = project(fitted, X)
@@ -422,6 +427,10 @@ def training_diagnostics(fitted: Any, X: np.ndarray, y: np.ndarray, kept: np.nda
                                              sums / fitted_counts[:, None],
                                              np.nan).astype(np.float32)
     diagnostics["roi_score_pixels"] = fitted_counts.astype(np.int64)
+    if not regression:
+        diagnostics["mean_spectrum"] = projection_fields["x_mean"].astype(np.float32)
+        return ({}, diagnostics, projection_fields,
+                *((projection.scores,) if with_scores else ()))
     coef = np.asarray(model.coef_, dtype=np.float64)
     diagnostics["coef_cs"] = (coef * np.asarray(model.x_std_) / y_divisor).astype(np.float32)
     diagnostics.update(band_importance(fitted, X, kept))

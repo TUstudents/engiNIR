@@ -71,6 +71,7 @@ from ._hdf5_groups import (
     values_equal,
     vector_member,
     write_mapping,
+    write_strings,
 )
 
 if TYPE_CHECKING:
@@ -371,6 +372,23 @@ def save_target_definition(
     """Save a target definition to ``/targets/{target_id}`` (its ``name`` may change)."""
     _save_object(path, "targets", target_id, target_dict, "TargetDefinition", compression,
                  mutable_fields=frozenset({"name"}))
+
+
+def save_target_classes(path: PathLike, target_id: str, classes: Sequence[str]) -> None:
+    """Add classes at the end of a class target's list; the stored ones must stay as they are."""
+    with _open_project(path, writable=True) as f:
+        group = _object_group(f, "targets", target_id)
+        stored = [str(name) for name in read_mapping(group).get("classes", [])]
+        if list(classes[:len(stored)]) != stored:
+            log_and_raise("Not saved: the classes of target '{}' in {} are {}; they cannot be "
+                          "changed, only added to", target_id, path, stored)
+        if "classes" in group:
+            del group["classes"]
+        write_strings(group, "classes", list(classes))
+        for name in classes[len(stored):]:
+            _audit.note("added", "class", target_id, name=group.attrs.get("name"), field="class",
+                        new=name)
+    logger.info("Target '{}' has the classes {} in {}", target_id, list(classes), path)
 
 
 def save_target_assignment(
@@ -1876,8 +1894,8 @@ _UNIQUE_NAMES = frozenset({"targets"})
 
 
 def _referenced_ids(value: Any) -> list[str]:
-    if value is None:
-        return []
+    if value is None or (isinstance(value, (str, bytes)) and not decode(value)):
+        return []  # a PCA's calibration set names no target
     if isinstance(value, (str, bytes)):
         return [decode(value)]
     return [decode(item) if isinstance(item, bytes) else str(item)
@@ -2279,6 +2297,7 @@ __all__ = [
     "save_signal_domain_contract",
     "save_target_assignment",
     "save_target_assignments",
+    "save_target_classes",
     "save_target_definition",
     "save_training_roi",
     "replace_dataset_reference_correction",

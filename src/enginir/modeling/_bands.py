@@ -36,7 +36,7 @@ from ..validation.cross_val import _rest_of
 from . import _gram_fit
 from ._components import component_predictions, default_max, rank_limit
 from ._service import (
-    _ESTIMATORS,
+    _CURVE_ESTIMATORS,
     _model_type,
     _plan_training,
     _signal_domain_matrix,
@@ -229,7 +229,7 @@ class _Search:
             a_max = min(self.fixed, limit)
         else:
             a_max = min(self.a_max or default_max(0, self.n_groups, limit), limit)
-        estimator = _ESTIMATORS[self.model_type]
+        estimator = _CURVE_ESTIMATORS[self.model_type]
         oof = np.empty((self.y.size, a_max))
         for i, train, test in self.folds.split():
             X_train, X_test = self.folds.selected(i, train, test, columns)
@@ -295,7 +295,7 @@ class _StatsSearch:
                      + self.stats.shift_y[0])
 
     def _model(self, n_components: int, blocks: np.ndarray, columns: np.ndarray) -> Any:
-        model = _ESTIMATORS[self.model_type](n_components=n_components, **self.params)
+        model = _CURVE_ESTIMATORS[self.model_type](n_components=n_components, **self.params)
         return model.fit_stats(self.stats, blocks, single_target=True, columns=columns)
 
     def baseline(self) -> BandStep:
@@ -511,7 +511,7 @@ def propose_bands(
 
     # Nested: the whole search inside every outer fold, judged on its held-out ROIs.
     held_out = np.empty(y.size)
-    estimator = _ESTIMATORS[model_type]
+    estimator = _CURVE_ESTIMATORS[model_type]
     for i, train, test in outer.split():
         inner = _forward(search_on(train, outer.inner_spectra(i, train)), intervals, max_steps)
         last = inner[-1]

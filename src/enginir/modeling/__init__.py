@@ -7,6 +7,7 @@ describes the result as a :class:`~enginir.project.ModelRun`.
 nested validation.
 """
 
+from ._classes import ClassReport, class_report
 from ._bands import BandProposal, BandProposalCancelledError, BandStep, propose_bands
 from ._service import (
     FitCancelledError,
@@ -26,6 +27,8 @@ from ._service import (
 )
 
 __all__ = [
+    "ClassReport",
+    "class_report",
     "BandProposal",
     "BandProposalCancelledError",
     "BandStep",

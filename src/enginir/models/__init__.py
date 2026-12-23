@@ -5,7 +5,8 @@ their input, and can be used inside :class:`sklearn.pipeline.Pipeline`,
 :func:`enginir.validation.cross_validate` and scikit-learn model selection.
 
 Linear regression (``y = X @ coef_ + intercept_``)
-    :class:`PLSRegression` (PLS1/PLS2 with VIP scores), :class:`PCR`
+    :class:`PLSRegression` (PLS1/PLS2 with VIP scores), :class:`OPLSRegression`,
+    :class:`PCR`
 Non-linear regression and classification
     :class:`SVRModel`, :class:`RandomForestModel`, :class:`MLPModel`
 Classification
@@ -14,12 +15,14 @@ Classification
 """
 
 from .pls import PLSRegression
+from .opls import OPLSRegression
 from .pcr import PCR
 from .ml import SVRModel, RandomForestModel, MLPModel
 from .classification import SIMCA, LDAClassifier
 
 __all__ = [
     "PLSRegression",
+    "OPLSRegression",
     "PCR",
     "SVRModel",
     "RandomForestModel",

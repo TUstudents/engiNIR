@@ -30,7 +30,7 @@ from ..io.project_store import (
     load_roi_spectra_matrix,
 )
 from ..io._no_data import check_calibration_pixels, ignore_value, pixels_without_data
-from ..models import PCR, PLSRegression
+from ..models import OPLSRegression, PCR, PLSRegression
 from ..models._gram import GramStats, Moments, supported_components
 from ..prediction._uncertainty import interval_coverage, interval_inputs
 from ..preprocessing import PreprocessingRecipe
@@ -75,7 +75,10 @@ from ..validation import (
 logger = get_logger(__name__)
 
 _WORKING_DTYPE = np.float32
-_ESTIMATORS = {"PLS": PLSRegression, "PCR": PCR}
+_ESTIMATORS = {"PLS": PLSRegression, "PCR": PCR, "OPLS": OPLSRegression}
+#: What gives the component curve and the folds: O-PLS predicts as PLS with the same number of
+#: components, and only PLS has predictions for every number.
+_CURVE_ESTIMATORS = {**_ESTIMATORS, "OPLS": PLSRegression}
 
 
 def _stop_if_cancelled(cancel: Callable[[], bool] | None, after: str) -> None:
@@ -503,7 +506,7 @@ def fit_model_run(
         Signal domain of the calibration spectra; its wavelengths must match
         the sample set.
     model_type:
-        ``"PLS"`` or ``"PCR"``.
+        ``"PLS"``, ``"PCR"`` or ``"OPLS"``.
     hyperparameters:
         Estimator parameters, e.g. ``{"n_components": 5}``.
     cv:
@@ -563,7 +566,7 @@ def fit_model_run(
     _stop_if_cancelled(cancel, "reading the spectra")
 
     def model_with(params: dict[str, Any]) -> Any:
-        estimator = _ESTIMATORS[model_type](**params)
+        estimator = _CURVE_ESTIMATORS[model_type](**params)
         if recipe.requires_fitting:
             return make_model_pipeline(recipe=recipe, wavelengths=data.wavelengths,
                                        estimator=estimator, signal_unit=signal_unit)
@@ -595,7 +598,7 @@ def fit_model_run(
             stats = _gram_fit.build_stats(X_cv, data.y, lay)
         fold_list, curve_scheme = _gram_fit.folds(splitter, cv_groups, lay)
         curve_result = _gram_fit.component_curve(
-            lambda n: _ESTIMATORS[model_type](**{**base_params, "n_components": n}), stats,
+            lambda n: _CURVE_ESTIMATORS[model_type](**{**base_params, "n_components": n}), stats,
             fold_list, a_max=a_max, n_samples=n_fold_groups)
         curve, reached = curve_result.curve, a_max
     else:
@@ -1121,7 +1124,7 @@ def _with_default_scaling(model_type: str, hyperparameters: dict[str, Any]) -> d
     if "scale" in hyperparameters:
         log_and_raise("The scale switch was removed; give x_scaling (and y_scaling for PLS)")
     defaults = ({"x_scaling": "center", "y_scaling": "uv", "algorithm": "kernel"}
-                if model_type == "PLS" else {"x_scaling": "center", "algorithm": "gram"})
+                if model_type != "PCR" else {"x_scaling": "center", "algorithm": "gram"})
     return {**defaults, **hyperparameters}
 
 
@@ -1236,9 +1239,10 @@ def aggregate_sample_set_predictions(
 
 
 def _model_type(model_type: str) -> str:
-    normalized = str(model_type).strip().upper()
+    normalized = str(model_type).strip().upper().replace("O-PLS", "OPLS")
     if normalized not in _ESTIMATORS:
-        log_and_raise("Unsupported model type {!r}; use 'PLS' or 'PCR'", model_type, depth=2)
+        log_and_raise("Unsupported model type {!r}; use 'PLS', 'PCR' or 'O-PLS'", model_type,
+                      depth=2)
     return normalized
 
 
