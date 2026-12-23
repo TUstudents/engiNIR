@@ -16,6 +16,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import fields, replace
 from functools import partial
+from pathlib import Path
 from typing import Any, ContextManager, NamedTuple
 
 import numpy as np
@@ -27,6 +28,7 @@ from ._grid import GridCell, roi_grid
 from ._guidance import Check, Verdict, model_checks, model_verdict, project_checks
 from ._image_maps import Band, BandArea, PcaScore, Similarity, scan_image
 from ._logging import get_logger
+from ._report import write_model_report
 from ._tables import (
     RowROI,
     ValueChange,
@@ -2423,6 +2425,25 @@ class Model:
         axis = np.asarray(shown["wavelengths"], dtype=np.float64)
         return jack_knife(level=level, wavelengths=axis, coef_cs=np.asarray(shown["coef_cs"]),
                           vip=shown.get("vip"), cancel=cancel, **self._evidence_inputs())
+
+    def report(self, path: str | os.PathLike[str], *, permutations: int = 0,
+               jack_knife: bool = False) -> Path:
+        """Write a report of the model: one HTML file, which prints to PDF.
+
+        Verdict and checks, data and references, settings, cross-validation, CV-ANOVA,
+        coefficients, loadings and distances, versions, ids and the changes with a reason.
+        All from what is stored; the report judges nothing itself.
+
+        Parameters
+        ----------
+        path:
+            The ``.html`` file; an existing one is replaced.
+        permutations:
+            Add a permutation test with this many permutations (:meth:`permutation_test`).
+        jack_knife:
+            Add the intervals of the coefficients (:meth:`jack_knife`).
+        """
+        return write_model_report(self, path, permutations=permutations, jack_knife=jack_knife)
 
     def _require_numbers(self, what: str) -> None:
         if self.record.model_type in ("PCA", "PLS-DA"):
