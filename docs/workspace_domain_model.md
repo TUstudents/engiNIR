@@ -4,7 +4,7 @@ An overview of the objects a project holds: for each, its term (as the
 viewer and the guides say it; `contracts/terminology_v3.md`), its Python class
 and where the project file stores it. The detail is in the contracts (the
 column on the right) and in `hdf5_format.md`; this page links them. The file
-format is `enginir-1.7`.
+format is `enginir-2.0`.
 
 ## Objects
 
@@ -13,13 +13,15 @@ format is `enginir-1.7`.
 | Project | `enginir.Project` (the workflow facade) | `/project_meta/` (`project_id`, `FileSchemaVersion`) | project-schema |
 | Dataset | `DatasetRecord`; `enginir.Dataset` wraps it | `/datasets/{dataset_id}/` | project-dataset-attachment |
 | Reference correction | `ReferenceCorrection` | `/datasets/{dataset_id}/reference_corrections/{id}/` | dataset-reference-correction |
-| ROI (calibration ROI, prediction ROI: its `job`) | `TrainingROI` | `/rois/{roi_id}/` with its raw pixels `spectra` | roi-target |
+| ROI (calibration, prediction or excluded: its `job`) | `TrainingROI` | `/rois/{roi_id}/` with its raw pixels `spectra` | roi-target |
 | Target | `TargetDefinition` | `/targets/{target_id}/` | roi-target |
 | Target value | `TargetAssignment` | `/target_assignments/{target_id}/{roi_id}/` | roi-target |
 | Preprocessing recipe | `PreprocessingRecipe` | `/recipes/{recipe_id}/` (id from the content) | sample-set-model-run |
 | Input contract | `SignalDomainContract` | `/signal_domains/{signal_domain_id}/` | sample-set-model-run |
 | Calibration set | `SampleSet` | `/sample_sets/{sample_set_id}/` | sample-set-model-run |
 | Model | `ModelRun`; `enginir.Model` wraps it | `/model_runs/{model_run_id}/` with `artifact_refs/` | sample-set-model-run, model-workspace-diagnostics |
+| Audit trail | `enginir.io._audit.AuditEntry` | `/audit_trail/` | project-schema |
+| Method, result | `enginir.Method` | `/result/` (only in the result file of a run) | method |
 | Prediction (stored) | `PredictionRun`; `enginir.StoredPrediction` | `/predictions/{prediction_run_id}/` (only when a script stores one) | prediction-runtime |
 
 A prediction in the viewer, of prediction ROIs or of a whole dataset as a
@@ -31,10 +33,11 @@ prediction map, lives in the session and is not stored.
   reference correction never moves to another dataset.
 - An ROI belongs to one dataset and keeps the reference correction that was
   active when it was drawn, its raw pixels as recorded and the dataset's
-  wavelength axis. Its `job` makes it a calibration ROI or a prediction ROI;
+  wavelength axis. Its `job` makes it a calibration ROI, a prediction ROI or an
+  excluded one;
   its `sample` label groups ROIs of one physical sample.
-- A target value pairs an ROI with a target.
-- A model is fitted on a calibration set (its ROIs and target, built with a
+- A target value pairs an ROI with a target: a number, or a class of the target's list.
+- A model is fitted on a calibration set (its ROIs and target, none for a PCA, built with a
   preprocessing recipe) and records its input contract: the signal, bands
   and wavelength axis a scan must provide. Its fit specification
   (`fit_spec`), the software it was fitted with and its limits (`dcrit_095`,

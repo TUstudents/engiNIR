@@ -25,6 +25,20 @@ groups for validation, ROI-mean reporting) are listed in
 
 .. autofunction:: enginir.modeling.roi_spectrum_summaries
 
+.. autofunction:: enginir.modeling.class_report
+
+.. autoclass:: enginir.modeling.ClassReport
+   :members:
+
+.. autoclass:: enginir.modeling.PermutationTest
+   :no-members:
+
+.. autoclass:: enginir.modeling.CvAnova
+   :no-members:
+
+.. autoclass:: enginir.modeling.JackKnife
+   :no-members:
+
 .. autofunction:: enginir.modeling.propose_bands
 
 .. autofunction:: enginir.modeling.fold_warnings

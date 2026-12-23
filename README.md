@@ -42,7 +42,7 @@ follows the steps of a calibration. A tick marks a finished step, and the
 3. **Values.** Define targets with units and enter the target value of each ROI.
 4. **Model.** Preprocess with Savitzky-Golay smoothing and derivatives, SNV,
    MSC, EMSC, detrending, AsLS baseline correction and band selection, and fit
-   PLS or PCR, cross-validated by ROI so that no sample's pixels are split
+   PLS, PCR or O-PLS for numbers, PLS-DA for classes, or a PCA, cross-validated by ROI so that no sample's pixels are split
    across folds. The number of components can be chosen automatically
    (one-SE, Q² and F-test rules with a noise guard). Review the figures of
    merit, scores and loadings, VIP and selectivity ratio, Hotelling's T² and
@@ -50,7 +50,9 @@ follows the steps of a calibration. A tick marks a finished step, and the
    fit for use.
 5. **Predict.** Apply the model to new scans: a prediction map with the
    distance to the model and a 95 % prediction interval per pixel, and
-   per-tablet results for marked prediction ROIs.
+   per-tablet results for marked prediction ROIs; for classes, a class map.
+6. **Repeat.** A method file fixes the model, references, ROI grid and limits;
+   `enginir run method.toml scan.eiff` does the same with every new scan.
 
 | Data | Model: spectral diagnostics | Predict |
 |:---:|:---:|:---:|
@@ -70,7 +72,8 @@ model and how precise it is.
 
 **Traceable for regulated work.** One project file links data, references,
 ROIs, recipes and models by stable ids; stored objects are never overwritten,
-and a refit is a new model. engiNIR supplies the evidence that ICH Q2(R2),
+a refit is a new model, and an audit trail records every change with its
+reason. engiNIR supplies the evidence that ICH Q2(R2),
 Q12 and Q14, USP <1039> and <1119> and the FDA PAT guidance ask for; see the
 [regulatory context](https://enginir.readthedocs.io/en/stable/user_guide/regulatory.html)
 for what it covers and what it does not.

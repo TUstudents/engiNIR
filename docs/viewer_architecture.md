@@ -32,6 +32,11 @@ Developer reference for the `src/enginir/viewer/` module.
 | `_spatial_image.py` | `SpatialImage` (calculates the chosen band, band area, similarity or PCA score with `enginir._image_maps` in a job and gives it to the canvas) and `ImageSettings`, its group in the View settings |
 | `_table_import.py` | `RowsGroup` (Add Dataset > Make the rows ROIs), `ImportValuesDialog` (ROI table > Import Values...) and their `TargetColumns`; the rules are in `enginir._tables` |
 | `_contribution_plots.py`, `_compare_plots.py` | the plots of the Contributions and Compare pages; `ContributionBar` (which ROI, compared with what), `PixelContributions` ("Why?" of a map pixel) |
+| `_kind_plots.py` | what the Model plots show for a PCA and a PLS-DA (title, help, drawing and table by plot id) |
+| `_evidence_plots.py` | the Evidence page: its plots and `EvidenceBar`, which starts the tests of `Model.permutation_test`, `cv_anova` and `jack_knife` in a job |
+| `_report_dialog.py` | Model > Model Report...: the optional parts of the report that `Model.report` writes |
+| `_audit_trail.py` | `AuditTrailDialog` (Project > Audit Trail...) and `ask_reason`, which `ProjectState.ask_reason` calls when the library says that a change needs a reason |
+| `_convert.py` | asks to convert a project of an earlier format when it is opened, and opens the copy |
 | `_explain.py` | `Explanations`: reads what these pages show in background jobs, the newest request wins |
 | `_roi_export.py` | `RoiSpectraExportDialog`: signal, rows and preprocessing of the exported ROI spectra |
 | `_eda.py` | `EDAView` — signal, preprocessing and ROI controls (project actions are menu items) |
@@ -42,7 +47,7 @@ Developer reference for the `src/enginir/viewer/` module.
 | `_prediction.py` | `PredictionView` (Predict ROIs and Predict map jobs, the ROI predictions of the session and their statistics for the current DModXPS exclusion, recalculated without predicting again) and `PredictionMapWidget` (color scale from the calibration range or user limits, ROI outlines, excluded pixels grayed, the Prediction interval layer of the 95 % pixel prediction intervals; public, with `show_maps` for plain arrays) |
 | `_predict_dialogs.py` | `PredictRoisDialog`, `PredictMapDialog` (models by name, the chain read-only, refusal with the reason), the `predict.roi_results` plot spec |
 | `_browser.py` | Read-only workspace object tree; retired models in their own section (`retired_models`) |
-| `_inspector.py` | Selection-driven metadata display, names first and ids last (`_show` puts the ids in the tooltip too); `fit_summary` describes how a model was fitted, with its stored algorithm (`stored_hyperparameters`: missing reads nipals or svd) (reads the stored exclusion arrays on demand) |
+| `_inspector.py` | Selection-driven metadata display, names first and ids last (`_show` puts the ids in the tooltip too); `fit_summary` describes how a model was fitted, with its stored algorithm (models of engiNIR 1 may name one that no longer exists) (reads the stored exclusion arrays on demand) |
 | `_jobs.py` | `BackgroundWorker`, `_CallbackRelay`, `start_background_job`, `BusyStatusWidget` |
 | `_loading.py` | Shared wait-cursor/status/progress helpers for startup and open flows |
 | `_data_helpers.py` | Dataset-shape and spectral array helpers shared by viewer workflows |

@@ -167,7 +167,7 @@ this profile and should be added explicitly when needed.
 HDF5 project files
 ------------------
 
-A project file (HDF5, format ``enginir-1.7``) records a whole analysis:
+A project file (HDF5, format ``enginir-2.0``) records a whole analysis:
 
 - project metadata and schema version
 - dataset references
@@ -179,6 +179,7 @@ A project file (HDF5, format ``enginir-1.7``) records a whole analysis:
 - calibration sets
 - models
 - prediction runs
+- the audit trail
 
 See :doc:`/hdf5_format` for the schema overview and object layout.
 
@@ -193,7 +194,7 @@ writers below it take plain dicts, for tools that keep their own bookkeeping:
    import numpy as np
    from enginir.io import (
        create_project,
-       save_dataset_ref,
+       save_dataset_record,
        save_reference_correction,
        save_training_roi,
        save_target_definition,
@@ -206,7 +207,7 @@ writers below it take plain dicts, for tools that keep their own bookkeeping:
 
    create_project("project.h5")   # refused if the file exists; see overwrite=
 
-   save_dataset_ref(
+   save_dataset_record(
        "project.h5",
        "dataset_1",
        {
@@ -358,24 +359,23 @@ The services below :class:`~enginir.Project` live in :mod:`enginir.modeling`
 and :mod:`enginir.prediction`; see :doc:`/api/modeling` and
 :doc:`/api/prediction`.
 
-Projects from engiNIR 1.5 and 1.6
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Projects from engiNIR 1
+~~~~~~~~~~~~~~~~~~~~~~~
 
-engiNIR 1.7 reads only its own format, ``enginir-1.7``. A project written by
-engiNIR 1.5.1 to 1.6.1 (format ``enginir-1.5``) is refused when you open it;
-the message names the command that converts it into a new file:
+engiNIR 2 reads only its own format, ``enginir-2.0``. The viewer offers to convert a project of
+engiNIR 1 when you open it. In a script such a project is refused, and the message names the
+command that converts it into a new file:
 
 .. code-block:: bash
 
-   enginir-migrate "tablets.h5" "tablets (enginir-1.7).h5"
+   enginir-migrate "tablets.h5" "tablets (enginir-2.0).h5"
 
-or, from Python, :func:`enginir.io.migrate_project`. The conversion renames
-the stored names of the reference correction, which said "calibration" in
-``enginir-1.5`` (``calibrations/`` becomes ``reference_corrections/``,
-``calibration_id`` becomes ``reference_correction_id``, and so on; the table
-is in :doc:`/hdf5_format`). Nothing else changes: every dataset, ROI, value,
+or, from Python, :func:`enginir.io.migrate_project`. This works for projects of engiNIR 1.5.1 to
+1.10. The conversion adds the audit trail, whose first entry says when the project was converted;
+in a project older than 1.7 it also renames what the file called "calibration" and meant the
+reference correction (:doc:`/hdf5_format`). Every dataset, ROI, value,
 model and id is kept, and the converted model predicts exactly as before.
-The original file is never changed. Keep the new file in the same folder,
+engiNIR 1 cannot open the new file. The original file is never changed. Keep the new file in the same folder,
 so that its data files are found next to it.
 
 Projects written before engiNIR 1.5 cannot be converted; create them again.

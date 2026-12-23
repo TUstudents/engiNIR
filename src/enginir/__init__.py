@@ -21,7 +21,7 @@ from ._logging import disable_logging, enable_logging
 if TYPE_CHECKING:  # the names below load on first use (PEP 562), see __getattr__
     from ._false_color import false_color_image
     from ._grid import GridCell, roi_grid
-    from ._workflow import Project, read_frames, read_header
+    from ._workflow import Project, ReasonRequiredError, read_frames, read_header
     from .io import load_spectra
     from ._method import Method
     from .models import LDAClassifier, OPLSRegression, PCR, PLSRegression, SIMCA
@@ -34,7 +34,8 @@ if TYPE_CHECKING:  # the names below load on first use (PEP 562), see __getattr_
 #: SciPy, pandas or h5py before it needs them.
 _LAZY = {
     **{name: "._grid" for name in ("GridCell", "roi_grid")},
-    **{name: "._workflow" for name in ("Project", "read_frames", "read_header")},
+    **{name: "._workflow" for name in ("Project", "ReasonRequiredError", "read_frames",
+                                         "read_header")},
     "Method": "._method",
     "false_color_image": "._false_color",
     "load_spectra": ".io",
@@ -69,6 +70,7 @@ __all__ = [
     # Project workflow
     "Project",
     "Method",
+    "ReasonRequiredError",
     "GridCell",
     "roi_grid",
     "read_header",

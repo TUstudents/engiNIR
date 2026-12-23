@@ -8,7 +8,7 @@ Human-facing product name: `engiNIR`
 Technical identifiers that stay unchanged:
 
 - Python package: `enginir`
-- CLI: `enginir-viewer`
+- CLI: `enginir-viewer`, `enginir`, `enginir-migrate`
 - source tree: `src/enginir/`
 
 ## Published documentation surface

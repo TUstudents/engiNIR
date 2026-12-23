@@ -149,6 +149,16 @@ Modeling
       Building a model from the :term:`calibration set` (fitting and
       cross-validating it), as in ASTM E1655.
 
+   Class
+      One of the names a class target can have, for example a supplier. A PLS-DA model gives an
+      ROI or a pixel a class, or none when its spectrum lies outside the model. API:
+      ``add_target(classes=)``, ``Prediction.class_map()``.
+
+   Excluded ROI
+   Excluded
+      An ROI kept in the project but used for nothing, with the reason. Not to be confused with
+      :term:`excluded pixels`. Elsewhere: SIMCA *excluded* observation. API: ``job = excluded``.
+
    Calibration ROI
    Prediction ROI
    Prediction
@@ -192,6 +202,17 @@ Modeling
       signal unit and the reference correction it requires. The wavelength
       axis is not part of it (a differing axis only warns). API:
       ``SignalDomainContract``.
+
+   O-PLS
+      Orthogonal PLS: a PLS model turned so that one component predicts the target and the
+      others, called orthogonal, do not. It predicts as the PLS. Elsewhere: SIMCA *OPLS*.
+
+   PCA
+      Principal component analysis: a model of the spectra without a target, for groups,
+      drifts and unusual ROIs. Elsewhere: SIMCA *PCA-X*.
+
+   PLS-DA
+      A PLS model that tells classes apart. Elsewhere: SIMCA *PLS-DA*.
 
    LV
    PC
@@ -275,6 +296,25 @@ Diagnostics and results
       The mean of the errors e = predicted − reference: positive when the model
       over-predicts.
 
+   Sensitivity
+   Specificity
+   Balanced accuracy
+      Per class, in cross-validation: the share of its ROIs that were given it, and the share of
+      the other ROIs that were not. The balanced accuracy is the mean sensitivity. API:
+      ``Model.class_report()``.
+
+   Permutation test
+      The model is fitted many times with the target values exchanged between samples. A real
+      model has a much higher Q² than all of these. API: ``Model.permutation_test()``.
+
+   CV-ANOVA
+      A test whether the cross-validated error is smaller than the spread of the target values
+      by more than chance. Samples are counted. API: ``Model.cv_anova()``.
+
+   Jack-knife
+      95 % intervals of coefficients and VIP from the models of the cross-validation folds. API:
+      ``Model.jack_knife()``.
+
    Component curve
       For 1, 2, … up to 10 components (or the count a fit asks for), the
       cross-validated RMSECV, Q², R²Y and R²X of a PLS or PCR model; it
@@ -325,3 +365,15 @@ Viewer
    Verdict
       The library's judgement of a model: good, usable with care or not
       usable, with its reasons. API: ``Model.verdict()``.
+
+   Audit trail
+   Reason
+      The record of every change in a project: who, when, what, the old and new value, and for
+      some changes why. API: ``Project.audit_trail()``, ``Project.because()``.
+
+   Method
+   Method file
+   Result file
+      A fixed model with everything a routine measurement needs (reference correction, ROI
+      grid, limits), the text file that holds it, and the project that a run writes. API:
+      ``enginir.Method``; command ``enginir``.

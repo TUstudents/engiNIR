@@ -71,6 +71,22 @@ What :meth:`enginir._workflow.Model.contributions` and
 .. autoclass:: enginir._comparison.ComparedModel
    :members:
 
+Audit trail
+-----------
+
+:meth:`enginir.Project.audit_trail` returns:
+
+.. autoclass:: enginir.io._audit.AuditEntry
+   :no-members:
+
+.. autoexception:: enginir.ReasonRequiredError
+
+Fits that are not stored yet
+----------------------------
+
+.. autoclass:: enginir._workflow.ComputedFit
+   :no-members:
+
 Checks and verdicts
 -------------------
 

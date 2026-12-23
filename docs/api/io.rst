@@ -188,15 +188,25 @@ FILE_SCHEMA_VERSION
 
 .. autodata:: enginir.io.FILE_SCHEMA_VERSION
 
-Converting projects of engiNIR 1.5 and 1.6
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Converting projects of engiNIR 1
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 .. autofunction:: enginir.io.migrate_project
 
 Saving objects
 ~~~~~~~~~~~~~~
 
-.. autofunction:: enginir.io.project_store.save_dataset_ref
+.. autofunction:: enginir.io.project_store.save_dataset_record
+
+.. autofunction:: enginir.io.project_store.save_dataset_sensor
+
+.. autofunction:: enginir.io.project_store.save_target_classes
+
+.. autofunction:: enginir.io.project_store.save_result
+
+.. autofunction:: enginir.io.project_store.load_result
+
+.. autofunction:: enginir.io.project_store.load_audit_trail
 
 .. autofunction:: enginir.io.project_store.save_reference_correction
 

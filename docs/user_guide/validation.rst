@@ -278,3 +278,23 @@ accepted directly; the residuals are accumulated in float64.
    # PLSRegression scales X, so undo the scaling and centring
    X_recon = (model.transform(X) @ model.x_loadings_.T) * model.x_std_ + model.x_mean_
    q, q_crit, mask = spectral_outliers(X, X_recon, alpha=0.05)
+
+Is the model more than chance?
+------------------------------
+
+A model with many bands and few samples can fit anything. Three tests ask whether a project
+model is more than that (:class:`~enginir._workflow.Model`, or the **Evidence** page of the
+viewer's Model step):
+
+.. code-block:: python
+
+   test = model.permutation_test(100)    # the values are exchanged between the samples
+   test.q2, test.permuted_q2.max(), test.p
+   model.cv_anova().p                    # is the cross-validated error smaller than the spread?
+   bands = model.jack_knife()            # 95 % intervals of the coefficients and VIP
+   bands.coef_cs, bands.coef_half
+
+All of them count **samples**. The pixels of a sample share one reference value, so 10 000
+pixels of 12 tablets are 12 observations. With few samples the tests are weak: they can
+show that a model is not chance, never that it is good enough. That is what independent
+samples are for (:doc:`method`).

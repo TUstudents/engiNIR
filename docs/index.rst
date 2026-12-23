@@ -74,6 +74,7 @@ scikit-learn estimators:
 
    user_guide/installation
    user_guide/workflows
+   user_guide/coming_from_simca
    user_guide/regulatory
    glossary
 
@@ -90,6 +91,7 @@ scikit-learn estimators:
    user_guide/model_plots
    user_guide/visualization
    user_guide/viewer
+   user_guide/method
    user_guide/logging
 
 .. toctree::
@@ -97,6 +99,7 @@ scikit-learn estimators:
    :caption: API Reference
 
    api/workflow
+   api/method
    api/io
    api/preprocessing
    api/models

@@ -1,5 +1,55 @@
 # Changelog
 
+## 2.0.0 (unreleased)
+
+Records and routine work: every project has an audit trail, targets can be classes, PCA, O-PLS
+and PLS-DA are project models, three tests show whether a model is more than chance, and a method
+file runs a finished model on new scans from the command line. New file format `enginir-2.0`.
+
+**Please check**
+
+- **Projects of engiNIR 1 are converted into a copy** when you open them in the viewer, or by
+  `enginir-migrate OLD NEW`. The original is not changed. engiNIR 1 cannot open the copy, so
+  update every computer that uses the project.
+- **Some changes need a reason:** changing or removing a target value that a model was fitted
+  with, excluding an ROI, removing an ROI that a model used, retiring a model. The viewer asks.
+  Scripts that do this need `reason=` or `with project.because(...)`, else the change is refused.
+- **NIPALS and the full SVD are gone.** Models fitted with them predict as before; a refit uses
+  the kernel engine and compares the metrics. `algorithm="nipals"` and `"svd"` are refused. A PCR
+  has only as many components as the spectra support.
+- `model.retire()` without a reason is refused.
+
+### Added
+
+- **Audit trail** (Project > Audit Trail..., `Project.audit_trail`): who, when, what, old and new
+  value and reason, linked so that a changed or removed entry is found
+  (`verify_audit_trail`), with an export.
+- **Excluded ROIs** (ROI > Exclude ROI..., "Set" in the ROI table): kept with the reason, but in no
+  fit, prediction or RMSEP.
+- **Targets with classes** (`add_target(classes=)`), chosen from a list in the ROI table.
+- **PCA** without target values, with scores, T² and DModX per ROI and as maps.
+- **PLS-DA** for classes: confusion table, sensitivity and specificity per ROI from
+  cross-validation, a class map, the class of each tablet. Outside the model there is no class.
+- **O-PLS:** the PLS with one predictive component and the rest apart, with SIMCA's three VIP
+  values.
+- **Evidence** page: permutation test, CV-ANOVA, and jack-knife intervals of coefficients and VIP.
+  They count samples, not pixels.
+- **Model Report...** (`Model.report`): one HTML file with verdict, data, settings, validation,
+  plots, versions and ids; it prints to PDF.
+- **Methods:** `enginir validate method.toml` tests a model against limits on independent samples,
+  `enginir run method.toml scan.eiff` predicts a scan and writes a result file
+  (`enginir.Method`).
+- The camera of a dataset (`Dataset.set_camera`).
+- Guide pages "Methods for routine work" and "Coming from SIMCA".
+
+### Changed
+
+- `save_dataset_ref` is now `save_dataset_record`; the old name still works.
+
+### Removed
+
+- The algorithms `nipals` (PLS) and `svd` (PCR).
+
 ## 1.10.2 (unreleased)
 
 Tables from the laboratory, and answers to "why": rows become ROIs, target values come

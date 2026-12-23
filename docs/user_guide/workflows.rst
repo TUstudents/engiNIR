@@ -32,7 +32,8 @@ One call per step:
    * - Register a scan with its reference correction
      - ``project.add_dataset(path, dark=..., white=..., unit="Absorbance")``
    * - Define the property to model
-     - ``project.add_target("API content", unit="% w/w")``
+     - ``project.add_target("API content", unit="% w/w")``, or with classes
+       ``project.add_target("Supplier", classes=["A", "B"])``
    * - Record ROIs with target values
      - ``dataset.add_roi(name, frames=(first, last), rows=(first, last), values={...})``
    * - Make the rows of a table ROIs
@@ -42,11 +43,13 @@ One call per step:
      - ``found = project.import_values("lab.xlsx")``, look at ``found.changes``,
        ``found.several`` and ``found.unmatched``, then ``found.apply()``
    * - Fit and cross-validate
-     - ``project.fit(target, recipe=PreprocessingRecipe(...), model="PLS", n_components=...)``
+     - ``project.fit(target, recipe=PreprocessingRecipe(...), model="PLS", n_components=...)``;
+       without a target it fits a PCA, for classes a PLS-DA (:doc:`models`)
    * - Review the model
      - ``model.metrics``, ``model.diagnostics``,
        ``model.contributions("tablet 7", of="dmodx")`` (which bands make it
-       different), ``project.compare_models(["first", "second"])``
+       different), ``project.compare_models(["first", "second"])``,
+       ``model.permutation_test()`` (:doc:`validation`), ``model.report("model.html")``
    * - Predict a new scan
      - ``model.predict(path)``, then ``prediction.map``, ``prediction.dmodx_map``,
        ``prediction.t2_map``, ``prediction.interval_map()`` or
@@ -55,6 +58,8 @@ One call per step:
      - ``dataset.add_roi(name, ..., job="prediction")``, then
        ``model.predict_rois()``: per-ROI statistics with the mean's prediction
        interval, RMSEP (per ROI) over ROIs with a value
+   * - Do the same with every new scan
+     - ``enginir run method.toml scan.eiff`` (:doc:`method`)
 
 References need not be separate files. ``dark_frames=(first, last)`` and
 ``white_frames=(first, last)`` average frames of the same file (a white tile
@@ -79,7 +84,20 @@ dark="dark.eiff")`` corrects the dataset together with all its ROIs, as long as 
 uses them.
 
 ``project.set_value(roi, target, value)`` sets or replaces a target value;
-``value=None`` removes it.
+``value=None`` removes it. A value that a model was fitted with changes only with a reason, which
+the project's audit trail records with the old and the new value:
+
+.. code-block:: python
+
+   project.set_value("tablet 7", "API content", 4.9, reason="assay repeated")
+   with project.because("sheet of 3 March was wrong"):      # one reason for several changes
+       project.set_value("tablet 8", "API content", 5.2)
+       project.set_job("tablet 9", "excluded")              # kept, but used for nothing
+   for entry in project.audit_trail()[-3:]:
+       print(entry.at, entry.user, entry.name, entry.field, entry.old, entry.new, entry.reason)
+
+Without a reason the change is refused (:class:`enginir.ReasonRequiredError`). The same holds for
+excluding an ROI, removing one that a model used, and retiring a model.
 
 ROIs marked ``job="prediction"`` (or ``project.set_job(roi, "prediction")``)
 are samples to predict: they never enter a fit, even with a value. A model
@@ -301,8 +319,8 @@ Prediction intervals
 --------------------
 
 A prediction ŷ comes with an interval ŷ ± q · s · √(1 + h) that says how
-precise it is: the leverage formula of ASTM E1655 and ISO 12099, for PLS and
-PCR models with one target. *s* is the model's fit error (RMSEE (per ROI)), *q* the
+precise it is: the leverage formula of ASTM E1655 and ISO 12099, for PLS, PCR and
+O-PLS models. *s* is the model's fit error (RMSEE (per ROI)), *q* the
 Student t quantile with R − A − 1 degrees of freedom (R calibration ROIs, A
 components) and *h* the leverage, which grows with the distance of the
 spectrum from the center of the calibration data. Nothing is stored; the

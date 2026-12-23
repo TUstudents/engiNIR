@@ -7,6 +7,9 @@ Regression
 .. autoclass:: enginir.models.PLSRegression
    :members: fit, predict, transform, vip_scores
 
+.. autoclass:: enginir.models.OPLSRegression
+   :members: fit, predict, transform, vip_scores, vip_predictive, vip_orthogonal
+
 .. autoclass:: enginir.models.PCR
    :members: fit, predict, transform
 
