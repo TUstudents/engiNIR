@@ -3,7 +3,7 @@
 ## Status
 
 - Version: `v3`
-- Status: active contract for engiNIR 1.7; the file format `enginir-1.7` is the
+- Status: active contract for engiNIR 2.0; the file format `enginir-2.0` is the
   only format engiNIR reads and writes (project-schema contract, Compatibility policy)
 - Scope: viewer workspace structure, phase-specific panels and controls, global status/progress behavior, project-only vs dataset-attached behavior
 
@@ -78,7 +78,7 @@ This contract depends on:
 - `project-dataset-attachment-contract_v3.md`
 - `dataset-reference-correction-contract_v3.md`
 - `roi-target-contract_v3.md`
-- `sample-set-model-run-contract_v3.md`
+- `calibration-set-model-contract_v3.md`
 - `prediction-runtime-contract_v3.md`
 
 If those contracts and this document conflict, workflow validity wins over
@@ -221,7 +221,11 @@ Minimum required behavior:
 - every time the viewer shows is UTC, as stored, and says so
   (`2026-12-22 14:05 UTC`; decided 2026-12-22, engiNIR 1.9.7; before, the
   Models panel showed UTC without saying so and Properties local time)
-- opening a file of another format shows one message naming its format (and
+- opening a project of an earlier format that can be converted
+  (`project-schema-contract_v3.md`, Compatibility policy) offers the conversion into a new
+  file next to it, and opens that; a copy made before is offered instead of a second one
+  (engiNIR 2.0)
+- opening a file of any other format shows one message naming its format (and
   `FileWriter`, when present) and saying that the project must be created
   again with this version; the file is not changed and stays in the recent
   list
@@ -234,13 +238,25 @@ Minimum required behavior:
   ("T2" before "T10") (decided 2026-11-16)
 
 Model > **Rename Model…** and **Retire Model…** (the model selected on the
-Model page preselected; Retire asks for an optional reason and says what is
+Model page preselected; Retire asks for the reason and says what is
 removed and that it cannot be undone), Project > **Remove Dataset…** (a
 confirmation names the file; refusals name what refers to the dataset) and
 File > **Compact Project…** (shows the sizes before and after) act through the
-library (`sample-set-model-run-contract_v3.md` §6.1,
+library (`calibration-set-model-contract_v3.md` §6.1,
 `project-dataset-attachment-contract_v3.md` Removing a dataset,
 `project-schema-contract_v3.md` §5; engiNIR 1.7.7).
+
+Records (engiNIR 2.0, `project-schema-contract_v3.md` §8):
+
+- a change that needs a reason asks for it, saying what changes; several changes of one
+  action ask once. Cancel changes nothing. An empty reason is not accepted
+- ROI > **Exclude ROI...** excludes the selected ROI; the ROI table's column "Set" does the
+  same and shows the reason in its tooltip
+- Project > **Audit Trail...** shows the entries, newest first, with a filter and whether the
+  trail holds together, and exports them to Excel or CSV with their hashes. It has no way to
+  change one
+- a result file (`method-contract_v3.md`) opens like every project; the Checks tab says
+  that it is a result, with its status
 
 Forbidden behavior:
 
@@ -334,7 +350,7 @@ seconds to minutes; on the UI thread they froze the window, and Windows
 offers to close a window that has not answered for 5 s.
 
 - storing an ROI or a grid of ROIs, saving a fitted model (its recipe,
-  sample set, signal domain and model run) and Compact Project run in a
+  calibration set, input contract and model) and Compact Project run in a
   background job (`ProjectState.write_in_background`), through
   `Project.save_*` as every write
 - a `Project` is used by one thread at a time: while a large write runs, the
@@ -368,9 +384,9 @@ Decided 2026-11-29: on a slow network drive
 each small edit opened, wrote and closed the project on the UI thread, about
 0.8 s per edit, so typing a column of values froze the window per value.
 
-- target values, sample labels, ROI jobs, dataset names and model names are
+- target values, sample labels, ROI roles, dataset names and model names are
   checked against the project and shown at once; their file write follows
-  in the background (`Project.writing_behind`), through `Project.save_*` as
+  in the background (`Project._writing_behind`), through `Project.save_*` as
   every write
 - one write queue per project file in the process, shared by its windows:
   edits reach the file in the order they were made, whichever window made
@@ -524,7 +540,7 @@ Required controls:
 - axis controls
 - ROI creation, single and as a grid (the grid dialog opens with the defaults of
   ROI > ROI Grid Defaults... and shows the cells on the image, outside cells in red); both dialogs have a **Prediction only**
-  checkbox that sets the ROIs' `job` and remembers the last choice per dataset (user settings); prediction ROIs are marked in the ROI table (the Set
+  checkbox that sets the ROIs' `role` and remembers the last choice per dataset (user settings); prediction ROIs are marked in the ROI table (the Set
   column), the browser, the mosaic (dashed outline) and the ROI spectra
   (dashed lines, still colored by value); counts of ROIs with a value name
   calibration and prediction ROIs separately
@@ -661,11 +677,11 @@ Required controls:
   the preview's signal unit, leaves a shown model's preprocessing), never
   the reverse: a fit takes its preprocessing and signal unit from the settings
   alone, also when it shows its bands in Explore; its input contract comes
-  from the rule of `Project.fit`, `training_signal_domain`, which checks
+  from the rule of `Project.fit`, `training_input_contract`, which checks
   every ROI, not only the first, since 1.9.3) with target, signal unit,
   preprocessing, model,
   components (a number, or **Auto** with a rule, the noise guard (on by
-  default) and a maximum: `sample-set-model-run-contract_v3.md` §7.4; the
+  default) and a maximum: `calibration-set-model-contract_v3.md` §7.4; the
   Fit settings warn, before fitting, when the chosen
   grouping gives fewer than 7 fold groups or a dataset's ROIs share one
   target value while they are held out in different folds (the fold
@@ -674,7 +690,7 @@ Required controls:
   cross-validation and which
   ROIs are held out together (each
   ROI, same sample label, same target value;
-  `sample-set-model-run-contract_v3.md` §4.1; "Auto" names the folds it
+  `calibration-set-model-contract_v3.md` §4.1; "Auto" names the folds it
   makes for the calibration set, e.g. "Auto (7 folds)"), and a Fitting group: pixels
   per ROI with seed (at most the smallest calibration ROI with a value), X and Y scaling
   (Y for PLS only), and DModX pixel exclusion with level, rounds, the
@@ -682,6 +698,12 @@ Required controls:
   residuals (§7); it builds or reuses the calibration set of all calibration ROIs
   with a value for the target, from all datasets; the counts, fold
   warnings and readiness consider calibration ROIs only
+- the model types are PLS, PCR, O-PLS, PCA and PLS-DA (engiNIR 2.0). Those that do not fit
+  the target are shown disabled with the reason; choosing a class target chooses PLS-DA.
+  A PCA disables the target and what cross-validation needs. The Fit settings show only
+  what the type has; a fit runs through `Project.compute_fit` in the background and
+  `Project.save_fit`
+- a new target has a kind, numbers with a unit or classes with their names
 - **Load Model Settings** fills the Fit settings with every choice of the
   selected model (target, signal unit, preprocessing, model, components,
   scaling, folds, pixel subsample with its full seed range, exclusion, and
@@ -703,15 +725,15 @@ Required controls:
   the Project ROIs spectra are drawn on the recipe's output axis
 - band selection (engiNIR 1.4): the Fit settings have **Keep**
   and **Exclude** band ranges (`project-schema-contract_v3.md`, Object identity rules §4) as
-  editable text (`1100-1350, 1500-2300`, in nm, or band numbers without
-  wavelengths) and a **Select on Plot...** dialog (also Model > **Select Bands on
+  editable text (`1100-1350, 1500-2300`), in the unit of the calibration ROIs' axis (nm,
+  cm⁻¹, or band numbers without either), and a **Select on Plot...** dialog (also Model > **Select Bands on
   Plot...**): the mean spectrum of the
   calibration set's ROIs on the recipe's axis after Savitzky-Golay, with the
   selected model's VIP (PLS) or coefficients as a guide when one is
   selected, where dragged regions become keep or exclude ranges. The mean
   spectrum is that of the calibration ROIs the fit would use, never of
   prediction ROIs. The
-  common NIR water bands (1400-1500 and 1900-2000 nm) are offered as
+  common NIR water bands (1400-1500 and 1900-2000 nm, in the unit of the ranges) are offered as
   suggestions and added to Exclude only when clicked, never automatically.
   **Load Model Settings** keeps the stored ranges. In the Explore preview,
   unselected bands are missing (blank) like dropped Savitzky-Golay edges
@@ -838,14 +860,14 @@ Required prediction-map interaction:
   a range) are computed inside the regions; the hover readout is per pixel
   (decided 2026-12-06: a print bed's background would squeeze the tablets
   into one end of a diagnostics scale)
-- with the model's `limit_args` (the viewer's map has them; `show_maps(limit_args=)`),
+- with the model's DModX limits (the viewer's map has them; `show_maps(limits=)`),
   the DModXPS color bar has a level scale on its map side, labelled
   "level": ticks at 50, 90, 95 and 99 %, each at its DCrit (95 % at the
   stored DCrit), a level outside the bar's range or nearer than 4 % of the
   range to one already marked left out (95 % first, then 50, 99 and 90 %);
   the hover readout gives a pixel's level (`dmodx_level`). The gap between
   map and bar is then wider for every layer of that map; without
-  `limit_args` the map is as before (decided 2026-12-09, 1.8.8, asked by
+  them the map is as before (decided 2026-12-09, 1.8.8, asked by
   engiNIR-PRINT)
 - shares in the stats line are written with one decimal (`99.8 %`),
   `0 %` and `100 %` only when exact, `< 0.1 %` and `> 99.9 %` next to them
@@ -857,7 +879,7 @@ Required prediction-map interaction:
 - a per-ROI plot (a plot panel): each ROI's mean with its 5–95 % range,
   the value at each mean and the target value when present, ROIs in name
   order; a ring marks a tablet outside its model, exactly the ROIs of
-  `enginir.prediction.unusual_rois` (a larger share of pixels above DCrit
+  `RoiStatistics.outside_model` (a larger share of pixels above DCrit
   (0.95) than 90 % of the model's calibration ROIs; like for like; the shares
   and the excluded counts are in the ROI table and the CSV); a bar selects
   its ROI; with several models, one bar per ROI and
@@ -885,6 +907,10 @@ Required prediction-map interaction:
   or Hotelling T² (T²PS); on these two the pixels above the 0.95 limit are
   marked and the share above is shown (`prediction-runtime-contract_v3.md`,
   Applicability diagnostics)
+- a **Class** layer (PLS-DA, engiNIR 2.0) shows the class of each pixel in the colors of
+  the classes, empty outside the model; it is the first shown for such a model, with the
+  share of each class below the map. The ROI outlines carry the class, the plot per ROI shows
+  the share of its pixels per class and its class, and the distribution the pixels per class
 - a Prediction interval layer shows the ± half-width of each pixel's 0.95
   prediction interval (`prediction-runtime-contract_v3.md`, Prediction
   Intervals) with its own color scale over the shown half-widths; pixels without an interval
@@ -1176,7 +1202,7 @@ in the viewer and on the line.
 - `apply_theme(app, dark=None)` uses the user's saved mode; an explicit mode
   is applied without changing the saved choice.
 - `PredictionMapWidget.show_maps` shows maps given as arrays (prediction,
-  DModXPS, T²PS, their 0.95 limits, the unit and a color range) exactly as the
+  DModXPS, T²PS and a color range) exactly as the
   Predict workspace shows a prediction: the same layers, limit overlay and
   counts above the limits, through the same rendering. `excluded=` (a bool
   image of the prediction's shape, e.g. `Prediction.excluded_pixels`) is
@@ -1184,8 +1210,8 @@ in the viewer and on the line.
   counted in the stats line; `regions=` (`GridCell`s) fades the pixels outside
   them as above, the counts made on the full arrays; a cell outside the map,
   a mask of another shape or not bool is refused (decided 2026-12-06, 1.8.7).
-  `limit_args=` (*N*, *K*, *A*, e.g. `Prediction.limit_args`) adds the level
-  scale above; *N*, *K*, *A* without a DModX limit are refused.
+  `limits=` (`ModelLimits`, e.g. `Prediction.limits`) gives the unit, the 0.95 limits and the
+  level scale above; a model without a DModX limit has no scale.
 - `FalseColorCanvas.show_cells` outlines layout cells (`GridCell`) in the
   image's pixels, optionally colored per cell; `cell_hovered` names the cell
   under the cursor (`""` outside every cell). The ROI grid dialog's preview

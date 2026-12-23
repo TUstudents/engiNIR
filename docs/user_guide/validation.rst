@@ -4,7 +4,7 @@ Validation & figures of merit
 Metrics
 -------
 
-enginir provides the standard NIR chemometrics figures of merit.
+engiNIR provides the standard NIR chemometrics figures of merit.
 All metric functions accept ``(y_true, y_pred)`` numpy arrays.
 Inputs must have matching non-empty shapes and finite numeric values.
 
@@ -161,8 +161,7 @@ reproducible (for example sample numbers, not random ids). ``project.fit``
 uses the same rule, but deals the ROIs in the order of the calibration set. The
 folds, and so the RMSECV, agree when the labels sort in that order: number
 the groups by it, since as text ``"S10"`` sorts before ``"S2"``.
-engiNIR up to 1.9.7 used ``GroupKFold`` here; the folds differ when the groups
-have different numbers of spectra. ``cv="loo"`` remains available for explicit
+``cv="loo"`` remains available for explicit
 observation-level leave-one-out, but it ignores groups, logs that choice when
 groups are present, and is not the default.
 
@@ -278,3 +277,24 @@ accepted directly; the residuals are accumulated in float64.
    # PLSRegression scales X, so undo the scaling and centring
    X_recon = (model.transform(X) @ model.x_loadings_.T) * model.x_std_ + model.x_mean_
    q, q_crit, mask = spectral_outliers(X, X_recon, alpha=0.05)
+
+Is the model more than chance?
+------------------------------
+
+A model with many bands and few samples can fit anything. Three tests ask whether a project
+model is more than that (:class:`~enginir.Model`, or the **Evidence** page of the
+viewer's Model step):
+
+.. code-block:: python
+
+   test = model.permutation_test(100)    # the values are exchanged between the samples
+   test.q2, test.permuted_q2.max(), test.p
+   model.cv_anova().p                    # is the cross-validated error smaller than the spread?
+   bands = model.jack_knife()            # 95 % intervals of the coefficients and VIP
+   bands.coef_cs, bands.coef_half
+
+All of them count **samples**. The pixels of a sample share one reference value, so 10 000
+pixels of 12 tablets are 12 observations. A tablet measured after each printed layer has a value
+per layer and counts once for each. With few samples the tests are weak: they can
+show that a model is not chance, never that it is good enough. That is what independent
+samples are for (:doc:`method`).

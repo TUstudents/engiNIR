@@ -10,15 +10,11 @@ enginir.prediction
 Running predictions
 -------------------
 
-.. autofunction:: enginir.prediction.predict_with_model_run
+.. autofunction:: enginir.prediction.predict_with_model
 
 .. autofunction:: enginir.prediction.preflight_prediction
 
-.. autofunction:: enginir.prediction.build_dataset_ref_from_spectral_data
-
-.. autofunction:: enginir.prediction.spectral_axis_in_nm
-
-.. autofunction:: enginir.prediction.wavelength_mismatch
+.. autofunction:: enginir.prediction.make_dataset_record
 
 .. autodata:: enginir.prediction.DEFAULT_CHUNK_SIZE
 
@@ -30,12 +26,8 @@ Prediction ROIs
 
 .. autofunction:: enginir.prediction.predict_rois
 
-.. autofunction:: enginir.prediction.roi_prediction_statistics
-
-.. autofunction:: enginir.prediction.unusual_rois
-
 .. autoclass:: enginir.prediction.RoiPrediction
-   :members: dmodx_limit_at
+   :members: from_maps, statistics
 
 .. autoclass:: enginir.prediction.RoiPixels
    :no-members:
@@ -44,7 +36,16 @@ Prediction ROIs
    :no-members:
 
 .. autoclass:: enginir.prediction.RoiPredictionSummary
+   :members: rows, save_csv
+
+Limits
+------
+
+.. automodule:: enginir.prediction._limits
    :no-members:
+
+.. autoclass:: enginir.prediction.ModelLimits
+   :members:
 
 Prediction intervals
 --------------------
@@ -57,6 +58,9 @@ Prediction intervals
 .. autofunction:: enginir.prediction.mean_half_width
 
 .. autoclass:: enginir.prediction.IntervalInputs
+   :no-members:
+
+.. autoclass:: enginir.prediction.RoiScoreStatistics
    :no-members:
 
 Results and progress
@@ -74,8 +78,6 @@ Results and progress
 .. autodata:: enginir.prediction.PredictionProgressCallback
 
 .. autodata:: enginir.prediction.PredictionCancelCallback
-
-.. autoexception:: enginir.prediction.PredictionCancelledError
 
 Models using MSC or EMSC store their fitted preprocessing state in the
 prediction-model artifact; prediction restores it and never refits on

@@ -86,7 +86,10 @@ class SNV(TransformerMixin, EnginirEstimator):
     """
 
     def fit(self, X: np.ndarray, y: object = None) -> SNV:
-        """Return ``self`` unchanged; SNV has no fitted state."""
+        """Return ``self`` unchanged: SNV has no fitted state.
+
+        ``X`` and ``y`` are not used; they belong to scikit-learn's interface.
+        """
         return self
 
     def transform(self, X: np.ndarray) -> np.ndarray:

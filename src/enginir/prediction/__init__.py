@@ -1,8 +1,8 @@
-"""Applying saved model runs to new datasets (headless, Qt-free).
+"""Applying saved models to new datasets (headless, Qt-free).
 
-:func:`predict_with_model_run` predicts a whole dataset chunk by chunk and can
+:func:`predict_with_model` predicts a whole dataset chunk by chunk and can
 stream the predictions into the project file; :func:`preflight_prediction`
-performs its checks without predicting. The signal-domain checks and
+performs its checks without predicting. The input contract checks and
 conversion it relies on live in :mod:`enginir.project`.
 """
 
@@ -12,27 +12,19 @@ from ._rois import (
     RoiPredictionSummary,
     RoiStatistics,
     predict_rois,
-    roi_prediction_statistics,
-    unusual_rois,
 )
-from ._uncertainty import IntervalInputs, mean_half_width, pixel_half_width
+from ._limits import ModelLimits
+from ._uncertainty import IntervalInputs, RoiScoreStatistics, mean_half_width, pixel_half_width
 from ._service import (
-    DEFAULT_CHUNK_SIZE,
-    PredictionCancelCallback,
-    PredictionCancelledError,
-    PredictionPreflight,
-    PredictionProgressCallback,
-    PredictionProgressEvent,
-    PredictionResult,
-    build_dataset_ref_from_spectral_data,
-    spectral_axis_in_nm,
-    predict_with_model_run,
+    DEFAULT_CHUNK_SIZE, PredictionCancelCallback, PredictionPreflight, PredictionProgressCallback,
+    PredictionProgressEvent, PredictionResult, make_dataset_record, predict_with_model,
     preflight_prediction,
-    wavelength_mismatch,
 )
 
 __all__ = [
     "IntervalInputs",
+    "ModelLimits",
+    "RoiScoreStatistics",
     "mean_half_width",
     "pixel_half_width",
     "RoiPixels",
@@ -40,18 +32,13 @@ __all__ = [
     "RoiPredictionSummary",
     "RoiStatistics",
     "predict_rois",
-    "roi_prediction_statistics",
-    "unusual_rois",
     "DEFAULT_CHUNK_SIZE",
     "PredictionCancelCallback",
-    "PredictionCancelledError",
     "PredictionPreflight",
     "PredictionProgressCallback",
     "PredictionProgressEvent",
     "PredictionResult",
-    "build_dataset_ref_from_spectral_data",
-    "spectral_axis_in_nm",
-    "predict_with_model_run",
+    "make_dataset_record",
+    "predict_with_model",
     "preflight_prediction",
-    "wavelength_mismatch",
 ]

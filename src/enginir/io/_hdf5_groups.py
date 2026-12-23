@@ -1,8 +1,10 @@
 """Conversion between nested Python mappings and HDF5 groups.
 
-Project objects are stored as one HDF5 group each: scalars and short numeric
-vectors as attributes, arrays and string lists as datasets, nested mappings as
-subgroups. ``None`` values of mapping keys are omitted; ``None`` inside a list
+Project objects are stored as one HDF5 group each: scalars and the vectors of fixed
+length (:data:`FIXED_VECTORS`) as attributes, every other array and string list as a
+dataset, nested mappings as subgroups. How a field is stored never depends on its
+length. Numeric datasets carry a Fletcher-32 checksum: HDF5 refuses to read a damaged
+one. ``None`` values of mapping keys are omitted; ``None`` inside a list
 of strings is written as :data:`NONE_SENTINEL`. Lists that mix numbers with
 ``None`` are rejected. Empty lists are read back as empty arrays.
 """
@@ -11,6 +13,7 @@ of strings is written as :data:`NONE_SENTINEL`. Lists that mix numbers with
 
 from __future__ import annotations
 
+import os
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -20,9 +23,12 @@ import h5py
 import numpy as np
 
 from enginir._checks import log_and_raise
+from enginir.errors import DamagedFileError, NotFoundError
 
 NONE_SENTINEL = "__enginir_none__"
-MAX_ATTRIBUTE_VECTOR = 16
+#: The numeric vectors stored as attributes: their length is given by what they are.
+FIXED_VECTORS = frozenset({"cube_shape", "source_shape", "spatial_bounds", "spatial_shape",
+                           "spatial_map_shape"})
 
 
 def decode(value: Any) -> Any:
@@ -71,6 +77,12 @@ def register_hdf5_filters() -> None:
 register_hdf5_filters()
 
 
+def array_options(compression: str | None) -> dict[str, Any]:
+    """Keyword arguments of ``create_dataset`` for an array of a project: ``compression``
+    (:func:`compression_options`) and a Fletcher-32 checksum per chunk."""
+    return {**compression_options(compression), "fletcher32": True}
+
+
 def compression_options(compression: str | None) -> dict[str, Any]:
     """Keyword arguments of ``create_dataset`` for ``compression``.
 
@@ -84,6 +96,26 @@ def compression_options(compression: str | None) -> dict[str, Any]:
 
         return dict(hdf5plugin.Blosc(cname="zstd", clevel=5, shuffle=hdf5plugin.Blosc.SHUFFLE))
     return {"compression": compression}
+
+
+#: The HDF5 file layout of a project. Objects are written in the layout of HDF5 1.10: their
+#: headers have checksums, so damage to an attribute (a target value, a name) is noticed too,
+#: and a small array needs no index. The file itself is created with the header of HDF5 1.8:
+#: that of 1.10 marks a file as open for writing, and a program that dies in a write would
+#: leave a project no one can open (measured 2026-12-23).
+_FILE_LAYOUT, _OBJECT_LAYOUT = ("v108", "v110"), ("v110", "v110")
+
+
+def create_file(path: str | os.PathLike[str], *, overwrite: bool = False) -> h5py.File:
+    """A new, empty file for a project, open for writing; an existing one is refused unless
+    ``overwrite``."""
+    h5py.File(path, "w" if overwrite else "x", libver=_FILE_LAYOUT).close()
+    return open_for_writing(path)
+
+
+def open_for_writing(path: str | os.PathLike[str]) -> h5py.File:
+    """An existing project file, open for writing."""
+    return h5py.File(path, "r+", libver=_OBJECT_LAYOUT)
 
 
 def write_mapping(group: h5py.Group, payload: dict[str, Any], compression: str) -> None:
@@ -102,10 +134,10 @@ def write_mapping(group: h5py.Group, payload: dict[str, Any], compression: str) 
                 group.attrs[key] = NONE_SENTINEL if item is None else item
             elif array.dtype.kind in "UO":
                 write_strings(group, key, _string_items(array, key))
-            elif array.ndim == 1 and array.size <= MAX_ATTRIBUTE_VECTOR:
+            elif key in FIXED_VECTORS:
                 group.attrs[key] = array
             else:
-                group.create_dataset(key, data=array, **compression_options(compression))
+                group.create_dataset(key, data=array, **array_options(compression))
 
 
 def _string_items(array: np.ndarray, key: str) -> list[str]:
@@ -153,7 +185,7 @@ def read_mapping(
         if metadata_only and isinstance(decoded, (np.ndarray, list)):
             continue
         result[key] = decoded
-    for key, item in group.items():
+    for key, item in stored_members(group):
         if (keys is not None and key not in keys) or key in skip_datasets:
             continue
         if isinstance(item, h5py.Group):
@@ -164,8 +196,31 @@ def read_mapping(
                 metadata_only=metadata_only or key in metadata_only_groups,
             )
         elif not metadata_only:
-            result[key] = decode(item[()])
+            with readable(item):
+                result[key] = decode(item[()])
     return result
+
+
+@contextmanager
+def readable(item: h5py.Group | h5py.Dataset, name: str = "") -> Iterator[None]:
+    """Say what is damaged when HDF5 cannot read ``item`` (or its member ``name``): its error
+    names a filter or an address, not the object or what to do."""
+    try:
+        yield
+    except (KeyError, OSError, RuntimeError) as exc:
+        log_and_raise("{} cannot be read from {} ({}). If the file is within reach, it is damaged "
+                      "there: open a backup or another copy of the project",
+                      f"{item.name}/{name}".replace("//", "/") if name else item.name,
+                      item.file.filename, exc, error=DamagedFileError, cause=exc, depth=3)
+
+
+def stored_members(group: h5py.Group) -> Iterator[tuple[str, Any]]:
+    """Names and members of a stored group. (``group.items()`` gives ``None`` for a damaged
+    one.)"""
+    for name in map(str, group):
+        with readable(group, name):
+            item = group[name]
+        yield name, item
 
 
 def values_equal(existing: Any, incoming: Any) -> bool:
@@ -208,53 +263,31 @@ def replacement_group(parent: h5py.Group, name: str) -> Iterator[h5py.Group]:
     file.move(f"/{temporary_name}", f"{(parent.name or '').rstrip('/')}/{name}")
 
 
-def vector_member(group: h5py.Group, key: str) -> h5py.Dataset | np.ndarray | None:
-    """The vector ``key`` of ``group`` however :func:`write_mapping` stored it.
-
-    Up to :data:`MAX_ATTRIBUTE_VECTOR` values it is an attribute (returned as an
-    array), above a dataset (returned unread: its ``shape`` costs no data read).
-    ``None`` if neither is there.
-    """
-    member = group.get(key)
-    if isinstance(member, h5py.Dataset):
-        return member
-    if key in group.attrs:
-        return np.asarray(group.attrs[key])
-    return None
-
-
-def replace_vector(group: h5py.Group, key: str, values: np.ndarray) -> None:
-    """Overwrite the stored vector ``key`` in place, in its stored dtype, either way stored."""
-    member = group.get(key)
-    if isinstance(member, h5py.Dataset):
-        member[...] = np.asarray(values).astype(member.dtype, copy=False)
-    else:
-        stored = np.asarray(group.attrs[key])
-        group.attrs[key] = np.asarray(values).astype(stored.dtype, copy=False)
-
-
 def child_group(parent: h5py.Group, name: str, *, create: bool = False) -> h5py.Group:
     """Return ``parent[name]`` as a group, creating it if ``create`` is set."""
     item = parent.get(name)
     if item is None and create:
         return parent.create_group(name)
     if not isinstance(item, h5py.Group):
-        log_and_raise("Expected HDF5 group '{}' under {}", name, parent.name, error=KeyError,
+        log_and_raise("Expected HDF5 group '{}' under {}", name, parent.name, error=NotFoundError,
                       depth=2)
     return item
 
 
 __all__ = [
-    "MAX_ATTRIBUTE_VECTOR",
+    "FIXED_VECTORS",
     "NONE_SENTINEL",
+    "array_options",
     "child_group",
+    "create_file",
     "decode",
     "is_scalar_like",
+    "stored_members",
+    "open_for_writing",
     "read_mapping",
-    "replace_vector",
+    "readable",
     "replacement_group",
     "values_equal",
-    "vector_member",
     "write_mapping",
     "write_strings",
 ]

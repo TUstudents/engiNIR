@@ -9,7 +9,7 @@ proposed by a search whose own effect is validated.
 Reading VIP and the selectivity ratio
 -------------------------------------
 
-Every model fitted with engiNIR 1.4 or later stores, on the model's bands:
+Every PLS and PCR model stores, on the model's bands:
 
 - **VIP** (variable importance in projection; PLS only). VIP of a band is
   the weight it has in the components, weighted by the Y variance each
@@ -73,8 +73,10 @@ sees the selected bands:
    recipe = PreprocessingRecipe(snv=True, bands_keep=[(1100, 1350), (1500, 2300)],
                                 bands_exclude=[(1200, 1210)])
 
-- Ranges are inclusive, in nm on the axis after Savitzky-Golay (band numbers
-  of the dataset when it has no wavelengths). A band is kept when it lies
+- Ranges are inclusive, in the unit of the spectra: nm, or cm⁻¹ for files in
+  wavenumbers (band numbers when a dataset has neither). ``bands_unit="nm"`` or
+  ``"cm-1"`` says the unit of the ranges you give; a fit converts them to that
+  of the spectra and stores it. They apply to the axis after Savitzky-Golay. A band is kept when it lies
   in a keep range (or none is given) and in no exclude range.
 - Ranges are normalized: each pair ordered, sorted, overlapping or touching
   ranges merged, so the same selection always gives the same recipe id.
@@ -89,7 +91,7 @@ viewer as suggestions, never applied automatically), or regions that carry
 an interference which differs between calibration and use.
 
 In the viewer, the Fit settings' **Bands** row has **Keep** and **Exclude**
-fields (``1100-1350, 1500-2300``), a **Water bands** menu, **Select on
+fields (``1100-1350, 1500-2300``, in the unit of the spectra), a **Water bands** menu, **Select on
 plot...** (drag green keep and red exclude regions on the mean spectrum of
 the target's ROIs, with the selected model's VIP or coefficients below as a
 guide) and **Propose...** (below). **Load Model Settings** keeps a model's ranges, and

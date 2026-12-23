@@ -46,6 +46,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from .._axis import SpectralAxis
 from .._checks import log_and_raise
 from .._logging import get_logger
 from ..io.project_store import load_roi_band_images
@@ -65,7 +66,7 @@ from ._plot_registry import register_plot
 from ._state import ProjectState, ViewerState, signal_label
 from ._theme import (GUIDE_COLOR, panel_colors, print_colors, secondary_text_style,
                      value_colormap)
-from ._ui_helpers import spectral_axis_label, style_axes, with_unit, wrap_tooltip
+from ._ui_helpers import axis_head, style_axes, with_unit, wrap_tooltip
 
 logger = get_logger(__name__)
 
@@ -75,12 +76,9 @@ _TILE_BATCH = 40
 _ALL_FILES = "__all__"
 
 
-def rgb_band_indices(wavelengths: np.ndarray) -> list[int]:
+def rgb_band_indices(axis: SpectralAxis) -> list[int]:
     """Bands nearest the Spatial Image's false-colour wavelengths."""
-    axis = np.asarray(wavelengths, dtype=float)
-    if axis.size == 0:
-        return [0, 0, 0]
-    return [int(np.argmin(np.abs(axis - nm))) for nm in _RGB_NM]
+    return [axis.nearest(nm) for nm in _RGB_NM]
 
 
 #: Layouts of the mosaic: a compact grid, or each ROI at its place in the scan.
@@ -355,7 +353,7 @@ def _tile_batches(rois: Mapping[str, TrainingROI]
     batches: list[tuple[tuple[int, ...], dict[str, TrainingROI]]] = []
     open_batch: dict[tuple[int, ...], tuple[dict[str, TrainingROI], int]] = {}
     for roi_id, roi in rois.items():
-        bands = tuple(int(b) for b in rgb_band_indices(roi.wavelengths))
+        bands = tuple(int(b) for b in rgb_band_indices(roi.axis))
         roi_bytes = int(roi.n_pixels) * len(roi.wavelengths) * 2
         batch, size = open_batch.get(bands, ({}, 0))
         if batch and size + roi_bytes > _TILE_BATCH_BYTES:
@@ -683,7 +681,7 @@ class RoiMosaic(QWidget):
             pen = pg.mkPen(color=_value_color(value, norm, cmap),
                            width=1 if value is None else 2.5)
             roi = self._rois.get(roi_id)
-            if roi is not None and roi.job == "prediction":  # a sample to predict, not calibration
+            if roi is not None and roi.role == "prediction":  # a sample to predict, not calibration
                 pen.setStyle(Qt.PenStyle.DashLine)
             pen.setCosmetic(True)
             outline.setPen(pen)
@@ -866,8 +864,9 @@ def _x_label(payload: Mapping[str, Any]) -> str:
     return payload.get("axis_label", "Wavelength (nm)")
 
 
-def _x_unit(payload: Mapping[str, Any]) -> str:
-    return payload.get("axis_unit", "nm")
+def _x_head(payload: Mapping[str, Any]) -> tuple[str, str]:
+    """Name and unit of the axis in an exported table."""
+    return payload.get("axis_head", ("wavelength", "nm"))
 
 
 def value_norm(values: Any) -> Normalize | None:
@@ -931,7 +930,8 @@ def _table_means(payload: Any) -> PlotTable:
         columns = {roi_id: np.full(x.size, np.nan, dtype=np.float32) for roi_id in means}
         for roi_id, mean in means.items():
             columns[roi_id][np.searchsorted(x, axes[roi_id])] = mean
-    return PlotTable(columns=(PlotColumn("wavelength", x, _x_unit(payload)),
+    name, unit = _x_head(payload)
+    return PlotTable(columns=(PlotColumn(name, x, unit),
                               *(PlotColumn(names.get(roi_id, roi_id), values)
                                 for roi_id, values in columns.items())),
                      metadata={"signal": payload.get("signal_label", ""),
@@ -959,7 +959,8 @@ def _table_pixels(payload: Any) -> PlotTable:
     summary = payload.get("selected")
     if summary is None:
         return PlotTable()
-    return PlotTable(columns=(PlotColumn("wavelength", payload["wavelengths"], _x_unit(payload)),
+    name, unit = _x_head(payload)
+    return PlotTable(columns=(PlotColumn(name, payload["wavelengths"], unit),
                               PlotColumn("p05", summary.p05), PlotColumn("median", summary.median),
                               PlotColumn("p95", summary.p95)),
                      metadata={"roi": payload.get("selected_name", ""),
@@ -1108,6 +1109,7 @@ class ProjectRoisView(QWidget):
         """Short ROI names (without what all shown ROIs share) and the current value."""
         state = self.project_state
         values = self._values()
+        target = state.targets.get(self._current_target_id() or "")
         files = self._file_names()
         shown = self._shown_rois() or list(state.rois.values())
         short = _short_names({roi.roi_id: roi.name for roi in shown},
@@ -1116,7 +1118,8 @@ class ProjectRoisView(QWidget):
         for roi in state.rois.values():
             value = values.get(roi.roi_id)
             labels[roi.roi_id] = short.get(roi.roi_id, roi.name) + (
-                "" if value is None else f"  {value:.3g}")
+                "" if value is None else "  " + (target.value_text(value) if target is not None
+                                                 and target.is_class else f"{value:.3g}"))
         return labels
 
     def _refresh_files(self, *_args: Any) -> None:
@@ -1330,12 +1333,12 @@ class ProjectRoisView(QWidget):
             if key not in outputs:
                 outputs[key] = np.asarray(recipe.output_wavelengths(axis))
             axes[roi_id] = outputs[key]
-        labels = list(dict.fromkeys(spectral_axis_label(roi.wavelengths)
-                                    for roi in {np.asarray(roi.wavelengths).tobytes(): roi
-                                                for roi in rois.values()}.values()))
+        shown = list({roi.wavelength_unit: roi.axis for roi in rois.values()}.values())
+        heads = [axis_head(axis) for axis in shown]
         return {"axes": axes,
-                "axis_label": " / ".join(label for label, _unit in labels) or "Band",
-                "axis_unit": " / ".join(unit for _label, unit in labels) or "band",
+                "axis_label": " / ".join(axis.label for axis in shown) or "Band",
+                "axis_head": tuple(" / ".join(dict.fromkeys(part)) for part in zip(*heads))
+                or ("band", ""),
                 "signal_label": getattr(self, "_signal_label", ""),
                 "names": {roi_id: roi.name for roi_id, roi in rois.items()}}
 
@@ -1348,7 +1351,7 @@ class ProjectRoisView(QWidget):
                             if roi_id in payload["axes"]}
         payload["prediction_ids"] = [roi_id for roi_id in self._summaries
                                      if roi_id in state.rois
-                                     and state.rois[roi_id].job == "prediction"]
+                                     and state.rois[roi_id].role == "prediction"]
         payload["values"] = {
             roi_id: (state.target_assignments[(roi_id, target_id)].value
                      if target_id and (roi_id, target_id) in state.target_assignments else None)

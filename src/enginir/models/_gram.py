@@ -38,7 +38,7 @@ logger = get_logger(__name__)
 _EPS = 1e-10
 #: Rows per chunk of a pass over the pixels (float64 chunk: 16 384 × K × 8 B).
 CHUNK_ROWS = 16_384
-#: PCR uses ``gram`` when σ_A / σ₁ is at least this (sample-set-model-run contract §7).
+#: PCR uses ``gram`` when σ_A / σ₁ is at least this (calibration-set-model contract §7).
 GRAM_CONDITION_LIMIT = 1e-6
 
 
@@ -209,6 +209,28 @@ class GramStats:
                 for lo in range(0, take.size, CHUNK_ROWS):
                     chunk = take[lo:lo + CHUNK_ROWS]
                     self._add(X[chunk], Y[chunk], int(block), int(roi), None, sign=-1.0)
+
+    def with_roi_values(self, values: np.ndarray) -> GramStats:
+        """The same rows with other targets, one value per ROI: ``values`` has shape ``(R, T)``.
+
+        Only what depends on the targets is summed again, from the sums per ROI; the
+        cross products of the spectra are shared, not copied.
+        """
+        values = np.asarray(values, dtype=np.float64).reshape(self.roi_n.size, -1)
+        shift = values.mean(axis=0)
+        shifted = values - shift
+        weighted = shifted * self.roi_n[:, None]
+        t = values.shape[1]
+        sy, sxy = np.zeros((self.n_blocks, t)), np.zeros((self.n_blocks, self.n_features, t))
+        syy = np.zeros((self.n_blocks, t, t))
+        for block in range(self.n_blocks):
+            inside = self.roi_block == block
+            sy[block] = weighted[inside].sum(axis=0)
+            sxy[block] = self.roi_sx[inside].T @ shifted[inside]
+            syy[block] = shifted[inside].T @ weighted[inside]
+        return GramStats(shift_x=self.shift_x, shift_y=shift, n=self.n, sx=self.sx, sy=sy,
+                         sxx=self.sxx, sxy=sxy, syy=syy, roi_n=self.roi_n, roi_sx=self.roi_sx,
+                         roi_sy=weighted, roi_block=self.roi_block)
 
     def copy(self) -> GramStats:
         """A copy with every array copied."""
@@ -412,13 +434,13 @@ def scaled_eigenvalues(moments: Moments, x_scaling: str) -> tuple[np.ndarray, np
     return values[order], vectors[:, order], gram, x_std
 
 
-def gram_condition(moments: Moments, n_components: int, x_scaling: str) -> float:
-    """σ_A / σ₁ of the centered, scaled X (the PCR guard, contract §7)."""
-    values = scaled_eigenvalues(moments, x_scaling)[0]
-    a = min(int(n_components), values.size) - 1
-    if values[0] <= 0:
-        return 0.0
-    return float(np.sqrt(max(values[a], 0.0) / values[0]))
+def supported_components(moments: Moments, at_most: int, x_scaling: str) -> int:
+    """How many principal components XᵀX gives with full precision, at most ``at_most``:
+    σ_a / σ₁ ≥ :data:`GRAM_CONDITION_LIMIT` of the centered, scaled X (contract §7)."""
+    values = np.clip(scaled_eigenvalues(moments, x_scaling)[0][:int(at_most)], 0.0, None)
+    if values.size == 0 or values[0] <= 0:
+        return 0
+    return int(np.count_nonzero(np.sqrt(values / values[0]) >= GRAM_CONDITION_LIMIT))
 
 
 def gram_pca(moments: Moments, n_components: int, *, x_scaling: str) -> PCAFactors:
@@ -442,4 +464,4 @@ def chunks(start: int, stop: int, size: int = CHUNK_ROWS) -> Iterator[slice]:
 
 __all__ = ["BLAS_THREADS_ENV", "CHUNK_ROWS", "GRAM_CONDITION_LIMIT", "GramStats", "Moments",
            "PCAFactors", "PLSFactors", "blas_thread_count", "blas_threads", "chunks",
-           "gram_condition", "gram_pca", "kernel_pls", "scaled_eigenvalues"]
+           "gram_pca", "kernel_pls", "scaled_eigenvalues", "supported_components"]

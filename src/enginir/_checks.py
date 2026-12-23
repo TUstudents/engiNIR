@@ -12,12 +12,15 @@ the placeholder style Loguru uses, so the logged and raised texts are identical.
 
 from __future__ import annotations
 
+import sys
 from collections.abc import Collection
 from numbers import Integral, Real
 from typing import Any, NoReturn
 
 import numpy as np
 from loguru import logger
+
+from .errors import InvalidInputError
 
 __all__ = [
     "as_float_array",
@@ -31,10 +34,20 @@ __all__ = [
 ]
 
 
+def _own_depth(depth: int) -> int:
+    """``depth``, or that of the outermost engiNIR frame below it (seen from the caller)."""
+    frame = sys._getframe(1)
+    for own in range(depth):
+        frame = frame.f_back
+        if frame is None or not str(frame.f_globals.get("__name__")).startswith("enginir."):
+            return max(own, 1)
+    return depth
+
+
 def log_and_raise(
     message: str,
     *args: Any,
-    error: type[Exception] = ValueError,
+    error: type[Exception] = InvalidInputError,
     cause: BaseException | None = None,
     depth: int = 1,
 ) -> NoReturn:
@@ -47,15 +60,18 @@ def log_and_raise(
     *args:
         Values substituted into ``message``.
     error:
-        Exception class to raise. Defaults to :class:`ValueError`.
+        Exception class to raise. Defaults to
+        :class:`~enginir.errors.InvalidInputError`.
     cause:
         Optional exception to chain with ``raise ... from cause``.
     depth:
         Stack depth used to attribute the log record. The default attributes
         it to the direct caller; helpers that validate on behalf of their own
-        caller pass ``depth=2``.
+        caller pass ``depth=2``. Never beyond engiNIR's own code: a record in the name of
+        the calling program would be printed although engiNIR is muted, and would be
+        missing in engiNIR's log file.
     """
-    logger.opt(depth=depth).error(message, *args)
+    logger.opt(depth=_own_depth(depth)).error(message, *args)
     text = message.format(*args) if args else message
     if cause is None:
         raise error(text)

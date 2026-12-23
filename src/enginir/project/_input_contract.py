@@ -1,8 +1,8 @@
-"""Conversion of raw spectra into the signal domain of a model.
+"""Conversion of raw spectra into the input contract of a model.
 
-Calibration (:func:`enginir.modeling.fit_model_run`) and prediction
-(:func:`enginir.prediction.predict_with_model_run`) both use
-:func:`transform_spectra_to_signal_domain`, so a model always sees spectra
+Calibration (:func:`enginir.modeling.fit_model`) and prediction
+(:func:`enginir.prediction.predict_with_model`) both use
+:func:`transform_spectra_to_input_contract`, so a model always sees spectra
 computed in exactly the same way.
 
 For a ``"dark_white_reference"`` reference correction, raw detector counts ``x`` are
@@ -28,9 +28,10 @@ from typing import Any, NoReturn
 import numpy as np
 
 from enginir._checks import log_and_raise
+from enginir.errors import IncompatibleInputError
 from enginir._logging import get_logger
 
-from ._models import ReferenceCorrection, DatasetRecord, SignalDomainContract
+from ._models import ReferenceCorrection, DatasetRecord, InputContract
 
 logger = get_logger(__name__)
 
@@ -40,13 +41,9 @@ _EPS = np.float32(1e-10)
 _WORKING_DTYPE = np.float32
 
 
-class SignalDomainCompatibilityError(ValueError):
-    """A dataset or reference correction cannot produce the spectra a model was trained on."""
-
-
 @dataclass(slots=True)
 class ReferenceCorrectionStats:
-    """Counters of a signal-domain conversion, accumulated over calls.
+    """Counters of an input contract conversion, accumulated over calls.
 
     Attributes
     ----------
@@ -66,16 +63,16 @@ class ReferenceCorrectionStats:
 
 
 def _fail(message: str, *args: Any) -> NoReturn:
-    log_and_raise(message, *args, error=SignalDomainCompatibilityError, depth=3)
+    log_and_raise(message, *args, error=IncompatibleInputError, depth=3)
 
 
-def check_signal_domain_compatibility(
+def check_input_contract_compatibility(
     *,
     dataset: DatasetRecord,
     reference_correction: ReferenceCorrection,
-    signal_domain: SignalDomainContract,
+    input_contract: InputContract,
 ) -> None:
-    """Check that ``dataset`` with ``reference_correction`` can produce ``signal_domain`` spectra.
+    """Check that ``dataset`` with ``reference_correction`` can produce ``input_contract`` spectra.
 
     The correction must belong to the dataset. Its source format, modality and band count must match the
     contract, embedded dark/white references must be one spectrum
@@ -85,29 +82,29 @@ def check_signal_domain_compatibility(
 
     Raises
     ------
-    SignalDomainCompatibilityError
+    IncompatibleInputError
     """
     if reference_correction.dataset_id != dataset.dataset_id:
         _fail("Reference correction '{}' belongs to dataset '{}', but this scan is dataset '{}'",
               reference_correction.reference_correction_id, reference_correction.dataset_id,
               dataset.dataset_id)
     dataset_format = dataset.source_format.lower()
-    domain_format = signal_domain.input_format.lower()
+    domain_format = input_contract.input_format.lower()
     if dataset_format != domain_format:
-        _fail("Dataset '{}' has source_format {!r}, but signal domain '{}' requires {!r}",
-              dataset.dataset_id, dataset.source_format, signal_domain.signal_domain_id,
-              signal_domain.input_format)
-    if dataset.source_modality != signal_domain.source_modality:
+        _fail("Dataset '{}' has source_format {!r}, but input contract '{}' requires {!r}",
+              dataset.dataset_id, dataset.source_format, input_contract.input_contract_id,
+              input_contract.input_format)
+    if dataset.source_modality != input_contract.source_modality:
         _fail("Dataset '{}' has source_modality {!r}, but the model requires {!r}",
-              dataset.dataset_id, dataset.source_modality, signal_domain.source_modality)
-    if dataset.binning != signal_domain.binning:
+              dataset.dataset_id, dataset.source_modality, input_contract.source_modality)
+    if dataset.binning != input_contract.binning:
         _fail("Dataset '{}' is binned {} x {}, but the model was fitted on {} x {} binning; add "
               "the file to another project to bin it like the model",
-              dataset.dataset_id, dataset.binning, dataset.binning, signal_domain.binning,
-              signal_domain.binning)
-    if dataset.n_bands != signal_domain.n_bands:
+              dataset.dataset_id, dataset.binning, dataset.binning, input_contract.binning,
+              input_contract.binning)
+    if dataset.n_bands != input_contract.n_bands:
         _fail("Dataset '{}' has n_bands={}, but the model requires n_bands={}",
-              dataset.dataset_id, dataset.n_bands, signal_domain.n_bands)
+              dataset.dataset_id, dataset.n_bands, input_contract.n_bands)
     if reference_correction.dark_ref_data is not None:
         allowed = ((dataset.n_bands,), (dataset.cube_shape[1], dataset.n_bands))
         if reference_correction.dark_ref_data.shape not in allowed:
@@ -115,15 +112,15 @@ def check_signal_domain_compatibility(
                   reference_correction.reference_correction_id, reference_correction.dark_ref_data.shape,
                   dataset.dataset_id, *allowed)
     check_reference_correction_compatibility(reference_correction=reference_correction,
-                                                  signal_domain=signal_domain)
+                                                  input_contract=input_contract)
 
 
 def check_reference_correction_compatibility(
     *,
     reference_correction: ReferenceCorrection,
-    signal_domain: SignalDomainContract,
+    input_contract: InputContract,
 ) -> None:
-    """Check that ``reference_correction`` can produce the signal unit ``signal_domain`` requires.
+    """Check that ``reference_correction`` can produce the signal unit ``input_contract`` requires.
 
     The reference correction mode must equal the required mode (or be
     ``"already_corrected"`` where the contract allows calibrated input),
@@ -133,32 +130,32 @@ def check_reference_correction_compatibility(
 
     Raises
     ------
-    SignalDomainCompatibilityError
+    IncompatibleInputError
     """
     mode = reference_correction.mode
-    mode_ok = mode == signal_domain.required_correction_mode or (
-        mode == "already_corrected" and signal_domain.corrected_input_allowed
+    mode_ok = mode == input_contract.required_correction_mode or (
+        mode == "already_corrected" and input_contract.corrected_input_allowed
     )
     if not mode_ok:
         _fail("Reference correction '{}' has mode={!r}, but the model requires "
               "required_correction_mode={!r}", reference_correction.reference_correction_id, mode,
-              signal_domain.required_correction_mode)
+              input_contract.required_correction_mode)
     if mode == "dark_white_reference":
         has_references = reference_correction.dark_ref_data is not None or reference_correction.black_level is not None
-        if (signal_domain.requires_dark_ref or signal_domain.requires_white_ref) and not has_references:
+        if (input_contract.requires_dark_ref or input_contract.requires_white_ref) and not has_references:
             _fail("Reference correction '{}' has no dark/white reference", reference_correction.reference_correction_id)
-    if not _can_produce(reference_correction.output_signal_unit, signal_domain.required_signal_unit):
+    if not _can_produce(reference_correction.output_signal_unit, input_contract.required_signal_unit):
         _fail("Reference correction '{}' produces {!r} and cannot provide required_signal_unit={!r}",
               reference_correction.reference_correction_id, reference_correction.output_signal_unit,
-              signal_domain.required_signal_unit)
+              input_contract.required_signal_unit)
 
 
-def transform_spectra_to_signal_domain(
+def transform_spectra_to_input_contract(
     raw_spectra: np.ndarray,
     *,
     dataset: DatasetRecord,
     reference_correction: ReferenceCorrection,
-    signal_domain: SignalDomainContract,
+    input_contract: InputContract,
     spatial_shape: tuple[int, int] | None = None,
     stats: ReferenceCorrectionStats | None = None,
     check_compatibility: bool = True,
@@ -171,8 +168,8 @@ def transform_spectra_to_signal_domain(
     ----------
     raw_spectra:
         Spectra as stored (e.g. uint16 counts), shape ``(n_spectra, n_bands)``.
-    dataset, reference_correction, signal_domain:
-        Source dataset, its reference correction and the model's signal-domain contract.
+    dataset, reference_correction, input_contract:
+        Source dataset, its reference correction and the model's input contract.
     spatial_shape:
         ``(n_frames, height)`` of the rows of ``raw_spectra``. Needed when the
         reference correction stores one reference spectrum per sensor pixel,
@@ -182,7 +179,7 @@ def transform_spectra_to_signal_domain(
     stats:
         Optional counters to accumulate clipping and flooring statistics into.
     check_compatibility:
-        Run :func:`check_signal_domain_compatibility` first. Callers that
+        Run :func:`check_input_contract_compatibility` first. Callers that
         convert many chunks of one dataset check once and pass ``False``.
     per_spectrum_references:
         If ``True``, the reference correction's reference arrays hold one spectrum per
@@ -201,14 +198,14 @@ def transform_spectra_to_signal_domain(
 
     Raises
     ------
-    SignalDomainCompatibilityError
+    IncompatibleInputError
         If the inputs are incompatible.
     ValueError
         If ``raw_spectra`` is not a finite real 2-D array.
     """
     if check_compatibility:
-        check_signal_domain_compatibility(dataset=dataset, reference_correction=reference_correction,
-                                          signal_domain=signal_domain)
+        check_input_contract_compatibility(dataset=dataset, reference_correction=reference_correction,
+                                          input_contract=input_contract)
     raw = _raw_matrix(raw_spectra)
     if spatial_shape is None:
         spatial_shape = _whole_frames_spatial_shape(raw, dataset)
@@ -222,7 +219,7 @@ def transform_spectra_to_signal_domain(
         # Raw counts are converted to float32 here, once; float32 input is not copied.
         signal = np.asarray(raw, dtype=_WORKING_DTYPE)
         unit = reference_correction.output_signal_unit
-    target = signal_domain.required_signal_unit
+    target = input_contract.required_signal_unit
     if unit != target and np.shares_memory(signal, raw):
         signal = signal.copy()  # the unit conversion below works in place
     if unit == "Reflectance" and target == "Absorbance":
@@ -413,9 +410,8 @@ __all__ = [
     "REFLECTANCE_MAX",
     "REFLECTANCE_MIN",
     "ReferenceCorrectionStats",
-    "SignalDomainCompatibilityError",
     "check_reference_correction_compatibility",
-    "check_signal_domain_compatibility",
-    "transform_spectra_to_signal_domain",
+    "check_input_contract_compatibility",
+    "transform_spectra_to_input_contract",
     "viewable_signal_units",
 ]

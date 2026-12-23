@@ -6,29 +6,48 @@ calibration models and property predictions, with every step recorded. It is
 built for pharmaceutical process analytics. This is the documentation of
 engiNIR |release|.
 
-It reads EVK EIFF, ENVI, HDF5, CSV/Excel, SPC, SPA and JCAMP-DX data;
-corrects raw counts with dark and white references or detector levels;
-preprocesses with Savitzky-Golay, SNV, MSC, EMSC, detrending, AsLS baseline
-correction and band selection; fits PLS and PCR models cross-validated by
-region of interest, with the number of components chosen by a rule if you
-like; and predicts properties of new spectra and whole images, with the
-distance to the model and a prediction interval for every pixel and results
-per tablet. The desktop viewer ``enginir-viewer`` runs the same workflow
-interactively (:doc:`user_guide/viewer`).
+- **Data:** EVK EIFF, ENVI, HDF5, CSV/Excel, SPC, SPA and JCAMP-DX. Raw counts are corrected
+  with dark and white references or detector levels.
+- **Models:** PLS, PCR and O-PLS for numbers, PLS-DA for classes, and PCA, with
+  Savitzky-Golay, SNV, MSC, EMSC, detrending, AsLS baseline correction and band
+  selection. They are cross-validated by region of interest (ROI), and a rule can choose
+  the number of components.
+- **Predictions** of spectra and whole images, with the distance to the model and a
+  prediction interval for every pixel, and results per tablet.
+- **Records:** one project file with an audit trail, reports, and method files for routine
+  work.
 
-Where to start:
+The desktop viewer ``enginir-viewer`` runs the whole workflow interactively
+(:doc:`user_guide/viewer`).
 
-- :doc:`user_guide/installation`, then :doc:`user_guide/workflows`: from a
-  raw scan to a model and a prediction map, in a project file.
-- :doc:`user_guide/viewer`: the same workflow in the desktop viewer.
-- :doc:`user_guide/fit_specification`, :doc:`user_guide/band_selection` and
-  :doc:`user_guide/model_plots`: how models are fitted, which bands they use
-  and how to read their diagnostics.
-- :doc:`hdf5_format`: what a project file holds.
-- :doc:`user_guide/regulatory`: what engiNIR guarantees, and how it supports
-  ICH, USP and FDA expectations for NIR methods.
+Where to start
+--------------
 
-There are two ways to use the library.
+.. list-table::
+   :widths: 45 55
+
+   * - I want to install the viewer
+     - :doc:`user_guide/installation`
+   * - I want to work in the viewer
+     - :doc:`user_guide/viewer`, with a walkthrough
+   * - I want to write scripts
+     - :doc:`user_guide/workflows`: from a raw scan to a prediction map
+   * - I want to use a model inside another program
+     - :doc:`user_guide/own_program`
+   * - I want to run the same measurement every day
+     - :doc:`user_guide/method`
+   * - I know SIMCA
+     - :doc:`user_guide/coming_from_simca`
+   * - I want to understand my model
+     - :doc:`user_guide/model_plots`, :doc:`user_guide/fit_specification`,
+       :doc:`user_guide/band_selection`
+   * - I work under ICH, USP or FDA guidelines
+     - :doc:`user_guide/regulatory`
+   * - I read project files with another program
+     - :doc:`hdf5_format`
+
+Two ways to use the library
+---------------------------
 
 **Project mode** records every step in a project file, so each result can be
 reproduced and traced to its data (:doc:`user_guide/workflows`):
@@ -41,7 +60,7 @@ reproduced and traced to its data (:doc:`user_guide/workflows`):
    scan = project.add_dataset("scan.eiff", dark="dark.eiff", white="white.eiff")
    project.add_target("API content", unit="% w/w")
    scan.add_roi("tablet 1", frames=(0, 4), rows=(0, 9), values={"API content": 1.0})
-   # ... more ROIs
+   # ... more ROIs with values
    model = project.fit("API content", recipe=PreprocessingRecipe(snv=True),
                        n_components="auto")
    prediction = model.predict("new_scan.eiff")
@@ -74,6 +93,7 @@ scikit-learn estimators:
 
    user_guide/installation
    user_guide/workflows
+   user_guide/coming_from_simca
    user_guide/regulatory
    glossary
 
@@ -90,6 +110,8 @@ scikit-learn estimators:
    user_guide/model_plots
    user_guide/visualization
    user_guide/viewer
+   user_guide/method
+   user_guide/own_program
    user_guide/logging
 
 .. toctree::
@@ -97,6 +119,8 @@ scikit-learn estimators:
    :caption: API Reference
 
    api/workflow
+   api/errors
+   api/method
    api/io
    api/preprocessing
    api/models

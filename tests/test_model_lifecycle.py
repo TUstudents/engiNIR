@@ -43,7 +43,7 @@ def test_a_model_is_renamed_and_an_empty_or_taken_name_is_refused(tray):
     first = project.fit("API", n_components=2, cv=3)
     second = project.fit("API", n_components=3, cv=3)
     first.rename("  Tablets v2  ")
-    assert Project.open(project.path).model(model_run_id=first.record.model_run_id).name \
+    assert Project.open(project.path).model(model_id=first.record.model_id).name \
         == "Tablets v2"
     before = _digest(project.path)
     for name in ("", "   ", "Tablets v2"):
@@ -64,7 +64,7 @@ def test_a_dataset_without_rois_is_removed_and_its_file_can_be_added_again(tray,
     corrections = {cid for cid, c in project.workspace.reference_corrections.items()
                    if c.dataset_id == dataset.record.dataset_id}
     assert corrections
-    project.remove_dataset(dataset.record.dataset_id)
+    project.remove_dataset(dataset)
 
     reopened = Project.open(project.path)
     assert dataset.record.dataset_id not in reopened.workspace.datasets
@@ -79,13 +79,13 @@ def test_a_dataset_something_refers_to_is_not_removed_and_nothing_is_written(tmp
     scan = project.dataset(tmp_path / "scan.h5")
     before = _digest(project.path)
     with pytest.raises(ValueError, match="its ROIs s0, s1"):
-        project.remove_dataset(scan.record.dataset_id)
+        project.remove_dataset(scan)
     for name in [f"s{i}" for i in range(6)]:
-        project.remove_roi(project.roi(name).roi_id)
+        project.remove_roi(name, reason="not needed")
     stored = _digest(project.path)
     with pytest.raises(ValueError, match=r"calibration set\(s\) .*stored prediction\(s\) "
                                          r"stored-prediction"):
-        project.remove_dataset(scan.record.dataset_id)
+        project.remove_dataset(scan)
     assert before != stored and _digest(project.path) == stored, "a refusal writes nothing"
 
 
@@ -96,18 +96,20 @@ def test_retiring_removes_only_the_per_pixel_diagnostics_and_stops_predicting(tr
     project, _scan, path = tray
     retired = project.fit("API", n_components=2, cv=3)
     active = project.fit("API", n_components=3, cv=3)
-    runs = {model.record.model_run_id: model for model in (retired, active)}
+    runs = {model.record.model_id: model for model in (retired, active)}
     before = _contents(project.path)
     retired.retire("superseded")
 
     after = _contents(project.path)
-    rid, aid = retired.record.model_run_id, active.record.model_run_id
-    per_pixel = {f"model_runs/{rid}/artifact_refs/diagnostics/{name}{suffix}"
+    rid, aid = retired.record.model_id, active.record.model_id
+    per_pixel = {f"models/{rid}/artifact_refs/diagnostics/{name}{suffix}"
                  for name in ("x_scores_", "t2", "dmodx") for suffix in ("", "@attrs")}
     assert per_pixel <= set(before) and not per_pixel & set(after)
     changed = {key for key in set(before) | set(after) if before.get(key) != after.get(key)}
-    assert changed == per_pixel | {f"model_runs/{rid}@attrs", "project_meta@attrs"}, changed
-    assert not any(key.startswith(f"model_runs/{aid}") and before[key] != after.get(key)
+    assert changed == per_pixel | {f"models/{rid}@attrs", "project_meta@attrs",
+                                   "audit_trail@attrs", "audit_trail/entries",
+                                   "audit_trail/hashes"}, changed
+    assert not any(key.startswith(f"models/{aid}") and before[key] != after.get(key)
                    for key in before), "the other model is unchanged"
 
     reopened = Project.open(project.path)
@@ -120,7 +122,7 @@ def test_retiring_removes_only_the_per_pixel_diagnostics_and_stops_predicting(tr
         with pytest.raises(ValueError, match="is retired"):
             action()
     with pytest.raises(ValueError, match="already retired"):
-        model.retire()
+        model.retire("again")
     refit = model.refit()
     assert not refit.retired and "t2" in refit.diagnostics
     assert refit.metrics["rmsecv"] == pytest.approx(runs[rid].metrics["rmsecv"], rel=1e-9)
@@ -132,7 +134,7 @@ def test_retiring_removes_only_the_per_pixel_diagnostics_and_stops_predicting(tr
 def test_compacting_shrinks_the_file_and_keeps_every_stored_value(tmp_path):
     path = every_stored_object_project(tmp_path)
     project = Project.open(path)
-    next(iter(project.models.values())).retire()
+    next(iter(project.models.values())).retire("old")
     kept = _contents(path)
     before, after = project.compact()
     assert after < before

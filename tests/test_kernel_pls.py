@@ -5,9 +5,10 @@ from __future__ import annotations
 import numpy as np
 import pytest
 from enginir import PreprocessingRecipe
-from enginir.modeling import fit_model_run
+from enginir.modeling import fit_model
 from enginir.models import PCR, PLSRegression
-from enginir.models._gram import GramStats, blas_thread_count, gram_condition
+from enginir.models._gram import GramStats, blas_thread_count
+from tests._reference_models import sklearn_pcr, sklearn_pls
 from tests._scans import kernel_project as _project
 
 
@@ -25,24 +26,27 @@ _CV_KEYS = {"rmsecv", "r2", "rpd", "rpiq", "pixel_rmsecv", "pixel_r2", "pixel_rp
 _CV_CURVE = {"rmsecv", "press", "rmsecv_se", "q2", "q2_cum", "r2y_cum", "r2y_cum_roi", "rmsee_roi"}
 
 
-def _both(project, *, model="PLS", recipe=None, n_components=3, fit_spec=None, reference=None):
-    """The run on statistics and the pipeline run (``reference``) of the same request."""
+def _both(project, monkeypatch, *, model="PLS", recipe=None, n_components=3, fit_spec=None):
+    """The run on statistics, and the run of the same request with every fold fitted on its
+    rows: the pipeline, scikit-learn's folds and per-pixel predictions."""
+    from enginir.modeling import _gram_fit
+
     first = project.fit("API", model=model, recipe=recipe or PreprocessingRecipe(snv=True),
                         n_components=n_components, fit_spec=fit_spec)
     ws = project.workspace
-    results = []
-    for algorithm in (None, reference or ("nipals" if model == "PLS" else "svd")):
-        hyperparameters: dict = {"n_components": n_components}
-        if algorithm is not None:
-            hyperparameters["algorithm"] = algorithm
-        results.append(fit_model_run(
-            project_path=project.path, sample_set=ws.sample_sets[first.record.sample_set_id],
+
+    def run():
+        return fit_model(
+            project_path=project.path, calibration_set=ws.calibration_sets[first.record.calibration_set_id],
             datasets=ws.datasets, reference_corrections=ws.reference_corrections, rois=ws.rois,
             target_assignments=ws.target_assignments, recipes=ws.recipes,
-            signal_domains=ws.signal_domains, signal_domain_id=first.record.signal_domain_id,
-            model_type=model, hyperparameters=hyperparameters,
-            fit_spec=first.record.fit_specification.to_dict()))
-    return results
+            input_contracts=ws.input_contracts, input_contract_id=first.record.input_contract_id,
+            model_type=model, hyperparameters={"n_components": n_components},
+            fit_spec=first.record.fit_specification.to_dict())
+
+    ours = run()
+    monkeypatch.setattr(_gram_fit, "fits_on_statistics", lambda _recipe: False)
+    return ours, run()
 
 
 def _rel(a, b) -> float:
@@ -69,7 +73,7 @@ def _assert_equal_mapping(ours, reference, where, tolerance) -> None:
 
 
 def _assert_equal_runs(ours, reference, *, model_tol, cv_tol):
-    a, b = ours.model_run, reference.model_run
+    a, b = ours.model_record, reference.model_record
     assert a.hyperparameters["n_components"] == b.hyperparameters["n_components"]
     assert a.cv_spec["type"] == b.cv_spec["type"] and a.cv_spec["n_splits"] == b.cv_spec["n_splits"]
     assert a.cv_spec["warnings"] == b.cv_spec["warnings"]
@@ -106,33 +110,35 @@ def _assert_equal_runs(ours, reference, *, model_tol, cv_tol):
      PreprocessingRecipe(), 3),
 ], ids=["snv", "raw", "logo-subsample-auto", "group-kfold", "group-by-target",
         "exclusion", "exclusion-dmodx2-2-rounds"])
-def test_pls_on_statistics_equals_the_pipeline(tmp_path, fit_spec, recipe, n_components):
-    ours, reference = _both(_project(tmp_path), recipe=recipe, n_components=n_components,
-                            fit_spec=fit_spec)
-    assert ours.model_run.hyperparameters["algorithm"] == "kernel"
+def test_pls_on_statistics_equals_the_pipeline(tmp_path, monkeypatch, fit_spec, recipe,
+                                               n_components):
+    ours, reference = _both(_project(tmp_path), monkeypatch, recipe=recipe,
+                            n_components=n_components, fit_spec=fit_spec)
+    assert ours.model_record.hyperparameters["algorithm"] == "kernel"
     _assert_equal_runs(ours, reference, model_tol=1e-8, cv_tol=1e-5)
     if fit_spec and "exclusion" in fit_spec:
-        assert ours.model_run.metrics["n_excluded_pixels"] >= 1
+        assert ours.model_record.metrics["n_excluded_pixels"] >= 1
 
 
 @pytest.mark.parametrize("fit_spec", [None, {"exclusion": {"method": "dmodx"}}])
-def test_pcr_on_statistics_equals_the_svd_pipeline(tmp_path, fit_spec):
-    ours, reference = _both(_project(tmp_path), model="PCR", n_components=4, fit_spec=fit_spec)
-    assert ours.model_run.hyperparameters["algorithm"] == "gram"
-    assert reference.model_run.hyperparameters["algorithm"] == "svd"
+def test_pcr_on_statistics_equals_the_pipeline(tmp_path, monkeypatch, fit_spec):
+    ours, reference = _both(_project(tmp_path), monkeypatch, model="PCR", n_components=4,
+                            fit_spec=fit_spec)
+    assert ours.model_record.hyperparameters["algorithm"] == "gram"
     _assert_equal_runs(ours, reference, model_tol=1e-4, cv_tol=1e-4)
 
 
-@pytest.mark.parametrize(("limit", "stored"), [(0.0, "gram"), (2.0, "svd")])
-def test_a_pcr_run_stores_the_algorithm_its_guard_chose(tmp_path, monkeypatch, limit, stored):
-    """PCR's "auto" is decided once for the run on the whole set; never stored as "auto"."""
-    from enginir.modeling import _service
+def test_pcr_ends_its_curve_where_the_spectra_support_no_more_components(tmp_path, monkeypatch):
+    from enginir.models import _gram
 
-    monkeypatch.setattr(_service, "GRAM_CONDITION_LIMIT", limit)
-    model = _project(tmp_path).fit("API", model="PCR", recipe=PreprocessingRecipe(snv=True),
-                                   n_components=3)
-    assert model.record.hyperparameters["algorithm"] == stored
-    assert model.refit().record.hyperparameters["algorithm"] == stored
+    project = _project(tmp_path)
+    monkeypatch.setattr(_gram, "GRAM_CONDITION_LIMIT", 0.3)
+    recipe = PreprocessingRecipe(snv=True)
+    with pytest.raises(ValueError, match=r"support (\d) principal component\(s\), not 8") as error:
+        project.fit("API", model="PCR", recipe=recipe, n_components=8)
+    supported = int(str(error.value).split("support ")[1][0])
+    model = project.fit("API", model="PCR", recipe=recipe, n_components="auto")
+    assert len(model.component_curve["rmsecv"]) == supported
 
 
 # -- The kernel engine -----------------
@@ -160,8 +166,7 @@ def test_kernel_pls2_is_the_ikpls_oracle(x_scaling):
     ours = PLSRegression(n_components=5, x_scaling=x_scaling, y_scaling="center").fit(X, Y)
     oracle = PLS(algorithm=2, scale_X=x_scaling == "uv", scale_Y=False, ddof=1).fit(X, Y, A=5)
     assert _rel(ours.predict(X), oracle.predict(X, n_components=5)) < 1e-9
-    nipals = PLSRegression(n_components=5, x_scaling=x_scaling, y_scaling="center",
-                           algorithm="nipals", tol=1e-12, max_iter=5000).fit(X, Y)
+    nipals = sklearn_pls(X, Y, 5, x_scaling=x_scaling, y_scaling="center")
     assert _rel(ours.coef_, nipals.coef_) < 1e-5
 
 
@@ -229,7 +234,7 @@ def test_raw_counts_with_an_offset_keep_their_precision():
     the shift, Σx² − n·x̄² loses about eight digits (fault-injected).
     """
     X, y = _spectra(200_000, 20, offset=30_000.0, dtype=np.float32, seed=11)
-    reference = PLSRegression(n_components=5, algorithm="nipals").fit(X.astype(np.float64), y)
+    reference = sklearn_pls(X, y, 5)
     kernel = PLSRegression(n_components=5).fit(X, y)
     assert _rel(kernel.coef_, reference.coef_) < 1e-8
 
@@ -240,27 +245,26 @@ def test_raw_counts_with_an_offset_keep_their_precision():
 def test_gram_pcr_is_the_full_svd(n, k, offset, dtype, x_scaling):
     """Against the SVD of the same rows in float64 (scikit-learn's PCA keeps float32 input)."""
     X, y = _spectra(n, k, offset=offset, dtype=dtype, seed=2)
-    gram = PCR(n_components=8, x_scaling=x_scaling, algorithm="gram").fit(X, y)
-    svd = PCR(n_components=8, x_scaling=x_scaling, algorithm="svd").fit(X.astype(np.float64), y)
-    assert gram.algorithm_ == "gram" and svd.algorithm_ == "svd"
+    gram = PCR(n_components=8, x_scaling=x_scaling).fit(X, y)
+    svd = sklearn_pcr(X, y, 8, x_scaling=x_scaling)
     for name in ("coef_", "intercept_", "scores_", "explained_variance_ratio_"):
         assert _rel(getattr(gram, name), getattr(svd, name)) < 1e-8, name
-    cosines = np.sum(gram.pca_.components_ * svd.pca_.components_, axis=1)
+    cosines = np.sum(gram.pca_.components_ * svd.components_, axis=1)
     assert np.all(cosines > 0), "signs as scikit-learn's PCA"
     assert np.degrees(np.arccos(np.clip(cosines, -1, 1))).max() < 1e-4
     X64 = X.astype(np.float64)  # predictions work in the dtype of their input
-    assert _rel(gram.predict_components(X64), svd.predict_components(X64)) < 1e-8
+    assert _rel(gram.predict_components(X64), svd.by_components) < 1e-8
 
 
-def test_pcr_auto_uses_the_svd_beyond_the_conditioning_limit():
-    """Near the rank limit (e.g. after SNV) the Gram eigenvalues lose precision: the guard."""
+def test_pcr_refuses_components_below_the_precision_of_its_cross_products():
+    """Near the rank limit (e.g. after SNV) the eigenvalues of XᵀX lose precision."""
     rng = np.random.default_rng(9)
     X = rng.standard_normal((500, 3)) @ rng.standard_normal((3, 40))   # rank 3
     X += 1e-9 * rng.standard_normal(X.shape)                          # tiny noise beyond it
     y = X[:, 0]
-    assert gram_condition(GramStats.from_rows(X, y).moments(), 6, "center") < 1e-6
-    assert PCR(n_components=6).fit(X, y).algorithm_ == "svd"
-    assert PCR(n_components=3).fit(X, y).algorithm_ == "gram"
+    with pytest.raises(ValueError, match="support 3 principal"):
+        PCR(n_components=6).fit(X, y)
+    assert PCR(n_components=None).fit(X, y).loadings_.shape == (40, 3)
 
 
 def test_the_engine_caps_its_blas_threads(monkeypatch):
@@ -275,9 +279,9 @@ def test_the_engine_caps_its_blas_threads(monkeypatch):
 def test_an_unknown_algorithm_is_refused():
     X, y = _spectra(100, 10)
     with pytest.raises(ValueError, match="algorithm"):
-        PLSRegression(algorithm="svd").fit(X, y)
+        PLSRegression(algorithm="nipals").fit(X, y)
     with pytest.raises(ValueError, match="algorithm"):
-        PCR(algorithm="kernel").fit(X, y)
+        PCR(algorithm="svd").fit(X, y)
 
 
 
@@ -302,10 +306,10 @@ def test_kernel_pls_keeps_the_components_nipals_finds_once_y_is_fitted(snv):
     if snv:
         X = SNV().fit_transform(X)
     kernel = PLSRegression(n_components=38).fit(X, y)
-    nipals = PLSRegression(n_components=38, algorithm="nipals").fit(X, y)
+    nipals = sklearn_pls(X, y, 38)
     variances = np.var(kernel.transform(X), axis=0, ddof=1)
     assert np.all(variances > 1e-10), "every component keeps X variance (the T² limit)"
-    assert _rel(kernel.predict_components(X), nipals.predict_components(X)) < 1e-6
+    assert _rel(kernel.predict_components(X), nipals.by_components) < 1e-6
 
 
 def test_kernel_pls_stops_where_the_x_residual_is_exhausted():

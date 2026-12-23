@@ -31,7 +31,7 @@ def fitted(request, tmp_path_factory):
     scan = project.add_dataset(path)
     for index, value in enumerate(api):
         scan.add_roi(f"T{index}", frames=(4 * index, 4 * index + 3), rows=(0, 5),
-                     values={"API": value}, job="prediction" if index == 8 else "calibration")
+                     values={"API": value}, role="prediction" if index == 8 else "calibration")
     model = project.fit("API", model=request.param, n_components=2,
                         recipe=PreprocessingRecipe(snv=True, bands_exclude=((1100.0, 1110.0),)))
     return model, path
@@ -39,7 +39,7 @@ def fitted(request, tmp_path_factory):
 
 def test_the_bands_add_up_to_the_figures_of_the_model(fitted):
     model, _path = fitted
-    explanation = model.explain_rois(model.project.roi("T8"), model.project.roi("T1"))
+    explanation = model.explain_roi(model.project.roi("T8"), model.project.roi("T1"))
     for component in (1, 2):
         score = explanation.contribution("score", component)
         signs = np.sign(explanation.projection.rotations[:, component - 1])
@@ -50,7 +50,7 @@ def test_the_bands_add_up_to_the_figures_of_the_model(fitted):
     assert np.sum(prediction.values) * np.linalg.norm(explanation.coefficients) == pytest.approx(
         prediction.amount - prediction.compared_amount, rel=1e-6)
     assert prediction.wavelengths.shape == prediction.values.shape == (29,), "one band left out"
-    average = model.explain_rois(model.project.roi("T8"), dmodx=False)
+    average = model.explain_roi(model.project.roi("T8"), dmodx=False)
     np.testing.assert_allclose(average.compared, 0)
     with pytest.raises(ValueError, match="no component 3"):
         model.contributions("T8", component=3)
@@ -58,11 +58,11 @@ def test_the_bands_add_up_to_the_figures_of_the_model(fitted):
 
 def test_the_explained_share_of_each_band_is_that_of_the_calibration_spectra(fitted):
     model, _path = fitted
-    explanation = model.explain_rois(model.project.roi("T8"))
+    explanation = model.explain_roi(model.project.roi("T8"))
     rows = []
     ws = model.project.workspace
-    for pixels in model._model_pixels([ws.rois[i] for i in ws.sample_sets[
-            model.record.sample_set_id].roi_ids], {}):
+    for pixels in model._model_pixels([ws.rois[i] for i in ws.calibration_sets[
+            model.record.calibration_set_id].roi_ids], {}):
         rows.append(pixels.X)
     z = np.concatenate(rows).astype(float)
     z -= z.mean(axis=0)
@@ -149,9 +149,9 @@ def test_a_comparison_says_what_the_models_do_not_share(fitted):
     model, _path = fitted
     project = model.project
     logo = project.fit("API", n_components=1, cv="logo")
-    project.set_job("T0", "prediction")
+    project.set_role("T0", "prediction")
     fewer = project.fit("API", n_components=1)
-    project.set_job("T0", "calibration")
+    project.set_role("T0", "calibration")
     try:
         comparison = project.compare_models([model, logo, fewer])
         assert [len(m.roi_ids) for m in comparison.models] == [8, 8, 7]
@@ -165,4 +165,4 @@ def test_a_comparison_says_what_the_models_do_not_share(fitted):
             project.compare_models([model, model])
     finally:
         for extra in (logo, fewer):
-            extra.retire()
+            extra.retire("only for this test")

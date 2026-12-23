@@ -8,8 +8,7 @@ Outlier diagnostics
     :func:`leverage_outliers`, :func:`hotelling_t2`, :func:`spectral_outliers`
 Figures of merit
     :func:`rmsec`, :func:`rmsecv`, :func:`rmsep`, :func:`bias`, :func:`sep`,
-    :func:`r2_score`, :func:`rpd`, :func:`rpiq` and :func:`metrics_report`;
-    definitions in :mod:`enginir.validation.metrics`.
+    :func:`r2_score`, :func:`rpd`, :func:`rpiq` and :func:`metrics_report`
 """
 
 from .cross_val import (

@@ -27,6 +27,7 @@ import h5py
 import numpy as np
 
 from enginir._checks import check_integer, log_and_raise
+from enginir.errors import MissingFileError, NotFoundError
 from enginir._logging import get_logger
 
 from ._blocks import read_rows
@@ -177,7 +178,7 @@ def save_hdf5(
         log_and_raise("wavelengths must have shape ({},) to match X of shape {}, got {}",
                       X.shape[-1], X.shape, wavelengths.shape)
     if not Path(path).expanduser().resolve().parent.is_dir():
-        log_and_raise("Output directory of {} does not exist", path, error=FileNotFoundError)
+        log_and_raise("Output directory of {} does not exist", path, error=MissingFileError)
     target = Path(path)
     temporary = target.with_name(f".{target.name}.{uuid.uuid4().hex}.tmp")
     try:
@@ -247,7 +248,7 @@ def _spectral_dataset(f: h5py.File, path: Path, spectra_key: str) -> tuple[h5py.
     elif spectra_key == "spectra" and isinstance(f.get("data"), h5py.Dataset):
         key, schema = "data", _SCHEMA_KESTRELEYE
     else:
-        log_and_raise("{} has no dataset '{}'", path, spectra_key, error=KeyError, depth=2)
+        log_and_raise("{} has no dataset '{}'", path, spectra_key, error=NotFoundError, depth=2)
     dataset = f[key]
     if not isinstance(dataset, h5py.Dataset) or dataset.ndim < 2:
         log_and_raise("'{}' in {} is not a 2-D or 3-D dataset", key, path, depth=2)

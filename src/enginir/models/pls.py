@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import numpy as np
 from sklearn.base import RegressorMixin
-from sklearn.cross_decomposition import PLSRegression as _SklearnPLSRegression
 from sklearn.utils.validation import check_is_fitted
 
 from enginir._checks import as_float_matrix, check_n_features, log_and_raise
@@ -15,15 +14,13 @@ from ._common import (
     _EPS,
     as_target_array,
     check_n_components,
-    max_components,
     max_components_of,
     resolve_scalings,
-    scaling_statistics,
 )
 from ._gram import CHUNK_ROWS, GramStats, PLSFactors, blas_threads, kernel_pls
 
-#: The algorithms of :class:`PLSRegression` (sample-set-model-run contract §7).
-PLS_ALGORITHMS = ("kernel", "nipals")
+#: The algorithms of :class:`PLSRegression` (calibration-set-model contract §7).
+PLS_ALGORITHMS = ("kernel",)
 
 logger = get_logger(__name__)
 
@@ -31,10 +28,8 @@ logger = get_logger(__name__)
 class PLSRegression(RegressorMixin, EnginirEstimator):
     """Partial Least Squares regression for one (PLS1) or several (PLS2) targets.
 
-    The model is fitted by improved kernel PLS on XᵀX (``algorithm="kernel"``,
-    Dayal and MacGregor 1997) or by the NIPALS algorithm of
-    :class:`sklearn.cross_decomposition.PLSRegression` (``"nipals"``); both
-    give the same model to floating-point precision. The results follow
+    The model is fitted by improved kernel PLS on XᵀX (Dayal and MacGregor 1997), which
+    gives the model of the NIPALS algorithm to floating-point precision. The results follow
     chemometric conventions: regression coefficients ``B`` with one row per
     wavelength, an intercept in raw data units, and VIP scores.
 
@@ -47,17 +42,12 @@ class PLSRegression(RegressorMixin, EnginirEstimator):
         Scaling of X and of Y: ``"center"`` (mean-centered), ``"uv"`` (also
         divided by the standard deviation, N - 1) or ``"pareto"`` (divided by
         its square root). Defaults ``x_scaling="center"``, ``y_scaling="uv"``,
-        as for model runs (sample-set-model-run contract §7). For one target,
+        as for models (calibration-set-model contract §7). For one target,
         the Y scaling does not change the predictions or the coefficients in
         raw units.
-    max_iter:
-        Maximum number of NIPALS iterations per component (only used for
-        PLS2). Default ``500``.
-    tol:
-        NIPALS convergence tolerance (only used for PLS2). Default ``1e-6``.
     algorithm:
-        ``"kernel"`` (default) or ``"nipals"`` (kept until 2.0). The kernel
-        fit builds XᵀX in one chunked pass (float64 sums of float32 rows) and
+        ``"kernel"``, the only one (engiNIR 1 also had ``"nipals"``). The fit
+        builds XᵀX in one chunked pass (float64 sums of float32 rows) and
         makes no full copy of X.
 
     Attributes
@@ -110,15 +100,11 @@ class PLSRegression(RegressorMixin, EnginirEstimator):
     def __init__(
         self,
         n_components: int = 6,
-        max_iter: int = 500,
-        tol: float = 1e-6,
         x_scaling: str = "center",
         y_scaling: str = "uv",
         algorithm: str = "kernel",
     ) -> None:
         self.n_components = n_components
-        self.max_iter = max_iter
-        self.tol = tol
         self.x_scaling = x_scaling
         self.y_scaling = y_scaling
         self.algorithm = algorithm
@@ -141,55 +127,9 @@ class PLSRegression(RegressorMixin, EnginirEstimator):
         """
         X = as_float_matrix(X, "X")
         y = as_target_array(y, n_samples=X.shape[0])
-        if self._algorithm() == "kernel":
-            self.fit_stats(GramStats.from_rows(X, y), single_target=y.ndim == 1)
-            self.x_scores_ = self._scores(X, np.float64)  # float64, as NIPALS stores them
-            self.y_scores_ = self._y_scores(y)
-            return self
-        n_components = check_n_components(self.n_components, "n_components",
-                                          maximum=max_components(X))
-        x_scaling, y_scaling = resolve_scalings(self.x_scaling, self.y_scaling)
-
-        # engiNIR centres and scales; scikit-learn gets the scaled data (one
-        # float64 working copy, which scikit-learn would make anyway) and only
-        # re-centres it.
-        is_pls1 = y.ndim == 1
-        x_mean, x_std = scaling_statistics(X, x_scaling)
-        y_mean, y_std = scaling_statistics(y, y_scaling)
-        X_scaled = np.asarray(X, dtype=np.float64) - x_mean
-        X_scaled /= x_std
-        y_scaled = (np.asarray(y, dtype=np.float64).reshape(y.shape[0], -1) - y_mean) / y_std
-        backend = _SklearnPLSRegression(
-            n_components=n_components,
-            scale=False,
-            max_iter=self.max_iter,
-            tol=self.tol,
-            copy=False,
-        )
-        backend.fit(X_scaled, y_scaled[:, 0] if is_pls1 else y_scaled)
-        del X_scaled
-
-        # Coefficients in raw units: y = X @ coef_ + intercept_, the model
-        # passes through the means.
-        coef = backend.coef_.T / x_std[:, np.newaxis] * y_std[np.newaxis, :]
-        intercept = y_mean - x_mean @ coef
-        self.coef_ = coef[:, 0] if is_pls1 else coef
-        self.intercept_ = float(intercept[0]) if is_pls1 else intercept
-        self.x_mean_ = x_mean + backend._x_mean * x_std
-        self.x_std_ = x_std
-        self.y_mean_ = y_mean + backend._y_mean * y_std
-        self.y_std_ = y_std
-        self.x_scaling_, self.y_scaling_ = x_scaling, y_scaling
-        self.x_weights_ = backend.x_weights_
-        self.x_loadings_ = backend.x_loadings_
-        self.y_loadings_ = backend.y_loadings_
-        self.x_scores_ = backend.x_scores_
-        self.y_scores_ = backend.y_scores_
-        self.x_rotations_ = backend.x_rotations_
-        self.x_score_ss_ = np.sum(np.asarray(backend.x_scores_) ** 2, axis=0)
-        self.n_features_in_ = X.shape[1]
-        logger.info("PLSRegression fitted (NIPALS): n_components={}, X={}, y={}", n_components,
-                    X.shape, y.shape)
+        self.fit_stats(GramStats.from_rows(X, y), single_target=y.ndim == 1)
+        self.x_scores_ = self._scores(X, np.float64)  # float64, as NIPALS stores them
+        self.y_scores_ = self._y_scores(y)
         return self
 
     def _algorithm(self) -> str:
@@ -208,7 +148,11 @@ class PLSRegression(RegressorMixin, EnginirEstimator):
         a candidate of the band proposal). The calibration scores are not computed
         (no rows are seen): ``x_scores_`` and ``y_scores_`` are not set,
         ``x_score_ss_`` is.
+
+        ``stats`` are the sums over the calibration rows. ``single_target`` gives ``coef_`` as a vector
+        (default: when there is one target).
         """
+        self._algorithm()
         moments = stats.moments(blocks, columns)
         maximum = max_components_of(moments.n, int(moments.x_mean.shape[0]))
         n_components = check_n_components(self.n_components, "n_components", maximum=maximum)

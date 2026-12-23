@@ -124,9 +124,9 @@ def test_a_read_inside_the_threads_own_write_uses_hdf5s_open_file(tmp_path, monk
     real = _block_cache.BlockCacheFile
 
     class Recorded(real):
-        def __init__(self, path):
-            opened.append(str(path))
-            super().__init__(path)
+        def __init__(self, file):
+            opened.append(file.name)
+            super().__init__(file)
 
     monkeypatch.setattr(_block_cache, "BlockCacheFile", Recorded)
     with store._open_project(project.path, writable=True):

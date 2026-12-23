@@ -59,17 +59,17 @@ from .._workflow import (
     read_frames,
     read_header,
     reference_frame_warnings,
-    reference_source,
     row_means,
 )
 from ..io import BINNING_FACTORS, file_format, load_spectra
-from ..io import is_band_numbers, user_table_folder, wavelength_tables
+from ..io import project_axis, user_table_folder, wavelength_tables
 from ..project import DatasetRecord, ReferenceCorrection, TargetDefinition
+from ..project._data_paths import find_linked_file
 from ._preferences import load as load_preferences
 from ._preferences import start_folder
 from ._table_import import RowsGroup
 from ._theme import GUIDE_COLOR, panel_colors, secondary_text_style
-from ._ui_helpers import DATA_FILE_FILTER, spectral_axis_label, style_axes, wrap_tooltip
+from ._ui_helpers import DATA_FILE_FILTER, style_axes, wrap_tooltip
 
 logger = get_logger(__name__)
 
@@ -309,11 +309,13 @@ class AddDataFileDialog(QDialog):
         flips: tuple[bool, bool] | None = None,
         corrected_unit: str | None = None,
         replacing: ReferenceCorrection | None = None,
+        project_path: str = "",
         targets: Sequence[TargetDefinition] | None = None,
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle("Add dataset" if replacing is None else "Reference correction")
         self._path = os.path.abspath(path)
+        self._project_path = project_path
         self._header = header
         n_frames, height, n_bands = (int(n) for n in header.cube_shape)
         self._already_corrected = np.dtype(header.X.dtype).kind == "f"
@@ -516,9 +518,10 @@ class AddDataFileDialog(QDialog):
             self.set_choice(REFERENCES)
             for widget, source in ((self._dark, correction.dark_ref_source),
                                    (self._white, correction.white_ref_source)):
-                file, frames = reference_source(source)
-                if file is None or not os.path.isfile(file):
+                file = None if source is None else find_linked_file(self._project_path, source)
+                if source is None or file is None:
                     continue
+                frames = source.frames
                 if frames is not None and os.path.samefile(file, self._path):
                     widget.use_frames(*frames)
                 else:
@@ -684,7 +687,7 @@ class AddDataFileDialog(QDialog):
                 ok = False
         elif choice == RAW:
             lines.append("Raw counts; ROIs keep no reference spectra.")
-        ax.set_xlabel(spectral_axis_label(self._header.wavelengths)[0], color=colors["fg"],
+        ax.set_xlabel(project_axis(self._header.wavelengths, self._header.meta).label, color=colors["fg"],
                       fontsize=8)
         ax.set_ylabel("Values" if self._already_corrected else "Counts", color=colors["fg"],
                       fontsize=8)
@@ -734,7 +737,7 @@ class AddDataFileDialog(QDialog):
         The only table of that band count is preselected;
         ``None`` for a file with its own wavelengths.
         """
-        if header.meta.get("x_units") != "band_index" and not is_band_numbers(header.wavelengths):
+        if project_axis(header.wavelengths, header.meta).unit != "band_index":
             return None
         combo = QComboBox()
         combo.addItem("Band numbers (the file has no wavelengths)", None)
@@ -807,7 +810,7 @@ class SetWavelengthsDialog(QDialog):
         self.setWindowTitle("Set wavelengths")
         self.choice: tuple[str, tuple[str, ...]] | None = None
         self._datasets = {dataset_id: ref for dataset_id, ref in datasets.items()
-                          if is_band_numbers(ref.wavelengths)}
+                          if ref.wavelength_unit == "band_index"}
         layout = QVBoxLayout(self)
         intro = QLabel("These datasets have band numbers: their files store no wavelengths. "
                        "A wavelength table gives them and their ROIs wavelengths in nm. Models "

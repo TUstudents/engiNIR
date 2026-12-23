@@ -336,6 +336,12 @@ def _main(argv: list[str] | None = None) -> int:
 
         def _on_project_selected(path: str) -> None:
             nonlocal selected_at
+            from ._convert import current_project
+
+            current = current_project(None, path)
+            if current is None:
+                return
+            path = current
             selected_at = time.perf_counter()
             logger.debug("Project selected from welcome screen: {}", path)
             logger.debug(

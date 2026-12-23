@@ -5,7 +5,7 @@ All preprocessing classes follow the scikit-learn transformer API
 (``fit`` / ``transform`` / ``fit_transform``) and can be composed in a
 ``sklearn.pipeline.Pipeline``.
 
-For sample-wise transforms (SNV, SavitzkyGolay, AsLSBaseline, Detrend, Smoother) the
+For transforms that treat each spectrum on its own (SNV, SavitzkyGolay, AsLSBaseline, Detrend, Smoother) the
 ``fit`` step is a no-op: the same transform is applied to any new data
 without re-fitting.  MSC and EMSC store a reference spectrum during ``fit``
 and use it during ``transform``.
@@ -219,8 +219,7 @@ PreprocessingRecipe
 
 :class:`~enginir.preprocessing.PreprocessingRecipe` captures the full
 preprocessing configuration as a serializable value object. In a project it
-is persisted under ``/recipes/{recipe_id}`` and referenced by calibration sets and
-prediction runs, so model fitting and prediction replay exactly the same
+is persisted under ``/recipes/{recipe_id}`` and referenced by calibration sets, so model fitting and prediction replay exactly the same
 steps; ROI provenance only keeps a human-readable summary
 (:meth:`~enginir.preprocessing.PreprocessingRecipe.describe`). It can also be
 used standalone to save and restore pipeline settings:
@@ -235,15 +234,12 @@ used standalone to save and restore pipeline settings:
        snv=True,
    )
 
-   # Serialise to a plain dict (suitable for JSON / HDF5 storage)
+   # As a plain dict, for JSON or HDF5
    d = recipe.to_dict()
-   # {"filter": "sg_d1", "sg_window": 11, "sg_polyorder": 2,
-   #  "snv": True, "msc": False, "emsc": False,
-   #  "detrend": False, "detrend_order": 1, "sg_edges": "drop"}
+   # {"filter": "sg_d1", "sg_window": 11, "sg_polyorder": 2, "snv": True, ...}
 
-   # Round-trip from dict (unknown keys are logged and discarded)
-   recipe2 = PreprocessingRecipe.from_dict(d)
-   assert recipe == recipe2
+   # And back (unknown keys are logged and discarded)
+   assert PreprocessingRecipe.from_dict(d) == recipe
 
 The viewer exposes ``ViewerState.recipe`` (read current settings) and
 ``ViewerState.apply_recipe(recipe)`` (restore settings atomically).
@@ -253,10 +249,9 @@ integer greater than or equal to 3, ``sg_polyorder`` must be at least 1 and
 less than ``sg_window``, and ``detrend_order`` must be non-negative.
 ``build_steps`` rejects a ``sg_window`` longer than the spectrum instead of
 shrinking it, so the filter that runs is always the one the recipe states.
-Persisted project recipes contain the eight fields ``filter`` to
-``detrend_order``. Missing fields are rejected rather than reconstructed
-from Python defaults; unknown fields are logged and discarded. The recipe id
-is supplied by its ``/recipes/{recipe_id}`` project path.
+A stored recipe must have the eight fields ``filter`` to ``detrend_order``: a
+missing one is refused, not replaced by a default. Its id comes from its
+content, so equal recipes are stored once.
 
 Steps are applied in a fixed order: AsLS, Savitzky-Golay, SNV, MSC, EMSC,
 Detrend, band selection. Three groups of fields are written only when they
@@ -270,7 +265,7 @@ change what the recipe does, so recipes stored before keep their ids:
   the model's coefficients and loadings and its stored wavelengths use the
   shorter axis (:meth:`~enginir.preprocessing.PreprocessingRecipe.output_wavelengths`);
   the scans to predict keep all their bands.
-- ``bands_keep`` and ``bands_exclude`` (engiNIR 1.4) select bands as the
+- ``bands_keep`` and ``bands_exclude``, with ``bands_unit``, select bands as the
   last step, so the model sees only the chosen bands while normalization
   sees the whole spectrum; see :doc:`band_selection`.
 - ``asls=True`` with ``asls_lambda``, ``asls_p`` and ``asls_iterations``
@@ -282,9 +277,6 @@ change what the recipe does, so recipes stored before keep their ids:
                                 filter="sg_d1", sg_window=15, snv=True)
    recipe.output_wavelengths(wl)      # wl without its first and last 7 bands
    project.fit("API", recipe=recipe, n_components=3)
-
-Projects with these fields need this version of engiNIR or later: an older
-version would discard them and replay a different recipe.
 
 Pipeline example
 ----------------

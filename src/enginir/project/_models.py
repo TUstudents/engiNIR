@@ -22,6 +22,7 @@ from typing import Any
 
 import numpy as np
 
+from enginir._axis import AXIS_UNITS, SpectralAxis, is_band_numbers
 from enginir._checks import check_choice, check_integer, check_real, log_and_raise
 from enginir._levels import BINNING_FACTORS
 from enginir._logging import get_logger
@@ -32,9 +33,12 @@ logger = get_logger(__name__)
 
 SIGNAL_UNITS = ("DN", "Reflectance", "Absorbance")
 CORRECTION_MODES = ("raw_dn", "dark_white_reference", "already_corrected")
-MODEL_TYPES = ("PLS", "PCR")
-#: The only allowed value of each modeling-semantics field of a :class:`SampleSet`.
-SAMPLE_SET_SEMANTICS = {
+MODEL_TYPES = ("PLS", "PCR", "OPLS", "PCA", "PLS-DA")
+#: The model types as people read them (terminology contract).
+MODEL_TYPE_NAMES = {"PLS": "PLS", "PCR": "PCR", "OPLS": "O-PLS", "PCA": "PCA",
+                    "PLS-DA": "PLS-DA"}
+#: The only allowed value of each modeling-semantics field of a :class:`CalibrationSet`.
+CALIBRATION_SET_SEMANTICS = {
     "observation_unit": "pixel",
     "target_level": "roi",
     "grouping_unit": "roi",
@@ -157,6 +161,12 @@ def _wavelengths(value: Any, name: str, *, size: int | None = None) -> np.ndarra
     return axis
 
 
+def _axis_unit(value: Any, wavelengths: np.ndarray) -> str:
+    """The unit of a stored axis; the numbers 0, 1, ... are always band numbers."""
+    unit = check_choice(_text(value, "wavelength_unit"), "wavelength_unit", AXIS_UNITS)
+    return "band_index" if is_band_numbers(wavelengths) else unit
+
+
 def _float_array(value: Any, name: str) -> np.ndarray:
     array = np.asarray(value)
     if array.dtype.kind not in "iuf" or array.size == 0 or not np.all(np.isfinite(array)):
@@ -202,6 +212,68 @@ class SerializableModel:
 # ---------------------------------------------------------------------------
 
 
+@dataclass(frozen=True, slots=True)
+class FileLink:
+    """The file a reference was read from, and which part of it.
+
+    Attributes
+    ----------
+    path, relative_path : str
+        Its path, and its path from the project file's folder (``""``: not known).
+    first_frame, last_frame : int or None
+        The frames that were averaged, both included; ``None`` for the whole file.
+    note : str
+        What of the file, when it is neither, e.g. ``"references"`` of a data file whose
+        own references were given as arrays.
+    size_bytes, modified_at : int, str or None
+        Size and modification time (UTC, ISO 8601) when it was read; ``None`` when not known.
+    """
+
+    path: str
+    relative_path: str = ""
+    first_frame: int | None = None
+    last_frame: int | None = None
+    note: str = ""
+    size_bytes: int | None = None
+    modified_at: str | None = None
+
+    def __post_init__(self) -> None:
+        _text(self.path, "path")
+        if (self.first_frame is None) != (self.last_frame is None):
+            log_and_raise("The frames of {} need a first and a last one", self.path)
+        if self.first_frame is not None and self.last_frame is not None and not (
+                0 <= check_integer(self.first_frame, "first_frame")
+                <= check_integer(self.last_frame, "last_frame")):
+            log_and_raise("{} has no frames {}-{}", self.path, self.first_frame, self.last_frame)
+        if self.modified_at is not None:
+            _timestamp(self.modified_at, "modified_at")
+
+    @property
+    def frames(self) -> tuple[int, int] | None:
+        """``(first, last)``, or ``None`` for the whole file."""
+        return (None if self.first_frame is None or self.last_frame is None
+                else (int(self.first_frame), int(self.last_frame)))
+
+    def __str__(self) -> str:
+        part = f"{self.note} of {self.path}" if self.note else self.path
+        return part if self.frames is None else f"{part} frames {self.first_frame}-{self.last_frame}"
+
+    def to_dict(self) -> dict[str, Any]:
+        """The fields that are known."""
+        return {field.name: value for field in fields(self)
+                if (value := getattr(self, field.name)) not in (None, "")}
+
+
+def _file_link(value: Any, name: str) -> FileLink | None:
+    """A stored or given source: a :class:`FileLink`, its fields, or a path."""
+    if value is None or isinstance(value, FileLink):
+        return value
+    if isinstance(value, str):
+        return FileLink(value.strip()) if value.strip() else None
+    names = {field.name for field in fields(FileLink)}
+    return FileLink(**{key: item for key, item in _mapping(value, name).items() if key in names})
+
+
 @dataclass(slots=True, eq=False)
 class DatasetRecord(SerializableModel):
     """Reference to a hyperspectral data file used in the project.
@@ -224,7 +296,7 @@ class DatasetRecord(SerializableModel):
     n_bands : int
         Number of spectral bands, equal to ``cube_shape[2]``.
     wavelengths : numpy.ndarray of float32, shape (n_bands,)
-        Strictly monotonic wavelength axis in nm.
+        Strictly monotonic spectral axis, in ``wavelength_unit``.
     loader_metadata : dict
         Metadata reported by the loader.
     import_timestamp : str
@@ -256,6 +328,17 @@ class DatasetRecord(SerializableModel):
         Size of a pixel of the dataset along the scan (from frame to frame) and across
         it (from row to row), so that images show true proportions and mm; 0 when not
         known. Display data, a mutable label like the flips (engiNIR 1.10.1).
+    sensor_name : str
+        The camera the file is from, as the file or the user says; ``""`` when not known. A
+        mutable label, stored only when set (engiNIR 2.0).
+    wavelength_unit : str
+        The unit of ``wavelengths`` (:data:`enginir.io.AXIS_UNITS`): ``"nm"``, ``"cm-1"``,
+        ``"raman_shift"``, ``"band_index"`` or ``"unknown"``.
+    wavelength_unit_in_file : str
+        What the file itself calls it, e.g. ``"um"`` or ``"eV"``; ``""`` when it does not say.
+    source_size_bytes, source_modified_at : int, str or None
+        Size and modification time (UTC, ISO 8601) of the data file when it was added or
+        located; ``None`` when not known. Opening a file that differs gives a warning.
     """
 
     dataset_id: str
@@ -265,6 +348,7 @@ class DatasetRecord(SerializableModel):
     cube_shape: tuple[int, int, int]
     n_bands: int
     wavelengths: np.ndarray
+    wavelength_unit: str
     loader_metadata: dict[str, Any]
     import_timestamp: str
     relative_path: str = ""
@@ -276,8 +360,17 @@ class DatasetRecord(SerializableModel):
     flip_rows: bool = False
     frame_size_mm: float = 0.0
     row_size_mm: float = 0.0
+    sensor_name: str = ""
+    wavelength_unit_in_file: str = ""
+    source_size_bytes: int | None = None
+    source_modified_at: str | None = None
 
     def __post_init__(self) -> None:
+        if self.source_size_bytes is not None:
+            self.source_size_bytes = check_integer(self.source_size_bytes, "source_size_bytes",
+                                                   minimum=0)
+        if self.source_modified_at is not None:
+            self.source_modified_at = _timestamp(self.source_modified_at, "source_modified_at")
         self.dataset_id = _text(self.dataset_id, "dataset_id")
         self.binning = _binning(self.binning)
         # Display data: None (not stored) is "not flipped".
@@ -286,6 +379,7 @@ class DatasetRecord(SerializableModel):
         self.flip_rows = False if self.flip_rows is None else _flag(self.flip_rows, "flip_rows")
         self.frame_size_mm, self.row_size_mm = pixel_size(self.frame_size_mm, self.row_size_mm)
         self.source_path = _text(self.source_path, "source_path")
+        self.sensor_name = _text(self.sensor_name or "", "sensor_name", required=False)
         # Display data: None (not stored) is "not defined", an empty string.
         self.relative_path = ("" if self.relative_path is None
                               else _text(self.relative_path, "relative_path", required=False))
@@ -307,8 +401,16 @@ class DatasetRecord(SerializableModel):
             log_and_raise("cube_shape {} does not have n_bands={} bands", self.cube_shape,
                           self.n_bands)
         self.wavelengths = _wavelengths(self.wavelengths, "wavelengths", size=self.n_bands)
+        self.wavelength_unit = _axis_unit(self.wavelength_unit, self.wavelengths)
+        self.wavelength_unit_in_file = _text(self.wavelength_unit_in_file or "",
+                                             "wavelength_unit_in_file", required=False)
         self.loader_metadata = _mapping(self.loader_metadata, "loader_metadata")
         self.import_timestamp = _timestamp(self.import_timestamp, "import_timestamp")
+
+    @property
+    def axis(self) -> SpectralAxis:
+        """``wavelengths`` with their unit."""
+        return SpectralAxis(self.wavelengths, self.wavelength_unit)
 
     def to_dict(self) -> dict[str, Any]:
         """The fields; ``binning`` only when there is one, so unbinned datasets keep the
@@ -317,7 +419,7 @@ class DatasetRecord(SerializableModel):
         payload = SerializableModel.to_dict(self)
         if self.binning == 1:
             payload["binning"] = None
-        for key in ("flip_frames", "flip_rows", "frame_size_mm", "row_size_mm"):
+        for key in ("flip_frames", "flip_rows", "frame_size_mm", "row_size_mm", "sensor_name"):
             if not payload[key]:
                 payload[key] = None
         return payload
@@ -350,9 +452,9 @@ class ReferenceCorrection(SerializableModel):
         Dataset the reference correction belongs to (empty for an unbound template).
     mode : str
         One of the modes above.
-    dark_ref_source, white_ref_source : str or None
+    dark_ref_source, white_ref_source : FileLink or None
         Provenance: files the reference arrays were read from (both or
-        neither; only together with the arrays).
+        neither; only together with the arrays). A path is accepted too.
     dark_ref_data, white_ref_data : numpy.ndarray of float32 or None
         Dark and white reference spectra, ``(n_bands,)`` or one per sensor
         pixel ``(height, n_bands)``; same shape, both or neither.
@@ -367,8 +469,8 @@ class ReferenceCorrection(SerializableModel):
     reference_correction_id: str
     dataset_id: str
     mode: str
-    dark_ref_source: str | None
-    white_ref_source: str | None
+    dark_ref_source: FileLink | None
+    white_ref_source: FileLink | None
     dark_ref_data: np.ndarray | None
     white_ref_data: np.ndarray | None
     black_level: float | None
@@ -384,8 +486,8 @@ class ReferenceCorrection(SerializableModel):
         self.mode = _choice(self.mode, "mode", CORRECTION_MODES)
         self.output_signal_unit = _signal_unit(self.output_signal_unit, "output_signal_unit")
         self.created_at = _timestamp(self.created_at, "created_at")
-        self.dark_ref_source = _optional_text(self.dark_ref_source, "dark_ref_source")
-        self.white_ref_source = _optional_text(self.white_ref_source, "white_ref_source")
+        self.dark_ref_source = _file_link(self.dark_ref_source, "dark_ref_source")
+        self.white_ref_source = _file_link(self.white_ref_source, "white_ref_source")
         for name in ("dark_ref_data", "white_ref_data"):
             value = getattr(self, name)
             setattr(self, name, None if value is None else _float_array(value, name))
@@ -394,17 +496,26 @@ class ReferenceCorrection(SerializableModel):
             setattr(self, name, None if value is None else check_real(value, name))
         self._check_mode()
 
+    def to_dict(self) -> dict[str, Any]:
+        """The fields; the sources as mappings of what is known of them."""
+        payload = SerializableModel.to_dict(self)
+        for key in ("dark_ref_source", "white_ref_source"):
+            if isinstance(payload[key], FileLink):
+                payload[key] = payload[key].to_dict()
+        return payload
+
     def same_content_as(self, other: ReferenceCorrection) -> bool:
         """Whether ``other`` is the same executable reference correction of the same dataset.
 
-        Compares the dataset, mode, output unit, reference provenance, scalar
-        levels and reference arrays; ids and creation times are ignored. An
+        Compares the dataset, mode, output unit, the files and frames of the references,
+        scalar levels and reference arrays; ids and creation times are ignored. An
         explicit reference correction that matches an existing one must reuse it
         instead of creating a duplicate (dataset-reference-correction contract).
         """
-        scalars = ("dataset_id", "mode", "output_signal_unit", "dark_ref_source",
-                   "white_ref_source", "black_level", "white_level")
-        if any(getattr(self, name) != getattr(other, name) for name in scalars):
+        scalars = ("dataset_id", "mode", "output_signal_unit", "black_level", "white_level")
+        if any(getattr(self, name) != getattr(other, name) for name in scalars) or any(
+                str(getattr(self, name)) != str(getattr(other, name))
+                for name in ("dark_ref_source", "white_ref_source")):
             return False
         return all(
             (mine is None and theirs is None)
@@ -452,17 +563,17 @@ class ReferenceCorrection(SerializableModel):
 # ---------------------------------------------------------------------------
 
 
-#: What an ROI is for (roi-target contract, ``job``; terminology contract, Calibration and
-#: Prediction).
-ROI_JOBS = ("calibration", "prediction")
+#: What an ROI is for (roi-target contract, ``role``; terminology contract, Calibration,
+#: Prediction and Excluded).
+ROI_ROLES = ("calibration", "prediction", "excluded")
 
 
-def check_roi_job(value: Any) -> str:
-    """An ROI's ``job``: ``"calibration"`` or ``"prediction"``; anything else is refused."""
+def check_roi_role(value: Any) -> str:
+    """An ROI's ``role``: one of :data:`ROI_ROLES`; anything else is refused."""
     if isinstance(value, bytes):
         value = value.decode()
-    if value not in ROI_JOBS:
-        log_and_raise("An ROI's job must be one of {}, got {!r}", list(ROI_JOBS), value,
+    if value not in ROI_ROLES:
+        log_and_raise("An ROI's role must be one of {}, got {!r}", list(ROI_ROLES), value,
                       depth=2)
     return str(value)
 
@@ -496,7 +607,9 @@ class TrainingROI(SerializableModel):
     name : str
         Display name (may be changed).
     wavelengths : numpy.ndarray of float32
-        Wavelength axis of the stored spectra.
+        Spectral axis of the stored spectra, in ``wavelength_unit``.
+    wavelength_unit : str
+        The unit of ``wavelengths``, as in :class:`DatasetRecord`.
     n_pixels : int
         Number of stored pixel spectra.
     spatial_bounds : tuple of int
@@ -513,10 +626,14 @@ class TrainingROI(SerializableModel):
         Label of the physical sample the ROI was taken from (may be changed);
         ROIs with equal labels are held out together when folds are grouped
         by sample. ``None`` (default): the ROI is its own sample.
-    job : str
-        ``"calibration"`` (default) or ``"prediction"`` (may be changed): a
-        prediction ROI marks a sample to predict and never enters a
-        calibration set (roi-target contract, ``job``).
+    role : str
+        ``"calibration"`` (default), ``"prediction"`` or ``"excluded"`` (may be
+        changed): a prediction ROI marks a sample to predict, an excluded one is left
+        out of everything; neither enters a calibration set (roi-target contract,
+        ``role``).
+    excluded_reason : str or None
+        Why the ROI is excluded, ``""`` when nobody said; ``None``, and then not stored, for
+        the other roles.
     """
 
     roi_id: str
@@ -524,23 +641,31 @@ class TrainingROI(SerializableModel):
     reference_correction_id: str
     name: str
     wavelengths: np.ndarray
+    wavelength_unit: str
     n_pixels: int
     spatial_bounds: tuple[int, int, int, int]
     source_file: str
     created_at: str
     provenance: dict[str, Any]
     sample: str | None = None
-    job: str = "calibration"
+    role: str = "calibration"
+    excluded_reason: str | None = None
 
     def __post_init__(self) -> None:
         self.roi_id = _text(self.roi_id, "roi_id")
         self.sample = sample_label(self.sample)
-        self.job = check_roi_job(self.job)
+        self.role = check_roi_role(self.role)
+        reason = _text(self.excluded_reason or "", "excluded_reason", required=False)
+        if self.role != "excluded" and reason:
+            log_and_raise("ROI '{}': only an excluded ROI has an excluded_reason (role {!r}, "
+                          "reason {!r})", self.roi_id, self.role, reason)
+        self.excluded_reason = reason if self.role == "excluded" else None
         self.dataset_id = _text(self.dataset_id, "dataset_id")
         self.reference_correction_id = _text(self.reference_correction_id, "reference_correction_id")
         self.name = _text(self.name, "name")
         self.n_pixels = check_integer(self.n_pixels, "n_pixels", minimum=1)
         self.wavelengths = _wavelengths(self.wavelengths, "wavelengths")
+        self.wavelength_unit = _axis_unit(self.wavelength_unit, self.wavelengths)
         x0, x1, y0, y1 = _int_tuple(self.spatial_bounds, "spatial_bounds", 4, minimum=0)
         if x0 > x1 or y0 > y1:
             log_and_raise("ROI '{}': spatial_bounds must be (x0, x1, y0, y1) with x0 <= x1 "
@@ -572,6 +697,11 @@ class TrainingROI(SerializableModel):
         return provenance
 
     @property
+    def axis(self) -> SpectralAxis:
+        """``wavelengths`` with their unit."""
+        return SpectralAxis(self.wavelengths, self.wavelength_unit)
+
+    @property
     def spectra_storage_key(self) -> str:
         """HDF5 path of the ROI spectra in the project file."""
         return f"/rois/{self.roi_id}/spectra"
@@ -596,11 +726,15 @@ class TargetDefinition(SerializableModel):
     unit : str
         Unit of the values, may be empty.
     value_type : str
-        ``"float"``.
+        ``"float"``, or ``"class"`` for a target whose values are names.
     missing_value_policy : str
         ``"allowed"`` or ``"forbidden_for_modeling"``.
     created_at : str
         ISO 8601 creation time.
+    classes : list of str or None
+        The names of a class target; an ROI's value is the position of its class here, from
+        0. Classes are only added at the end, never removed or moved. ``None``, and then
+        not stored, for numbers.
     """
 
     target_id: str
@@ -609,15 +743,46 @@ class TargetDefinition(SerializableModel):
     value_type: str
     missing_value_policy: str
     created_at: str
+    classes: list[str] | None = None
 
     def __post_init__(self) -> None:
         self.target_id = _text(self.target_id, "target_id")
         self.name = _text(self.name, "target name")
         self.unit = _text(self.unit, "unit", required=False)
-        self.value_type = _choice(self.value_type, "value_type", ("float",))
+        self.value_type = _choice(self.value_type, "value_type", ("float", "class"))
+        if self.value_type == "class":
+            self.classes = [_text(name, "class name") for name in
+                            ([] if self.classes is None else self.classes)]
+            if len(set(self.classes)) != len(self.classes):
+                log_and_raise("Target '{}' lists a class twice: {}", self.name, self.classes)
+        elif self.classes is not None:
+            log_and_raise("Target '{}' has classes, but its values are numbers", self.name)
         self.missing_value_policy = _choice(self.missing_value_policy, "missing_value_policy",
                                             ("allowed", "forbidden_for_modeling"))
         self.created_at = _timestamp(self.created_at, "created_at")
+
+
+    @property
+    def is_class(self) -> bool:
+        """Whether the values are classes, not numbers."""
+        return self.value_type == "class"
+
+    def class_position(self, name: str) -> int:
+        """The stored value of a class; refused when the target has no such class."""
+        classes = self.classes or []
+        if name not in classes:
+            log_and_raise("Target '{}' has no class '{}'; its classes are {}", self.name, name,
+                          ", ".join(f"'{known}'" for known in classes) or "none yet")
+        return classes.index(name)
+
+    def value_text(self, value: float | None) -> str:
+        """A stored value as people read it: the class, or the number; ``""`` for none."""
+        if value is None:
+            return ""
+        if not self.is_class:
+            return f"{value:g}"
+        classes, position = self.classes or [], int(value)
+        return classes[position] if 0 <= position < len(classes) else f"class {position}"
 
 
 @dataclass(slots=True)
@@ -652,12 +817,12 @@ class TargetAssignment(SerializableModel):
 
 
 @dataclass(slots=True, eq=False)
-class SignalDomainContract(SerializableModel):
+class InputContract(SerializableModel):
     """The spectral input a model was trained on, and that prediction must reproduce.
 
     Attributes
     ----------
-    signal_domain_id : str
+    input_contract_id : str
         Stable id.
     input_format : str
         Source format of the calibration data, e.g. ``"eiff"``.
@@ -675,7 +840,7 @@ class SignalDomainContract(SerializableModel):
     n_bands : int
         Number of bands.
     wavelengths : numpy.ndarray of float32, shape (n_bands,)
-        Wavelength axis in nm.
+        Spectral axis, in ``wavelength_unit``.
     wavelength_tolerance_nm : float
         Allowed wavelength difference, ``>= 0``.
     band_mapping_policy : str
@@ -688,9 +853,11 @@ class SignalDomainContract(SerializableModel):
         The binning of the calibration datasets (:attr:`DatasetRecord.binning`);
         a scan is binned the same way to be predicted. Stored only when above 1
         (engiNIR 1.7.5).
+    wavelength_unit : str
+        The unit of ``wavelengths``, as in :class:`DatasetRecord`.
     """
 
-    signal_domain_id: str
+    input_contract_id: str
     input_format: str
     source_modality: str
     required_signal_unit: str
@@ -700,6 +867,7 @@ class SignalDomainContract(SerializableModel):
     corrected_input_allowed: bool
     n_bands: int
     wavelengths: np.ndarray
+    wavelength_unit: str
     wavelength_tolerance_nm: float
     band_mapping_policy: str
     output_dtype: str
@@ -707,7 +875,7 @@ class SignalDomainContract(SerializableModel):
     binning: int = 1
 
     def __post_init__(self) -> None:
-        self.signal_domain_id = _text(self.signal_domain_id, "signal_domain_id")
+        self.input_contract_id = _text(self.input_contract_id, "input_contract_id")
         self.input_format = _text(self.input_format, "input_format")
         self.source_modality = _text(self.source_modality, "source_modality")
         self.required_signal_unit = _signal_unit(self.required_signal_unit,
@@ -722,15 +890,16 @@ class SignalDomainContract(SerializableModel):
         produces_dn = self.required_correction_mode == "raw_dn"
         if produces_dn != (self.required_signal_unit == "DN"):
             log_and_raise("Input contract '{}': reference correction mode {!r} cannot produce {!r} spectra",
-                          self.signal_domain_id, self.required_correction_mode,
+                          self.input_contract_id, self.required_correction_mode,
                           self.required_signal_unit)
         if ((self.requires_dark_ref or self.requires_white_ref)
                 and self.required_correction_mode != "dark_white_reference"):
             log_and_raise("Input contract '{}': reference requirements need reference correction mode "
-                          "'dark_white_reference', got {!r}", self.signal_domain_id,
+                          "'dark_white_reference', got {!r}", self.input_contract_id,
                           self.required_correction_mode)
         self.n_bands = check_integer(self.n_bands, "n_bands", minimum=1)
         self.wavelengths = _wavelengths(self.wavelengths, "wavelengths", size=self.n_bands)
+        self.wavelength_unit = _axis_unit(self.wavelength_unit, self.wavelengths)
         self.wavelength_tolerance_nm = check_real(self.wavelength_tolerance_nm,
                                                   "wavelength_tolerance_nm")
         if self.wavelength_tolerance_nm < 0:
@@ -741,6 +910,11 @@ class SignalDomainContract(SerializableModel):
         self.output_dtype = _choice(self.output_dtype, "output_dtype", ("float32",))
         self.created_at = _timestamp(self.created_at, "created_at")
         self.binning = _binning(self.binning)
+
+    @property
+    def axis(self) -> SpectralAxis:
+        """``wavelengths`` with their unit."""
+        return SpectralAxis(self.wavelengths, self.wavelength_unit)
 
     def to_dict(self) -> dict[str, Any]:
         """The fields; ``binning`` only when above 1, so existing contracts keep their content."""
@@ -756,9 +930,9 @@ class SignalDomainContract(SerializableModel):
         dataset: DatasetRecord,
         reference_correction: ReferenceCorrection,
         required_signal_unit: str,
-        signal_domain_id: str | None = None,
+        input_contract_id: str | None = None,
         created_at: str | None = None,
-    ) -> SignalDomainContract:
+    ) -> InputContract:
         """Return the contract of a model trained on ``dataset`` with ``reference_correction``.
 
         Follows the writer rules of the dataset-reference-correction contract: the
@@ -767,6 +941,9 @@ class SignalDomainContract(SerializableModel):
         reference context; already corrected input allowed exactly when the
         calibration data were already corrected; an ``"exact"`` band mapping, a
         wavelength tolerance of 0 and ``float32`` output.
+
+        ``required_signal_unit`` is the signal the model works in; ``input_contract_id`` and
+        ``created_at`` are new ones by default.
         """
         from ._ids import new_id, now_iso
 
@@ -778,7 +955,7 @@ class SignalDomainContract(SerializableModel):
         has_white = any(value is not None for value in (
             reference_correction.white_ref_source, reference_correction.white_ref_data, reference_correction.white_level))
         return cls(
-            signal_domain_id=signal_domain_id or new_id(),
+            input_contract_id=input_contract_id or new_id(),
             input_format=dataset.source_format,
             source_modality=dataset.source_modality,
             required_signal_unit=required_signal_unit,
@@ -788,6 +965,7 @@ class SignalDomainContract(SerializableModel):
             corrected_input_allowed=reference_correction.mode == "already_corrected",
             n_bands=dataset.n_bands,
             wavelengths=dataset.wavelengths,
+            wavelength_unit=dataset.wavelength_unit,
             wavelength_tolerance_nm=0.0,
             band_mapping_policy="exact",
             output_dtype="float32",
@@ -797,7 +975,7 @@ class SignalDomainContract(SerializableModel):
 
 
 @dataclass(slots=True)
-class SampleSet(SerializableModel):
+class CalibrationSet(SerializableModel):
     """The ROIs and target used to fit a model, with the fixed v3 modeling semantics.
 
     Pixels are the observations, each ROI's target value applies to all of its
@@ -808,12 +986,12 @@ class SampleSet(SerializableModel):
 
     Attributes
     ----------
-    sample_set_id : str
+    calibration_set_id : str
         Stable id.
     roi_ids : list of str
-        ROIs in the sample set (non-empty, no duplicates).
+        ROIs in the calibration set (non-empty, no duplicates).
     target_id : str
-        Modeled target.
+        Modeled target; empty for a PCA, which has none.
     observation_unit : str
         ``"pixel"``.
     target_level, grouping_unit, validation_unit, reporting_level : str
@@ -830,7 +1008,7 @@ class SampleSet(SerializableModel):
         ISO 8601 creation time.
     """
 
-    sample_set_id: str
+    calibration_set_id: str
     roi_ids: list[str]
     target_id: str
     observation_unit: str
@@ -845,25 +1023,25 @@ class SampleSet(SerializableModel):
     created_at: str
 
     def __post_init__(self) -> None:
-        self.sample_set_id = _text(self.sample_set_id, "sample_set_id")
-        self.target_id = _text(self.target_id, "target_id")
+        self.calibration_set_id = _text(self.calibration_set_id, "calibration_set_id")
+        self.target_id = _text(self.target_id, "target_id", required=False)
         self.preprocessing_recipe_id = _text(self.preprocessing_recipe_id,
                                              "preprocessing_recipe_id")
         self.roi_ids = _text_list(self.roi_ids, "roi_ids")
         if not self.roi_ids:
-            log_and_raise("Calibration set '{}' has no roi_ids", self.sample_set_id)
+            log_and_raise("Calibration set '{}' has no roi_ids", self.calibration_set_id)
         if len(set(self.roi_ids)) != len(self.roi_ids):
-            log_and_raise("Calibration set '{}' lists an ROI more than once: {}", self.sample_set_id,
+            log_and_raise("Calibration set '{}' lists an ROI more than once: {}", self.calibration_set_id,
                           self.roi_ids)
         self.dataset_ids = _text_list(self.dataset_ids, "dataset_ids")
         if not self.dataset_ids:
-            log_and_raise("Calibration set '{}' has no dataset_ids", self.sample_set_id)
-        for name, allowed in SAMPLE_SET_SEMANTICS.items():
+            log_and_raise("Calibration set '{}' has no dataset_ids", self.calibration_set_id)
+        for name, allowed in CALIBRATION_SET_SEMANTICS.items():
             setattr(self, name, _choice(getattr(self, name), name, (allowed,)))
         self.created_at = _timestamp(self.created_at, "created_at")
 
 
-#: The packages whose versions a model records (sample-set-model-run contract §7).
+#: The packages whose versions a model records (calibration-set-model contract §7).
 SOFTWARE_PACKAGES = ("enginir", "numpy", "scipy", "scikit-learn")
 
 
@@ -891,17 +1069,17 @@ def check_software(value: Any) -> dict[str, str]:
 
 
 @dataclass(slots=True, eq=False)
-class ModelRun(SerializableModel):
+class ModelRecord(SerializableModel):
     """One fitted model with its cross-validation results and saved artifacts.
 
     Attributes
     ----------
-    model_run_id : str
+    model_id : str
         Stable id.
-    sample_set_id, signal_domain_id : str
+    calibration_set_id, input_contract_id : str
         Calibration data and their spectral domain.
     model_type : str
-        ``"PLS"`` or ``"PCR"``.
+        ``"PLS"``, ``"PCR"``, ``"OPLS"``, ``"PCA"`` or ``"PLS-DA"``.
     hyperparameters : dict
         Estimator parameters, e.g. ``{"n_components": 5}``.
     cv_spec : dict
@@ -928,9 +1106,9 @@ class ModelRun(SerializableModel):
         not stored, so an active model keeps its content.
     """
 
-    model_run_id: str
-    sample_set_id: str
-    signal_domain_id: str
+    model_id: str
+    calibration_set_id: str
+    input_contract_id: str
     model_type: str
     hyperparameters: dict[str, Any]
     cv_spec: dict[str, Any]
@@ -945,11 +1123,11 @@ class ModelRun(SerializableModel):
     retired_enginir: str | None = None
 
     def __post_init__(self) -> None:
-        self.model_run_id = _text(self.model_run_id, "model_run_id")
+        self.model_id = _text(self.model_id, "model_id")
         if self.retired_at is None:
             if self.retired_reason is not None or self.retired_enginir is not None:
                 log_and_raise("Model '{}' has retirement details without retired_at",
-                              self.model_run_id)
+                              self.model_id)
         else:
             self.retired_at = _timestamp(self.retired_at, "retired_at")
             self.retired_reason = _text(self.retired_reason or "", "retired_reason",
@@ -962,12 +1140,12 @@ class ModelRun(SerializableModel):
                                        else self.software)
         if self.fit_spec is None:
             log_and_raise("Model '{}' has no fit_spec; every model stores its fit "
-                          "specification", self.model_run_id)
+                          "specification", self.model_id)
         self.fit_spec = FitSpec.from_dict(self.fit_spec, stored=True).to_dict()
         if self.name is not None:  # an empty stored name means no name
             self.name = _text(self.name, "name", required=False) or None
-        self.sample_set_id = _text(self.sample_set_id, "sample_set_id")
-        self.signal_domain_id = _text(self.signal_domain_id, "signal_domain_id")
+        self.calibration_set_id = _text(self.calibration_set_id, "calibration_set_id")
+        self.input_contract_id = _text(self.input_contract_id, "input_contract_id")
         self.model_type = _choice(self.model_type, "model_type", MODEL_TYPES)
         for name in ("hyperparameters", "artifact_refs"):
             setattr(self, name, _mapping(getattr(self, name), name))
@@ -977,20 +1155,20 @@ class ModelRun(SerializableModel):
             value = getattr(self, name)
             if not isinstance(value, dict):
                 logger.warning("Model '{}' has no readable {} (got {}); it is shown as "
-                               "not available", self.model_run_id, name, type(value).__name__)
+                               "not available", self.model_id, name, type(value).__name__)
                 value = {}
             setattr(self, name, value)
         self.created_at = _timestamp(self.created_at, "created_at")
 
     @property
     def fit_specification(self) -> FitSpec:
-        """How the run was fitted: its stored specification."""
+        """The stored specification of the fit, as a :class:`FitSpec`."""
         return FitSpec.from_dict(self.fit_spec or {}, stored=True)
 
 
 @dataclass(slots=True, eq=False)
 class PredictionRun(SerializableModel):
-    """Predictions of one model run for one dataset.
+    """Predictions of one model for one dataset.
 
     Attributes
     ----------
@@ -998,7 +1176,7 @@ class PredictionRun(SerializableModel):
         Stable id.
     dataset_id, reference_correction_id : str
         Predicted dataset and the reference correction used.
-    model_run_id, signal_domain_id, preprocessing_recipe_id : str
+    model_id, input_contract_id, preprocessing_recipe_id : str
         Model and the spectral domain and recipe it was applied with.
     artifact_refs : dict
         Prediction outputs (``y_pred``, ``spatial_map``) and their metadata.
@@ -1009,15 +1187,15 @@ class PredictionRun(SerializableModel):
     prediction_run_id: str
     dataset_id: str
     reference_correction_id: str
-    model_run_id: str
-    signal_domain_id: str
+    model_id: str
+    input_contract_id: str
     preprocessing_recipe_id: str
     artifact_refs: dict[str, Any]
     created_at: str
 
     def __post_init__(self) -> None:
-        for name in ("prediction_run_id", "dataset_id", "reference_correction_id", "model_run_id",
-                     "signal_domain_id", "preprocessing_recipe_id", "created_at"):
+        for name in ("prediction_run_id", "dataset_id", "reference_correction_id", "model_id",
+                     "input_contract_id", "preprocessing_recipe_id", "created_at"):
             setattr(self, name, _text(getattr(self, name), name))
         self.artifact_refs = _mapping(self.artifact_refs, "artifact_refs")
 
@@ -1028,15 +1206,17 @@ __all__ = [
     "validate_project_meta",
     "CORRECTION_MODES",
     "MODEL_TYPES",
-    "SAMPLE_SET_SEMANTICS",
+    "MODEL_TYPE_NAMES",
+    "CALIBRATION_SET_SEMANTICS",
+    "FileLink",
     "SIGNAL_UNITS",
     "ReferenceCorrection",
     "DatasetRecord",
-    "ModelRun",
+    "ModelRecord",
     "PredictionRun",
-    "SampleSet",
+    "CalibrationSet",
     "SerializableModel",
-    "SignalDomainContract",
+    "InputContract",
     "TargetAssignment",
     "TargetDefinition",
     "TrainingROI",

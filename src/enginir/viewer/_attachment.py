@@ -5,15 +5,13 @@ from __future__ import annotations
 import os
 from typing import Any
 
-import numpy as np
-
 from PyQt6.QtWidgets import QMessageBox, QWidget
 
 from .._logging import get_logger
-from .._workflow import file_wavelengths, is_data_file_of
+from .._axis import SpectralAxis
+from .._workflow import file_axis, is_data_file_of
 from ..io.project_store import load_project_store
 from ..project import hydrate_project_store
-from ._data_helpers import wavelength_axes_match
 from ._state import ProjectState
 
 logger = get_logger(__name__)
@@ -29,7 +27,7 @@ def confirm_project_dataset_binding(
     source_format: str | None = None,
     source_modality: str | None = None,
     cube_shape: tuple[int, int, int] | None = None,
-    wavelengths: np.ndarray | None = None,
+    axis: SpectralAxis | None = None,
 ) -> bool:
     """Return ``True`` when a project may be attached to the given dataset context.
 
@@ -49,7 +47,7 @@ def confirm_project_dataset_binding(
         source_format=source_format,
         source_modality=source_modality,
         cube_shape=cube_shape,
-        wavelengths=wavelengths,
+        axis=axis,
     )
     if not mismatches:
         logger.info("Project dataset binding ok for {}", dataset_path)
@@ -85,7 +83,7 @@ def _collect_binding_mismatches(
     source_format: str | None,
     source_modality: str | None,
     cube_shape: tuple[int, int, int] | None,
-    wavelengths: np.ndarray | None,
+    axis: SpectralAxis | None,
 ) -> list[str]:
     """Compare the attached file with the project dataset registered at its path."""
     if project_state is not None:
@@ -114,8 +112,7 @@ def _collect_binding_mismatches(
         mismatches.append(f"shape (frames, rows, bands): registered {dataset.cube_shape}, "
                           f"file {tuple(int(n) for n in cube_shape)}")
     # The file's own axis: band numbers for a dataset that got its wavelengths from a table.
-    if wavelengths is not None and not wavelength_axes_match(file_wavelengths(dataset),
-                                                             wavelengths):
+    if axis is not None and not axis.same_as(file_axis(dataset)):
         mismatches.append("wavelength axis differs")
     if mismatches:
         names = sorted(roi.name or roi.roi_id for roi in rois.values()

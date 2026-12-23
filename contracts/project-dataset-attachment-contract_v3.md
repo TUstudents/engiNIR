@@ -3,7 +3,7 @@
 ## Status
 
 - Version: `v3`
-- Status: active contract for engiNIR 1.7; the file format `enginir-1.7` is the
+- Status: active contract for engiNIR 2.0; the file format `enginir-2.0` is the
   only format engiNIR reads and writes (project-schema contract, Compatibility policy)
 - Scope: viewer/project workflow states, dataset attachment, datasets of a project, project-only behavior, mismatch validation, eager-write semantics
 
@@ -147,7 +147,7 @@ must never be used to create:
 - `DatasetRecord`
 - `ReferenceCorrection`
 - `TrainingROI`
-- `SampleSet` built from current viewer data
+- `CalibrationSet` built from current viewer data
 
 ## ViewerDatasetContext
 
@@ -182,7 +182,7 @@ Creating a project file must create an empty scientific workspace only.
 Required behavior:
 
 - create all top-level v3 groups
-- write `project_meta` with `FileSchemaVersion = "enginir-1.7"`,
+- write `project_meta` with `FileSchemaVersion = "enginir-2.0"`,
   `FileCreator`, `FileWriter` and the timestamps
   (`project-schema-contract_v3.md`, Object identity rules §1)
 - do not create any dataset implicitly
@@ -580,7 +580,7 @@ Required behavior:
 
 - show a clear warning/error dialog
 - do not persist partial objects before validation completes
-- do not leave orphan `DatasetRecord`, `ReferenceCorrection`, `SignalDomainContract`, or `PreprocessingRecipe` objects behind on failure
+- do not leave orphan `DatasetRecord`, `ReferenceCorrection`, `InputContract`, or `PreprocessingRecipe` objects behind on failure
 
 Orphan definition for this rule:
 

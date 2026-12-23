@@ -41,11 +41,11 @@ many components the data can support.
 **Calibration scores (components 1 and 2), per ROI**
 
 Each point is one ROI: the mean of its pixels' scores on the first two
-components (LV for PLS, PC for PCR), colored by target value. The gray ellipses are Hotelling's T² limits
-for single calibration pixels; ROI means sit well inside them. The colored
-ellipses are computed from the ROI means: an ROI outside them is unusual among
-the ROIs. A smooth color gradient means the first two components follow the
-target.
+components (LV for PLS, PC for PCR and PCA), colored by target value or class.
+The gray ellipses are Hotelling's T² limits for single calibration pixels; ROI
+means sit well inside them. The colored ellipses are computed from the ROI
+means: an ROI outside them is unusual among the ROIs. A smooth color gradient
+means the first two components follow the target.
 
 Spectral page
 -------------
@@ -146,10 +146,44 @@ bar holds the rest.
 **Pixels above the limits, per ROI**
 
 Per ROI: the share of its calibration pixels above the DModX limit (bars,
-colored by target value) and above the T² limit (markers), sorted from the
+colored by target value or class) and above the T² limit (markers), sorted from the
 largest. The dashed line is the 5 % a 0.95 limit expects. ROIs far above it
 have spectra the model does not describe: another substrate, saturation, drift
 along a scan. Click a bar to select the ROI.
+
+Evidence page
+-------------
+
+Is the model more than chance? Press **Test**: the model is fitted again with exchanged
+target values, and without each fold. All three tests count samples, never pixels: many
+pixels of few samples prove little. From Python: :meth:`enginir.Model.permutation_test`,
+:meth:`~enginir.Model.cv_anova` and :meth:`~enginir.Model.jack_knife`.
+
+**Permutation test**
+
+The target values are exchanged between the samples and the model is fitted and
+cross-validated again, many times. Each pair of dots is one such model: further
+left, its values resemble the real ones less. The diamonds are the real model.
+Its Q² must lie clearly above all blue dots; p is the share of exchanged models
+that reach it. The dashed Q² line should meet the left axis below 0.05.
+
+**CV-ANOVA**
+
+Whether the cross-validated error is smaller than the spread of the target
+values by more than chance. Samples are counted, not pixels, and each component
+uses two degrees of freedom, as in SIMCA. A p below 0.05 is usually called
+significant; with few samples for the components there is no p.
+
+**Scaled coefficients (CoeffCS), 95 % interval**
+
+The scaled coefficients with their 95 % interval, from the models of the folds
+(jack-knife). Where the interval contains zero, the band has no proven
+influence on the prediction.
+
+**VIP, 95 % interval**
+
+VIP with its 95 % interval from the models of the folds. A band is safely
+important where the whole interval lies above 1.
 
 Contributions page
 ------------------
@@ -157,7 +191,7 @@ Contributions page
 Why is this ROI different? Choose the ROI above the plots, or select it in any plot, the
 image or the ROI table, and what it is compared with. The spectra are read when the page
 is opened. In Predict, a click on a map pixel and **Why?** show the same plots for that
-pixel. From Python: :meth:`enginir._workflow.Model.contributions`.
+pixel. From Python: :meth:`enginir.Model.contributions`.
 
 The figures follow SIMCA 18. Its help does not say how the weights of all components are
 combined for T²; engiNIR takes the combination that makes the difference in T², so these
@@ -224,3 +258,77 @@ Per ROI, ordered by target value: the cross-validated prediction minus the
 target value of each model. An ROI that is wrong in every model points to its
 target value or the sample; one that is wrong in a single model points to that
 model.
+
+PCA models
+----------
+
+A PCA has no target. These plots replace the ones that need one; coefficients, VIP and
+selectivity ratio do not exist for it.
+
+**R²X of the components, per pixel**
+
+Per pixel: the share of the spectra each component of the PCA explains. Use the
+components before the bars become small and even; later ones mostly describe
+noise.
+
+**Scores (components 1 and 3), per ROI**
+
+Each point is one ROI: the mean of its pixels' scores on the first and the
+third component, next to the plot of the first two. A group or a single ROI
+apart here but not there differs only in the third component.
+
+**Hotelling's T² and DModX, per ROI**
+
+Each point is one ROI: the share of its pixels above the T² limit against the
+share above the DModX limit (0.95 each, so about 5 % is expected). Far right:
+an extreme of what the PCA describes. Far up: spectra the PCA does not
+describe. Click a point to select the ROI.
+
+**R²X vs components, per pixel**
+
+Per pixel, against the number of components: R²X(cum), the share of the spectra
+explained. The vertical line is the model's number. A PCA has no target, so
+nothing is cross-validated: choose the number at the knee of the curve.
+
+PLS-DA models
+-------------
+
+A PLS-DA model gives a class instead of a number. These plots replace the ones of
+numbers.
+
+**Classes in cross-validation, per ROI**
+
+Per ROI, cross-validated: how many ROIs of each class (rows) were given which
+class (columns). The diagonal is right; a number beside it names the two
+classes the model confuses.
+
+**Sensitivity and specificity, per ROI**
+
+Per ROI, cross-validated, for each class: the sensitivity is the share of its
+ROIs that were given it, the specificity the share of the other ROIs that were
+not. A low sensitivity means the class is missed, a low specificity that others
+are taken for it.
+
+**ROIs per class**
+
+How many calibration ROIs each class has. A class with far fewer ROIs than the
+others is learned badly, and its sensitivity changes in large steps.
+
+**ROIs with a wrong class vs components**
+
+Per ROI, against the number of components: how many ROIs were given a wrong
+class in cross-validation. The vertical line is the model's number. Use the
+smallest number that reaches the low end of the curve.
+
+**Q² over all classes vs components, per ROI**
+
+Per ROI, against the number of components: Q²(cum) over all classes, how well
+the class membership (1 or 0) is predicted in cross-validation. It can still
+rise when the number of wrong ROIs no longer falls: the classes move further
+apart.
+
+**Scaled coefficients (CoeffCS) per class**
+
+The scaled coefficients of each class: bands above zero speak for the class,
+bands below against it. Compare the curves to see which absorption separates
+the classes.

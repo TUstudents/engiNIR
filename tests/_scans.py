@@ -12,7 +12,8 @@ from typing import Any
 import numpy as np
 
 from enginir import Project
-from enginir.io import load_project_store, save_hdf5
+from enginir.io import save_hdf5
+from enginir.io.project_store import load_project_store
 
 #: The labelled scan: N_SAMPLES samples of FRAMES_PER_SAMPLE frames x HEIGHT rows.
 N_SAMPLES, FRAMES_PER_SAMPLE, HEIGHT, N_BANDS = 6, 3, 4, 12
@@ -144,7 +145,7 @@ def tray_project(tmp_path, odd: str | None = None):
         first = 2 + i * TRAY_FRAMES
         dataset.add_roi(f"t{i + 1:02d}", frames=(first, first + TRAY_FRAMES - 1),
                         rows=(0, TRAY_HEIGHT - 1), values={"API": float(value)},
-                        job="prediction" if i >= 7 else "calibration")
+                        role="prediction" if i >= 7 else "calibration")
     return project, dataset, path
 
 
@@ -192,7 +193,7 @@ def every_stored_object_project(tmp_path):
     (written by the low-level service, as a script stores one). Returns the path.
     """
     from enginir import PreprocessingRecipe
-    from enginir.prediction import predict_with_model_run
+    from enginir.prediction import predict_with_model
 
     scan = scan_file(tmp_path / "scan.h5")
     save_hdf5(tmp_path / "dark.h5", np.full((2, HEIGHT, N_BANDS), 100, np.uint16),
@@ -210,12 +211,12 @@ def every_stored_object_project(tmp_path):
     corrected = project.add_dataset(scan_file(tmp_path / "corrected.h5", dtype=np.float32),
                                     unit="Absorbance")
     corrected.add_roi("p0", frames=(0, FRAMES_PER_SAMPLE - 1), rows=(0, HEIGHT - 1),
-                      values={"API": float(CONTENT[0])}, job="prediction")
+                      values={"API": float(CONTENT[0])}, role="prediction")
     ws = project.workspace
-    recipe_id = ws.sample_sets[model.record.sample_set_id].preprocessing_recipe_id
-    predict_with_model_run(
-        project_path=project.path, model_run=model.record,
-        signal_domain=ws.signal_domains[model.record.signal_domain_id],
+    recipe_id = ws.calibration_sets[model.record.calibration_set_id].preprocessing_recipe_id
+    predict_with_model(
+        project_path=project.path, model_record=model.record,
+        input_contract=ws.input_contracts[model.record.input_contract_id],
         recipe=PreprocessingRecipe.from_dict(ws.recipes[recipe_id]), dataset=dataset.record,
         reference_correction=dataset.reference_correction, model_registry={},
         data_path=scan, preprocessing_recipe_id=recipe_id,
@@ -253,4 +254,29 @@ def kernel_project(tmp_path, *, n_datasets=2, n_rois=6, frames=(3, 8), seed=0):
         dataset = project.add_dataset(path)
         for name, a, b, api in rois:
             dataset.add_roi(name, frames=(a, b), rows=(0, 5), values={"API": float(api)})
+    return project
+
+
+def supplier_project(folder):
+    """18 tablets of three suppliers (a peak of their own each) with an API content, then one
+    of a supplier nobody knows, a prediction ROI."""
+    rng = np.random.default_rng(8)
+    peaks = [np.exp(-((np.arange(30) - center) / 2.5) ** 2) for center in (5, 12, 19, 26)]
+    api = np.append(rng.uniform(1, 5, 18), 3.0)
+    supplier = np.append(np.tile([0, 1, 2], 6), 3)
+    absorbance = (0.5 + 0.03 * np.outer(api, peaks[3])
+                  + 0.04 * np.array([peaks[s] if s < 3 else -3 * peaks[0] for s in supplier]))
+    cube = np.repeat(absorbance, 3, axis=0)[:, None, :].repeat(5, axis=1)
+    counts = 128 + 2972 * 10 ** -(cube + rng.normal(0, 1e-3, cube.shape))
+    save_hdf5(str(folder / "scan.h5"), counts.round().astype(np.uint16), np.linspace(1000, 1580, 30))
+    project = Project.create(folder / "p.h5")
+    project.add_target("API", unit="%")
+    project.add_target("Supplier", classes=["A", "B"])
+    project.add_class("Supplier", "C")
+    scan = project.add_dataset(folder / "scan.h5")
+    for index in range(19):
+        scan.add_roi(f"T{index}", frames=(3 * index, 3 * index + 2), rows=(0, 4),
+                     values={"API": float(api[index]),
+                             **({"Supplier": "ABC"[supplier[index]]} if index < 18 else {})},
+                     role="calibration" if index < 18 else "prediction")
     return project

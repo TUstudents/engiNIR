@@ -102,7 +102,7 @@ _PROJECT_FILE_WORK = textwrap.dedent("""
     from enginir.project import hydrate_project_store
     path = sys.argv[1]
     contents = store.load_project_store(path)
-    hydrate_project_store(contents)  # every object checked, the model run's fit spec too
+    hydrate_project_store(contents)  # every object checked, the model's fit spec too
     roi_id = sorted(contents["rois"])[0]
     key = f"/rois/{roi_id}/spectra"
     spectra = store.load_roi_spectra_batch(path, [key])[key]
@@ -111,7 +111,7 @@ _PROJECT_FILE_WORK = textwrap.dedent("""
     new_id = str(uuid.uuid4())
     roi.update(roi_id=new_id, name="copy")
     store.save_training_roi(path, new_id, roi, spectra)
-    store.save_roi_sample(path, new_id, "S")
+    store.save_roi_samples(path, [(new_id, "S")])
     recipe_id, recipe = next(iter(contents["recipes"].items()))
     store.save_preprocessing_recipe(path, recipe_id, recipe)
     print(json.dumps(sorted(sys.modules)))

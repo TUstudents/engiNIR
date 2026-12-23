@@ -69,14 +69,14 @@ def _fit(qapp, window, n_components=1, **form):
     if "group_by" in form:
         fit_form._group_by_combo.setCurrentIndex(fit_form._group_by_combo.findData(
             form["group_by"]))
-    before = set(window.project_state.model_runs)
+    before = set(window.project_state.models)
     window.show_step("model")
     model._btn_fit_model.click()
-    wait_until(qapp, lambda: set(window.project_state.model_runs) - before
+    wait_until(qapp, lambda: set(window.project_state.models) - before
                 and model._job_thread is None)
-    (new,) = set(window.project_state.model_runs) - before
+    (new,) = set(window.project_state.models) - before
     window.refresh_checks()
-    return window.project_state.model_runs[new]
+    return window.project_state.models[new]
 
 
 def test_the_strip_opens_each_step_and_shows_the_open_checks(qapp, layers):
@@ -133,9 +133,9 @@ def test_the_fit_settings_dock_fits_without_a_dialog_and_marks_changes(qapp, lay
                                                                        monkeypatch):
     from PyQt6.QtWidgets import QDialog
 
-    from enginir.viewer._modeling import FitModelRunDialog
+    from enginir.viewer._modeling import FitModelDialog
 
-    monkeypatch.setattr(FitModelRunDialog, "exec", lambda self: pytest.fail("a dialog opened"))
+    monkeypatch.setattr(FitModelDialog, "exec", lambda self: pytest.fail("a dialog opened"))
     monkeypatch.setattr(QDialog, "exec", lambda self: pytest.fail("a dialog opened"))
     window = _open(qapp, layers)
     try:
@@ -153,10 +153,10 @@ def test_the_fit_settings_dock_fits_without_a_dialog_and_marks_changes(qapp, lay
         assert model_view.fit_settings_changed()
         assert "Changed since the last fit" in model_view._fit_changed_label.text()
 
-        model_view.select_model_run(run.model_run_id)
+        model_view.select_model(run.model_id)
         model_view._btn_fit_again.click()  # "Load Model Settings"
         assert form._components_spin.value() == 2 and not model_view.fit_settings_changed()
-        assert len(window.project_state.model_runs) == 1, "loading settings does not fit"
+        assert len(window.project_state.models) == 1, "loading settings does not fit"
     finally:
         window.close()
 
@@ -175,7 +175,7 @@ def test_the_hold_out_fix_loads_the_model_with_samples_held_out(qapp, layers):
         form = window._modeling_view.fit_form
         assert form is not None and form._group_by_combo.currentData() == "sample"
         assert window._workflow.current() == "model"
-        assert window._modeling_view._selected_model_run_id == run.model_run_id
+        assert window._modeling_view._selected_model_id == run.model_id
         assert window._modeling_view.fit_settings_changed(), "a refit is one click away"
     finally:
         window.close()
@@ -189,7 +189,7 @@ def test_the_models_panel_shows_each_model_with_the_library_verdict(qapp, layers
         assert window._models_panel.model_ids() == []
         run = _fit(qapp, window)
         panel = window._models_panel
-        assert panel.model_ids() == [run.model_run_id]
+        assert panel.model_ids() == [run.model_id]
         verdict = Model(Project.open(layers.path), run).verdict()
         cell = panel.table.item(0, panel.COLUMNS.index("Verdict"))
         assert cell is not None and cell.text() == {"good": "Good", "usable_with_care": "Usable with care",
@@ -206,7 +206,7 @@ def test_a_retired_model_leaves_the_models_panel_and_predict_for_retired_models(
     window = _open(qapp, layers)
     try:
         run = _fit(qapp, window)
-        window.project_state.retire_model(run.model_run_id, "superseded")
+        window.project_state.retire_model(run.model_id, "superseded")
         qapp.processEvents()
         window._refresh_models_panel(window.project_state.project)
         assert window._models_panel.model_ids() == []
@@ -214,9 +214,9 @@ def test_a_retired_model_leaves_the_models_panel_and_predict_for_retired_models(
         browser = window._project_browser
         section = browser._sections["retired_models"]
         assert [section.child(i).data(0, Qt.ItemDataRole.UserRole)["id"]
-                for i in range(section.childCount())] == [run.model_run_id]
-        models = browser._sections["model_runs"]
-        assert all(models.child(i).data(0, Qt.ItemDataRole.UserRole).get("kind") != "model_run"
+                for i in range(section.childCount())] == [run.model_id]
+        models = browser._sections["models"]
+        assert all(models.child(i).data(0, Qt.ItemDataRole.UserRole).get("kind") != "model_record"
                    for i in range(models.childCount()))
     finally:
         window.close()
@@ -229,14 +229,15 @@ def test_the_example_project_is_created_once_and_opens_with_a_model(qapp, tmp_pa
 
     path = create_example_project(tmp_path)
     project = Project.open(path)
-    assert len(project.workspace.datasets) == 5 and len(project.models) == 1
-    jobs = [roi.job for roi in project.workspace.rois.values()]
-    assert jobs.count("prediction") == 5 and jobs.count("calibration") == 24
+    assert len(project.workspace.datasets) == 5 and len(project.models) == 4
+    roles = [roi.role for roi in project.workspace.rois.values()]
+    assert roles.count("prediction") == 5 and roles.count("calibration") == 24
+    assert roles.count("excluded") == 1
     assert all(roi.sample for roi in project.workspace.rois.values())
-    model = next(iter(project.models.values()))
-    assert model.verdict().level in ("good", "usable_with_care")
-    assert model.verdict().level == "good" and not [
-        check for check in model.checks() if check.is_open], "E1655's 24 samples (1.9.3)"
+    assert [check.check_id for check in project.checks() if check.is_open] \
+        == ["predict.rois_outside"], "the one the guide names; 24 samples as E1655 asks (1.9.3)"
+    for model in project.models.values():
+        assert model.record.model_type == "PCA" or model.verdict().level == "good", model.name
     stamp = path.stat().st_mtime_ns
     assert create_example_project(tmp_path) == path and path.stat().st_mtime_ns == stamp, \
         "reused, not written again"
@@ -248,7 +249,7 @@ def test_the_example_project_is_created_once_and_opens_with_a_model(qapp, tmp_pa
     create_example_project(older)
     monkeypatch.undo()
     renewed = Project.open(create_example_project(older))
-    assert sum(roi.job == "calibration" for roi in renewed.workspace.rois.values()) == 24
+    assert sum(roi.role == "calibration" for roi in renewed.workspace.rois.values()) == 24
     (tmp_path / "tablets_to_predict.h5").rename(tmp_path / "tablets_05_layers.h5")
     assert create_example_project(tmp_path) == path and path.stat().st_mtime_ns != stamp, \
         "the example of 1.6.0rc3 (one layer count per scan) is created again"
@@ -260,7 +261,7 @@ def test_the_example_project_is_created_once_and_opens_with_a_model(qapp, tmp_pa
         window.open_example_project()
         wait_until(qapp, lambda: window.project_state.project_path is not None
                     and "example" in window.project_state.project_path)
-        assert len(window.project_state.model_runs) == 1
+        assert len(window.project_state.models) == 4
     finally:
         window.close()
 
@@ -280,7 +281,7 @@ def test_no_bar_repeats_the_checks_and_the_fit_summary_gives_the_verdict(qapp, l
 
         run = _fit(qapp, window)
         window.show_step("model")
-        window.select_model(run.model_run_id)
+        window.select_model(run.model_id)
         qapp.processEvents()
         verdict = Model(Project.open(layers.path), run).verdict()
         words = {"good": "Good", "usable_with_care": "Usable with care",
@@ -346,13 +347,13 @@ def test_the_fit_form_shows_the_selected_model_until_it_is_edited(qapp, layers):
         two = _fit(qapp, window, n_components=2)
         assert form._components_spin.value() == 2 and form._snv.isChecked()
 
-        view.select_model_run(one.model_run_id)
+        view.select_model(one.model_id)
         assert (form._components_spin.value(), form._snv.isChecked()) == (1, False)
         assert not view.fit_settings_changed()
         assert view._fit_changed_label.text() == "Settings of 'PLS 1 LV, raw'"
 
         form._components_spin.setValue(3)  # an edit stays when another model is selected
-        view.select_model_run(two.model_run_id)
+        view.select_model(two.model_id)
         assert form._components_spin.value() == 3 and view.fit_settings_changed()
         assert view._fit_changed_label.text().startswith("● Changed since the last fit")
         view._btn_fit_again.click()  # Load Model Settings discards the edit
@@ -369,14 +370,14 @@ def test_a_setting_changed_while_the_fit_runs_shows_as_changed_since_the_fit(qap
         view = window._modeling_view
         _fit(qapp, window, n_components=1)
         form = view.fit_form
-        before = set(window.project_state.model_runs)
+        before = set(window.project_state.models)
         form._components_spin.setValue(2)
         view._btn_fit_model.click()
         form._components_spin.setValue(3)  # the result arrives through the event loop: later
-        wait_until(qapp, lambda: set(window.project_state.model_runs) - before
+        wait_until(qapp, lambda: set(window.project_state.models) - before
                    and view._job_thread is None)
-        (new,) = set(window.project_state.model_runs) - before
-        assert window.project_state.model_runs[new].hyperparameters["n_components"] == 2
+        (new,) = set(window.project_state.models) - before
+        assert window.project_state.models[new].hyperparameters["n_components"] == 2
         assert view._fit_changed_label.text().startswith("● Changed since the last fit")
     finally:
         window.close()
@@ -393,7 +394,7 @@ def test_a_fit_uses_the_forms_preprocessing_when_its_bands_differ_from_explore(q
         form._keep_edit.setText("1100-1500")
         run = _fit(qapp, window)
         state = window.project_state
-        recipe = state.recipes[state.sample_sets[run.sample_set_id].preprocessing_recipe_id]
+        recipe = state.recipes[state.calibration_sets[run.calibration_set_id].preprocessing_recipe_id]
         assert recipe["snv"] is True and recipe["bands_keep"]
         assert form._snv.isChecked() and not window._modeling_view.fit_settings_changed()
         assert window.state.bands_keep, "Explore shows the bands of the fit"
@@ -455,9 +456,9 @@ def test_a_reopened_project_shows_its_latest_model_whatever_its_preprocessing(qa
     try:
         view = reopened._modeling_view
         assert reopened.project_state.active_model_name is None and \
-            view._selected_model_run_id is None
-        shown = view._resolved_workspace_model_run()
-        assert shown is not None and shown.model_run_id == latest.model_run_id
+            view._selected_model_id is None
+        shown = view._resolved_workspace_model()
+        assert shown is not None and shown.model_id == latest.model_id
         reopened.show_step("model")
         qapp.processEvents()
         assert reopened._model_verdict_level in ("good", "usable_with_care", "not_usable"), \
@@ -465,7 +466,7 @@ def test_a_reopened_project_shows_its_latest_model_whatever_its_preprocessing(qa
         assert view.fit_form._snv.isChecked() and view.fit_form._components_spin.value() == 2
 
         view.selected_target_id = other.record.target_id if hasattr(other, "ref") else other.target_id
-        assert view._resolved_workspace_model_run() is None, "no model of this target"
+        assert view._resolved_workspace_model() is None, "no model of this target"
     finally:
         reopened.close()
 
@@ -595,7 +596,7 @@ def test_workspace_navigation_preserves_context_and_redraws_only_the_visible_wor
     cube, wavelengths = cube_and_wavelengths
     project_path = str(tmp_path / "navigation.h5")
     write_model_project(project_path)
-    fit_stored_model(project_path, model_type="PLS", n_components=1, model_run_id="model_1")
+    fit_stored_model(project_path, model_type="PLS", n_components=1, model_id="model_1")
     viewer = HSIViewer(cube, wavelengths)
     viewer.show()  # plots draw only while visible
     project = viewer.project_state
@@ -609,8 +610,8 @@ def test_workspace_navigation_preserves_context_and_redraws_only_the_visible_wor
         return (project.project_path, viewer.state.frame, viewer.state.row, viewer.state.band,
                 viewer._modeling_view.current_target(), project.active_model_name,
                 {name: len(getattr(project, name)) for name in (
-                    "datasets", "reference_corrections", "rois", "targets", "sample_sets",
-                    "model_runs", "predictions")})
+                    "datasets", "reference_corrections", "rois", "targets", "calibration_sets",
+                    "models", "predictions")})
 
     tabs = viewer._workspace_tabs
     tabs.setCurrentWidget(viewer._modeling_view)
@@ -685,11 +686,11 @@ def test_a_model_shows_its_calibration_set_and_input_contract_beneath_it(qapp, t
     assert item.text(0).startswith(model.name)
     kinds = {item.child(i).data(0, Qt.ItemDataRole.UserRole)["kind"]: item.child(i).text(0)
              for i in range(item.childCount())}
-    assert set(kinds) == {"sample_set", "signal_domain"}
-    assert kinds["sample_set"].startswith("Calibration set: 7 ROIs, API")
-    assert kinds["signal_domain"].startswith("Input contract: ")
+    assert set(kinds) == {"calibration_set", "input_contract"}
+    assert kinds["calibration_set"].startswith("Calibration set: 7 ROIs, API")
+    assert kinds["input_contract"].startswith("Input contract: ")
 
-    browser.select_payload({"kind": "signal_domain", "id": model.record.signal_domain_id})
+    browser.select_payload({"kind": "input_contract", "id": model.record.input_contract_id})
     assert browser.currentItem() is not None
     assert browser.currentItem().parent() is item, "selection finds the nested item"
 
@@ -854,15 +855,15 @@ def test_menus_and_fixes_reach_pages_that_were_never_shown(qapp, tmp_path, monke
         window.close()
     window = _example_window(qapp, tmp_path)
     try:
-        target_id = next(iter(window.project_state.targets))
+        target_id = window.project_state.project.target("Layers").target_id
         window.run_fix(Fix("fit", "Fit", {"target_id": target_id}))
         form = window._modeling_view.fit_form
         assert form is not None and form._target_combo.currentData() == target_id
         window.run_fix(Fix("predict_rois", "Predict"))
         assert window._prediction_page is not None
-        run_id = next(iter(window.project_state.model_runs))  # "PLS 2 LV"
+        run_id = window.project_state.project.model("PLS 2 LV").id
         window.run_fix(Fix("refit", "Refit with 1 Components",
-                           {"model_run_id": run_id, "n_components": 1}))
+                           {"model_id": run_id, "n_components": 1}))
         form = window._modeling_view.fit_form
         assert form is not None and form.n_components == 1, "the supported count is asked for"
     finally:
@@ -1003,11 +1004,14 @@ def test_properties_give_names_first_and_the_ids_last_and_complete(qapp, window)
            f"Reference correction ID: {roi.reference_correction_id}"]
     assert lines[-3:] == ids and inspector.body_label.toolTip().split("\n") == ids
 
-    sample_set_id, sample_set = next(iter(state.sample_sets.items()))
-    inspector.show_item({"kind": "sample_set", "id": sample_set_id})
-    text = inspector.body_label.text()
-    assert "Target: Layers" in text and "tablets_1.h5" in text
-    assert not [d for d in sample_set.dataset_ids if d in text], "datasets by name"
+    targets = []
+    for calibration_set_id, calibration_set in state.calibration_sets.items():
+        inspector.show_item({"kind": "calibration_set", "id": calibration_set_id})
+        text = inspector.body_label.text()
+        targets.append(text.split("\n")[0])
+        assert "tablets_1.h5" in text
+        assert not [d for d in calibration_set.dataset_ids if d in text], "datasets by name"
+    assert sorted(targets) == ["Target: Layers", "Target: Supplier", "Target: none"]
 
     inspector.show_default()
     assert inspector.body_label.toolTip() == "", "no ids of the object before"
@@ -1017,14 +1021,14 @@ def test_properties_count_retired_models_as_the_project_tree_does(qapp, layers):
     window = _open(qapp, layers)
     try:
         run = _fit(qapp, window)
-        window.project_state.retire_model(run.model_run_id, "superseded")
+        window.project_state.retire_model(run.model_id, "superseded")
         qapp.processEvents()
         show, body = window._inspector.show_item, window._inspector.body_label
-        show({"kind": "section", "id": "model_runs", "label": "Models"})
+        show({"kind": "section", "id": "models", "label": "Models"})
         assert body.text().startswith("Count: 0")
         show({"kind": "section", "id": "retired_models", "label": "Retired models"})
         assert body.text().startswith("Count: 1") and run.name in body.text()
-        show({"kind": "model_run", "id": run.model_run_id})
+        show({"kind": "model_record", "id": run.model_id})
         (retired,) = [line for line in body.text().split("\n") if line.startswith("Retired: ")]
         assert " UTC (engiNIR" in retired
     finally:

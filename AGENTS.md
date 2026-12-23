@@ -32,7 +32,7 @@ hide warnings.
   code, docs or this file disagree with a contract, the contract wins; change
   a contract only deliberately and in the same change as the code.
 - `contracts/coverage.md` maps every contract rule to its implementation
-  and tests, with the gap register (`G01`–`G43`). Update it when you close or
+  and tests, with the gap register (`G01`–`G45`). Update it when you close or
   open a gap.
 - `docs/hdf5_format.md` documents the project file layout.
 
@@ -45,7 +45,7 @@ bands)`).
 
 | Package | Contents |
 |---|---|
-| `enginir.Project` (`_workflow.py`) | the workflow facade: datasets, targets, ROIs, `fit`, `predict`, addressed by name; plus the shared rules `resolve_dataset`, `make_reference_correction`, `resolve_reference_correction`, `resolve_prediction_reference_correction`, `reference_levels_warning`, `make_roi`, `resolve_sample_set`, `preview_sample_set`, `resolve_signal_domain`, `recipe_id_for` |
+| `enginir.Project` (`_workflow.py`) | the workflow facade: datasets, targets, ROIs, `fit`, `predict`, addressed by name; plus the shared rules `resolve_dataset`, `make_reference_correction`, `resolve_reference_correction`, `resolve_prediction_reference_correction`, `reference_levels_warning`, `make_roi`, `resolve_calibration_set`, `preview_calibration_set`, `resolve_input_contract`, `recipe_for_fit`, `recipe_id_for` |
 | `io/` | file readers (`load_spectra` dispatches by extension; every loader returns `SpectralData`), project store (`project_store.py`, groups in `_hdf5_groups.py`) |
 | `project/` | typed project objects, hydration, relationship validation, signal conversion |
 | `preprocessing/` | SNV, MSC, EMSC, Savitzky-Golay, Detrend, Smoother; `PreprocessingRecipe` |
@@ -55,7 +55,9 @@ bands)`).
 | `visualization/` | matplotlib plots |
 | `viewer/` | PyQt6 + pyqtgraph viewer; see `docs/viewer_architecture.md` |
 | `_guidance.py` | `Project.checks()`, `Model.checks()`, `Model.verdict()`: what a project needs next, as data (checks with fixes, verdict levels); the viewer shows them and judges nothing itself |
-| `_checks.py`, `_logging.py` | validators with `log_and_raise`; Loguru setup |
+| `_axis.py` | `SpectralAxis`: the values of a spectral axis with their unit (nm, cm⁻¹, Raman shift, band numbers), its label and the only comparison of two axes |
+| `errors.py` | every error engiNIR raises about an input, a file or a project, under `EnginirError` |
+| `_checks.py`, `_logging.py`, `_lazy.py` | validators with `log_and_raise`; Loguru setup; package names that load on first use |
 | `_write_queue.py`, `_local_cache.py` | small edits written behind, one queue per project file (writes and object reads wait for it); the local cache of network projects' ROI pixels (with `io/_roi_cache.py`, `io/_drives.py`, `io/_backups.py`) |
 
 Boundaries:
@@ -66,8 +68,11 @@ Boundaries:
   widgets and writes only through `Project.save_*`; Explore and Predict use
   the shared rules above. The viewer has no direct writer call (checked by
   `test_viewer_writes_projects_only_through_project`).
-- Services take plain callables for progress and cancellation; the viewer
+- Services take plain callables for progress and cancellation (`progress`, `cancel`); the viewer
   adapts them to Qt signals in `viewer/_jobs.py`.
+- What other programs may rely on through 2.x is stated in the headless-workflow contract
+  (Public surface and stability): do not remove or rename a stable name in 2.x, and export every
+  type a public member of the facade takes or returns (`tests/test_public_api.py`).
 
 ## Frozen scientific semantics
 
@@ -78,7 +83,7 @@ These are contract decisions; do not change them without a contract change.
 - Stateful preprocessing (MSC, EMSC) is fitted inside every cross-validation
   fold.
 - Calibration and prediction convert spectra with the same function
-  (`transform_spectra_to_signal_domain`).
+  (`transform_spectra_to_input_contract`).
 - Reference corrections belong to their dataset; stable ids, not names, define
   identity; stored objects are never overwritten with different content
   (names are mutable labels).
@@ -93,13 +98,16 @@ These are contract decisions; do not change them without a contract change.
 - Log before raising: use `log_and_raise(...)` from `enginir._checks`, or
   `logger.error(...)` immediately before `raise`. Saved logs are the error
   report users send.
+- Raise the classes of `enginir.errors` (`log_and_raise` defaults to `InvalidInputError`), never a
+  bare `ValueError` or `KeyError`; a call no input can make right is a `TypeError`.
 - Loguru calls use `{}` placeholders, never f-strings or `%s`.
 - Every module that does work has `logger = get_logger(__name__)` from
   `enginir._logging`. The library is muted until `enable_logging()`; the
   viewer logs to `~/.enginir/enginir.log` (or `$ENGINIR_LOG_FILE`).
 - No `assert` in production code (removed by `python -O`).
 - Division guards use `_EPS = 1e-10` with a `logger.warning`.
-- Compare wavelength axes with `np.allclose(..., atol=1e-6, rtol=0.0)`.
+- Compare spectral axes with `SpectralAxis.same_as` (`record.axis`), never by their
+  numbers: one may be in nm, the other in cm⁻¹.
 - Do not cast classification labels to float; detect classifiers with
   `is_classifier`.
 - PLS `coef_` is `(n_bands,)` or `(n_bands, n_targets)` (transposed from

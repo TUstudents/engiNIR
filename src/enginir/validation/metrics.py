@@ -82,17 +82,23 @@ def _ratio_to_rmse(spread: float, true: np.ndarray, pred: np.ndarray, label: str
 
 
 def rmsec(y_true: np.ndarray, y_pred: np.ndarray) -> float:
-    """Root mean square error of calibration (predictions on the calibration samples)."""
+    """Root mean square error of calibration: ``y_pred`` are fitted values of the calibration
+    samples, ``y_true`` their reference values.
+    """
     return _rmse(*_validated_pair(y_true, y_pred))
 
 
 def rmsecv(y_true: np.ndarray, y_pred: np.ndarray) -> float:
-    """Root mean square error of cross-validation (out-of-fold predictions)."""
+    """Root mean square error of cross-validation: ``y_pred`` are out-of-fold predictions,
+    ``y_true`` the reference values.
+    """
     return _rmse(*_validated_pair(y_true, y_pred))
 
 
 def rmsep(y_true: np.ndarray, y_pred: np.ndarray) -> float:
-    """Root mean square error of prediction (independent test samples)."""
+    """Root mean square error of prediction: ``y_pred`` are predictions of independent samples,
+    ``y_true`` their reference values.
+    """
     return _rmse(*_validated_pair(y_true, y_pred))
 
 
@@ -139,8 +145,8 @@ def rpd(y_true: np.ndarray, y_pred: np.ndarray) -> float:
 def rpiq(y_true: np.ndarray, y_pred: np.ndarray) -> float:
     """Ratio of performance to interquartile range, ``(Q3 - Q1) / RMSE``.
 
-    Quartiles use NumPy's default linear interpolation. Requires at least two
-    samples; returns ``inf`` for exact predictions.
+    The quartiles are those of ``y_true`` (NumPy's linear interpolation), the RMSE that of
+    ``y_pred``. Requires at least two samples; returns ``inf`` for exact predictions.
     """
     true, pred = _validated_pair(y_true, y_pred, min_samples=2)
     q75, q25 = np.percentile(true, [75, 25])

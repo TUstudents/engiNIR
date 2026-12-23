@@ -13,6 +13,8 @@ project.
 from __future__ import annotations
 
 import itertools
+import json
+import os
 from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -21,7 +23,6 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from ._logging import get_logger
-from .io import is_band_numbers  # through the package (see _workflow)
 from .validation.outliers import LIMIT_LEVEL
 
 if TYPE_CHECKING:
@@ -46,6 +47,8 @@ DMODX_SHARE_ATTENTION = 3 * DMODX_SHARE_EXPECTED
 #: (model-workspace-diagnostics contract, Verdict). RPD = SD / RMSECV.
 RPD_GOOD, RPD_MIN = 2.5, 1.5
 Q2_GOOD, Q2_MIN = 0.8, 0.5
+#: Verdict thresholds of a PLS-DA on its cross-validated balanced accuracy per ROI.
+ACCURACY_GOOD, ACCURACY_MIN = 0.9, 0.7
 
 
 def figure_text(value: float) -> str:
@@ -77,7 +80,7 @@ class Check:
     roi_ids: tuple[str, ...] = ()
     dataset_ids: tuple[str, ...] = ()
     target_id: str | None = None
-    model_run_id: str | None = None
+    model_id: str | None = None
     fix: Fix | None = None
 
     @property
@@ -101,7 +104,7 @@ def _active_models(project: Project) -> list[Model]:
     which two handles of a project can each give (a name is only a label)."""
     from ._workflow import Model
 
-    return [Model(project, run) for run in project.workspace.model_runs.values()
+    return [Model(project, run) for run in project.workspace.models.values()
             if not run.retired_at]
 
 
@@ -113,7 +116,8 @@ def project_checks(project: Project, *, files: bool = True, predict: bool = True
     prediction ROIs for ``predict.rois_outside`` (:func:`prediction_roi_checks`);
     the predictions are cached, so only the first call costs.
     """
-    checks = [*_data_checks(project, files=files), *_roi_checks(project),
+    checks = [*_result_checks(project), *_data_checks(project, files=files),
+              *_roi_checks(project),
               *_value_checks(project)]
     models = _active_models(project)
     if not models:
@@ -130,14 +134,19 @@ def project_checks(project: Project, *, files: bool = True, predict: bool = True
 
 
 def model_checks(model: Model) -> list[Check]:
-    """The checks of one model: validation, calibration set, distance to the model, components."""
-    run_id = model.record.model_run_id
-    checks = [*_validation_checks(model), *_calibration_set_checks(model)]
+    """The checks of one model: validation, calibration set, distance to the model, components.
+
+    A PCA has no target and no cross-validation, so only its set and distances are checked.
+    """
+    run_id = model.record.model_id
+    pca = model.record.model_type == "PCA"
+    checks = [*([] if pca else _validation_checks(model)), *_calibration_set_checks(model)]
     distance = _distance_check(model)
     if distance is not None:
         checks.append(distance)
-    for check in (_components_check(model), _supported_components_check(model),
-                  _calibration_size_check(model)):
+    for check in (*(() if pca else (_components_check(model),)),
+                  _supported_components_check(model),
+                  *(() if pca else (_calibration_size_check(model),))):
         if check is not None:
             checks.append(check)
     metrics = model.metrics
@@ -145,18 +154,23 @@ def model_checks(model: Model) -> list[Check]:
         checks.append(Check(
             "model.calibration_set", "model", "ok",
             f"'{model.name}' is fitted on {int(metrics['n_rois'])} ROIs "
-            f"({_count(int(metrics['n_pixels']))} pixels).", model_run_id=run_id))
+            f"({_count(int(metrics['n_pixels']))} pixels).", model_id=run_id))
     return checks
 
 
-def model_verdict(model: Model) -> Verdict:
+def model_verdict(model: Model) -> Verdict | None:
     """``model`` in one level with its reasons (model-workspace-diagnostics contract, Verdict).
+
+    ``None`` for a PCA, which predicts nothing that could be right or wrong. A PLS-DA is
+    judged by its balanced accuracy (:data:`ACCURACY_MIN`, :data:`ACCURACY_GOOD`), the others:
 
     ``not_usable``: RPD below 1.5 or Q² below 0.5 (per ROI, cross-validated).
     ``good``: RPD at least 2.5, Q² at least 0.8 and no open check.
     ``usable_with_care``: everything between. A model without these figures
     of merit is judged by its checks alone.
     """
+    if model.record.model_type == "PCA":
+        return None
     checks = model_checks(model)
     open_checks = tuple(check for check in checks if check.is_open)
     metrics = model.metrics
@@ -172,6 +186,12 @@ def model_verdict(model: Model) -> Verdict:
             level = "usable_with_care"
             reasons.append(f"RPD {figure_text(rpd)} and Q² {figure_text(q2)} are below "
                            f"{RPD_GOOD} and {Q2_GOOD}")
+    accuracy = _finite(metrics.get("balanced_accuracy"))
+    if accuracy is not None and accuracy < ACCURACY_GOOD:
+        level = "not_usable" if accuracy < ACCURACY_MIN else "usable_with_care"
+        reasons.append(f"{int(metrics.get('n_wrong_rois', 0))} of {int(metrics['n_rois'])} ROIs "
+                       f"get a wrong class in cross-validation (balanced accuracy "
+                       f"{100 * accuracy:.0f} %)")
     if open_checks and level == "good":
         level = "usable_with_care"
     reasons.extend(_reason(check) for check in open_checks)
@@ -179,6 +199,8 @@ def model_verdict(model: Model) -> Verdict:
     figures = [] if "rmsecv" not in metrics else [f"RMSECV {figure_text(metrics['rmsecv'])}{unit}"]
     figures += [f"{name} {figure_text(value)}" for name, value in (("Q²", q2), ("RPD", rpd))
                 if value is not None]
+    if accuracy is not None:
+        figures = [f"Balanced accuracy {100 * accuracy:.0f} %"]
     label = {"good": "Good", "usable_with_care": "Usable with care",
              "not_usable": "Not usable"}[level]
     summary = f"{label}. {', '.join(figures)}." if figures else f"{label}."
@@ -192,6 +214,22 @@ def model_verdict(model: Model) -> Verdict:
 
 
 # --- steps -----------------------------------------------------------------------------
+
+
+def _result_checks(project: Project) -> list[Check]:
+    """What a result file of a method run says about itself."""
+    result = project.result
+    if result is None:
+        return []
+    status = str(result.get("status", ""))
+    broken = [str(limit.get("name")) for limit in json.loads(result.get("limits") or "[]")
+              if limit.get("met") is False]
+    return [Check(
+        "data.result", "data", "attention" if broken else "ok",
+        f"This file is a result of the method '{result.get('method_name')}', version "
+        f"{result.get('method_version')} ({result.get('method_state')}), of "
+        f"{result.get('created_at')}: {status}"
+        + (f" ({', '.join(broken)})." if broken else "."))]
 
 
 def _data_checks(project: Project, *, files: bool) -> list[Check]:
@@ -214,8 +252,19 @@ def _data_checks(project: Project, *, files: bool) -> list[Check]:
             checks.append(Check("data.files_found", "data", "ok",
                                 f"The files of all {len(datasets)} datasets were found.",
                                 dataset_ids=tuple(datasets)))
+        changed = {dataset_id: change for dataset_id in datasets
+                   if (change := project.data_file_change(dataset_id))}
+        if changed:
+            first = next(iter(changed))
+            name = datasets[first].label or os.path.basename(datasets[first].source_path)
+            checks.append(Check(
+                "data.files_changed", "data", "attention",
+                f"The files of {len(changed)} dataset(s) are not as they were when they were "
+                f"added, e.g. {name}: {changed[first]}. The stored ROIs and models keep their "
+                "spectra; images and prediction maps show the file as it is now.",
+                dataset_ids=tuple(changed)))
     unnumbered = sorted(dataset_id for dataset_id, ref in datasets.items()
-                        if is_band_numbers(ref.wavelengths))
+                        if ref.wavelength_unit == "band_index")
     if unnumbered:
         checks.append(_no_wavelengths_check(datasets, unnumbered))
     return checks
@@ -252,16 +301,16 @@ def _roi_checks(project: Project) -> list[Check]:
             return []
         return [Check("rois.none", "rois", "attention", "The project has no ROI.",
                       fix=Fix("add_roi", "Add ROI"))]
-    jobs = Counter(roi.job for roi in rois.values())
+    roles = Counter(roi.role for roi in rois.values())
     n_datasets = len({roi.dataset_id for roi in rois.values()})
     return [Check("rois.present", "rois", "ok",
-                  f"{jobs.get('calibration', 0)} calibration ROIs and "
-                  f"{jobs.get('prediction', 0)} prediction ROIs in {n_datasets} dataset(s).")]
+                  f"{roles.get('calibration', 0)} calibration ROIs and "
+                  f"{roles.get('prediction', 0)} prediction ROIs in {n_datasets} dataset(s).")]
 
 
 def _value_checks(project: Project) -> list[Check]:
     ws = project.workspace
-    calibration_rois = [roi for roi in ws.rois.values() if roi.job == "calibration"]
+    calibration_rois = [roi for roi in ws.rois.values() if roi.role == "calibration"]
     if not calibration_rois:
         return []
     if not ws.targets:
@@ -334,7 +383,7 @@ def _predict_checks(project: Project, *, predict: bool) -> list[Check]:
     if not models:
         return []
     prediction = tuple(roi.roi_id for roi in project.workspace.rois.values()
-                       if roi.job == "prediction")
+                       if roi.role == "prediction")
     if not prediction:
         return [Check("predict.no_rois", "predict", "info",
                       "No ROI is marked as a prediction ROI; a model can still predict a "
@@ -348,14 +397,14 @@ def prediction_roi_checks(project: Project) -> list[Check]:
     ``predict.rois_ready`` names the prediction ROIs the newest model can predict;
     ``predict.rois_refused`` (attention) those it refuses (another source format, a
     missing reference correction), with the first reason; ``predict.rois_outside``
-    (attention) names those outside the model by :func:`enginir.prediction.unusual_rois`.
+    (attention) names those outside the model by ``RoiStatistics.outside_model``.
     With none outside, ``predict.rois_ready`` says so. A model without
     calibration shares at 0.95 (converted, not refitted) gives neither
     sentence. The result per (project file, model, ROI) is cached: the model
     and the ROI's stored pixels never change under their ids.
     """
     prediction = tuple(roi.roi_id for roi in project.workspace.rois.values()
-                       if roi.job == "prediction")
+                       if roi.role == "prediction")
     models = _active_models(project)
     if not models or not prediction:
         return _predict_checks(project, predict=False)
@@ -371,14 +420,16 @@ def prediction_roi_checks(project: Project) -> list[Check]:
     if not outside:
         return [Check(ready.check_id, ready.step, ready.severity,
                       ready.message[:-1] + f"; all lie within '{newest.name}'.",
-                      roi_ids=ready.roi_ids, model_run_id=ready.model_run_id, fix=ready.fix),
+                      roi_ids=ready.roi_ids, model_id=ready.model_id, fix=ready.fix),
                 *checks]
     return [ready, *checks, Check(
         "predict.rois_outside", "predict", "attention",
         f"{len(outside)} prediction ROI(s) are outside '{newest.name}': more of their pixels "
-        f"lie above DCrit ({LIMIT_LEVEL:g}) than in 90 % of its calibration ROIs, so the model "
-        "does not describe their spectra.",
-        roi_ids=outside, model_run_id=newest.record.model_run_id,
+        f"lie above DCrit ({LIMIT_LEVEL:g}) than in 90 % of its calibration ROIs"
+        + (" or most lie outside the model, so they get no class."
+           if newest.record.model_type == "PLS-DA"
+           else ", so the model does not describe their spectra."),
+        roi_ids=outside, model_id=newest.record.model_id,
         fix=Fix("select_roi", "Go to ROI", {"roi_id": outside[0]}))]
 
 
@@ -388,20 +439,20 @@ def _rois_refused(model: Model, refused: dict[str, str]) -> Check:
     return Check("predict.rois_refused", "predict", "attention",
                  f"{len(refused)} prediction ROI(s) cannot be predicted with '{model.name}'; "
                  f"{name}: {refused[first]}", roi_ids=tuple(refused),
-                 model_run_id=model.record.model_run_id,
+                 model_id=model.record.model_id,
                  fix=Fix("select_roi", "Go to ROI", {"roi_id": first}))
 
 
 def _rois_ready(project: Project, prediction: tuple[str, ...]) -> Check:
     newest = max(_active_models(project), key=lambda model: model.record.created_at)
     return Check("predict.rois_ready", "predict", "info",
-                 f"{len(prediction)} prediction ROIs can be predicted.", roi_ids=prediction,
-                 model_run_id=newest.record.model_run_id,
+                 f"{len(prediction)} prediction ROI(s) can be predicted.", roi_ids=prediction,
+                 model_id=newest.record.model_id,
                  fix=Fix("predict_rois", "Predict ROIs",
-                         {"model_run_id": newest.record.model_run_id}))
+                         {"model_id": newest.record.model_id}))
 
 
-#: Per (project file, model run id): whether the model has the calibration shares the rule
+#: Per (project file, model id): whether the model has the calibration shares the rule
 #: needs, per predicted ROI whether it is outside, and per ROI its input contract refuses
 #: why. Sound for the process's lifetime: a model, an ROI's stored pixels, its dataset and
 #: its reference correction never change under their ids (identity rules). Other refusals
@@ -415,24 +466,21 @@ def _roi_outcomes(model: Model, roi_ids: tuple[str, ...]
     model refuses with the reason, predicting only the ones not seen yet."""
     import os
 
-    from .prediction import unusual_rois
-
-    key = (os.path.normcase(os.path.abspath(model.project.path)), model.record.model_run_id)
+    key = (os.path.normcase(os.path.abspath(model.project.path)), model.record.model_id)
     has_rule, known, refused = _OUTSIDE.get(key, (True, {}, {}))
     missing = [roi_id for roi_id in roi_ids if roi_id not in known and roi_id not in refused]
     passing: dict[str, str] = {}  # refused this time only; looked at again next time
     if missing:  # also without the rule: an ROI added later may be refused
         ws = model.project.workspace
         prediction = model.roi_prediction([ws.rois[roi_id] for roi_id in missing])
-        if prediction.pixels:  # the limits are known only when an ROI was predicted
-            has_rule = (prediction.training_share_range is not None
-                        and prediction.dcrit_095 is not None)
-        outside = set(unusual_rois(prediction))
+        outside = {row.roi_id: row.outside_model for row in prediction.statistics().rois}
+        if outside:
+            has_rule = None not in outside.values()
         refused = {**refused, **{roi_id: reason for roi_id, reason in prediction.refused.items()
                                  if roi_id in prediction.incompatible}}
         passing = {roi_id: reason for roi_id, reason in prediction.refused.items()
                    if roi_id not in prediction.incompatible}
-        known = {**known, **{roi_id: roi_id in outside for roi_id in missing
+        known = {**known, **{roi_id: bool(outside.get(roi_id)) for roi_id in missing
                              if roi_id not in prediction.refused}}
         _OUTSIDE[key] = (has_rule, known, refused)
     chosen_refused = {roi_id: refused.get(roi_id) or passing[roi_id] for roi_id in roi_ids
@@ -446,7 +494,7 @@ def _roi_outcomes(model: Model, roi_ids: tuple[str, ...]
 
 
 def _validation_checks(model: Model) -> list[Check]:
-    """The fold warnings (sample-set-model-run contract §7.4) as checks: the stored ones,
+    """The fold warnings (calibration-set-model contract §7.4) as checks: the stored ones,
     and whether the folds split a sample by the labels of today."""
     from .modeling._service import fold_warning_text, samples_split_by_folds
 
@@ -457,34 +505,34 @@ def _validation_checks(model: Model) -> list[Check]:
     codes = [code for code in (codes.split(",") if isinstance(codes, str) else codes)
              if code and code != "sample_split"]
     ws = model.project.workspace
-    sample_set = ws.sample_sets[run.sample_set_id]
-    split = samples_split_by_folds(run.fit_specification, sample_set.roi_ids, ws.rois)
+    calibration_set = ws.calibration_sets[run.calibration_set_id]
+    split = samples_split_by_folds(run.fit_specification, calibration_set.roi_ids, ws.rois)
     if split:
         codes.append("sample_split")
     checks = []
     for code, text in zip(codes, fold_warning_text(codes)):
         fix = None
         if code == "one_level_per_file":
-            members = [ws.rois[roi_id] for roi_id in sample_set.roi_ids if roi_id in ws.rois]
+            members = [ws.rois[roi_id] for roi_id in calibration_set.roi_ids if roi_id in ws.rois]
             labelled = bool(members) and all(roi.sample for roi in members)
             by_sample = run.fit_specification.group_by == "sample"
             if labelled and not by_sample:
                 fix = Fix("fit_again", "Hold Out by Sample",
-                          {"model_run_id": run.model_run_id, "group_by": "sample"})
+                          {"model_id": run.model_id, "group_by": "sample"})
             else:  # no labels, or held out by sample already: the labels need a look
                 fix = Fix("edit_samples", "Set Sample Labels",
                           {"roi_ids": tuple(roi.roi_id for roi in members
                                             if by_sample or not roi.sample)})
         elif code == "sample_split":
             fix = Fix("fit_again", "Hold Out by Sample",
-                      {"model_run_id": run.model_run_id, "group_by": "sample"})
+                      {"model_id": run.model_id, "group_by": "sample"})
         checks.append(Check(
             f"model.validation.{code}", "model", "attention",
             f"The cross-validation of '{model.name}' is likely optimistic: {text}.",
             roi_ids=() if code != "sample_split" else tuple(
-                roi_id for roi_id in sample_set.roi_ids
+                roi_id for roi_id in calibration_set.roi_ids
                 if roi_id in ws.rois and ws.rois[roi_id].sample in split),
-            model_run_id=run.model_run_id, fix=fix))
+            model_id=run.model_id, fix=fix))
     return checks
 
 
@@ -492,32 +540,33 @@ def _calibration_set_checks(model: Model) -> list[Check]:
     """Whether the calibration set of ``model`` still equals the project's ROIs and values."""
     project, run = model.project, model.record
     ws = project.workspace
-    sample_set = ws.sample_sets[run.sample_set_id]
-    refit = Fix("refit", "Fit Again", {"model_run_id": run.model_run_id})
+    calibration_set = ws.calibration_sets[run.calibration_set_id]
+    refit = Fix("refit", "Fit Again", {"model_id": run.model_id})
     checks = []
-    deleted = tuple(project.missing_rois(run.sample_set_id))
+    deleted = tuple(project.missing_rois(run.calibration_set_id))
     if deleted:
         checks.append(Check(
             "model.rois_deleted", "model", "attention",
             f"'{model.name}' was fitted with {len(deleted)} ROI(s) that were deleted since; "
             "it can predict but cannot be fitted again.", roi_ids=deleted,
-            model_run_id=run.model_run_id))
-    changed = tuple(roi_id for roi_id in model._changed_values(sample_set)
+            model_id=run.model_id))
+    changed = tuple(roi_id for roi_id in model._changed_values(calibration_set)
                     if roi_id not in deleted)
     if changed:
         checks.append(Check(
             "model.values_changed", "model", "attention",
             f"{len(changed)} value(s) changed after '{model.name}' was fitted.",
-            roi_ids=changed, model_run_id=run.model_run_id, fix=None if deleted else refit))
+            roi_ids=changed, model_id=run.model_id, fix=None if deleted else refit))
     added = tuple(roi.roi_id for roi in ws.rois.values()
-                  if roi.job == "calibration" and roi.roi_id not in sample_set.roi_ids
-                  and (roi.roi_id, sample_set.target_id) in ws.target_assignments)
+                  if roi.role == "calibration" and roi.roi_id not in calibration_set.roi_ids
+                  and (not calibration_set.target_id
+                       or (roi.roi_id, calibration_set.target_id) in ws.target_assignments))
     if added:
         checks.append(Check(
             "model.rois_added", "model", "info",
             f"{len(added)} calibration ROI(s) with a value are not in '{model.name}'.",
-            roi_ids=added, model_run_id=run.model_run_id,
-            fix=Fix("fit", "Fit Model", {"target_id": sample_set.target_id})))
+            roi_ids=added, model_id=run.model_id,
+            fix=Fix("fit", "Fit Model", {"target_id": calibration_set.target_id})))
     return checks
 
 
@@ -545,12 +594,12 @@ def _distance_check(model: Model) -> Check | None:
     if pixels.sum() <= 0:
         return None
     overall = float(np.sum(shares * pixels) / pixels.sum())
-    run_id = model.record.model_run_id
+    run_id = model.record.model_id
     if overall <= DMODX_SHARE_ATTENTION:
         return Check("model.distance", "model", "ok",
                      f"{overall:.1%} of the calibration pixels of '{model.name}' are above "
                      f"the DModX limit ({figure_text(100 * DMODX_SHARE_EXPECTED)} % expected).".replace("%", " %", 1),
-                     model_run_id=run_id)
+                     model_id=run_id)
     ws = model.project.workspace
     by_dataset: dict[str, list[int]] = {}
     for index, roi_id in enumerate(roi_ids):
@@ -570,8 +619,8 @@ def _distance_check(model: Model) -> Check | None:
         f"{overall:.1%}".replace("%", " %") + f" of the calibration pixels of '{model.name}' "
         f"are above the DModX limit ({figure_text(100 * DMODX_SHARE_EXPECTED)} % expected){where}; "
         "the model does not describe them "
-        "well.", roi_ids=high, dataset_ids=worst, model_run_id=run_id,
-        fix=Fix("show_page", "Open Distance Page", {"model_run_id": run_id,
+        "well.", roi_ids=high, dataset_ids=worst, model_id=run_id,
+        fix=Fix("show_page", "Open Distance Page", {"model_id": run_id,
                                                     "page": "Distance"}))
 
 
@@ -588,13 +637,13 @@ def _components_check(model: Model) -> Check | None:
         return None
     agree = sum(1 for value in suggestions if value == chosen)
     ceiling = curve.get("structure_ceiling")
-    run_id = model.record.model_run_id
+    run_id = model.record.model_id
     if ceiling is not None and np.ndim(ceiling) == 0 and 0 < int(ceiling) < chosen:
         return Check(
             "model.components", "model", "attention",
             f"'{model.name}' uses {chosen} components; components beyond {int(ceiling)} "
-            "describe noise.", model_run_id=run_id,
-            fix=Fix("show_page", "Open Components Page", {"model_run_id": run_id,
+            "describe noise.", model_id=run_id,
+            fix=Fix("show_page", "Open Components Page", {"model_id": run_id,
                                                           "page": "Components"}))
     counts = Counter(suggestions)
     usual, n_usual = counts.most_common(1)[0]
@@ -603,7 +652,7 @@ def _components_check(model: Model) -> Check | None:
         "model.components", "model", "ok" if supported else "info",
         f"'{model.name}' uses {chosen} components; {agree} of {len(suggestions)} selection "
         f"rules suggest {chosen}" + ("." if supported else f", most suggest {usual}."),
-        model_run_id=run_id)
+        model_id=run_id)
 
 
 #: The first engiNIR whose score-variance cutoff is relative to the data (prediction-runtime
@@ -638,7 +687,7 @@ def _supported_components_check(model: Model) -> Check | None:
     if finite.all():
         return None
     supported, chosen = int(np.argmin(finite)), int(finite.size)  # the leading ones count
-    run_id = model.record.model_run_id
+    run_id = model.record.model_id
     fitted_with = _version((model.record.software or {}).get("enginir", ""))
     logger.debug("Model '{}' (engiNIR {}): {} of {} components have score variance",
                  model.name, fitted_with, supported, chosen)
@@ -648,17 +697,17 @@ def _supported_components_check(model: Model) -> Check | None:
             f"'{model.name}' has no T² and no prediction intervals: engiNIR before 1.9.3 "
             f"dropped the score variance of components {supported + 1} to {chosen} as too "
             "small for its fixed cutoff; a refit keeps a small variance.",
-            model_run_id=run_id,
+            model_id=run_id,
             fix=Fix("refit", f"Refit with {chosen} Components",
-                    {"model_run_id": run_id, "n_components": chosen}))
+                    {"model_id": run_id, "n_components": chosen}))
     return Check(
         "model.supported_components", "model", "attention",
         f"'{model.name}' has {chosen} components, but its data support {supported}: the "
         "others have no variance, so T² and the prediction intervals are not available.",
-        model_run_id=run_id,
+        model_id=run_id,
         fix=None if supported < 1 else Fix(
             "refit", f"Refit with {supported} Components",
-            {"model_run_id": run_id, "n_components": supported}))
+            {"model_id": run_id, "n_components": supported}))
 
 
 #: ASTM E1655 §17.4: a model of three or fewer variables (components) needs at least
@@ -682,20 +731,20 @@ def _calibration_size_check(model: Model) -> Check | None:
     if not isinstance(n_components, int) or isinstance(n_components, bool) or n_components < 1:
         return None
     ws = model.project.workspace
-    sample_set = ws.sample_sets.get(model.record.sample_set_id)
-    if sample_set is None:
+    calibration_set = ws.calibration_sets.get(model.record.calibration_set_id)
+    if calibration_set is None:
         return None
     samples = {(roi.sample if (roi := ws.rois.get(roi_id)) is not None and roi.sample
-                else roi_id) for roi_id in sample_set.roi_ids}
+                else roi_id) for roi_id in calibration_set.roi_ids}
     minimum = e1655_minimum(n_components)
     if len(samples) >= minimum:
         return None
-    run_id = model.record.model_run_id
+    run_id = model.record.model_id
     supported = len(samples) // 6 - 1  # the most components 6 (A + 1) allows
     fix = None
     if len(samples) >= E1655_MINIMUM and 1 <= supported < n_components:
         fix = Fix("refit", f"Refit with {supported} Components",
-                  {"model_run_id": run_id, "n_components": supported})
+                  {"model_id": run_id, "n_components": supported})
     logger.debug("Model '{}': {} calibration samples for {} components, E1655 asks {}",
                  model.name, len(samples), n_components, minimum)
     return Check(
@@ -703,12 +752,12 @@ def _calibration_size_check(model: Model) -> Check | None:
         f"'{model.name}' has {n_components} component{'s' if n_components > 1 else ''} and "
         f"{len(samples)} calibration samples; ASTM E1655 asks at least {minimum}"
         + ("." if fix is not None else ": add samples."),
-        model_run_id=run_id, fix=fix)
+        model_id=run_id, fix=fix)
 
 
 # --- helpers ---------------------------------------------------------------------------
 
-#: Stored model results read for checks, by (project file, model run, artifact).
+#: Stored model results read for checks, by (project file, model, artifact).
 #: A stored model never changes (headless-workflow contract, ids), so entries
 #: stay valid; the viewer recomputes checks after every change.
 _STORED: dict[tuple[str, str, str], dict[str, Any]] = {}
@@ -716,7 +765,7 @@ _STORED: dict[tuple[str, str, str], dict[str, Any]] = {}
 
 def _stored(model: Model, artifact: str, keys: tuple[str, ...] | None) -> dict[str, Any]:
     """The arrays ``keys`` (all with ``None``) of a stored model artifact, read once."""
-    key = (str(model.project.path), model.record.model_run_id, artifact)
+    key = (str(model.project.path), model.record.model_id, artifact)
     if key not in _STORED:
         if artifact == "component_curve":
             _STORED[key] = dict(model.component_curve or {})
@@ -744,7 +793,7 @@ def _diagnostics(model: Model, keys: tuple[str, ...],
     from .io import _file_access
 
     with _file_access.reading(model.project.path), h5py.File(model.project.path, "r") as handle:
-        group = handle.get(f"model_runs/{model.record.model_run_id}/artifact_refs/{artifact}")
+        group = handle.get(f"models/{model.record.model_id}/artifact_refs/{artifact}")
         if isinstance(group, h5py.Group):
             # Short vectors (a model of 16 ROIs or fewer) are stored as attributes.
             found.update(read_mapping(group, keys=set(keys)))
@@ -754,7 +803,7 @@ def _diagnostics(model: Model, keys: tuple[str, ...],
 def _targets_ready_to_fit(project: Project) -> list[str]:
     ws = project.workspace
     return [target_id for target_id in ws.targets
-            if sum(1 for roi in ws.rois.values() if roi.job == "calibration"
+            if sum(1 for roi in ws.rois.values() if roi.role == "calibration"
                    and (roi.roi_id, target_id) in ws.target_assignments) >= 2]
 
 

@@ -3,7 +3,7 @@
 ## Status
 
 - Version: `v3`
-- Status: active contract for engiNIR 1.7; the file format `enginir-1.7` is the
+- Status: active contract for engiNIR 2.0; the file format `enginir-2.0` is the
   only format engiNIR reads and writes (project-schema contract, Compatibility policy)
 - Scope: raw `.eiff` import, reference correction ownership, input-contract compatibility, prediction-time reuse
 
@@ -61,7 +61,7 @@ There are three separate but linked objects:
    Owns dataset identity.
 2. `ReferenceCorrection`
    Owned by the dataset.
-3. `SignalDomainContract`
+3. `InputContract`
    Owned by the model.
 
 The model references an input contract.
@@ -103,6 +103,7 @@ Required fields:
 - `wavelengths`
 - `loader_metadata`
 - `import_timestamp`
+- `wavelength_unit`
 
 Display field:
 
@@ -118,16 +119,17 @@ Required invariants:
 - `source_format` for this contract version is at least `eiff`
 - `cube_shape` must use the canonical viewer shape
 - `len(wavelengths) == n_bands`
-- `wavelengths` are in nm: an axis the reader gives in wavenumbers
-  (`x_units` `cm-1`) is stored as 10⁷ / ν, one in micrometers × 1000, in
-  the file's band order (a wavenumber axis becomes a decreasing wavelength
-  axis); `loader_metadata` then says `x_units = "nm"` and keeps the file's
-  unit as `x_units_in_file`. ENVI's `wavelength units = Wavenumber` is cm⁻¹
-  (decided 2026-12-22, engiNIR 1.9.7; before, a unit that is not known): a
-  dataset added earlier keeps the numbers it stored, is shown on them, and its
-  file is still recognized (`keeps_wavenumbers`). An axis of unknown unit, and the band-index
-  fallback, are kept as they are. The viewer shows a file's axis converted
-  the same way. Function mode (`load_spectra`) keeps the file's unit
+- `wavelengths` keep the numbers of the file in its band order, with their unit in
+  `wavelength_unit`: a file in cm⁻¹ stays in cm⁻¹ (decided 2026-12-23, engiNIR 2.0; 1.x
+  stored 10⁷ / ν in nm). Only micrometers become nm. The units, and how two axes are
+  compared, are in `project-schema-contract_v3.md`, Spectral axes. The viewer shows a file
+  the same way. A dataset converted from 1.x keeps its axis in nm and is still recognized
+  as its file in cm⁻¹
+- the data file's size and modification time are stored when it is added or located
+  (`source_size_bytes`, `source_modified_at`). When the file is found in a later session
+  and one of them differs (the time by more than 2 s), the log and the check
+  `data.files_changed` say so; nothing is refused, for a copy can have another time
+  (decided 2026-12-23)
 - `source_path` must be non-empty for newly imported viewer datasets
 - placeholder viewer cubes must not be promoted into `DatasetRecord`
 
@@ -218,7 +220,10 @@ Executable reference correction-context rule in v3:
   - embedded `dark_ref_data` + `white_ref_data`
   - or scalar `black_level` + `white_level`
 - `dark_white_reference` must not mix embedded arrays with scalar fallback levels
-- `dark_ref_source` and `white_ref_source` are provenance-only fields in v3; if
+- `dark_ref_source` and `white_ref_source` are links to the files the references were read
+  from (`FileLink`): `path`, `relative_path`, `first_frame` and `last_frame` (absent for a
+  whole file), `note`, `size_bytes` and `modified_at`. They are provenance-only: the averaged
+  spectra are stored, so the files are not needed again; if
   present, they must be paired and accompany embedded reference arrays, not a
   scalar-level reference correction
 
@@ -255,7 +260,7 @@ Reflectance clipping rule:
 - future contract versions may move the clip range into explicit
   `ReferenceCorrection` fields, but v3 implementations must not clip silently
 
-## 3. SignalDomainContract
+## 3. InputContract
 
 Represents the input contract a saved model requires before preprocessing.
 
@@ -263,7 +268,7 @@ This is model-owned, not dataset-owned.
 
 Required fields:
 
-- `signal_domain_id`
+- `input_contract_id`
 - `input_format`
 - `source_modality`
 - `required_signal_unit`
@@ -298,7 +303,7 @@ Required invariants:
 - every saved model references exactly one input contract
 - a prediction dataset must satisfy the input contract before model preprocessing is applied
 - `required_signal_unit` is the signal state the estimator expects at fit and predict time
-- `SignalDomainContract` does not own raw dark/white arrays
+- `InputContract` does not own raw dark/white arrays
 - `output_dtype` must be canonical `float32` in v3
 - non-`float32` output dtypes are rejected during prediction preflight unless a
   future backend contract explicitly expands this field
@@ -435,9 +440,9 @@ white references of `dark_white_reference` come from one of these sources:
 
 Required behavior:
 
-- `dark_ref_source` and `white_ref_source` record the source, for example
-  `white.eiff` or `tray03.eiff frames 0-20`; for copied references they keep
-  the original source
+- `dark_ref_source` and `white_ref_source` record the file, its frames, size and time;
+  they read as `white.eiff` or `tray03.eiff frames 0-20`. For copied references they keep
+  the original source, or name the dataset when its own references were given as arrays
 - the library and the UI warn, and never refuse, when averaged frames of a
   reference do not show it in every camera row: a row is darker than in the row's
   brightest white frame (dark: brighter than in its darkest) by more than 5 % of the
@@ -505,7 +510,7 @@ When a model is fit, the system must persist:
 
 - the reference corrections (`reference_correction_id`) of the calibration datasets,
   through the calibration set's ROIs
-- the model's `SignalDomainContract`
+- the model's `InputContract`
 - the `PreprocessingRecipe`
 
 Required fitted-preprocessing behavior:
@@ -535,7 +540,7 @@ default; `prediction-runtime-contract_v3.md` §Result handling):
 2. create/select the `ReferenceCorrection` in memory (a registered file reuses its
    stored active reference correction read-only)
 3. if dataset-associated reference correction defaults already exist, reuse them by default
-4. compare the dataset + reference correction state to the model's `SignalDomainContract`
+4. compare the dataset + reference correction state to the model's `InputContract`
 5. if compatible, allocate the in-memory result maps
 6. load and process bounded chunks
 7. for each chunk, convert to the required signal unit
@@ -645,7 +650,7 @@ inside the project file.
 
 ## Required persisted model input-contract information
 
-- `signal_domain_id`
+- `input_contract_id`
 - `input_format`
 - `source_modality`
 - `required_signal_unit`
@@ -665,8 +670,8 @@ inside the project file.
 - `prediction_run_id`
 - `prediction_dataset_id`
 - `applied_reference_correction_id`
-- `model_run_id`
-- `signal_domain_id`
+- `model_id`
+- `input_contract_id`
 - `preprocessing_recipe_id`
 - artifact metadata sufficient to interpret disk-backed prediction outputs
   without hydrating the full arrays
@@ -683,8 +688,8 @@ v3 requires project-internal groups shaped like:
 ```text
 /datasets/{dataset_id}/
 /datasets/{dataset_id}/reference_corrections/{reference_correction_id}/
-/model_runs/{model_run_id}/
-/model_runs/{model_run_id}/artifact_refs/prediction_model/
+/models/{model_id}/
+/models/{model_id}/artifact_refs/prediction_model/
 /predictions/{prediction_run_id}/
   /artifact_refs/
     y_pred
@@ -703,7 +708,7 @@ v3 note:
   group is rejected by the project reader
 - extra fields, including a root `/models` group, are ignored with a
   warning; canonical project models remain exclusively under
-  `/model_runs`, and no legacy field is treated as an alias or migration source
+  `/models`, and no legacy field is treated as an alias or migration source
 
 ## Required UI behavior
 

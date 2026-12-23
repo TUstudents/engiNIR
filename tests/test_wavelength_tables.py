@@ -10,9 +10,10 @@ import h5py
 import numpy as np
 import pytest
 
-from enginir import Project
+from enginir import PreprocessingRecipe, Project
 from enginir.io import load_wavelength_table, save_hdf5, wavelength_table, wavelength_tables
 from enginir.io.wavelength_tables import user_table_folder
+from tests._scans import warnings_during
 
 KESTRELEYE = "Kestreleye 176 bands"
 N_BANDS = 176
@@ -120,7 +121,7 @@ def test_set_wavelengths_changes_the_dataset_and_its_rois_and_keeps_the_pixels(t
     path = stream_file(tmp_path / "stream_hsi.h5")
     project = Project.create(tmp_path / "p.h5")
     dataset = labelled(project, path)
-    from enginir.io import load_roi_spectra
+    from enginir.io.project_store import load_roi_spectra
 
     before = {roi_id: load_roi_spectra(project.path, f"/rois/{roi_id}/spectra")
               for roi_id in project.workspace.rois}
@@ -222,7 +223,7 @@ def test_a_model_fitted_on_band_numbers_predicts_the_same_after_set_wavelengths(
     after = next(iter(reopened.models.values())).predict(path).map
     np.testing.assert_allclose(after, before, rtol=0, atol=1e-6)
     refit = reopened.fit("API", n_components=2, cv=3)  # a new model: in nm
-    contract = reopened.workspace.signal_domains[refit.record.signal_domain_id]
+    contract = reopened.workspace.input_contracts[refit.record.input_contract_id]
     assert contract.wavelengths[0] == pytest.approx(1041.75)
 
 
@@ -240,7 +241,7 @@ def test_a_new_band_number_file_is_predicted_on_the_models_axis(tmp_path):
     layer = stream_file(tmp_path / "stream_hsi.h5")
     prediction, warnings = warnings_during(lambda: model.predict(layer))
     assert not [w for w in warnings if "band indices" in w], warnings
-    contract = project.workspace.signal_domains[model.record.signal_domain_id]
+    contract = project.workspace.input_contracts[model.record.input_contract_id]
     np.testing.assert_array_equal(prediction.result.dataset.wavelengths, contract.wavelengths)
     assert prediction.result.dataset.wavelength_table == f"axis of model '{model.name}'"
     np.testing.assert_allclose(prediction.map,
@@ -339,3 +340,40 @@ def test_the_kestreleye_table_holds_the_helios_wavelengths():
     assert table.table_id == "wlt-4927c6969fd7d903"
     assert [t.name for t in wavelength_tables(N_BANDS)] == [KESTRELEYE]
     assert wavelength_tables(220) == []
+
+
+# -- A file in wavenumbers ----------------------------------------------------------------
+
+
+def test_a_model_in_wavenumbers_takes_ranges_and_scans_in_nm(tmp_path):
+    """The same bands in cm⁻¹ and in nm: a fit stores its ranges in cm⁻¹, whichever unit they
+    were given in, and predicts the scan in nm as its own, without a warning."""
+    rng = np.random.default_rng(5)
+    numbers = np.linspace(10000.0, 5000.0, 51)
+    content = np.linspace(1.0, 8.0, 8)
+    peak = np.exp(-((numbers - 7000.0) / 400.0) ** 2)
+    cube = np.vstack([2600 - 150 * value * peak + rng.normal(0, 8, (4, 3, 51))
+                      for value in content]).astype(np.uint16)
+    save_hdf5(tmp_path / "cm.h5", cube, numbers, meta={"x_units": "cm-1"})
+    save_hdf5(tmp_path / "nm.h5", cube, 1e7 / numbers)
+    project = Project.create(tmp_path / "p.h5")
+    scan = project.add_dataset(tmp_path / "cm.h5")
+    project.add_target("API")
+    for index, value in enumerate(content):
+        scan.add_roi(f"s{index}", frames=(4 * index, 4 * index + 3), rows=(0, 2),
+                     values={"API": float(value)})
+    ranges = PreprocessingRecipe(bands_exclude=[(1e7 / 6000.0, 1e7 / 5500.0)], bands_unit="nm")
+    model = project.fit("API", recipe=ranges, n_components=2)
+    stored = Project.open(project.path).model(model_id=model.id)
+    assert stored.recipe.bands_unit == "cm-1"
+    np.testing.assert_allclose(stored.recipe.bands_exclude, [(5500.0, 6000.0)])
+    assert np.size(stored.diagnostics["wavelengths"]) == 51 - 6
+    assert stored.recipe.describe() == "Bands (exclude 5500-6000 cm⁻¹)"
+
+    own = stored.predict(tmp_path / "cm.h5").map
+    other, warnings = warnings_during(lambda: stored.predict(tmp_path / "nm.h5").map)
+    np.testing.assert_array_equal(own, other)
+    assert not [text for text in warnings if "wavelengths" in text]
+    with pytest.raises(ValueError, match="band ranges are in 'band_index'"):
+        project.fit("API", n_components=2, recipe=PreprocessingRecipe(
+            bands_keep=[(0, 20)], bands_unit="band_index"))

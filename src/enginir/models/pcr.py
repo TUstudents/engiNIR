@@ -6,8 +6,6 @@ from dataclasses import dataclass
 
 import numpy as np
 from sklearn.base import RegressorMixin
-from sklearn.decomposition import PCA
-from sklearn.linear_model import LinearRegression
 from sklearn.utils.validation import check_is_fitted
 
 from enginir._checks import as_float_matrix, check_n_features, log_and_raise
@@ -18,9 +16,7 @@ from ._common import (
     as_target_array,
     check_n_components,
     check_scaling,
-    max_components,
     max_components_of,
-    scaling_statistics,
 )
 from ._gram import (
     CHUNK_ROWS,
@@ -28,15 +24,14 @@ from ._gram import (
     GramStats,
     PCAFactors,
     blas_threads,
-    gram_condition,
     gram_pca,
+    supported_components,
 )
 
 logger = get_logger(__name__)
 
-#: The algorithms of :class:`PCR` (sample-set-model-run contract §7); a fit stores
-#: ``gram`` or ``svd``, ``auto`` chooses by the conditioning guard.
-PCR_ALGORITHMS = ("auto", "gram", "svd")
+#: The algorithms of :class:`PCR` (calibration-set-model contract §7).
+PCR_ALGORITHMS = ("gram",)
 
 
 @dataclass
@@ -88,14 +83,13 @@ class PCR(RegressorMixin, EnginirEstimator):
         X), or ``None`` to keep that maximum.
         Default ``10``.
     x_scaling:
-        Scaling of the spectra: ``"center"`` (default, as for model runs,
-        sample-set-model-run contract §7), ``"uv"`` (standard deviation with
+        Scaling of the spectra: ``"center"`` (default, as for models,
+        calibration-set-model contract §7), ``"uv"`` (standard deviation with
         N - 1) or ``"pareto"`` (its square root).
     algorithm:
-        ``"auto"`` (default): ``"gram"`` when σ_A / σ₁ ≥ 10⁻⁶ for the
-        ``n_components`` fitted, else ``"svd"``; ``"gram"``: eigendecomposition
-        of XᵀX built in one chunked pass; ``"svd"``: full SVD of X (kept until
-        2.0). Both give the same components to floating-point precision.
+        ``"gram"``, the only one (engiNIR 1 also had ``"svd"``): the eigendecomposition of
+        XᵀX, built in one chunked pass. It keeps components down to 10⁻⁶ of the
+        largest singular value; asking for smaller ones is refused.
 
     Attributes
     ----------
@@ -107,9 +101,9 @@ class PCR(RegressorMixin, EnginirEstimator):
     x_mean_, x_std_ : numpy.ndarray, shape (n_wavelengths,)
         Centring and divisor applied before the PCA. For centring only both
         are neutral (zeros and ones): the PCA centres the spectra itself.
-    pca_ : GramPCA or sklearn.decomposition.PCA
-        Fitted PCA of the (scaled) spectra; a ``GramPCA`` after ``gram``.
-    reg_ : ScoreRegression or sklearn.linear_model.LinearRegression
+    pca_ : GramPCA
+        Fitted PCA of the (scaled) spectra.
+    reg_ : ScoreRegression
         Fitted regression of the targets on the PCA scores.
     loadings_ : numpy.ndarray, shape (n_wavelengths, n_components)
         PCA loadings, ``pca_.components_.T``.
@@ -118,7 +112,7 @@ class PCR(RegressorMixin, EnginirEstimator):
     explained_variance_ratio_ : numpy.ndarray, shape (n_components,)
         Fraction of the (scaled) spectral variance explained by each component.
     algorithm_ : str
-        The algorithm used, ``"gram"`` or ``"svd"``.
+        ``"gram"``.
     n_features_in_ : int
         Number of wavelengths seen during :meth:`fit`.
 
@@ -134,7 +128,7 @@ class PCR(RegressorMixin, EnginirEstimator):
     """
 
     def __init__(self, n_components: int | None = 10, x_scaling: str = "center",
-                 algorithm: str = "auto") -> None:
+                 algorithm: str = "gram") -> None:
         self.n_components = n_components
         self.x_scaling = x_scaling
         self.algorithm = algorithm
@@ -157,47 +151,8 @@ class PCR(RegressorMixin, EnginirEstimator):
         """
         X = as_float_matrix(X, "X")
         y = as_target_array(y, n_samples=X.shape[0])
-        if self._algorithm() != "svd":
-            stats = GramStats.from_rows(X, y)
-            if self._resolve(stats) == "gram":
-                self.fit_stats(stats, single_target=y.ndim == 1)
-                self.scores_ = self._scores(X)
-                return self
-        maximum = max_components(X)
-        n_components = (
-            maximum
-            if self.n_components is None
-            else check_n_components(self.n_components, "n_components", maximum=maximum)
-        )
-
-        if check_scaling(self.x_scaling, "x_scaling") == "center":
-            self.x_mean_, self.x_std_ = np.zeros(X.shape[1]), np.ones(X.shape[1])
-        else:
-            self.x_mean_, self.x_std_ = scaling_statistics(X, self.x_scaling)
-        self.x_scaling_ = self.x_scaling
-        X_scaled = self._scaled(X)
-        # A full SVD: reproducible, and the first a components are those of an
-        # a-component fit (scikit-learn may otherwise choose a randomised SVD).
-        self.pca_ = PCA(n_components=n_components, svd_solver="full").fit(X_scaled)
-        self.scores_ = self.pca_.transform(X_scaled)
-        self.reg_ = LinearRegression().fit(self.scores_, y)
-        self.loadings_ = np.asarray(self.pca_.components_).T
-        self.explained_variance_ratio_ = np.asarray(self.pca_.explained_variance_ratio_)
-
-        # Compose scaling, centring, projection and regression into one affine
-        # map y = X @ coef_ + intercept_.
-        coef = self.loadings_ @ np.atleast_2d(self.reg_.coef_).T  # (n_wavelengths, n_targets)
-        offset = np.asarray(self.pca_.mean_)
-        coef = coef / self.x_std_[:, np.newaxis]
-        offset = self.x_mean_ + offset * self.x_std_
-        intercept = np.atleast_1d(self.reg_.intercept_) - offset @ coef
-        single_target = y.ndim == 1
-        self.coef_ = coef[:, 0] if single_target else coef
-        self.intercept_ = float(intercept[0]) if single_target else intercept
-        self.n_features_in_ = X.shape[1]
-        self.algorithm_ = "svd"
-        logger.info("PCR fitted (SVD): n_components={}, X={}, y={}", n_components, X.shape,
-                    y.shape)
+        self.fit_stats(GramStats.from_rows(X, y), single_target=y.ndim == 1)
+        self.scores_ = self._scores(X)
         return self
 
     def _algorithm(self) -> str:
@@ -213,33 +168,27 @@ class PCR(RegressorMixin, EnginirEstimator):
         return (maximum if self.n_components is None
                 else check_n_components(self.n_components, "n_components", maximum=maximum))
 
-    def _resolve(self, stats: GramStats) -> str:
-        """``gram`` or ``svd``: ``auto`` applies the conditioning guard (contract §7)."""
-        algorithm = self._algorithm()
-        if algorithm != "auto":
-            return algorithm
-        x_scaling = check_scaling(self.x_scaling, "x_scaling")
-        condition = gram_condition(stats.moments(), self._n_components(stats), x_scaling)
-        if condition >= GRAM_CONDITION_LIMIT:
-            return "gram"
-        logger.info("PCR uses the full SVD: σ_A/σ₁ = {:.2g} is below {:g}", condition,
-                    GRAM_CONDITION_LIMIT)
-        return "svd"
-
     def fit_stats(self, stats: GramStats, blocks: np.ndarray | None = None, *,
                   single_target: bool | None = None, columns: np.ndarray | None = None) -> PCR:
         """Fit from sufficient statistics by the eigendecomposition of XᵀX (``gram``).
 
         ``blocks`` selects the blocks (default all), ``columns`` the bands
-        (default all). ``auto`` fits ``gram`` here (no rows for an SVD); a
-        model run decides the guard once on the whole set. The calibration
-        scores are not computed: ``scores_`` is not set.
+        (default all). The calibration scores are not computed: ``scores_`` is not set.
+
+        ``stats`` are the sums over the calibration rows. ``single_target`` gives ``coef_`` as a vector
+        (default: when there is one target).
         """
-        if self._algorithm() == "svd":
-            log_and_raise("PCR with algorithm 'svd' needs the rows of X, not their statistics")
+        self._algorithm()
         x_scaling = check_scaling(self.x_scaling, "x_scaling")
         moments = stats.moments(blocks, columns)
         n_components = self._n_components(stats, blocks, int(moments.x_mean.shape[0]))
+        supported = supported_components(moments, n_components, x_scaling)
+        if supported < n_components:
+            if self.n_components is not None:
+                log_and_raise("The spectra support {} principal component(s), not {}: the next "
+                              "one has less than {:g} of the largest singular value", supported,
+                              n_components, GRAM_CONDITION_LIMIT)
+            n_components = supported
         factors = gram_pca(moments, n_components, x_scaling=x_scaling)
         self._set_factors(factors, moments.n, x_scaling,
                           single_target=(stats.n_targets == 1 if single_target is None

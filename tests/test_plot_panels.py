@@ -269,6 +269,7 @@ def _explore_payload() -> dict:
 
 def _contributions_payload():
     from enginir._contributions import Explanation
+    from enginir._axis import SpectralAxis
     from enginir.prediction._diagnostics import Projection
     from enginir.viewer._contribution_plots import ContributionView
 
@@ -277,7 +278,8 @@ def _contributions_payload():
     projection = Projection(np.ones(20), np.ones(20), axes, axes, np.array([3.0, 2.0, 1.0]), 0.1,
                             9.0, 1.5)
     return ContributionView(Explanation(projection, rng.normal(size=20), 5.0,
-                                        np.linspace(1000, 1700, 20), rng.normal(size=20),
+                                        SpectralAxis(np.linspace(1000, 1700, 20)),
+                                        rng.normal(size=20),
                                         np.zeros(20), rng.uniform(size=20)),
                             2, "T7", "the calibration average", unit="%")
 
@@ -296,7 +298,20 @@ def _compare_payload():
                                             "2026-01-01T00:00:00+00:00"), models, ("Note.",))
 
 
-_PAYLOADS = {"model": _model_payload, "predict": _predict_payload, "explore": _explore_payload,
+def _evidence_payload():
+    from enginir.modeling import CvAnova, JackKnife, PermutationTest
+    from enginir.viewer._evidence_plots import Evidence
+
+    rng = np.random.default_rng(12)
+    curve = rng.uniform(0.1, 2, (6, 15))
+    return Evidence(
+        PermutationTest(0.9, 0.8, rng.uniform(0, 0.5, 30), rng.uniform(-0.5, 0.2, 30),
+                        rng.uniform(0, 0.6, 30), 1 / 31, 0.2, -0.3),
+        CvAnova(18, 3, 20.0, 4.0, 6, 11, 7.3, 0.002),
+        JackKnife(np.linspace(1000, 1700, 15), *curve, 7, 0.95))
+
+
+_PAYLOADS = {"evidence": _evidence_payload, "model": _model_payload, "predict": _predict_payload, "explore": _explore_payload,
              "contributions": _contributions_payload, "compare": _compare_payload}
 
 
@@ -340,7 +355,7 @@ def _csv_numbers(path: Path) -> np.ndarray:
     header, *rows = list(csv.reader(lines))
     numbers = []
     for index, name in enumerate(header):
-        if name in ("model", "roi_name", "roi_id"):
+        if name in ("model", "roi_name", "roi_id", "part", "wavelength_unit"):
             continue
         numbers += [float(row[index]) for row in rows]
     return np.array(numbers)
@@ -395,7 +410,7 @@ def fitted_viewer(qapp, tmp_path):
 
     path = str(tmp_path / "layout.h5")
     write_model_project(path)
-    fit_stored_model(path, model_type="PLS", n_components=2, model_run_id="model_1")
+    fit_stored_model(path, model_type="PLS", n_components=2, model_id="model_1")
     viewer = _viewer(qapp)
     project = viewer.project_state
     project.open_project(path)
@@ -420,11 +435,11 @@ def test_export_plots_writes_every_model_plot_including_unopened_pages(fitted_vi
              "model.dmodx", "model.t2",
              "model.roi_distance")
     assert sorted(written) == sorted(f"{p}{s}" for p in plots for s in (".png", ".csv"))
-    assert skipped and all(plot_id.startswith(("contributions.", "compare."))
-                           for plot_id in skipped), "nothing was asked to be explained yet"
+    assert skipped and all(plot_id.startswith(("contributions.", "compare.", "evidence."))
+                           for plot_id in skipped), "nothing was asked to be explained or tested"
     assert grid.current_page == "Fit", "exporting does not switch the page"
     csv_text = (out / "model.loadings.csv").read_text(encoding="utf-8")
-    assert "# model_run_id: model_1" in csv_text
+    assert "# model_id: model_1" in csv_text
 
 
 def test_export_plots_skips_plots_without_data_and_needs_a_folder(qapp, tmp_path):
@@ -539,7 +554,7 @@ def test_a_click_in_the_component_curve_sets_the_fit_settings_and_does_not_fit(q
     window = open_project(project.path)
     try:
         window.show()
-        window.select_model(shown.record.model_run_id)
+        window.select_model(shown.record.model_id)
         form = window._modeling_view.fit_form
         widget = window._model_diagnostics_widget
         widget.grid.set_current_page("Components")
@@ -552,6 +567,6 @@ def test_a_click_in_the_component_curve_sets_the_fit_settings_and_does_not_fit(q
         assert panel._canvas.toolTip().startswith("1 component: RMSECV (per ROI)")
         panel._on_canvas_click(at)
         assert form.n_components == 1 and form.recipe.snv, "the shown model's other settings"
-        assert len(window.project_state.model_runs) == 2
+        assert len(window.project_state.models) == 2
     finally:
         window.close()

@@ -148,8 +148,7 @@ def test_closing_a_window_while_its_job_runs_asks_and_stops_it(qapp, example, bo
 
     from PyQt6.QtWidgets import QMessageBox
 
-    from enginir.modeling import FitCancelledError
-    from enginir.prediction import PredictionCancelledError
+    from enginir.errors import CancelledError
     from enginir.viewer import open_project
     from enginir.viewer._jobs import wait_for_running_jobs
 
@@ -162,18 +161,18 @@ def test_closing_a_window_while_its_job_runs_asks_and_stops_it(qapp, example, bo
             if time.monotonic() > deadline:
                 return []  # never cancelled: ends late, so the exit check below fails
             time.sleep(0.01)
-        raise (FitCancelledError if job == "fit" else PredictionCancelledError)("stopped")
+        raise (CancelledError if job == "fit" else CancelledError)("stopped")
 
     window = open_project(example)
     if job == "fit":
-        monkeypatch.setattr("enginir.modeling.fit_model_run", runs_until_cancelled)
+        monkeypatch.setattr("enginir.modeling.fit_model", runs_until_cancelled)
         window.show_step("model")
         window._modeling_view._btn_fit_model.click()
         question = "A model is being fitted. Stop it and close the window?"
     else:
         monkeypatch.setattr("enginir.viewer._prediction.predict_rois", runs_until_cancelled)
         view, state = window._prediction_view, window.project_state
-        view._start_roi_job([next(iter(state.model_runs))], list(state.rois.values()),
+        view._start_roi_job([next(iter(state.models))], list(state.rois.values()),
                             scope="all datasets")
         question = "A prediction is running. Stop it and close the window?"
     assert started.wait(10)
@@ -192,7 +191,7 @@ def _fit_until_cancelled(monkeypatch, started):
     """Patch the fit with one that runs until it is cancelled (10 s at most)."""
     import time
 
-    from enginir.modeling import FitCancelledError
+    from enginir.errors import CancelledError
 
     def runs(*_args, cancel=None, **_kwargs):
         started.set()
@@ -201,9 +200,9 @@ def _fit_until_cancelled(monkeypatch, started):
             if time.monotonic() > deadline:
                 return None  # never cancelled: ends late, so the exit check fails
             time.sleep(0.01)
-        raise FitCancelledError("stopped")
+        raise CancelledError("stopped")
 
-    monkeypatch.setattr("enginir.modeling.fit_model_run", runs)
+    monkeypatch.setattr("enginir.modeling.fit_model", runs)
 
 
 def test_opening_another_project_while_a_fit_runs_asks_and_stops_it(qapp, example, boxes,
@@ -267,26 +266,27 @@ def test_cancel_stops_a_map_prediction_in_its_roi_phase(qapp, example, boxes, mo
     import threading
     import time
 
+    from enginir.errors import CancelledError
     from enginir.viewer import open_project
     from enginir.viewer._jobs import wait_for_running_jobs
 
     started = threading.Event()
 
-    def rois_until_cancelled(*_args, cancelled=None, **_kwargs):
+    def rois_until_cancelled(*_args, cancel=None, **_kwargs):
         started.set()
         deadline = time.monotonic() + 10
-        while not (cancelled is not None and cancelled()):
+        while not (cancel is not None and cancel()):
             if time.monotonic() > deadline:
                 return None  # never cancelled
             time.sleep(0.01)
-        return None  # stops between ROIs and returns what it has
+        raise CancelledError("The prediction of the ROIs was canceled")
 
-    monkeypatch.setattr("enginir.viewer._prediction.predict_with_model_run", lambda **_k: None)
+    monkeypatch.setattr("enginir.viewer._prediction.predict_with_model", lambda **_k: None)
     monkeypatch.setattr("enginir.viewer._prediction.predict_rois", rois_until_cancelled)
     window = open_project(example)
     view, state = window._prediction_view, window.project_state
-    dataset_id = next(roi.dataset_id for roi in state.rois.values() if roi.job == "prediction")
-    view._start_map_job(next(iter(state.model_runs)), dataset_id)
+    dataset_id = next(roi.dataset_id for roi in state.rois.values() if roi.role == "prediction")
+    view._start_map_job(next(iter(state.models)), dataset_id)
     assert started.wait(10)
     view.cancel_running_job()
     assert wait_for_running_jobs(stall=5.0), "the ROI phase stops"
@@ -306,11 +306,11 @@ def test_the_predict_dialog_checks_its_choices_without_reading_a_model(qapp, exa
         raise AssertionError("the model was read")
 
     window = open_project(example)
-    monkeypatch.setattr("enginir.prediction._service.load_model_run_prediction_artifact",
+    monkeypatch.setattr("enginir.prediction._service.load_model_prediction_artifact",
                         no_read)
     view, state = window._prediction_view, window.project_state
-    reasons = [view._map_check(model_run_id, dataset_id)
-               for model_run_id in state.model_runs for dataset_id in state.datasets]
+    reasons = [view._map_check(model_id, dataset_id)
+               for model_id in state.models for dataset_id in state.datasets]
     assert reasons and not any("the model was read" in (reason or "") for reason in reasons)
     window.close()
     _deleted_later(qapp)

@@ -31,7 +31,7 @@ Data
       rows here, not :term:`samples <sample>`).
 
    Band
-      One spectral channel, with its wavelength in nm when known.
+      One spectral channel, with its wavelength (nm) or wavenumber (cm⁻¹) when known.
       Elsewhere: SIMCA *X variable*, The Unscrambler *variable*.
 
    Pixel
@@ -59,15 +59,14 @@ Signal
 
    Raw counts (DN)
       The uncorrected detector values, before reference correction.
-      Elsewhere: ENVI *DN* (digital number). API: signal unit ``raw_dn``.
+      Elsewhere: ENVI *DN* (digital number). API: signal unit ``"DN"``.
 
    Reference correction
       Converting raw counts to reflectance with dark and white references or
       with detector levels. Elsewhere: HSI vendors *reflectance
       calibration*; related: ENVI *Flat Field Correction*, *Empirical Line*.
       API and project file: ``ReferenceCorrection``, ``reference_correction_id``,
-      ``/reference_corrections/`` (since 1.7; ``CalibrationSpec``,
-      ``calibration_id`` and ``/calibrations/`` before).
+      ``/reference_corrections/``.
 
    Reflectance
       The reference-corrected signal R, nominally between 0 and 1.
@@ -149,20 +148,30 @@ Modeling
       Building a model from the :term:`calibration set` (fitting and
       cross-validating it), as in ASTM E1655.
 
+   Class
+      One of the names a class target can have, for example a supplier. A PLS-DA model gives an
+      ROI or a pixel a class, or none when its spectrum lies outside the model. API:
+      ``add_target(classes=)``, ``Prediction.class_map()``.
+
+   Excluded ROI
+   Excluded
+      An ROI kept in the project but used for nothing, with the reason. Not to be confused with
+      :term:`excluded pixels`. Elsewhere: SIMCA *excluded* observation. API: ``role = excluded``.
+
    Calibration ROI
    Prediction ROI
    Prediction
-      The two roles of an ROI (the ROI table's "Set"). Calibration ROIs build
-      models; prediction ROIs are predicted and never enter a model; those
-      with target values give the RMSEP (an external test set). Elsewhere:
-      SIMCA *prediction set*. Project file and API: ``job = calibration |
-      prediction``.
+      Two of the three roles of an ROI (the ROI table's "Set"; the third is
+      :term:`excluded <Excluded>`). Calibration ROIs build models; prediction ROIs are
+      predicted and never enter a model; those with target values give the RMSEP (an
+      external test set). Elsewhere: SIMCA *prediction set*. Project file and API:
+      ``role = calibration | prediction``.
 
    Calibration set
       The frozen calibration ROIs, with their target values and the
       preprocessing recipe, that one model was fitted on. Elsewhere: SIMCA
       *workset*; USP <1039> and The Unscrambler *calibration set*. API:
-      ``SampleSet``.
+      ``CalibrationSet``.
 
    Calibration range
       The range (minimum to maximum) of the target values in the calibration
@@ -178,7 +187,7 @@ Modeling
       physical sample. API: ``fit_spec={"pixels": {"per_roi": n, "seed": s}}``.
 
    Model
-      One fitted model with its id, never overwritten. API: ``ModelRun``.
+      One fitted model with its id, never overwritten. API: ``ModelRecord``.
 
    Retired model
       A model kept in the project as a record that predicts no more (Model >
@@ -191,7 +200,18 @@ Modeling
       What a dataset must provide for a model to predict it: input format,
       signal unit and the reference correction it requires. The wavelength
       axis is not part of it (a differing axis only warns). API:
-      ``SignalDomainContract``.
+      ``InputContract``.
+
+   O-PLS
+      Orthogonal PLS: a PLS model turned so that one component predicts the target and the
+      others, called orthogonal, do not. It predicts as the PLS. Elsewhere: SIMCA *OPLS*.
+
+   PCA
+      Principal component analysis: a model of the spectra without a target, for groups,
+      drifts and unusual ROIs. Elsewhere: SIMCA *PCA-X*.
+
+   PLS-DA
+      A PLS model that tells classes apart. Elsewhere: SIMCA *PLS-DA*.
 
    LV
    PC
@@ -242,8 +262,8 @@ Diagnostics and results
       calibration ROIs as the independent samples: h = 1/R + T²PS/(R − 1)
       for a pixel, h̄ = 1/R′ + d²/(R′ − 1) for the mean of a prediction ROI
       (:ref:`prediction-intervals`). The standard's h = 1/N + T²/(N − 1)
-      over N calibration spectra would vanish for image pixels. Elsewhere: SIMCA *YPredPS confidence
-      interval* (jack-knifed, a different number), The Unscrambler
+      over N calibration spectra would vanish for image pixels. Elsewhere: SIMCA *YPredPS
+      confidence interval* (jack-knifed, a different number), The Unscrambler
       *Y-deviation* (a different estimate). API:
       ``prediction.interval_map(level)``.
 
@@ -275,9 +295,28 @@ Diagnostics and results
       The mean of the errors e = predicted − reference: positive when the model
       over-predicts.
 
+   Sensitivity
+   Specificity
+   Balanced accuracy
+      Per class, in cross-validation: the share of its ROIs that were given it, and the share of
+      the other ROIs that were not. The balanced accuracy is the mean sensitivity. API:
+      ``Model.class_report()``.
+
+   Permutation test
+      The model is fitted many times with the target values exchanged between samples. A real
+      model has a much higher Q² than all of these. API: ``Model.permutation_test()``.
+
+   CV-ANOVA
+      A test whether the cross-validated error is smaller than the spread of the target values
+      by more than chance. Samples are counted. API: ``Model.cv_anova()``.
+
+   Jack-knife
+      95 % intervals of coefficients and VIP from the models of the cross-validation folds. API:
+      ``Model.jack_knife()``.
+
    Component curve
       For 1, 2, … up to 10 components (or the count a fit asks for), the
-      cross-validated RMSECV, Q², R²Y and R²X of a PLS or PCR model; it
+      cross-validated RMSECV, Q², R²Y and R²X of a model; it
       suggests the number of components. API: ``model.component_curve``.
 
    Scores
@@ -325,3 +364,15 @@ Viewer
    Verdict
       The library's judgement of a model: good, usable with care or not
       usable, with its reasons. API: ``Model.verdict()``.
+
+   Audit trail
+   Reason
+      The record of every change in a project: who, when, what, the old and new value, and for
+      some changes why. API: ``Project.audit_trail()``, ``Project.because()``.
+
+   Method
+   Method file
+   Result file
+      A fixed model with everything a routine measurement needs (reference correction, ROI
+      grid, limits), the text file that holds it, and the project that a run writes. API:
+      ``enginir.Method``; command ``enginir``.

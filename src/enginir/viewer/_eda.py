@@ -416,14 +416,14 @@ class EDAView(QWidget):
         """Check the axis that is drawn: a file without wavelengths offers band numbers
         only; the next one with wavelengths is drawn as chosen again."""
         has = self.state.has_wavelengths
+        self._rb_nm.setText(self.state.axis.symbol or self.state.axis.name.lower() if has else "nm")
         self._rb_nm.setEnabled(has)
         self._rb_nm.setToolTip(wrap_tooltip("" if has else "This file has no wavelengths; bands are "
                                "numbered from 0."))
-        nm = has and self.state.x_spectral_unit == "nm"
-        (self._rb_nm if nm else self._rb_band).setChecked(True)
+        (self._rb_nm if self.state.draws_wavelengths else self._rb_band).setChecked(True)
 
     def _on_spectral_axis_changed(self, button) -> None:
-        unit = "nm" if button is self._rb_nm else "band"
+        unit = "wavelength" if button is self._rb_nm else "band"
         self.state.set_x_spectral_unit(unit)
 
     def _on_spatial_axis_changed(self, button) -> None:
@@ -523,6 +523,12 @@ class EDAView(QWidget):
     def open_project_btn_clicked_with_path(self, path: str) -> None:
         if not self.before_project_change():
             return
+        from ._convert import current_project
+
+        converted = current_project(self, path)
+        if converted is None:
+            return
+        path = converted
         cube_path = self._cube_path_provider() if self._dataset_attached_provider() else None
         busy = ViewerBusyContext(f"Opening project: {path}")
         busy.begin()
@@ -548,7 +554,7 @@ class EDAView(QWidget):
                     int(self.state.cube.shape[1]),
                     int(self.state.cube.shape[2]),
                 ),
-                wavelengths=self.state.wavelengths,
+                axis=self.state.axis,
             ):
                 return
             self.project_state.open_project(path, store=store)
@@ -661,13 +667,13 @@ class EDAView(QWidget):
         try:
             accepted = dialog.exec() == QDialog.DialogCode.Accepted
             cells = list(dialog.cells)
-            job = dialog.job
+            role = dialog.role
         finally:
             self._canvas.clear_grid_preview()
             dialog.deleteLater()
         if not accepted or not cells:
             return
-        save_prediction_default(cube_path, job == "prediction")
+        save_prediction_default(cube_path, role == "prediction")
         try:
             context = self._ensure_current_dataset_context()
         except Exception as exc:
@@ -681,7 +687,7 @@ class EDAView(QWidget):
             built = [make_roi(dataset, reference_correction, name=cell.name, frames=cell.frames,
                               rows=cell.rows,
                               pixels=self.state.cube[cell.frames[0]:cell.frames[1] + 1],
-                              preview_recipe=self.state.recipe, grid_cell=cell, job=job)
+                              preview_recipe=self.state.recipe, grid_cell=cell, role=role)
                      for cell in cells]
         except (OSError, ValueError, KeyError) as exc:
             logger.error("ROI grid not stored: {}", exc)
@@ -708,15 +714,15 @@ class EDAView(QWidget):
         if roi is not None and roi.name:
             name = roi.name
         message = f"Delete ROI '{name}'?"
-        affected_sample_set_ids = self.project_state.sample_sets_referencing_roi(roi_id)
-        if affected_sample_set_ids:
-            runs = self.project_state.model_runs
+        affected_calibration_set_ids = self.project_state.calibration_sets_referencing_roi(roi_id)
+        if affected_calibration_set_ids:
+            runs = self.project_state.models
             models = [f"'{runs[run_id].name or runs[run_id].model_type + ' model'}'"
-                      for run_id in self.project_state.model_runs_for_sample_sets(
-                          affected_sample_set_ids)]
+                      for run_id in self.project_state.models_for_calibration_sets(
+                          affected_calibration_set_ids)]
             shown = ", ".join(models[:5]) + (
                 f" and {len(models) - 5} more" if len(models) > 5 else "")
-            n_sets = len(affected_sample_set_ids)
+            n_sets = len(affected_calibration_set_ids)
             message += (f"\n\nIt is used by {n_sets} calibration set{'' if n_sets == 1 else 's'}"
                         + (f" and by the model{'' if len(models) == 1 else 's'} {shown}. Saved models "
                            "still predict, but cannot be refitted without this ROI."
@@ -768,13 +774,13 @@ class EDAView(QWidget):
         )
         if dlg.exec() != QDialog.DialogCode.Accepted:
             return
-        save_prediction_default(self._cube_path_provider() or "", dlg.job == "prediction")
+        save_prediction_default(self._cube_path_provider() or "", dlg.role == "prediction")
 
         left, right, top, bottom = self.state._normalized_roi_bounds(f0, f1, r0, r1)
         roi, spectra, refs = make_roi(
             dataset, reference_correction, name=dlg.roi_name, frames=(left, right), rows=(top, bottom),
             pixels=self.state.cube[left:right + 1], preview_recipe=self.state.recipe,
-            job=dlg.job)
+            role=dlg.role)
         target_value = dlg.target_value
 
         def stored(_result: Any) -> None:

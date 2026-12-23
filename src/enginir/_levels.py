@@ -16,5 +16,5 @@ DEFAULT_WHITE_LEVEL = 3100
 BINNING_FACTORS = (1, 2, 3, 4)
 
 #: Significance level of the DModX and T² limits: SIMCA's default 0.95 (DCrit, T²Crit;
-#: sample-set-model-run contract §7.2, prediction-runtime contract).
+#: calibration-set-model contract §7.2, prediction-runtime contract).
 LIMIT_LEVEL = 0.95

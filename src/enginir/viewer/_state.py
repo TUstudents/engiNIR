@@ -18,6 +18,7 @@ import numpy as np
 from PyQt6.QtCore import QObject, QTimer, pyqtSignal
 
 from .._workflow import (
+    ComputedFit,
     DEFAULT_BLACK_LEVEL,
     DEFAULT_WHITE_LEVEL,
     Dataset,
@@ -28,17 +29,19 @@ from .._workflow import (
 from ..project import (
     ReferenceCorrection,
     DatasetRecord,
-    ModelRun,
-    SampleSet,
-    SignalDomainContract,
+    ModelRecord,
+    CalibrationSet,
+    InputContract,
     TargetAssignment,
     TargetDefinition,
     TrainingROI,
 )
 from ..preprocessing import PreprocessingRecipe
 from ..preprocessing.recipe import SG_FILTERS
-from ..prediction import (PredictionResult, RoiPredictionSummary, spectral_axis_in_nm)
+from .._axis import SpectralAxis, project_axis
+from ..prediction import PredictionResult, RoiPredictionSummary
 from .._checks import log_and_raise
+from ..errors import NotFoundError
 from .._logging import get_logger
 from .._tables import ValueImport
 from .._write_queue import WriteQueue, write_queue
@@ -82,8 +85,8 @@ class PredictionJobContext:
     """Snapshot of the project state needed to compute one prediction run."""
 
     project_path: str
-    model_run: ModelRun
-    signal_domain: SignalDomainContract
+    model_record: ModelRecord
+    input_contract: InputContract
     preprocessing_recipe_id: str
     recipe: PreprocessingRecipe
     datasets: dict[str, DatasetRecord]
@@ -116,9 +119,9 @@ class ProjectState(QObject):
     targets_changed = pyqtSignal()
     target_assignments_changed = pyqtSignal()
     recipes_changed = pyqtSignal()
-    signal_domains_changed = pyqtSignal()
-    sample_sets_changed = pyqtSignal()
-    model_runs_changed = pyqtSignal()
+    input_contracts_changed = pyqtSignal()
+    calibration_sets_changed = pyqtSignal()
+    models_changed = pyqtSignal()
     predictions_changed = pyqtSignal()
     model_fitted = pyqtSignal(str)
     active_model_changed = pyqtSignal(str)
@@ -145,6 +148,9 @@ class ProjectState(QObject):
     def __init__(self) -> None:
         super().__init__()
         self.project: Project | None = None
+        #: Asks the user why a change is made (its words in, the reason or ``None`` for
+        #: canceled out); set by the window.
+        self.ask_reason: Callable[[str], str | None] | None = None
         #: The process's write queue of the open project file (shared by its windows).
         self._queue: WriteQueue | None = None
         self._queue_failed.connect(self._on_queued_write_failed)
@@ -159,9 +165,9 @@ class ProjectState(QObject):
         self.targets: dict[str, TargetDefinition] = {}
         self.target_assignments: dict[tuple[str, str], TargetAssignment] = {}
         self.recipes: dict[str, dict[str, Any]] = {}
-        self.signal_domains: dict[str, SignalDomainContract] = {}
-        self.sample_sets: dict[str, SampleSet] = {}
-        self.model_runs: dict[str, ModelRun] = {}
+        self.input_contracts: dict[str, InputContract] = {}
+        self.calibration_sets: dict[str, CalibrationSet] = {}
+        self.models: dict[str, ModelRecord] = {}
         #: Predictions of this session, newest last (never stored in the project).
         self.predictions: dict[str, PredictionResult] = {}
         #: Per-ROI prediction statistics of this session, one summary per model (never
@@ -239,7 +245,7 @@ class ProjectState(QObject):
         """Write the small edits of the block behind."""
         if self._queue is None:
             log_and_raise("No write queue for {}", project.path, error=RuntimeError, depth=2)
-        return project.writing_behind(self._queue)
+        return project._writing_behind(self._queue)
 
     def _on_queued_write_failed(self, message: str) -> None:
         if self.project is None or self._closed:
@@ -248,37 +254,37 @@ class ProjectState(QObject):
         self.reload()
         self.write_failed.emit(message)
 
-    # -- stale sample sets ---------------------------------------------------------
+    # -- stale calibration sets ---------------------------------------------------------
 
-    def missing_roi_ids_for_sample_set(self, sample_set_id: str) -> list[str]:
-        """Return deleted/missing ROI ids still referenced by a sample set."""
-        return [] if self.project is None else self.project.missing_rois(sample_set_id)
+    def missing_roi_ids_for_calibration_set(self, calibration_set_id: str) -> list[str]:
+        """Return deleted/missing ROI ids still referenced by a calibration set."""
+        return [] if self.project is None else self.project.missing_rois(calibration_set_id)
 
-    def sample_sets_referencing_roi(self, roi_id: str) -> list[str]:
+    def calibration_sets_referencing_roi(self, roi_id: str) -> list[str]:
         """Return sample-set ids that still reference the given ROI id."""
-        return [sample_set_id for sample_set_id, sample_set in self.sample_sets.items()
-                if roi_id in sample_set.roi_ids]
+        return [calibration_set_id for calibration_set_id, calibration_set in self.calibration_sets.items()
+                if roi_id in calibration_set.roi_ids]
 
     def newest_model_id(self) -> str | None:
         """The model fitted last that is not retired, or ``None``.
 
         By the time of the fit: a reopened project lists its models by id.
         """
-        runs = [run for run in self.model_runs.values() if not run.retired_at]
+        runs = [run for run in self.models.values() if not run.retired_at]
         if not runs:
             return None
         return max(reversed(runs), key=lambda run: datetime.fromisoformat(run.created_at)
-                   ).model_run_id
+                   ).model_id
 
-    def model_runs_for_sample_sets(self, sample_set_ids: list[str]) -> list[str]:
-        """Return model-run ids bound to any of the given sample-set ids."""
-        wanted = set(sample_set_ids)
-        return [model_run_id for model_run_id, model_run in self.model_runs.items()
-                if model_run.sample_set_id in wanted]
+    def models_for_calibration_sets(self, calibration_set_ids: list[str]) -> list[str]:
+        """Return the ids of the models of any of the given calibration sets."""
+        wanted = set(calibration_set_ids)
+        return [model_id for model_id, model_record in self.models.items()
+                if model_record.calibration_set_id in wanted]
 
-    def stale_sample_set_message(self, sample_set_id: str) -> str | None:
-        """Return user-facing stale-reference details for a sample set if needed."""
-        missing_roi_ids = self.missing_roi_ids_for_sample_set(sample_set_id)
+    def stale_calibration_set_message(self, calibration_set_id: str) -> str | None:
+        """Return user-facing stale-reference details for a calibration set if needed."""
+        missing_roi_ids = self.missing_roi_ids_for_calibration_set(calibration_set_id)
         if not missing_roi_ids:
             return None
         return (
@@ -338,7 +344,7 @@ class ProjectState(QObject):
     # -- writing -------------------------------------------------------------------
 
     def register_dataset(self, dataset: DatasetRecord) -> None:
-        """Persist a dataset reference."""
+        """Persist a dataset."""
         self._require_project("register_dataset").save_dataset(dataset)
         self._written()
         self.datasets_changed.emit()
@@ -384,7 +390,7 @@ class ProjectState(QObject):
         project = self._require_project("locate_data_file")
         ref = self.datasets.get(dataset_id)
         if ref is None:
-            log_and_raise("Unknown dataset '{}'", dataset_id, error=KeyError)
+            log_and_raise("Unknown dataset '{}'", dataset_id, error=NotFoundError)
         Dataset(project, ref).locate(path)
         self._written()
         self.datasets_changed.emit()
@@ -395,7 +401,7 @@ class ProjectState(QObject):
         project = self._require_project("set_dataset_label", behind=True)
         ref = self.datasets.get(dataset_id)
         if ref is None:
-            log_and_raise("Unknown dataset '{}'", dataset_id, error=KeyError)
+            log_and_raise("Unknown dataset '{}'", dataset_id, error=NotFoundError)
         with self._behind(project):
             Dataset(project, ref).set_label(label)
         self._written()
@@ -408,7 +414,7 @@ class ProjectState(QObject):
         project = self._require_project("set_dataset_orientation", behind=True)
         ref = self.datasets.get(dataset_id)
         if ref is None:
-            log_and_raise("Unknown dataset '{}'", dataset_id, error=KeyError)
+            log_and_raise("Unknown dataset '{}'", dataset_id, error=NotFoundError)
         with self._behind(project):
             Dataset(project, ref).set_orientation(flip_frames=flip_frames, flip_rows=flip_rows)
         self._written()
@@ -436,7 +442,7 @@ class ProjectState(QObject):
         for dataset_id in dataset_ids:
             ref = self.datasets.get(dataset_id)
             if ref is None:
-                log_and_raise("Unknown dataset '{}'", dataset_id, error=KeyError)
+                log_and_raise("Unknown dataset '{}'", dataset_id, error=NotFoundError)
             Dataset(project, ref).set_wavelengths(table)
         self._written()
         self.datasets_changed.emit()
@@ -528,7 +534,7 @@ class ProjectState(QObject):
         """Persist one ROI/target assignment."""
         project = self._require_project("assign_target_to_roi", behind=True)
         with self._behind(project):
-            project.save_assignment(assignment)
+            project.save_assignments([assignment])
         self._written()
         self.target_assignments_changed.emit()
         target = self.targets.get(assignment.target_id)
@@ -536,24 +542,37 @@ class ProjectState(QObject):
         unit = f" {target.unit}" if target is not None and target.unit else ""
         self.saved.emit(
             f"{target.name if target is not None else assignment.target_id} = "
-            f"{assignment.value:g}{unit} saved for ROI "
+            f"{target.value_text(assignment.value) if target is not None else assignment.value}{unit} saved for ROI "
             f"'{roi.name if roi is not None else assignment.roi_id}'")
+
+    def _reason(self, change: str | None) -> tuple[bool, str | None]:
+        """Whether to go on with a change, and its reason: ``change`` in words is asked for one
+        (:attr:`ask_reason`), ``None`` needs none."""
+        if change is None:
+            return True, None
+        reason = None if self.ask_reason is None else self.ask_reason(change)
+        if reason is None:
+            logger.info("Not changed, no reason was given: {}", change)
+        return reason is not None, reason
 
     def set_roi_values(self, changes: list[tuple[str, str, float | None]]) -> None:
         """Set or remove target values: ``(roi_id, target_id, value)``, ``None`` removes.
 
         Every value is checked before any is written, so an invalid one leaves
-        the project unchanged.
+        the project unchanged. A value a model was fitted with changes only with a reason.
         """
         project = self._require_project("set_roi_values", behind=True)
+        go_on, reason = self._reason(project.value_change_needing_reason(changes))
+        if not go_on:
+            return
         now = now_iso()
         assignments = [TargetAssignment(roi_id=roi_id, target_id=target_id, value=value,
                                         assigned_at=now)
                        for roi_id, target_id, value in changes if value is not None]
         with self._behind(project):
-            project.save_assignments(assignments, remove=[(roi_id, target_id) for roi_id,
-                                                          target_id, value in changes
-                                                          if value is None])
+            project.save_assignments(assignments, reason=reason,
+                                     remove=[(roi_id, target_id) for roi_id, target_id, value
+                                             in changes if value is None])
         self._written()
         self.target_assignments_changed.emit()
         if len(changes) == 1:
@@ -563,7 +582,9 @@ class ProjectState(QObject):
             roi_name = roi.name if roi is not None else roi_id
             unit = f" {target.unit}" if target is not None and target.unit else ""
             self.saved.emit(f"{target_name} value removed for ROI '{roi_name}'" if value is None
-                            else f"{target_name} = {value:g}{unit} saved for ROI '{roi_name}'")
+                            else f"{target_name} = "
+                            f"{value if target is None else target.value_text(value)}{unit} "
+                            f"saved for ROI '{roi_name}'")
         elif changes:
             self.saved.emit(f"{len(changes)} target values saved to project")
 
@@ -588,18 +609,26 @@ class ProjectState(QObject):
         elif changes:
             self.saved.emit(f"{len(changes)} sample labels saved to project")
 
-    def set_roi_jobs(self, changes: list[tuple[str, str]]) -> None:
-        """Mark ROIs for ``"calibration"`` or ``"prediction"`` (``job``, roi-target contract)."""
-        project = self._require_project("set_roi_jobs", behind=True)
+    def set_roi_roles(self, changes: list[tuple[str, str]]) -> None:
+        """Put ROIs into a set: ``"calibration"``, ``"prediction"`` or, with a reason,
+        ``"excluded"`` (``role``, roi-target contract)."""
+        project = self._require_project("set_roi_roles", behind=True)
+        names = [self.rois[roi_id].name for roi_id, role in changes
+                 if role == "excluded" and roi_id in self.rois]
+        go_on, reason = self._reason(None if not names else f"Excluding ROI '{names[0]}'"
+                                     + (f" and {len(names) - 1} more" if len(names) > 1 else ""))
+        if not go_on:
+            return
         with self._behind(project):
-            project.save_roi_jobs(changes)
+            project.save_roi_roles(changes, reason=reason)
         self._written()
         self.rois_changed.emit()
         if len(changes) == 1:
-            roi_id, job = changes[0]
+            roi_id, role = changes[0]
             roi = self.rois.get(roi_id)
             name = roi.name if roi is not None else roi_id
-            self.saved.emit(f"ROI '{name}' is now a {job} ROI")
+            self.saved.emit(f"ROI '{name}' is excluded" if role == "excluded" else
+                            f"ROI '{name}' is now a {role} ROI")
         elif changes:
             self.saved.emit(f"{len(changes)} ROI sets saved to project")
 
@@ -637,10 +666,21 @@ class ProjectState(QObject):
         self._emit(self.saved, f"{len(rois)} ROIs saved to project")
         return len(rois)
 
-    def apply_values(self, found: ValueImport, several: Sequence[str]) -> int:
+    def reason_for_import(self, found: ValueImport, several: Sequence[str]
+                          ) -> tuple[bool, str | None]:
+        """Whether to go on with a value import, and the reason it needs (asked for first:
+        the import itself runs in a job)."""
+        changes = [*found.changes, *(c for name in several for c in found.several[name])]
+        return self._reason(self._require_project("reason_for_import").value_change_needing_reason(
+            [(change.roi_id, target, float(change.new)) for change in changes
+             if change.header is not None
+             and isinstance(target := found.targets[change.header], str)]))
+
+    def apply_values(self, found: ValueImport, several: Sequence[str],
+                     reason: str | None = None) -> int:
         """Write the matches of a table of values (:meth:`enginir.Project.import_values`)."""
         self._require_project("apply_values")
-        count = found.apply(several=several)
+        count = found.apply(several=several, reason=reason)
         self._written()
         for signal in (self.targets_changed, self.rois_changed, self.target_assignments_changed):
             self._emit(signal)
@@ -656,39 +696,41 @@ class ProjectState(QObject):
         self._written()
         self._emit(self.recipes_changed)
 
-    def register_signal_domain(self, signal_domain: SignalDomainContract) -> None:
-        """Persist a signal-domain contract."""
-        self._require_project("register_signal_domain").save_signal_domain(signal_domain)
+    def register_input_contract(self, input_contract: InputContract) -> None:
+        """Persist an input contract."""
+        self._require_project("register_input_contract").save_input_contract(input_contract)
         self._written()
-        self._emit(self.signal_domains_changed)
+        self._emit(self.input_contracts_changed)
 
-    def create_sample_set(self, sample_set: SampleSet) -> None:
-        """Persist a sample set."""
-        self._require_project("create_sample_set").save_sample_set(sample_set)
+    def create_calibration_set(self, calibration_set: CalibrationSet) -> None:
+        """Persist a calibration set."""
+        self._require_project("create_calibration_set").save_calibration_set(calibration_set)
         self._written()
-        self._emit(self.sample_sets_changed)
+        self._emit(self.calibration_sets_changed)
 
     def remove_dataset(self, dataset_id: str) -> None:
         """Remove a dataset nothing refers to (see :meth:`enginir.Project.remove_dataset`)."""
+        from .._workflow import Dataset
+
         project = self._require_project("remove_dataset")
-        path = self.datasets[dataset_id].source_path if dataset_id in self.datasets else dataset_id
-        project.remove_dataset(dataset_id)
+        dataset = Dataset(project, project.workspace.datasets[dataset_id])
+        project.remove_dataset(dataset)
         self._written()
         self.datasets_changed.emit()
         self.reference_corrections_changed.emit()
-        self.saved.emit(f"Dataset removed: {os.path.basename(path)} (the file is unchanged)")
+        self.saved.emit(f"Dataset removed: {os.path.basename(dataset.record.source_path)} (the file is unchanged)")
 
-    def retire_model(self, model_run_id: str, reason: str = "") -> None:
-        """Retire a model (see :meth:`enginir._workflow.Model.retire`)."""
+    def retire_model(self, model_id: str, reason: str = "") -> None:
+        """Retire a model (see :meth:`enginir.Model.retire`)."""
         from .._workflow import Model
 
         project = self._require_project("retire_model")
-        model = Model(project, project.workspace.model_runs[model_run_id]).retire(reason)
-        self.model_registry.pop(model_run_id, None)
-        if self.active_model_name == model_run_id:
+        model = Model(project, project.workspace.models[model_id]).retire(reason)
+        self.model_registry.pop(model_id, None)
+        if self.active_model_name == model_id:
             self.active_model_name = None
         self._written()
-        self.model_runs_changed.emit()
+        self.models_changed.emit()
         self.saved.emit(f"Model '{model.name}' retired")
 
     def compact_project(self) -> tuple[int, int]:
@@ -697,67 +739,78 @@ class ProjectState(QObject):
         self._emit(self.saved, f"Project compacted to {sizes[1] / 1e6:.1f} MB")
         return sizes
 
-    def rename_model(self, model_run_id: str, name: str) -> None:
-        """Give a model another name (see :meth:`enginir._workflow.Model.rename`)."""
+    def rename_model(self, model_id: str, name: str) -> None:
+        """Give a model another name (see :meth:`enginir.Model.rename`)."""
         from .._workflow import Model
 
         project = self._require_project("rename_model", behind=True)
         with self._behind(project):
-            Model(project, project.workspace.model_runs[model_run_id]).rename(name)
+            Model(project, project.workspace.models[model_id]).rename(name)
         self._written()
-        self.model_runs_changed.emit()
+        self.models_changed.emit()
         self.saved.emit(f"Model renamed to '{name.strip()}'")
 
-    def register_model_run(self, model_run: ModelRun) -> None:
-        """Persist a model run."""
-        self._require_project("register_model_run").save_model_run(model_run)
+    def register_model(self, model_record: ModelRecord) -> None:
+        """Persist a model."""
+        self._require_project("register_model").save_model(model_record)
         self._written()
-        self._emit(self.model_runs_changed)
+        self._emit(self.models_changed)
 
-    def finalize_model_run_result(
+    def save_fit(self, fitted: ComputedFit) -> None:
+        """Store a computed model with what it needs, and make it the active one."""
+        model = self._require_project("save_fit").save_fit(fitted)
+        self._written()
+        self.active_model_name = model.id
+        for signal in (self.recipes_changed, self.input_contracts_changed,
+                       self.calibration_sets_changed, self.models_changed):
+            self._emit(signal)
+        self._emit(self.model_fitted, model.id)
+        self._emit(self.active_model_changed, model.id)
+
+    def finalize_model_result(
         self,
         *,
-        model_run_result: Any,
-        signal_domain: SignalDomainContract | None = None,
+        model_result: Any,
+        input_contract: InputContract | None = None,
     ) -> None:
-        """Persist one already-computed model run and make it the active model."""
-        if signal_domain is not None and signal_domain.signal_domain_id not in self.signal_domains:
-            self.register_signal_domain(signal_domain)
-        model_run = model_run_result.model_run
-        if model_run.name is None:
-            model_run = replace(model_run, name=self._require_project(
-                "finalize_model_run_result").default_model_name(model_run))
-        self.register_model_run(model_run)
-        self.model_registry[model_run.model_run_id] = model_run_result.predictor
-        self.active_model_name = model_run.model_run_id
-        self._emit(self.model_fitted, model_run.model_run_id)
-        self._emit(self.active_model_changed, model_run.model_run_id)
+        """Persist one already-computed model and make it the active model."""
+        if input_contract is not None and input_contract.input_contract_id not in self.input_contracts:
+            self.register_input_contract(input_contract)
+        model_record = model_result.model_record
+        if model_record.name is None:
+            model_record = replace(model_record, name=self._require_project(
+                "finalize_model_result").default_model_name(model_record))
+        self.register_model(model_record)
+        self.model_registry[model_record.model_id] = model_result.predictor
+        self.active_model_name = model_record.model_id
+        self._emit(self.model_fitted, model_record.model_id)
+        self._emit(self.active_model_changed, model_record.model_id)
 
-    def build_prediction_job_context(self, *, model_run_id: str) -> PredictionJobContext:
+    def build_prediction_job_context(self, *, model_id: str) -> PredictionJobContext:
         """Return a snapshot of everything a background prediction needs."""
         project_path = self._require_project_path("build_prediction_job_context")
-        if model_run_id not in self.model_runs:
-            log_and_raise("Unknown model_run_id '{}'", model_run_id)
-        model_run = self.model_runs[model_run_id]
-        if model_run.sample_set_id not in self.sample_sets:
-            log_and_raise("Model '{}' references missing sample_set_id '{}'",
-                          model_run_id, model_run.sample_set_id)
-        if model_run.signal_domain_id not in self.signal_domains:
-            log_and_raise("Model '{}' references missing signal_domain_id '{}'",
-                          model_run_id, model_run.signal_domain_id)
-        sample_set = self.sample_sets[model_run.sample_set_id]
-        stale_message = self.stale_sample_set_message(sample_set.sample_set_id)
+        if model_id not in self.models:
+            log_and_raise("Unknown model_id '{}'", model_id)
+        model_record = self.models[model_id]
+        if model_record.calibration_set_id not in self.calibration_sets:
+            log_and_raise("Model '{}' references missing calibration_set_id '{}'",
+                          model_id, model_record.calibration_set_id)
+        if model_record.input_contract_id not in self.input_contracts:
+            log_and_raise("Model '{}' references missing input_contract_id '{}'",
+                          model_id, model_record.input_contract_id)
+        calibration_set = self.calibration_sets[model_record.calibration_set_id]
+        stale_message = self.stale_calibration_set_message(calibration_set.calibration_set_id)
         if stale_message is not None:
             logger.warning("{} Prediction with saved model '{}' is still allowed.",
-                           stale_message, model_run_id)
-        recipe_id = sample_set.preprocessing_recipe_id
+                           stale_message, model_id)
+        recipe_id = calibration_set.preprocessing_recipe_id
         if recipe_id not in self.recipes:
             log_and_raise("Model '{}' references missing preprocessing_recipe_id '{}'",
-                          model_run_id, recipe_id)
+                          model_id, recipe_id)
         return PredictionJobContext(
             project_path=project_path,
-            model_run=model_run,
-            signal_domain=self.signal_domains[model_run.signal_domain_id],
+            model_record=model_record,
+            input_contract=self.input_contracts[model_record.input_contract_id],
             preprocessing_recipe_id=recipe_id,
             recipe=PreprocessingRecipe.from_dict(self.recipes[recipe_id]),
             datasets=dict(self.datasets),
@@ -794,17 +847,21 @@ class ProjectState(QObject):
     def remove_roi(self, roi_id: str) -> None:
         """Delete an ROI and its assignments."""
         removed = self.rois.get(roi_id)
-        affected_sample_set_ids = self._require_project("remove_roi").remove_roi(roi_id)
+        project = self._require_project("remove_roi")
+        go_on, reason = self._reason(project.removal_needing_reason(roi_id))
+        if not go_on:
+            return
+        affected_calibration_set_ids = project.remove_roi(self.rois[roi_id], reason=reason)
         self._written()
         logger.info("Removed ROI '{}'", roi_id)
         self.rois_changed.emit()
         self.saved.emit(f"ROI '{removed.name if removed is not None else roi_id}' "
                         "removed from project")
         self.target_assignments_changed.emit()
-        if affected_sample_set_ids:
-            self.sample_sets_changed.emit()
-            if self.model_runs_for_sample_sets(affected_sample_set_ids):
-                self.model_runs_changed.emit()
+        if affected_calibration_set_ids:
+            self.calibration_sets_changed.emit()
+            if self.models_for_calibration_sets(affected_calibration_set_ids):
+                self.models_changed.emit()
 
     def _require_project(self, action: str, *, behind: bool = False) -> Project:
         """The project, for a write (``action``); a due backup is made first.
@@ -996,9 +1053,9 @@ class ProjectState(QObject):
         self.targets = dict(ws.targets)
         self.target_assignments = dict(ws.target_assignments)
         self.recipes = dict(ws.recipes)
-        self.signal_domains = dict(ws.signal_domains)
-        self.sample_sets = dict(ws.sample_sets)
-        self.model_runs = dict(ws.model_runs)
+        self.input_contracts = dict(ws.input_contracts)
+        self.calibration_sets = dict(ws.calibration_sets)
+        self.models = dict(ws.models)
         self.data_file_labels = data_file_labels(self.datasets)
         self.data_file_full_labels = data_file_labels(self.datasets, shorten=False)
 
@@ -1009,9 +1066,9 @@ class ProjectState(QObject):
         self.targets_changed.emit()
         self.target_assignments_changed.emit()
         self.recipes_changed.emit()
-        self.signal_domains_changed.emit()
-        self.sample_sets_changed.emit()
-        self.model_runs_changed.emit()
+        self.input_contracts_changed.emit()
+        self.calibration_sets_changed.emit()
+        self.models_changed.emit()
         self.predictions_changed.emit()
 
 
@@ -1021,7 +1078,7 @@ class ShownSignal:
 
     A snapshot without Qt: a background job goes on with it while the user changes the
     settings. The conversion matches
-    :func:`enginir.project.transform_spectra_to_signal_domain` for the reference
+    :func:`enginir.project.transform_spectra_to_input_contract` for the reference
     correction the viewer stores with an ROI; reflectance is clipped to ``[1e-6, 1]``.
     """
 
@@ -1089,7 +1146,7 @@ class ViewerState(QObject):
         integer raw counts (kept as uint16) or a floating already corrected
         signal (kept as float32, see :attr:`calibrated`).
     wavelengths:
-        Wavelength axis in nm, shape ``(n_bands,)``.
+        Spectral axis in the unit ``meta["x_units"]`` (nm without it), shape ``(n_bands,)``.
     meta:
         Loader metadata dictionary (optional).
     black_level:
@@ -1123,7 +1180,7 @@ class ViewerState(QObject):
         self.x_spatial_unit = "pixel"
         #: Size of a pixel in mm: from frame to frame, and from row to row.
         self.pixel_size_mm = (1.0, 1.0)
-        self.x_spectral_unit = "nm"
+        self.x_spectral_unit = "wavelength"
         self.preprocess_filter = "none"
         self.sg_window = 11
         self.sg_polyorder = 2
@@ -1200,10 +1257,7 @@ class ViewerState(QObject):
         cube_arr = np.asarray(cube)
         if cube_arr.ndim != 3:
             log_and_raise("cube must be 3-D, got shape {}", cube_arr.shape)
-        # A project's axis is in nm: a wavenumber or micrometer axis is converted here,
-        # as at registration, so plots, ROIs and the attachment check agree with it.
-        wavelengths, meta = spectral_axis_in_nm(wavelengths, meta)
-        wavelengths_arr = np.asarray(wavelengths, dtype=_WORKING_DTYPE)
+        wavelengths_arr = np.asarray(wavelengths)
         if wavelengths_arr.ndim != 1:
             log_and_raise("wavelengths must be 1-D, got shape {}", wavelengths_arr.shape)
         if wavelengths_arr.shape[0] != cube_arr.shape[2]:
@@ -1211,6 +1265,9 @@ class ViewerState(QObject):
                 "wavelengths length {} does not match cube band count {}",
                 wavelengths_arr.shape[0], cube_arr.shape[2],
             )
+        # The axis as a project stores it, so plots, ROIs and the attachment check agree.
+        axis = project_axis(wavelengths_arr, meta)
+        wavelengths_arr = axis.values.astype(_WORKING_DTYPE)
         if not np.all(np.isfinite(wavelengths_arr)):
             log_and_raise("wavelengths must contain only finite values")
 
@@ -1224,6 +1281,8 @@ class ViewerState(QObject):
         # (uint16). Floats are never truncated to integers.
         self.cube = as_roi_storage_array(cube_arr)
         self.wavelengths = wavelengths_arr
+        #: The unit of ``wavelengths`` (:data:`enginir.io.AXIS_UNITS`).
+        self.wavelength_unit = axis.unit
         self.meta = meta or {}
 
         _, height, n_bands = self.cube.shape
@@ -1242,18 +1301,23 @@ class ViewerState(QObject):
         self.corrected_unit = "Reflectance"
         self._image_cache = None
 
-    def use_axis(self, wavelengths: np.ndarray, meta: dict | None = None) -> None:
+    @property
+    def axis(self) -> SpectralAxis:
+        """The spectral axis of the shown file with its unit."""
+        return SpectralAxis(self.wavelengths, self.wavelength_unit)
+
+    def use_axis(self, axis: SpectralAxis, meta: dict | None = None) -> None:
         """Show the loaded cube with another axis of the same band count, e.g. the
         wavelengths a wavelength table gave a registered file without wavelengths.
 
         The preview's band ranges are dropped (they were in the old axis's units).
         """
-        axis = np.asarray(wavelengths, dtype=_WORKING_DTYPE).reshape(-1)
-        if self.cube is None or axis.shape[0] != self.cube.shape[2] \
-                or not np.all(np.isfinite(axis)):
+        values = np.asarray(axis.values, dtype=_WORKING_DTYPE).reshape(-1)
+        if self.cube is None or values.shape[0] != self.cube.shape[2] \
+                or not np.all(np.isfinite(values)):
             log_and_raise("A new axis needs {} finite values, got shape {}",
-                          None if self.cube is None else self.cube.shape[2], axis.shape)
-        self.wavelengths = axis
+                          None if self.cube is None else self.cube.shape[2], values.shape)
+        self.wavelengths, self.wavelength_unit = values, axis.unit
         if meta is not None:
             self.meta = dict(meta)
         self.bands_keep = ()
@@ -1348,7 +1412,8 @@ class ViewerState(QObject):
             self.units_changed.emit()
 
     def set_x_spectral_unit(self, unit: str) -> None:
-        """Choose the spectral axis: ``"nm"`` or ``"band"``."""
+        """Choose the spectral axis: ``"wavelength"`` (the file's axis, in its unit) or
+        ``"band"``."""
         if unit != self.x_spectral_unit:
             self.x_spectral_unit = unit
             self.units_changed.emit()
@@ -1514,7 +1579,17 @@ class ViewerState(QObject):
             detrend_order=self.detrend_order,
             bands_keep=self.bands_keep,
             bands_exclude=self.bands_exclude,
+            bands_unit=self.wavelength_unit,
         )
+
+    def show_bands_of(self, recipe: PreprocessingRecipe) -> None:
+        """Take the band ranges of ``recipe`` in the unit of the shown file; none when they
+        are in a unit that does not convert."""
+        try:
+            recipe = recipe.in_unit(self.wavelength_unit)
+        except ValueError:
+            recipe = PreprocessingRecipe()
+        self.bands_keep, self.bands_exclude = recipe.bands_keep, recipe.bands_exclude
 
     def apply_recipe(self, recipe: PreprocessingRecipe) -> None:
         """Apply all settings from *recipe* atomically.
@@ -1531,8 +1606,7 @@ class ViewerState(QObject):
         self.preprocess_emsc = recipe.emsc
         self.preprocess_detrend = recipe.detrend
         self.detrend_order = recipe.detrend_order
-        self.bands_keep = recipe.bands_keep
-        self.bands_exclude = recipe.bands_exclude
+        self.show_bands_of(recipe)
         self._image_cache = None
         self.units_changed.emit()
 
@@ -1654,9 +1728,7 @@ class ViewerState(QObject):
         from .._false_color import stretch_rgb
 
         band_indices = [
-            int(np.argmin(np.abs(self.wavelengths - red_nm))),
-            int(np.argmin(np.abs(self.wavelengths - green_nm))),
-            int(np.argmin(np.abs(self.wavelengths - blue_nm))),
+            self.axis.nearest(nm) for nm in (red_nm, green_nm, blue_nm)
         ]
         return stretch_rgb(np.take(self.cube, band_indices, axis=2).transpose(1, 0, 2),
                            ignore_value(self.meta))
@@ -1702,19 +1774,22 @@ class ViewerState(QObject):
     @property
     def has_wavelengths(self) -> bool:
         """Whether the shown file has a wavelength axis (not band indices 0 … n − 1)."""
-        values = np.asarray(self.wavelengths, dtype=float).ravel()
-        return not (values.size > 1 and np.array_equal(values, np.arange(values.size)))
+        return self.wavelength_unit != "band_index"
+
+    @property
+    def draws_wavelengths(self) -> bool:
+        """Whether spectra are drawn on the file's axis, not on band numbers."""
+        return self.x_spectral_unit != "band" and self.has_wavelengths
 
     def spectral_axis_label(self) -> str:
-        """``Wavelength (nm)`` or ``Band``: never "nm" for a file without wavelengths."""
-        return ("Wavelength (nm)" if self.x_spectral_unit == "nm" and self.has_wavelengths
-                else "Band")
+        """``Wavelength (nm)``, ``Wavenumber (cm⁻¹)``, ... or ``Band``."""
+        return self.axis.label if self.draws_wavelengths else "Band"
 
     def spectral_x_axis(self) -> np.ndarray:
         """The spectral axis in the chosen unit, one value per band."""
         if not self.has_dataset:
             return np.zeros((0,), dtype=_WORKING_DTYPE)
-        if self.x_spectral_unit == "nm":
+        if self.draws_wavelengths:
             return self.wavelengths.copy()
         return np.arange(self.n_bands, dtype=_WORKING_DTYPE)
 

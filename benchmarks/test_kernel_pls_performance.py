@@ -16,7 +16,7 @@ import tracemalloc
 import pytest
 
 from enginir import PreprocessingRecipe
-from enginir.modeling import fit_model_run
+from enginir.modeling import fit_model
 from tests._scans import kernel_project
 
 pytestmark = pytest.mark.skipif(os.environ.get("ENGINIR_PERF") != "1",
@@ -43,12 +43,12 @@ def test_peak_memory_of_full_and_sampled_fits(tmp_path):
         spec = None if per_roi is None else {"pixels": {"per_roi": per_roi, "seed": 2}}
         tracemalloc.start()
         try:
-            result = fit_model_run(
-                project_path=project.path, sample_set=workspace.sample_sets[run.sample_set_id],
+            result = fit_model(
+                project_path=project.path, calibration_set=workspace.calibration_sets[run.calibration_set_id],
                 datasets=workspace.datasets, reference_corrections=workspace.reference_corrections,
                 rois=workspace.rois, target_assignments=workspace.target_assignments,
-                recipes=workspace.recipes, signal_domains=workspace.signal_domains,
-                signal_domain_id=run.signal_domain_id, model_type="PLS",
+                recipes=workspace.recipes, input_contracts=workspace.input_contracts,
+                input_contract_id=run.input_contract_id, model_type="PLS",
                 hyperparameters={"n_components": 3}, fit_spec=spec,
             )
             size = tracemalloc.get_traced_memory()[1]

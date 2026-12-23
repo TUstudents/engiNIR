@@ -7,17 +7,14 @@ from pathlib import Path
 from typing import Any, BinaryIO
 
 from enginir._checks import log_and_raise
-
-
-class EnginirIOError(ValueError):
-    """Base class of all errors raised for invalid or unsupported data files."""
+from enginir.errors import DataFileError, MissingFileError
 
 
 def require_file(path: str | os.PathLike[str]) -> Path:
     """Return ``path`` as a :class:`~pathlib.Path`, raising if it is not an existing file."""
     resolved = Path(path)
     if not resolved.is_file():
-        log_and_raise("No such file: {}", resolved, error=FileNotFoundError, depth=2)
+        log_and_raise("No such file: {}", resolved, error=MissingFileError, depth=2)
     return resolved
 
 
@@ -25,7 +22,7 @@ def read_exact(
     f: BinaryIO,
     n_bytes: int,
     what: str,
-    error: type[Exception] = EnginirIOError,
+    error: type[Exception] = DataFileError,
 ) -> bytes:
     """Read exactly ``n_bytes`` from ``f`` or raise ``error`` (the file is truncated)."""
     offset = f.tell()
@@ -53,4 +50,4 @@ def base_meta(path: Path, file_format: str, x_units: str) -> dict[str, Any]:
     return {"source_path": str(path.resolve()), "format": file_format, "x_units": x_units}
 
 
-__all__ = ["EnginirIOError", "base_meta", "read_exact", "require_file"]
+__all__ = ["base_meta", "read_exact", "require_file"]

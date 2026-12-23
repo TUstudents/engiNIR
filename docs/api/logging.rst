@@ -1,5 +1,5 @@
-enginir._logging
-================
+Logging
+=======
 
 engiNIR is silent when imported. Applications opt in with
 :func:`enginir.enable_logging`; the viewer does so at startup. See
@@ -33,5 +33,4 @@ The other functions of the module
 
 .. autofunction:: enginir._logging.remove_log_sink
 
-``get_logger(__name__)`` is the standard module-level entry point for engiNIR
-modules and extensions.
+These are internal; engiNIR's own modules take their logger from ``get_logger(__name__)``.

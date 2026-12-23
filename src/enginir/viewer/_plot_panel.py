@@ -239,6 +239,10 @@ class PlotSpec:
     empty_text: str = "No data yet."
     #: How to read the plot (what, at which level, a bad sign); shown by the header's ?.
     help: str = ""
+    #: Another title for some payloads (``None``: ``title``).
+    title_for: Callable[[Any], str | None] = lambda _payload: None
+    #: Another help text for some payloads (``None``: ``help``).
+    help_for: Callable[[Any], str | None] = lambda _payload: None
 
 
 def draw_placeholder(ax: Axes, message: str, colors: Mapping[str, str]) -> None:
@@ -379,6 +383,12 @@ class PlotFrame(QWidget):
     # ------------------------------------------------------------------
     # Header
     # ------------------------------------------------------------------
+
+    def set_help(self, text: str) -> None:
+        """Another text for the ? button (a frame made without a text has no button)."""
+        self.help_text = text
+        if self._help_button is not None:
+            self._help_button.setToolTip(wrap_tooltip(text))
 
     def show_help(self) -> None:
         """Show the help text next to the ? button (a tooltip that stays until moved away)."""
@@ -651,6 +661,10 @@ class PlotPanel(PlotFrame):
             return
         self._payload = payload
         self._empty_reason = empty_reason
+        self.set_title((None if payload is None else self.spec.title_for(payload))
+                       or self.spec.title)
+        self.set_help((None if payload is None else self.spec.help_for(payload))
+                      or self.spec.help)
         self._table = None
         self._pending = True
         self._update_export_actions()

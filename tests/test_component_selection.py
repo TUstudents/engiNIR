@@ -79,10 +79,10 @@ def test_auto_chooses_by_the_rule_and_a_refit_keeps_the_number(tmp_path):
 
     other = 1 if chosen != 1 else 2  # pretend the stored model chose another number
     with h5py.File(project.path, "r+") as f:
-        group = f[f"model_runs/{model.record.model_run_id}"]
+        group = f[f"models/{model.record.model_id}"]
         group["hyperparameters"].attrs["n_components"] = other
         group["fit_spec/components"].attrs["selected"] = other
-    stored = Project.open(project.path).model(model_run_id=model.record.model_run_id)
+    stored = Project.open(project.path).model(model_id=model.record.model_id)
     refitted, messages = warnings_during(stored.refit)
     assert refitted.record.hyperparameters["n_components"] == other
     assert any("would now choose" in message for message in messages)
@@ -145,7 +145,7 @@ def test_a_selected_number_that_differs_from_the_model_is_refused_on_reading(tmp
     project = uneven_project(tmp_path)
     model = project.fit("API", n_components=2)
     with h5py.File(project.path, "r+") as f:
-        f[f"model_runs/{model.record.model_run_id}/fit_spec/components"].attrs["selected"] = 3
+        f[f"models/{model.record.model_id}/fit_spec/components"].attrs["selected"] = 3
     with pytest.raises(ValueError, match="differs from hyperparameters/n_components"):
         Project.open(project.path)
 

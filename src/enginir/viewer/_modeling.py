@@ -34,25 +34,28 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from .._axis import SpectralAxis, convert_range
 from .._checks import log_and_raise
 from .._logging import get_logger
-from ..io.project_store import load_model_run_artifact_refs
+from ..io.project_store import load_model_artifact_refs
 from .._workflow import (
-    preview_sample_set,
+    ComputedFit,
+    Model,
+    preview_calibration_set,
     recipe_id_for,
-    resolve_sample_set,
-    resolve_signal_domain,
-    training_signal_domain,
-    training_signal_domain_problem,
+    resolve_calibration_set,
+    resolve_input_contract,
+    training_input_contract,
+    training_input_contract_problem,
 )
 from ..modeling import fold_warning_text, stored_hyperparameters
 from ..preprocessing import PreprocessingRecipe
 from ..preprocessing.recipe import format_ranges, parse_ranges
 from ..project import (
     FitSpec,
-    ModelRun,
-    SampleSet,
-    SignalDomainContract,
+    ModelRecord,
+    CalibrationSet,
+    InputContract,
     TargetDefinition,
 )
 from ._band_ranges import (
@@ -66,8 +69,9 @@ from ._jobs import BusyStatusWidget, BackgroundWorker, start_background_job
 from ._state import ProjectState, signal_label, ViewerState
 from ._theme import secondary_text_style
 from ._ui_helpers import (CollapsibleSection, FlowLayout, IntegerSpin, NumberSpin,
-                          recipe_text, spectral_axis_label, with_unit, wrap_tooltip)
+                          recipe_text, with_unit, wrap_tooltip)
 from ..project._ids import now_iso
+from ..project._models import MODEL_TYPE_NAMES
 from ..validation.outliers import LIMIT_LEVEL
 
 logger = get_logger(__name__)
@@ -110,7 +114,12 @@ class NewROIDialog(QDialog):
         layout.addRow("Name:", self._name_edit)
 
         self._target_value_edit: QLineEdit | None = None
-        if selected_target is not None:
+        self._class_combo: QComboBox | None = None
+        if selected_target is not None and selected_target.is_class:
+            self._class_combo = QComboBox()
+            self._class_combo.addItems(["", *(selected_target.classes or [])])
+            layout.addRow(f"{selected_target.name}:", self._class_combo)
+        elif selected_target is not None:
             self._target_value_edit = QLineEdit()
             self._target_value_edit.setPlaceholderText("leave blank = unlabelled")
             layout.addRow(f"{selected_target.name}:", self._target_value_edit)
@@ -173,13 +182,16 @@ class NewROIDialog(QDialog):
         return self._name_edit.text().strip()
 
     @property
-    def job(self) -> str:
+    def role(self) -> str:
         """``"prediction"`` when Prediction only is ticked, else ``"calibration"``."""
         return "prediction" if self.prediction_check.isChecked() else "calibration"
 
     @property
     def target_value(self) -> float | None:
-        """Return the optional finite target value entered for the new ROI."""
+        """The value entered for the new ROI, for a class its position; ``None`` without one."""
+        if self._class_combo is not None:
+            position = self._class_combo.currentIndex() - 1
+            return None if position < 0 else float(position)
         if self._target_value_edit is None:
             return None
         text = self._target_value_edit.text().strip()
@@ -222,7 +234,19 @@ class NewTargetDialog(QDialog):
         line = self._unit_combo.lineEdit()
         if line is not None:
             line.setPlaceholderText("choose or type, e.g. % w/w")
+        self._kind = QComboBox()
+        self._kind.addItem("Numbers", "float")
+        self._kind.addItem("Classes", "class")
+        self._kind.setToolTip(wrap_tooltip(
+            "Numbers for a content or another quantity; classes for names such as a supplier or "
+            "a polymorph, which a PLS-DA model tells apart"))
+        layout.addRow("Values:", self._kind)
         layout.addRow("Unit:", self._unit_combo)
+        self._classes_edit = QLineEdit()
+        self._classes_edit.setPlaceholderText("e.g. Supplier A, Supplier B")
+        layout.addRow("Classes:", self._classes_edit)
+        self._kind.currentIndexChanged.connect(self._on_kind_changed)
+        self._on_kind_changed()
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
         )
@@ -235,9 +259,26 @@ class NewTargetDialog(QDialog):
         """Why the entered target cannot be defined, or ``None``."""
         if not self.target_name:
             return "Enter a name for the target."
-        if not self.target_unit:
+        if self.classes is not None:
+            if len(self.classes) < 2:
+                return "Enter at least two classes, separated by commas."
+            if len(set(self.classes)) != len(self.classes):
+                return "A class is entered twice."
+        elif not self.target_unit:
             return "Enter the unit of the target values, e.g. % w/w."
         return None
+
+    def _on_kind_changed(self, *_args: Any) -> None:
+        classes = self._kind.currentData() == "class"
+        self._unit_combo.setEnabled(not classes)
+        self._classes_edit.setEnabled(classes)
+
+    @property
+    def classes(self) -> list[str] | None:
+        """The entered classes; ``None`` for a target with numbers."""
+        if self._kind.currentData() != "class":
+            return None
+        return [name.strip() for name in self._classes_edit.text().split(",") if name.strip()]
 
     def _on_accept(self) -> None:
         error = self.validation_error()
@@ -403,12 +444,26 @@ def _flow(*widgets: QWidget) -> FlowLayout:
     return row
 
 
-class FitModelRunDialog(QDialog):
+#: The model types of the Fit settings, with what each is for.
+MODEL_TYPE_TIPS = {
+    "PLS": "Partial least squares: the usual model of a target with numbers.",
+    "PCR": "Principal component regression.",
+    "OPLS": "Orthogonal PLS: predicts exactly as PLS with the same number of components, but "
+            "its first component holds everything that follows the target, which makes scores "
+            "and loadings easier to read.",
+    "PCA": "Principal component analysis of the spectra alone, without a target: how the "
+           "calibration ROIs group and which pixels are unlike the others.",
+    "PLS-DA": "For a target with classes: which class an ROI or a pixel belongs to."}
+#: The types whose target is scaled.
+_SCALES_Y = ("PLS", "OPLS", "PLS-DA")
+
+
+class FitModelDialog(QDialog):
     """Everything a fit needs in one place (model diagnostics contract).
 
     Target, signal unit, preprocessing (starting from the Explore preview,
     but shown and chosen here), model, components and cross-validation. The
-    sample set is the set of all ROIs with a value for the target, from all
+    calibration set is the set of all ROIs with a value for the target, from all
     data files; ``readiness(target_id)`` describes it before the fit.
     """
 
@@ -421,23 +476,28 @@ class FitModelRunDialog(QDialog):
         default_signal_unit: str,
         readiness: Callable[[str], tuple[str, bool]],
         smallest_roi: Callable[[str], int | None] = lambda _target_id: None,
+        axis_unit: Callable[[], str] = lambda: "nm",
         band_source: Callable[[str, str, PreprocessingRecipe], BandSource | None] | None = None,
         band_proposer: Callable[..., ProposalRun | None] | None = None,
         fold_warner: Callable[[str, Any, Any], list[str]] | None = None,
         fold_counter: Callable[[str, str], int] | None = None,
+        is_class: Callable[[str], bool] = lambda _target_id: False,
+        pca_readiness: Callable[[], tuple[str, bool]] = lambda: ("No calibration ROI.", False),
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle("Fit model")
-        #: (model type, algorithm) of the run "Fit again..." preset; kept for that type.
-        self._preset_algorithm: tuple[str, str] | None = None
         self._stored_pixels = 0  # pixels per ROI of the model whose settings are shown
         self._readiness = readiness
         self._fold_warner = fold_warner
         self._fold_counter = fold_counter
         self._smallest_roi = smallest_roi
+        #: The unit of the band ranges: that of the calibration ROIs' axis now.
+        self._axis_unit = axis_unit
         self._band_source = band_source
         self._band_proposer = band_proposer
+        self._is_class = is_class
+        self._pca_readiness = pca_readiness
         outer = QVBoxLayout(self)
         outer.setSpacing(4)
         self._outer_layout = outer
@@ -523,7 +583,12 @@ class FitModelRunDialog(QDialog):
         # -- Model -----------------------------------------------------------------------
         form = self._section("model", "Model")
         self._model_type_combo = QComboBox()
-        self._model_type_combo.addItems(["PLS", "PCR"])
+        for model_type, tip in MODEL_TYPE_TIPS.items():
+            self._model_type_combo.addItem(MODEL_TYPE_NAMES[model_type], model_type)
+            self._model_type_combo.setItemData(self._model_type_combo.count() - 1,
+                                               wrap_tooltip(tip), Qt.ItemDataRole.ToolTipRole)
+        self._model_type_combo.currentIndexChanged.connect(self._on_model_type_changed)
+        self._target_combo.currentIndexChanged.connect(self._offer_model_types)
         form.addRow("Type:", self._model_type_combo)
 
         self._components_spin = IntegerSpin(usual=(1, 128))
@@ -646,10 +711,12 @@ class FitModelRunDialog(QDialog):
             bands = [f"{name} {format_ranges(ranges)}" for name, ranges in
                      (("keep", recipe.bands_keep), ("exclude", recipe.bands_exclude)) if ranges]
             sections["bands"].set_summary("; ".join(bands) or "all bands")
-        components = (f"components by {self._rule_combo.currentText()}"
+        components = ("components by its own rule" if self._auto_check.isChecked()
+                      and self.model_type in ("PCA", "PLS-DA") else
+                      f"components by {self._rule_combo.currentText()}"
                       if self._auto_check.isChecked()
                       else f"{self._components_spin.value()} components")
-        sections["model"].set_summary(f"{self.model_type}, {components}")
+        sections["model"].set_summary(f"{self._model_type_combo.currentText()}, {components}")
         sections["validation"].set_summary(
             f"{self._cv_combo.currentText()}; hold out: "
             f"{self._group_by_combo.currentText()[:1].lower()}"
@@ -657,19 +724,21 @@ class FitModelRunDialog(QDialog):
         fitting = [f"{self._pixels_spin.value()} pixels per ROI"
                    if self._draw_check.isChecked() else "all pixels",
                    f"X {self._x_scaling_combo.currentText().lower()}"]
-        if self.model_type == "PLS":
+        if self.model_type in _SCALES_Y:
             fitting.append(f"Y {self._y_scaling_combo.currentText().lower()}")
         if self._exclude_check.isChecked():
             fitting.append(f"DModX exclusion at {self._level_spin.value():g}")
         sections["fitting"].set_summary(", ".join(fitting))
 
     def _bands_rows(self, form: QFormLayout, recipe: PreprocessingRecipe) -> None:
-        """Keep and exclude ranges (project-schema contract §4; viewer contract)."""
-        unit = "nm"
+        """Keep and exclude ranges (project-schema contract §4; viewer contract), in the unit
+        of the calibration ROIs' axis."""
+        recipe = self._in_axis_unit(recipe)
         self._keep_edit = QLineEdit(format_ranges(recipe.bands_keep))
         self._keep_edit.setPlaceholderText("all bands")
-        self._keep_edit.setToolTip(wrap_tooltip(f"Ranges to keep, e.g. 1100-1350, 1500-2300 ({unit}; band "
-                                   "numbers for data without wavelengths). Empty: every band."))
+        self._keep_edit.setToolTip(wrap_tooltip(
+            "Ranges to keep, e.g. 1100-1350, 1500-2300, in the unit of the spectra: nm or cm⁻¹, "
+            "or band numbers for data with neither. Empty: every band."))
         self._exclude_edit = QLineEdit(format_ranges(recipe.bands_exclude))
         self._exclude_edit.setPlaceholderText("none")
         self._exclude_edit.setToolTip(wrap_tooltip("Ranges to leave out, e.g. 1400-1500. Applied after "
@@ -678,11 +747,8 @@ class FitModelRunDialog(QDialog):
         water.setText("Water bands")
         water.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         menu = QMenu(water)
-        for low, high in WATER_BANDS:
-            action = menu.addAction(f"Exclude {low:.0f}-{high:.0f} nm")
-            if action is not None:
-                action.triggered.connect(
-                    lambda _checked=False, r=(low, high): self._add_exclude(r))
+        menu.aboutToShow.connect(lambda: self._fill_water_bands(menu))
+        self._fill_water_bands(menu)
         water.setMenu(menu)
         water.setToolTip(wrap_tooltip("Common NIR water bands; added to Exclude only when chosen."))
         self._select_bands = QPushButton("Select on Plot...")
@@ -697,6 +763,18 @@ class FitModelRunDialog(QDialog):
         form.addRow("Keep:", self._keep_edit)
         form.addRow("Exclude:", self._exclude_edit)
         form.addRow(_flow(water, self._select_bands, self._propose_bands))
+
+    def _fill_water_bands(self, menu: QMenu) -> None:
+        """The water bands in the unit of the spectra."""
+        menu.clear()
+        unit = self._axis_unit()
+        for band in WATER_BANDS:
+            low, high = convert_range(band, "nm", unit) or band
+            symbol = SpectralAxis(np.empty(0), unit).symbol or "nm"
+            action = menu.addAction(f"Exclude {low:.0f}-{high:.0f} {symbol}")
+            if action is not None:
+                action.triggered.connect(
+                    lambda _checked=False, r=(low, high): self._add_exclude(r))
 
     def _propose_bands_clicked(self) -> None:
         if self._band_proposer is None:
@@ -749,31 +827,56 @@ class FitModelRunDialog(QDialog):
     def _update_components(self, *_args: Any) -> None:
         auto = self._auto_check.isChecked()
         self._components_spin.setEnabled(not auto)
-        self._rule_combo.setEnabled(auto)
-        self._guard_check.setEnabled(auto)
-        self._max_spin.setEnabled(auto)
+        # A PCA and a PLS-DA have a rule of their own (contract §8, §9).
+        rules = auto and self.model_type not in ("PCA", "PLS-DA")
+        for widget in (self._rule_combo, self._guard_check, self._max_spin):
+            widget.setEnabled(rules)
 
-    def apply_model_run(self, model_run: ModelRun, *, signal_unit: str | None = None) -> None:
-        """Preset every choice from a stored model run (for "Fit again...").
+    def _offer_model_types(self, *_args: Any) -> None:
+        """Which types fit the target: PLS-DA for classes, the others for numbers."""
+        target_id = self._target_combo.currentData()
+        classes = target_id is not None and self._is_class(str(target_id))
+        items: Any = self._model_type_combo.model()
+        for index in range(self._model_type_combo.count()):
+            kind = str(self._model_type_combo.itemData(index))
+            fits = kind == "PCA" or (target_id is not None and classes == (kind == "PLS-DA"))
+            items.item(index).setEnabled(fits)
+        current = self._model_type_combo.currentIndex()
+        if not items.item(current).isEnabled():
+            wanted = "PCA" if target_id is None else "PLS-DA" if classes else "PLS"
+            self._model_type_combo.setCurrentIndex(self._model_type_combo.findData(wanted))
+
+    def _on_model_type_changed(self, *_args: Any) -> None:
+        kind = self.model_type
+        self._target_combo.setEnabled(kind != "PCA")
+        self._update_components()
+        if hasattr(self, "_group_by_combo"):
+            for widget in (self._cv_combo, self._group_by_combo):
+                widget.setEnabled(kind != "PCA")  # a PCA has no cross-validation
+            self._exclude_check.setEnabled(kind not in ("PCA", "PLS-DA"))
+            self._update_readiness()
+
+    def apply_model(self, model_record: ModelRecord, *, signal_unit: str | None = None) -> None:
+        """Preset every choice from a stored model (for "Fit again...").
 
         ``signal_unit`` is the run's input contract's signal unit: the fit
         repeats it, whatever Explore shows (viewer-workspace-ui contract).
         """
-        self._model_type_combo.setCurrentText(model_run.model_type)
+        self._offer_model_types()
+        self._model_type_combo.setCurrentIndex(max(0, self._model_type_combo.findData(
+            model_record.model_type)))
         if signal_unit is not None:
             index = self._signal_unit_combo.findData(signal_unit)
             if index >= 0:
                 self._signal_unit_combo.setCurrentIndex(index)
-        hyper = stored_hyperparameters(model_run.model_type, model_run.hyperparameters)
-        if "algorithm" in hyper:  # Fit again runs the stored algorithm (contract §7)
-            self._preset_algorithm = (model_run.model_type, str(hyper["algorithm"]))
+        hyper = stored_hyperparameters(model_record.model_type, model_record.hyperparameters)
         self._components_spin.setValue(int(hyper.get("n_components", 6)))
         self._auto_check.setChecked(False)
         for combo, key in ((self._x_scaling_combo, "x_scaling"),
                            (self._y_scaling_combo, "y_scaling")):
             if key in hyper and combo.findData(hyper[key]) >= 0:
                 combo.setCurrentIndex(combo.findData(hyper[key]))
-        spec = model_run.fit_specification
+        spec = model_record.fit_specification
         cv: int | str = ("logo" if spec.fold_rule == "leave_one_group_out"
                          else "auto" if spec.n_folds == 7 else spec.n_folds)
         if self._cv_combo.findData(cv) < 0:
@@ -795,7 +898,7 @@ class FitModelRunDialog(QDialog):
         self._update_fitting()
 
     def _fitting_rows(self, form: QFormLayout) -> None:
-        """Pixel subsample, scaling and DModX exclusion (sample-set-model-run contract §7)."""
+        """Pixel subsample, scaling and DModX exclusion (calibration-set-model contract §7)."""
         self._draw_check = QCheckBox("Same number from every ROI")
         self._draw_check.setToolTip(wrap_tooltip("Draw this many pixels from each ROI, so every ROI has "
                                     "the same weight; at most the smallest ROI's pixel count."))
@@ -864,7 +967,7 @@ class FitModelRunDialog(QDialog):
             self._smallest_label.setText("")
         for widget in (self._pixels_spin, self._seed_spin):
             widget.setEnabled(self._draw_check.isChecked())
-        self._y_scaling_combo.setEnabled(self._model_type_combo.currentText() == "PLS")
+        self._y_scaling_combo.setEnabled(self.model_type in _SCALES_Y)
         for widget in (self._level_spin, self._rounds_spin, self._share_spin,
                        self._formula_combo):
             widget.setEnabled(self._exclude_check.isChecked())
@@ -877,14 +980,16 @@ class FitModelRunDialog(QDialog):
 
     def _update_readiness(self, *_args: Any) -> None:
         target_id = self._target_combo.currentData()
-        text, ready = ("Define a target first.", False) if target_id is None \
+        pca = hasattr(self, "_model_type_combo") and self.model_type == "PCA"
+        text, ready = self._pca_readiness() if pca else \
+            ("Define a target first, or fit a PCA.", False) if target_id is None \
             else self._readiness(str(target_id))
         warning = ""
         if hasattr(self, "_group_by_combo"):  # what Auto does for this calibration set
             count = 0 if target_id is None or self._fold_counter is None \
                 else self._fold_counter(str(target_id), self.group_by)
             self._cv_combo.setItemText(0, _auto_folds_label(count))
-        if target_id is not None and self._fold_warner is not None \
+        if target_id is not None and not pca and self._fold_warner is not None \
                 and hasattr(self, "_group_by_combo"):
             try:
                 spec, cv = self.fit_spec, self.cv
@@ -913,6 +1018,7 @@ class FitModelRunDialog(QDialog):
 
     def apply_recipe(self, recipe: PreprocessingRecipe, signal_unit: str | None = None) -> None:
         """Show ``recipe`` (and ``signal_unit``) in the preprocessing fields (Explore preview)."""
+        recipe = self._in_axis_unit(recipe)
         self._filter_combo.setCurrentIndex(max(0, self._filter_combo.findData(recipe.filter)))
         self._window_spin.setValue(recipe.sg_window)
         self._poly_spin.setValue(recipe.sg_polyorder)
@@ -1032,7 +1138,15 @@ class FitModelRunDialog(QDialog):
             sg_edges=kept.sg_edges, asls=kept.asls, asls_lambda=kept.asls_lambda,
             asls_p=kept.asls_p, asls_iterations=kept.asls_iterations,
             bands_keep=parse_ranges(self._keep_edit.text(), "Keep"),
-            bands_exclude=parse_ranges(self._exclude_edit.text(), "Exclude"))
+            bands_exclude=parse_ranges(self._exclude_edit.text(), "Exclude"),
+            bands_unit=self._axis_unit())
+
+    def _in_axis_unit(self, recipe: PreprocessingRecipe) -> PreprocessingRecipe:
+        """``recipe`` for the calibration ROIs: without its ranges when they do not convert."""
+        try:
+            return recipe.in_unit(self._axis_unit())
+        except ValueError:
+            return replace(recipe, bands_keep=(), bands_exclude=())
 
     def _show_kept_recipe(self) -> None:
         kept = self._kept_recipe
@@ -1052,7 +1166,7 @@ class FitModelRunDialog(QDialog):
     @property
     def model_type(self) -> str:
         """Return the selected model family."""
-        return self._model_type_combo.currentText()
+        return str(self._model_type_combo.currentData())
 
     @property
     def n_components(self) -> int | str:
@@ -1076,7 +1190,7 @@ class FitModelRunDialog(QDialog):
 
     @property
     def group_by(self) -> str:
-        """Return which ROIs are held out together: ``"roi"``, ``"sample"`` or ``"target"``."""
+        """Return ``"roi"``, ``"sample"`` or ``"target"``, by which ROIs are held out together."""
         return str(self._group_by_combo.currentData())
 
     @property
@@ -1084,10 +1198,8 @@ class FitModelRunDialog(QDialog):
         """Components and the X (and, for PLS, Y) scaling of the model."""
         values: dict[str, Any] = {"n_components": self.n_components,
                                   "x_scaling": str(self._x_scaling_combo.currentData())}
-        if self.model_type == "PLS":
+        if self.model_type in _SCALES_Y:
             values["y_scaling"] = str(self._y_scaling_combo.currentData())
-        if self._preset_algorithm is not None and self._preset_algorithm[0] == self.model_type:
-            values["algorithm"] = self._preset_algorithm[1]
         return values
 
     @property
@@ -1115,27 +1227,28 @@ class FitModelRunDialog(QDialog):
         )
 
 
-def _component_payload(model_run: ModelRun, artifact: dict[str, Any]) -> dict[str, Any]:
+def _component_payload(model_record: ModelRecord, artifact: dict[str, Any]) -> dict[str, Any]:
     """Curve, loadings of the first components, CoeffCS and calibration distances (§7.4, §7.5).
 
     Presentation only: every value comes from the stored run.
     """
-    payload: dict[str, Any] = {"n_components": model_run.hyperparameters.get("n_components"),
+    payload: dict[str, Any] = {"n_components": model_record.hyperparameters.get("n_components"),
                                # LV for PLS, PC for PCR (terminology contract, LV, PC)
-                               "component_prefix": "PC" if model_run.model_type == "PCR"
+                               "component_prefix": "PC" if model_record.model_type in ("PCR", "PCA")
                                else "LV",
-                               "fit_statistics": {key: model_run.metrics[key] for key in
+                               "fit_statistics": {key: model_record.metrics[key] for key in
                                                   ("rmsee", "r2_adj", "pixel_rmsee")
-                                                  if key in model_run.metrics}}
+                                                  if key in model_record.metrics}}
     curve = artifact.get("component_curve")
-    if isinstance(curve, dict) and "rmsecv" in curve:
+    if isinstance(curve, dict) and ("rmsecv" in curve
+                                    or model_record.model_type in ("PCA", "PLS-DA")):
         payload["component_curve"] = curve
-        spec = model_run.fit_specification
-        selected = model_run.hyperparameters.get("n_components")
+        spec = model_record.fit_specification
+        selected = model_record.hyperparameters.get("n_components")
         payload["components_choice"] = {
             "rule": spec.components_rule, "noise_guard": spec.components_noise_guard,
             "rule_choice": spec.components_rule_choice or selected,
-            "n_groups": model_run.cv_spec.get("n_groups")}
+            "n_groups": model_record.cv_spec.get("n_groups")}
     loadings = artifact.get("x_loadings_", artifact.get("loadings_"))
     if loadings is not None:
         matrix = np.asarray(loadings, dtype=np.float32)
@@ -1208,6 +1321,8 @@ def describe_cv(cv_spec: Mapping[str, Any]) -> str:
     """
     if not cv_spec:
         return "-"
+    if cv_spec.get("type") == "none":
+        return "none"
     if "type" not in cv_spec:
         value = cv_spec.get("cv", next(iter(cv_spec.values())) if len(cv_spec) == 1 else None)
         return "-" if value is None else str(value)
@@ -1221,9 +1336,9 @@ def describe_cv(cv_spec: Mapping[str, Any]) -> str:
     return text
 
 
-def model_label(model_run: ModelRun) -> str:
+def model_label(model_record: ModelRecord) -> str:
     """The model's name (e.g. ``"PLS 7 LV, SNV"``), else its type; never its id."""
-    return model_run.name or f"{model_run.model_type} model"
+    return model_record.name or f"{model_record.model_type} model"
 
 
 class ModelingView(QWidget):
@@ -1243,8 +1358,8 @@ class ModelingView(QWidget):
         self.state = viewer_state
         self.project_state = project_state
         self._selected_target_id: str | None = None
-        self._selected_model_run_id: str | None = None
-        self._last_sample_set_id: str | None = None
+        self._selected_model_id: str | None = None
+        self._last_calibration_set_id: str | None = None
         self._job_thread: QThread | None = None
         self._job_worker: BackgroundWorker | None = None
         # Hold the relay strongly so Qt callbacks remain connected for the full job lifetime.
@@ -1253,7 +1368,7 @@ class ModelingView(QWidget):
         self._fit_cancel: threading.Event | None = None
         self._cached_diagnostics_model_key: tuple[str, str] | None = None
         self._cached_diagnostics_model_artifact: dict[str, Any] | None = None
-        # Model runs are immutable, so their CV outputs are read once per run.
+        # Models are immutable, so their CV outputs are read once per run.
         self._cached_cv_outputs_key: tuple[str, str] | None = None
         self._cached_cv_outputs: dict[str, Any] | None = None
         self._cached_workspace_diagnostics_token: tuple[Any, ...] | None = None
@@ -1271,10 +1386,10 @@ class ModelingView(QWidget):
         self.project_state.rois_changed.connect(self._invalidate_diagnostics_payload)
         self.project_state.rois_changed.connect(self._update_readiness_status)
         self.project_state.target_assignments_changed.connect(self._update_readiness_status)
-        self.project_state.sample_sets_changed.connect(self._invalidate_diagnostics_payload)
-        self.project_state.sample_sets_changed.connect(self._update_model_status)
-        self.project_state.model_runs_changed.connect(self._invalidate_diagnostics_cache)
-        self.project_state.model_runs_changed.connect(self._update_model_status)
+        self.project_state.calibration_sets_changed.connect(self._invalidate_diagnostics_payload)
+        self.project_state.calibration_sets_changed.connect(self._update_model_status)
+        self.project_state.models_changed.connect(self._invalidate_diagnostics_cache)
+        self.project_state.models_changed.connect(self._update_model_status)
         self.project_state.active_model_changed.connect(self._on_active_model_changed)
         self.state.units_changed.connect(self._update_readiness_status)
         self._sync_selected_target()
@@ -1308,9 +1423,9 @@ class ModelingView(QWidget):
         configure_status(self.target_status_label)
         action_grid.addWidget(self.target_status_label, 0, 0)
 
-        self._sample_set_status = QLabel("Calibration set: none")
-        configure_status(self._sample_set_status)
-        action_grid.addWidget(self._sample_set_status, 0, 1)
+        self._calibration_set_status = QLabel("Calibration set: none")
+        configure_status(self._calibration_set_status)
+        action_grid.addWidget(self._calibration_set_status, 0, 1)
 
         self._readiness_status = QLabel("Ready: define or select a target.")
         configure_status(self._readiness_status)
@@ -1355,7 +1470,7 @@ class ModelingView(QWidget):
 
         layout.addWidget(action_panel)
         #: The Fit settings panel (the embedded fit form) of the main window, if any.
-        self._fit_form: FitModelRunDialog | None = None
+        self._fit_form: FitModelDialog | None = None
         self._fit_form_host = QVBoxLayout()
         self._fit_form_host.setContentsMargins(0, 0, 0, 0)
         layout.addLayout(self._fit_form_host)
@@ -1375,8 +1490,8 @@ class ModelingView(QWidget):
 
     # -- Fit settings panel ----------------------------------
 
-    def embed_fit_settings(self, prepare: Callable[[FitModelRunDialog], None] | None = None
-                           ) -> FitModelRunDialog:
+    def embed_fit_settings(self, prepare: Callable[[FitModelDialog], None] | None = None
+                           ) -> FitModelDialog:
         """Show the fit settings in this view instead of a dialog; returns the form.
 
         The main window calls this once, when the Model step is first shown:
@@ -1405,7 +1520,7 @@ class ModelingView(QWidget):
             self.state.units_changed.connect(self._follow_explore_preview)
             self._preview_seen = (self.state.recipe, self.state.y_unit)
             for widget in (self._readiness_status, self._model_status,
-                           self.target_status_label, self._sample_set_status,
+                           self.target_status_label, self._calibration_set_status,
                            self._btn_target, self._btn_assign_target):
                 widget.hide()
             self._group_box.setTitle("")
@@ -1455,7 +1570,7 @@ class ModelingView(QWidget):
         return self._fit_footer
 
     @property
-    def fit_form(self) -> FitModelRunDialog | None:
+    def fit_form(self) -> FitModelDialog | None:
         """The Fit settings panel, when the view shows one."""
         return self._fit_form
 
@@ -1464,22 +1579,25 @@ class ModelingView(QWidget):
                 for target_id, target in sorted(self.project_state.targets.items(),
                                                 key=lambda item: item[1].name.lower())]
 
-    def _new_fit_form(self, preset_sample_set: Any = None,
-                      preset_recipe: Mapping[str, Any] | None = None) -> FitModelRunDialog:
+    def _new_fit_form(self, preset_calibration_set: Any = None,
+                      preset_recipe: Mapping[str, Any] | None = None) -> FitModelDialog:
         current = self.current_target()
-        return FitModelRunDialog(
+        return FitModelDialog(
             self._target_choices(),
-            default_target_id=(preset_sample_set.target_id if preset_sample_set is not None
+            default_target_id=(preset_calibration_set.target_id if preset_calibration_set is not None
                                else None if current is None else current.target_id),
             recipe=(PreprocessingRecipe.from_dict(preset_recipe) if preset_recipe is not None
                     else self.state.recipe),
             default_signal_unit=self.state.y_unit,
             readiness=self.fit_readiness,
             smallest_roi=self._smallest_labelled_roi,
+            axis_unit=self._calibration_axis_unit,
             band_source=self._band_source,
             band_proposer=self._band_proposer,
             fold_warner=self._dialog_fold_warnings,
             fold_counter=self._dialog_fold_groups,
+            is_class=self._is_class_target,
+            pca_readiness=self._pca_readiness,
             parent=self,
         )
 
@@ -1529,28 +1647,28 @@ class ModelingView(QWidget):
             self._update_target_status()
             self._update_model_status()
 
-    def load_model_settings(self, model_run: ModelRun) -> None:
+    def load_model_settings(self, model_record: ModelRecord) -> None:
         """Put a stored model's settings into the Fit settings panel."""
         form = self.embed_fit_settings()
         state = self.project_state
-        sample_set = state.sample_sets.get(model_run.sample_set_id)
-        recipe = None if sample_set is None else state.recipes.get(
-            sample_set.preprocessing_recipe_id)
-        domain = state.signal_domains.get(model_run.signal_domain_id)
-        if sample_set is not None:
-            form.set_targets(self._target_choices(), sample_set.target_id)
+        calibration_set = state.calibration_sets.get(model_record.calibration_set_id)
+        recipe = None if calibration_set is None else state.recipes.get(
+            calibration_set.preprocessing_recipe_id)
+        domain = state.input_contracts.get(model_record.input_contract_id)
+        if calibration_set is not None:
+            form.set_targets(self._target_choices(), calibration_set.target_id or None)
         if recipe is not None:
             form.apply_recipe(PreprocessingRecipe.from_dict(recipe),
                               None if domain is None else domain.required_signal_unit)
-        form.apply_model_run(model_run, signal_unit=None if domain is None
+        form.apply_model(model_record, signal_unit=None if domain is None
                              else domain.required_signal_unit)
         self._fitted_key = form.settings_key()
-        self._fitted_run_id = model_run.model_run_id
+        self._fitted_run_id = model_record.model_id
         self._update_fit_changed_mark()
 
-    def shown_model_run(self) -> ModelRun | None:
+    def shown_model(self) -> ModelRecord | None:
         """The model the workspace shows."""
-        return self._resolved_workspace_model_run()
+        return self._resolved_workspace_model()
 
     def choose_components(self, n_components: int) -> None:
         """Put ``n_components`` into the Fit settings of the shown model, without fitting.
@@ -1558,9 +1676,9 @@ class ModelingView(QWidget):
         Settings that belong to another model are replaced by those of the shown one;
         changes already made to its own settings stay.
         """
-        model_run = self._resolved_workspace_model_run()
-        if model_run is not None and self._fitted_run_id != model_run.model_run_id:
-            self.load_model_settings(model_run)
+        model_record = self._resolved_workspace_model()
+        if model_record is not None and self._fitted_run_id != model_record.model_id:
+            self.load_model_settings(model_record)
         self.embed_fit_settings().set_components(n_components)
 
     def _on_project_loaded_for_form(self, *_args: Any) -> None:
@@ -1583,8 +1701,8 @@ class ModelingView(QWidget):
         """
         if self._fit_form is None:
             return
-        run = self._resolved_workspace_model_run()
-        if run is None or run.model_run_id == self._fitted_run_id \
+        run = self._resolved_workspace_model()
+        if run is None or run.model_id == self._fitted_run_id \
                 or self.fit_settings_changed():
             self._update_fit_changed_mark()
             return
@@ -1593,7 +1711,7 @@ class ModelingView(QWidget):
     def _update_fit_changed_mark(self, *_args: Any) -> None:
         if self._fit_form is None:
             return
-        run = self.project_state.model_runs.get(self._fitted_run_id or "")
+        run = self.project_state.models.get(self._fitted_run_id or "")
         self._fit_form.set_fold_warning_shown(
             self._fitted_key is None or run is None
             or self._fit_form.settings_key() != self._fitted_key)
@@ -1602,8 +1720,8 @@ class ModelingView(QWidget):
         elif self._fit_form.settings_key() != self._fitted_key:
             text = f"● Changed since the last fit ('{model_label(run)}')"
         else:
-            shown = self._resolved_workspace_model_run()
-            other = shown is not None and shown.model_run_id != run.model_run_id
+            shown = self._resolved_workspace_model()
+            other = shown is not None and shown.model_id != run.model_id
             text = f"Settings of '{model_label(run)}'" + (
                 ", not of the model shown" if other else "")
         self._fit_changed_label.setText(text)
@@ -1640,9 +1758,9 @@ class ModelingView(QWidget):
         return self._selected_target_id
 
     @property
-    def selected_model_run_id(self) -> str | None:
+    def selected_model_id(self) -> str | None:
         """The model selected on the Model page, or ``None``."""
-        return self._selected_model_run_id
+        return self._selected_model_id
 
     @selected_target_id.setter
     def selected_target_id(self, value: str | None) -> None:
@@ -1683,14 +1801,15 @@ class ModelingView(QWidget):
         dlg = NewTargetDialog([target.name for target in self.visible_targets()], parent=self)
         if dlg.exec() != QDialog.DialogCode.Accepted:
             return None
-        return self._define_target(dlg.target_name, dlg.target_unit)
+        return self._define_target(dlg.target_name, dlg.target_unit, dlg.classes)
 
-    def _define_target(self, name: str, unit: str) -> str:
+    def _define_target(self, name: str, unit: str, classes: list[str] | None = None) -> str:
         target = TargetDefinition(
             target_id=str(uuid.uuid4()),
             name=name,
-            unit=unit,
-            value_type="float",
+            unit="" if classes else unit,
+            value_type="class" if classes else "float",
+            classes=classes,
             missing_value_policy="allowed",
             created_at=now_iso(),
         )
@@ -1708,21 +1827,22 @@ class ModelingView(QWidget):
 
     def fit_again_btn_clicked(self) -> None:
         """Open the fit dialog with the selected model's settings (e.g. other components)."""
-        model_run = self._resolved_workspace_model_run()
-        if model_run is None:
+        model_record = self._resolved_workspace_model()
+        if model_record is None:
             QMessageBox.information(self, "No model", "Select a fitted model first.")
             return
         if self._fit_form is not None:
-            self.load_model_settings(model_run)
+            self.load_model_settings(model_record)
             return
-        self.fit_model_btn_clicked(preset=model_run)
+        self.fit_model_btn_clicked(preset=model_record)
 
     def _show_bands_in_explore(self, recipe: PreprocessingRecipe) -> None:
         """The Explore preview shows the fit's band selection (unselected bands blank)."""
         state = self.state
-        if (state.bands_keep, state.bands_exclude) == (recipe.bands_keep, recipe.bands_exclude):
+        before = (state.bands_keep, state.bands_exclude)
+        state.show_bands_of(recipe)
+        if (state.bands_keep, state.bands_exclude) == before:
             return
-        state.bands_keep, state.bands_exclude = recipe.bands_keep, recipe.bands_exclude
         state._image_cache = None
         # The form holds these bands already; only the user's edits of the preview
         # change the form (a fit must not take Explore's other preprocessing).
@@ -1749,7 +1869,7 @@ class ModelingView(QWidget):
                      recipe: PreprocessingRecipe) -> BandSource | None:
         """Mean spectrum of the ROIs a fit of the target uses, and the selected model's VIP or coefficients."""
         state = self.project_state
-        rois = [roi for roi_id, roi in state.rois.items() if roi.job != "prediction"
+        rois = [roi for roi_id, roi in state.rois.items() if roi.role == "calibration"
                 and (assignment := state.target_assignments.get((roi_id, target_id))) is not None
                 and assignment.value is not None]
         path = state.project_path
@@ -1757,11 +1877,11 @@ class ModelingView(QWidget):
             return None
         datasets, reference_corrections = dict(state.datasets), dict(state.reference_corrections)
         from ..modeling import roi_spectrum_summaries
-        from ..modeling._service import same_axis
 
         # A model has one axis: only the ROIs that share the first one's.
-        roi_axis = np.asarray(rois[0].wavelengths)
-        rois = [roi for roi in rois if same_axis(roi.wavelengths, roi_axis)]
+        shared = rois[0].axis
+        roi_axis = np.asarray(shared.values)
+        rois = [roi for roi in rois if roi.axis.same_as(shared)]
 
         def load() -> tuple[np.ndarray, np.ndarray]:
             summaries, skipped = roi_spectrum_summaries(
@@ -1776,29 +1896,36 @@ class ModelingView(QWidget):
 
         guide = None
         payload = self.workspace_diagnostics_payload() or {}
-        axis = payload.get("spectral_axis")
+        axis = payload.get("spectral_axis") if payload.get("axis_unit") == shared.unit else None
         for key, label in (("vip", "VIP"), ("coefficients", "Coefficient")):
             values = payload.get(key)
             if values is not None and axis is not None and np.size(values) == np.size(axis):
                 guide = (np.asarray(axis, dtype=float), np.asarray(values, dtype=float), label)
                 break
         return BandSource(load=load, guide=guide,
-                          axis_label=spectral_axis_label(roi_axis)[0])
+                          axis_label=shared.label)
 
-    def fit_model_btn_clicked(self, preset: ModelRun | None = None) -> None:
+    def _calibration_axis_unit(self) -> str:
+        """The unit of the calibration ROIs' axis, in which a fit takes its band ranges."""
+        rois = self.project_state.rois.values()
+        first = next((roi for roi in rois if roi.role == "calibration"), None)
+        return self.state.wavelength_unit if first is None else first.wavelength_unit
+
+    def fit_model_btn_clicked(self, preset: ModelRecord | None = None) -> None:
         if self._job_thread is not None:
             return
         state = self.project_state
         if state.project_path is None:
             QMessageBox.warning(self, "No project open", "Open a project before fitting a model.")
             return
-        if not state.targets:
-            QMessageBox.information(self, "No target", "Define a target and its values first.")
+        if not state.targets and (self._fit_form is None or self._fit_form.model_type != "PCA"):
+            QMessageBox.information(self, "No target", "Define a target and its values first, or "
+                                                       "fit a PCA, which needs none.")
             return
-        preset_sample_set = (None if preset is None
-                             else state.sample_sets.get(preset.sample_set_id))
-        preset_recipe = (None if preset_sample_set is None else state.recipes.get(
-            preset_sample_set.preprocessing_recipe_id))
+        preset_calibration_set = (None if preset is None
+                             else state.calibration_sets.get(preset.calibration_set_id))
+        preset_recipe = (None if preset_calibration_set is None else state.recipes.get(
+            preset_calibration_set.preprocessing_recipe_id))
         if self._fit_form is not None and preset is None:
             dlg = self._fit_form
             if not dlg.ready:
@@ -1810,48 +1937,51 @@ class ModelingView(QWidget):
                 QMessageBox.warning(self, "Preprocessing", str(exc))
                 return
         else:
-            dlg = self._new_fit_form(preset_sample_set, preset_recipe)
+            dlg = self._new_fit_form(preset_calibration_set, preset_recipe)
             if preset is not None:
-                domain = state.signal_domains.get(preset.signal_domain_id)
-                dlg.apply_model_run(
+                domain = state.input_contracts.get(preset.input_contract_id)
+                dlg.apply_model(
                     preset, signal_unit=None if domain is None else domain.required_signal_unit)
             if dlg.exec() != QDialog.DialogCode.Accepted:
                 return
+        if dlg.model_type in ("PCA", "PLS-DA"):
+            self._fit_with_project(dlg)
+            return
         self._selected_target_id = dlg.target_id
         # Read once: showing the bands in Explore changes the preview, which must not
         # put Explore's other preprocessing into the form (or into this fit).
         fit_recipe = dlg.recipe
         self._show_bands_in_explore(fit_recipe)
-        planned = self._plan_fit_sample_set(dlg.target_id, fit_recipe)
+        planned = self._plan_fit_calibration_set(dlg.target_id, fit_recipe)
         if planned is None:
             return
-        sample_set, is_new, recipe = planned
-        # Like Project.fit: check, fit, and store the recipe and sample set only with the model.
+        calibration_set, is_new, recipe = planned
+        # Like Project.fit: check, fit, and store the recipe and calibration set only with the model.
         preflight_error = self._validate_fit_preflight(
-            sample_set=sample_set,
+            calibration_set=calibration_set,
             cv=dlg.cv,
             required_signal_unit=dlg.signal_unit,
         )
         if preflight_error is not None:
             QMessageBox.warning(self, "Fit model failed", preflight_error)
             return
-        signal_domain = resolve_signal_domain(self._build_signal_domain_contract(
-            sample_set=sample_set,
+        input_contract = resolve_input_contract(self._build_input_contract(
+            calibration_set=calibration_set,
             required_signal_unit=dlg.signal_unit,
-        ), self.project_state.signal_domains)
+        ), self.project_state.input_contracts)
         project_path = self._require_project_path()
-        target = self.project_state.targets.get(sample_set.target_id)
+        target = self.project_state.targets.get(calibration_set.target_id)
         target_name = None if target is None else target.name
-        resolved_signal_domains = dict(self.project_state.signal_domains)
-        resolved_signal_domains[signal_domain.signal_domain_id] = signal_domain
+        resolved_input_contracts = dict(self.project_state.input_contracts)
+        resolved_input_contracts[input_contract.input_contract_id] = input_contract
         datasets = dict(self.project_state.datasets)
         reference_corrections = dict(self.project_state.reference_corrections)
         rois = dict(self.project_state.rois)
         target_assignments = dict(self.project_state.target_assignments)
         recipes = dict(self.project_state.recipes)
-        recipes.setdefault(sample_set.preprocessing_recipe_id, recipe.to_dict())
+        recipes.setdefault(calibration_set.preprocessing_recipe_id, recipe.to_dict())
 
-        from ..modeling import fit_model_run as fit_project_model_run
+        from ..modeling import fit_model as fit_project_model
 
         # A fit specification, when the choices need one, also carries the
         # fold rule (cv and a fit_spec that sets the folds are not combined).
@@ -1862,16 +1992,16 @@ class ModelingView(QWidget):
         cancel = threading.Event()
 
         def job():
-            return fit_project_model_run(
+            return fit_project_model(
                 project_path=project_path,
-                sample_set=sample_set,
+                calibration_set=calibration_set,
                 datasets=datasets,
                 reference_corrections=reference_corrections,
                 rois=rois,
                 target_assignments=target_assignments,
                 recipes=recipes,
-                signal_domains=resolved_signal_domains,
-                signal_domain_id=signal_domain.signal_domain_id,
+                input_contracts=resolved_input_contracts,
+                input_contract_id=input_contract.input_contract_id,
                 model_type=model_type,
                 hyperparameters=hyperparameters,
                 cv=cv,
@@ -1888,11 +2018,11 @@ class ModelingView(QWidget):
         self._job_thread, self._job_worker, self._job_relay = start_background_job(
             owner=self,
             fn=job,
-            on_success=lambda model_run_result: self._on_fit_model_success(
-                model_run_result=model_run_result,
-                signal_domain=signal_domain,
+            on_success=lambda model_result: self._on_fit_model_success(
+                model_result=model_result,
+                input_contract=input_contract,
                 project_path=project_path,
-                sample_set=sample_set if is_new else None,
+                calibration_set=calibration_set if is_new else None,
                 recipe=recipe,
                 fitted_key=fitted_key,
                 job_project=job_project,
@@ -1901,13 +2031,67 @@ class ModelingView(QWidget):
             on_finished=self._clear_job,
         )
 
+    def _fit_with_project(self, dlg: FitModelDialog) -> None:
+        """Fit a PCA or a PLS-DA: the library plans, computes and stores it."""
+        project, project_path = self.project_state.project, self._require_project_path()
+        if project is None:
+            return
+        pca = dlg.model_type == "PCA"
+        target = None if pca else self.project_state.targets[dlg.target_id]
+        if target is not None:
+            self._selected_target_id = target.target_id
+        recipe, fit_spec = dlg.recipe, dlg.fit_spec
+        self._show_bands_in_explore(recipe)
+        arguments: dict[str, Any] = dict(
+            recipe=recipe, model=dlg.model_type, unit=dlg.signal_unit, fit_spec=fit_spec,
+            **dlg.hyperparameters)
+        if not pca and fit_spec is None:
+            arguments["cv"] = dlg.cv
+        cancel = threading.Event()
+        fitted_key = None if self._fit_form is None else self._fit_form.settings_key()
+
+        def done(fitted: ComputedFit) -> None:
+            if self._job_result_is_stale(project_path, what="model", job_project=project):
+                return
+            if self._fit_form is not None:
+                self._fitted_key, self._fitted_run_id = fitted_key, fitted.run.model_id
+
+            def stored(_result: Any) -> None:
+                self._last_calibration_set_id = fitted.calibration_set.calibration_set_id
+                self._service_status.set_idle(f"Service: model {fitted.run.name}")
+                self._update_model_status()
+                self._update_fit_changed_mark()
+
+            self.project_state.write_in_background(
+                window=self.window(), text="Saving the model in the project…",
+                write=lambda: self.project_state.save_fit(fitted), on_done=stored,
+                on_error=lambda message: self._on_job_error("Fit model failed", message))
+
+        self._fit_cancel = cancel
+        self._set_busy(True, "Fitting model...")
+        self._job_thread, self._job_worker, self._job_relay = start_background_job(
+            owner=self, fn=lambda: project.compute_fit(target, cancel=cancel.is_set, **arguments),
+            on_success=done, on_error=lambda msg: self._on_job_error("Fit model failed", msg),
+            on_finished=self._clear_job)
+
     def _smallest_labelled_roi(self, target_id: str) -> int | None:
         """Pixel count of the smallest ROI with a value for ``target_id`` (the draw limit)."""
         state = self.project_state
         counts = [roi.n_pixels for roi in state.rois.values()
                   if (roi.roi_id, target_id) in state.target_assignments
-                  and roi.job != "prediction"]
+                  and roi.role == "calibration"]
         return min(counts) if counts else None
+
+    def _is_class_target(self, target_id: str) -> bool:
+        target = self.project_state.targets.get(target_id)
+        return target is not None and target.is_class
+
+    def _pca_readiness(self) -> tuple[str, bool]:
+        """What a PCA would use: every calibration ROI."""
+        rois = [roi for roi in self.project_state.rois.values() if roi.role == "calibration"]
+        n_datasets = len({roi.dataset_id for roi in rois})
+        return (f"The PCA uses {len(rois)} calibration ROIs from {n_datasets} dataset(s)."
+                if rois else "No calibration ROI yet.", bool(rois))
 
     def fit_readiness(self, target_id: str) -> tuple[str, bool]:
         """What a fit of ``target_id`` would use, per data file; and whether it can run."""
@@ -1915,7 +2099,7 @@ class ModelingView(QWidget):
         per_file: dict[str, list[int]] = {}
         for roi in state.rois.values():
             counts = per_file.setdefault(roi.dataset_id, [0, 0, 0])
-            if roi.job == "prediction":
+            if roi.role == "prediction":
                 counts[2] += 1
                 continue
             counts[1] += 1
@@ -1928,14 +2112,14 @@ class ModelingView(QWidget):
             if predicted:
                 text += f" ({predicted} prediction ROI(s) not used)"
             lines.append(text)
-        sample_set = preview_sample_set(  # logs nothing: asking is not a failed fit
+        calibration_set = preview_calibration_set(  # logs nothing: asking is not a failed fit
             rois=state.rois, target_assignments=state.target_assignments,
             target_id=target_id, target_name=self._target_name(target_id))
-        if isinstance(sample_set, str):
-            lines.append(f"Cannot fit: {sample_set}")
+        if isinstance(calibration_set, str):
+            lines.append(f"Cannot fit: {calibration_set}")
             return "\n".join(lines), False
-        lines.append(f"The model uses {len(sample_set.roi_ids)} ROIs from "
-                     f"{len(sample_set.dataset_ids)} dataset(s).")
+        lines.append(f"The model uses {len(calibration_set.roi_ids)} ROIs from "
+                     f"{len(calibration_set.dataset_ids)} dataset(s).")
         return "\n".join(lines), True
 
     def _target_name(self, target_id: str) -> str | None:
@@ -1945,80 +2129,80 @@ class ModelingView(QWidget):
     def _data_file_name(self, dataset_id: str) -> str:
         return self.project_state.data_file_label(dataset_id)
 
-    def _plan_fit_sample_set(self, target_id: str, recipe: PreprocessingRecipe
-                             ) -> tuple[SampleSet, bool, PreprocessingRecipe] | None:
-        """The stored sample set of the target's labelled ROIs with ``recipe``, or a new one."""
+    def _plan_fit_calibration_set(self, target_id: str, recipe: PreprocessingRecipe
+                             ) -> tuple[CalibrationSet, bool, PreprocessingRecipe] | None:
+        """The stored calibration set of the target's labelled ROIs with ``recipe``, or a new one."""
         state = self.project_state
         try:
-            sample_set, is_new = resolve_sample_set(
+            calibration_set, is_new = resolve_calibration_set(
                 rois=state.rois, target_assignments=state.target_assignments,
                 target_id=target_id, recipe_id=recipe_id_for(recipe),
-                sample_sets=state.sample_sets, target_name=self._target_name(target_id))
+                calibration_sets=state.calibration_sets, target_name=self._target_name(target_id))
         except ValueError as exc:
             logger.error("No calibration set for the fit: {}", exc)
             QMessageBox.warning(self, "Fit model failed", str(exc))
             return None
-        return sample_set, is_new, recipe
+        return calibration_set, is_new, recipe
 
     def _validate_fit_preflight(
         self,
         *,
-        sample_set: SampleSet,
+        calibration_set: CalibrationSet,
         cv: int | str,
         required_signal_unit: str,
     ) -> str | None:
-        stale_message = self._stale_message(sample_set)
+        stale_message = self._stale_message(calibration_set)
         if stale_message is not None:
             return stale_message
-        n_roi_groups = self._sample_set_group_count(sample_set)
+        n_roi_groups = self._calibration_set_group_count(calibration_set)
         cv_error = self._validate_cv_preflight(n_roi_groups=n_roi_groups, cv=cv)
         if cv_error is not None:
             return cv_error
-        signal_domain_error = self._validate_signal_domain_preflight(
-            sample_set=sample_set,
+        input_contract_error = self._validate_input_contract_preflight(
+            calibration_set=calibration_set,
             required_signal_unit=required_signal_unit,
         )
-        if signal_domain_error is not None:
-            return signal_domain_error
+        if input_contract_error is not None:
+            return input_contract_error
         return None
 
-    def _stale_message(self, sample_set: SampleSet) -> str | None:
-        """Why a stored sample set cannot be refit (a planned one is never stale)."""
-        if sample_set.sample_set_id not in self.project_state.sample_sets:
+    def _stale_message(self, calibration_set: CalibrationSet) -> str | None:
+        """Why a stored calibration set cannot be refit (a planned one is never stale)."""
+        if calibration_set.calibration_set_id not in self.project_state.calibration_sets:
             return None
-        return self.project_state.stale_sample_set_message(sample_set.sample_set_id)
+        return self.project_state.stale_calibration_set_message(calibration_set.calibration_set_id)
 
-    def _default_sample_set_id(self) -> str | None:
+    def _default_calibration_set_id(self) -> str | None:
         current_target = self.current_target()
-        if self._last_sample_set_id in self.project_state.sample_sets and (
+        if self._last_calibration_set_id in self.project_state.calibration_sets and (
             current_target is None
-            or self.project_state.sample_sets[self._last_sample_set_id].target_id
+            or self.project_state.calibration_sets[self._last_calibration_set_id].target_id
             == current_target.target_id
         ):
-            return self._last_sample_set_id
+            return self._last_calibration_set_id
         if current_target is not None:
-            for sample_set in self.project_state.sample_sets.values():
-                if sample_set.target_id == current_target.target_id:
-                    return sample_set.sample_set_id
+            for calibration_set in self.project_state.calibration_sets.values():
+                if calibration_set.target_id == current_target.target_id:
+                    return calibration_set.calibration_set_id
             return None
-        return next(iter(self.project_state.sample_sets), None)
+        return next(iter(self.project_state.calibration_sets), None)
 
-    def _build_signal_domain_contract(
+    def _build_input_contract(
         self,
         *,
-        sample_set: SampleSet,
+        calibration_set: CalibrationSet,
         required_signal_unit: str,
-    ) -> SignalDomainContract:
-        stale_message = self._stale_message(sample_set)
+    ) -> InputContract:
+        stale_message = self._stale_message(calibration_set)
         if stale_message is not None:
             log_and_raise("{}", stale_message)
         state = self.project_state  # the rule of Project.fit: every ROI checked, one domain
-        return training_signal_domain(sample_set, state.rois, state.datasets,
+        return training_input_contract(calibration_set, state.rois, state.datasets,
                                       state.reference_corrections, required_signal_unit)
 
-    def fold_warnings_for(self, sample_set: SampleSet, *, fit_spec: Any) -> list[str]:
-        """The fold warnings (in words) a fit of ``sample_set`` with ``fit_spec`` would record."""
-        return self._predicted_warnings(list(sample_set.roi_ids), sample_set.target_id,
+    def fold_warnings_for(self, calibration_set: CalibrationSet, *, fit_spec: Any) -> list[str]:
+        """The fold warnings (in words) a fit of ``calibration_set`` with ``fit_spec`` would record."""
+        return self._predicted_warnings(list(calibration_set.roi_ids), calibration_set.target_id,
                                         fit_spec, None)
 
     def _predicted_warnings(self, roi_ids: list[str], target_id: str, fit_spec: Any,
@@ -2053,12 +2237,12 @@ class ModelingView(QWidget):
         """The ROIs a model of ``target_id`` is fitted to."""
         return [roi_id for roi_id, roi in self.project_state.rois.items()
                 if (roi_id, target_id) in self.project_state.target_assignments
-                and roi.job != "prediction"]
+                and roi.role == "calibration"]
 
-    def _sample_set_label(self, sample_set: SampleSet) -> str:
+    def _calibration_set_label(self, calibration_set: CalibrationSet) -> str:
         """``"20 ROIs, SNV"``: the ROI count and the recipe (ids stay in tooltips and exports)."""
-        n = len(sample_set.roi_ids)
-        recipe = self.project_state.recipes.get(sample_set.preprocessing_recipe_id)
+        n = len(calibration_set.roi_ids)
+        recipe = self.project_state.recipes.get(calibration_set.preprocessing_recipe_id)
         described = "none" if recipe is None else PreprocessingRecipe.from_dict(recipe).describe()
         rois = f"{n} ROI" if n == 1 else f"{n} ROIs"
         return rois if described == "none" else f"{rois}, {described}"
@@ -2072,43 +2256,43 @@ class ModelingView(QWidget):
         self._update_model_status()
         self._update_readiness_status()
 
-    def select_model_run(self, model_run_id: str | None) -> None:
-        selected_model_run_id = None if model_run_id is None else str(model_run_id)
-        if selected_model_run_id not in self.project_state.model_runs:
-            selected_model_run_id = None
-        if selected_model_run_id == self._selected_model_run_id:
+    def select_model(self, model_id: str | None) -> None:
+        selected_model_id = None if model_id is None else str(model_id)
+        if selected_model_id not in self.project_state.models:
+            selected_model_id = None
+        if selected_model_id == self._selected_model_id:
             return
-        self._selected_model_run_id = selected_model_run_id
+        self._selected_model_id = selected_model_id
         self._invalidate_diagnostics_cache()
         self._update_model_status()
         self._show_selected_model_settings()
 
     def workspace_summary(self) -> dict[str, Any]:
-        model_run = self._resolved_workspace_model_run()
-        sample_set = self._resolved_workspace_sample_set(model_run=model_run)
-        target = self._resolved_workspace_target(model_run=model_run, sample_set=sample_set)
+        model_record = self._resolved_workspace_model()
+        calibration_set = self._resolved_workspace_calibration_set(model_record=model_record)
+        target = self._resolved_workspace_target(model_record=model_record, calibration_set=calibration_set)
         target_text = "none"
         if target is not None:
             target_text = with_unit(target.name, target.unit)
 
         roi_count = 0
         pixel_count = 0
-        if sample_set is not None:
-            roi_count = len(sample_set.roi_ids)
+        if calibration_set is not None:
+            roi_count = len(calibration_set.roi_ids)
             pixel_count = sum(
                 int(self.project_state.rois[roi_id].n_pixels)
-                for roi_id in sample_set.roi_ids
+                for roi_id in calibration_set.roi_ids
                 if roi_id in self.project_state.rois
             )
 
-        dataset_count = 0 if sample_set is None else len({
-            self.project_state.rois[roi_id].dataset_id for roi_id in sample_set.roi_ids
+        dataset_count = 0 if calibration_set is None else len({
+            self.project_state.rois[roi_id].dataset_id for roi_id in calibration_set.roi_ids
             if roi_id in self.project_state.rois})
         signal_text = "-"
-        if model_run is not None:
-            domain = self.project_state.signal_domains.get(model_run.signal_domain_id)
-            recipe = None if sample_set is None else \
-                self.project_state.recipes.get(sample_set.preprocessing_recipe_id)
+        if model_record is not None:
+            domain = self.project_state.input_contracts.get(model_record.input_contract_id)
+            recipe = None if calibration_set is None else \
+                self.project_state.recipes.get(calibration_set.preprocessing_recipe_id)
             if domain is not None:
                 signal_text = f"{signal_label(domain.required_signal_unit)}, {recipe_text(recipe)}"
 
@@ -2118,24 +2302,24 @@ class ModelingView(QWidget):
         r2_text = "-"
         rmsecv_text = "-"
         bias_text = "-"
-        if model_run is not None:
-            model_text = model_label(model_run)
-            n_components = model_run.hyperparameters.get("n_components")
+        if model_record is not None:
+            model_text = model_label(model_record)
+            n_components = model_record.hyperparameters.get("n_components")
             if n_components is not None:
                 components_text = str(n_components)
-            cv_text = describe_cv(model_run.cv_spec)
-            if "r2" in model_run.metrics:
-                r2_text = f"{float(model_run.metrics['r2']):.4g}"
-            if "rmsecv" in model_run.metrics:
-                rmsecv_text = f"{float(model_run.metrics['rmsecv']):.4g}"
-            if "bias" in model_run.metrics:
-                bias_text = f"{float(model_run.metrics['bias']):.4g}"
-        roi_metrics, pixel_metrics, warnings = self._level_metrics(model_run)
+            cv_text = describe_cv(model_record.cv_spec)
+            if "r2" in model_record.metrics:
+                r2_text = f"{float(model_record.metrics['r2']):.4g}"
+            if "rmsecv" in model_record.metrics:
+                rmsecv_text = f"{float(model_record.metrics['rmsecv']):.4g}"
+            if "bias" in model_record.metrics:
+                bias_text = f"{float(model_record.metrics['bias']):.4g}"
+        roi_metrics, pixel_metrics, warnings = self._level_metrics(model_record)
 
         return {
             "title": "Model diagnostics",
             "target": target_text,
-            "sample_set": "none" if sample_set is None else self._sample_set_label(sample_set),
+            "calibration_set": "none" if calibration_set is None else self._calibration_set_label(calibration_set),
             "model": model_text,
             "components": components_text,
             "cv": cv_text,
@@ -2152,16 +2336,16 @@ class ModelingView(QWidget):
             "readiness": self._readiness_status.text(),
         }
 
-    def _level_metrics(self, model_run: ModelRun | None
+    def _level_metrics(self, model_record: ModelRecord | None
                        ) -> tuple[list[tuple[str, str]], list[tuple[str, str]], str]:
         """(label, value) rows *per ROI* and *per pixel*, and the fold warnings in words.
 
         Per ROI: over ROI means (the model's quality); per pixel: over single
         spectra (model-workspace-diagnostics contract, Levels).
         """
-        if model_run is None:
+        if model_record is None:
             return [], [], ""
-        metrics = model_run.metrics
+        metrics = model_record.metrics
 
         def value(key: str) -> str | None:
             number = metrics.get(key)
@@ -2170,12 +2354,16 @@ class ModelingView(QWidget):
         r2y = None
         payload = self.workspace_diagnostics_payload() or {}  # cached per run
         curve = payload.get("component_curve")
-        n = model_run.hyperparameters.get("n_components")
+        n = model_record.hyperparameters.get("n_components")
         if isinstance(curve, dict) and curve.get("r2y_cum_roi") is not None \
                 and isinstance(n, (int, np.integer)) \
                 and 1 <= int(n) <= np.size(curve["r2y_cum_roi"]):
             r2y = f"{float(np.asarray(curve['r2y_cum_roi'])[int(n) - 1]):.4g}"
         roi = [(label, text) for label, text in (
+            ("Balanced accuracy", value("balanced_accuracy")),
+            ("Wrong class (CV)", None if "n_wrong_rois" not in metrics else
+             f"{int(metrics['n_wrong_rois'])} of {int(metrics['n_rois'])} ROIs"),
+            ("Q² over all classes", value("q2")), ("R²X", value("r2x")),
             ("R²Y (fit)", r2y), ("Q² (CV R²)", value("r2")), ("RMSEE (per ROI)", value("rmsee")),
             ("RMSECV (per ROI)", value("rmsecv")), ("Bias", value("bias")), ("RPD", value("rpd")))
             if text is not None]
@@ -2185,36 +2373,36 @@ class ModelingView(QWidget):
             ("Pixels", None if metrics.get("n_pixels") is None
              else str(int(metrics["n_pixels"]))))
             if text is not None]
-        codes = model_run.cv_spec.get("warnings")
+        codes = model_record.cv_spec.get("warnings")
         warnings = "; ".join(fold_warning_text(codes)) if codes else ""
         return roi, pixel, warnings
 
     def workspace_diagnostics_provenance(self) -> dict[str, str]:
         """Provenance lines for exported diagnostics (Plot panel policy)."""
         provenance = {"project_id": str(self.project_state.project_meta.get("project_id", ""))}
-        model_run = self._resolved_workspace_model_run()
-        if model_run is None:
+        model_record = self._resolved_workspace_model()
+        if model_record is None:
             return provenance
-        sample_set = self._resolved_workspace_sample_set(model_run=model_run)
-        target = self._resolved_workspace_target(model_run=model_run, sample_set=sample_set)
-        provenance["model_run_id"] = model_run.model_run_id
-        provenance["model_type"] = model_run.model_type
-        provenance["sample_set_id"] = model_run.sample_set_id
-        if sample_set is not None:
-            provenance["dataset_ids"] = ", ".join(sample_set.dataset_ids)
-            provenance["recipe_id"] = sample_set.preprocessing_recipe_id
-        signal_domain = self.project_state.signal_domains.get(model_run.signal_domain_id)
-        provenance["signal_domain_id"] = model_run.signal_domain_id
-        if signal_domain is not None:
-            provenance["signal_unit"] = signal_domain.required_signal_unit
+        calibration_set = self._resolved_workspace_calibration_set(model_record=model_record)
+        target = self._resolved_workspace_target(model_record=model_record, calibration_set=calibration_set)
+        provenance["model_id"] = model_record.model_id
+        provenance["model_type"] = model_record.model_type
+        provenance["calibration_set_id"] = model_record.calibration_set_id
+        if calibration_set is not None:
+            provenance["dataset_ids"] = ", ".join(calibration_set.dataset_ids)
+            provenance["recipe_id"] = calibration_set.preprocessing_recipe_id
+        input_contract = self.project_state.input_contracts.get(model_record.input_contract_id)
+        provenance["input_contract_id"] = model_record.input_contract_id
+        if input_contract is not None:
+            provenance["signal_unit"] = input_contract.required_signal_unit
         if target is not None:
             provenance["target"] = target.name
             provenance["target_unit"] = target.unit
-        n_components = model_run.hyperparameters.get("n_components")
+        n_components = model_record.hyperparameters.get("n_components")
         if n_components is not None:
             provenance["components"] = str(n_components)
         provenance["cv"] = ", ".join(f"{key}={value}"
-                                     for key, value in model_run.cv_spec.items())
+                                     for key, value in model_record.cv_spec.items())
         return provenance
 
     def workspace_diagnostics_payload(self) -> dict[str, Any] | None:
@@ -2224,35 +2412,38 @@ class ModelingView(QWidget):
         identities so repeated shell refreshes can treat unchanged diagnostics as
         a no-op redraw.
         """
-        model_run = self._resolved_workspace_model_run()
-        if model_run is None:
+        model_record = self._resolved_workspace_model()
+        if model_record is None:
             self._cached_workspace_diagnostics_token = None
             self._cached_workspace_diagnostics_payload = None
             return None
 
-        sample_set = self._resolved_workspace_sample_set(model_run=model_run)
-        target = self._resolved_workspace_target(model_run=model_run, sample_set=sample_set)
+        calibration_set = self._resolved_workspace_calibration_set(model_record=model_record)
+        target = self._resolved_workspace_target(model_record=model_record, calibration_set=calibration_set)
         target_unit = "" if target is None else target.unit
 
-        cv_outputs = model_run.artifact_refs.get("cv_outputs")
+        cv_outputs = model_record.artifact_refs.get("cv_outputs")
         if (
             not isinstance(cv_outputs, dict)
             or cv_outputs.get("y_true_roi") is None
             or cv_outputs.get("y_pred_roi") is None
         ):
-            cv_outputs = self._load_model_cv_outputs(model_run)
+            cv_outputs = self._load_model_cv_outputs(model_record)
         if not isinstance(cv_outputs, dict):
             self._cached_workspace_diagnostics_token = None
             self._cached_workspace_diagnostics_payload = None
             return None
         y_true_roi = cv_outputs.get("y_true_roi")
         y_pred_roi = cv_outputs.get("y_pred_roi")
+        if model_record.model_type == "PCA":  # no values: one place per ROI, for its scores
+            y_true_roi = y_pred_roi = cv_outputs["y_true_roi"] = cv_outputs["y_pred_roi"] = \
+                np.zeros(np.size(cv_outputs["roi_ids"]), dtype=np.float32)
         if y_true_roi is None or y_pred_roi is None:
             self._cached_workspace_diagnostics_token = None
             self._cached_workspace_diagnostics_payload = None
             return None
 
-        artifact = self._load_model_artifact(model_run)
+        artifact = self._load_model_artifact(model_record)
         roi_ids = cv_outputs.get("roi_ids")
         roi_names = None if roi_ids is None else tuple(
             self.project_state.rois[str(roi_id)].name
@@ -2260,7 +2451,7 @@ class ModelingView(QWidget):
             for roi_id in np.asarray(roi_ids, dtype=object).reshape(-1)
         )
         token = (
-            model_run.model_run_id,
+            model_record.model_id,
             target_unit,
             id(cv_outputs),
             id(y_true_roi),
@@ -2273,6 +2464,7 @@ class ModelingView(QWidget):
             return self._cached_workspace_diagnostics_payload
 
         payload: dict[str, Any] = {
+            "kind": model_record.model_type,
             "target_unit": target_unit,
             "y_true_roi": np.asarray(y_true_roi, dtype=np.float32),
             "y_pred_roi": np.asarray(y_pred_roi, dtype=np.float32),
@@ -2303,28 +2495,35 @@ class ModelingView(QWidget):
                 spectral_axis = np.asarray(wavelengths, dtype=np.float32).squeeze()
                 if spectral_axis.ndim == 1:
                     payload["spectral_axis"] = spectral_axis
-            payload.update(_component_payload(model_run, artifact))
+                    payload["axis_unit"] = artifact.get("wavelength_unit", "nm")
+            payload.update(_component_payload(model_record, artifact))
+            if model_record.model_type in ("PCA", "PLS-DA"):
+                payload.pop("coefficients", None)  # one vector per component or class
+            if model_record.model_type == "PLS-DA" and self.project_state.project is not None:
+                payload["class_report"] = Model(self.project_state.project,
+                                                model_record).class_report()
+                payload["coef_cs_classes"] = np.asarray(artifact["coef_cs"], dtype=np.float32)
         self._cached_workspace_diagnostics_token = token
         self._cached_workspace_diagnostics_payload = payload
         return payload
 
-    def _load_model_cv_outputs(self, model_run: ModelRun) -> dict[str, Any] | None:
+    def _load_model_cv_outputs(self, model_record: ModelRecord) -> dict[str, Any] | None:
         project_path = self.project_state.project_path
         if not project_path:
             return None
-        cache_key = (project_path, model_run.model_run_id)
+        cache_key = (project_path, model_record.model_id)
         if self._cached_cv_outputs_key == cache_key:
             return self._cached_cv_outputs
         try:
-            artifact_refs = load_model_run_artifact_refs(
+            artifact_refs = load_model_artifact_refs(
                 project_path,
-                model_run.model_run_id,
+                model_record.model_id,
                 keys=("cv_outputs",),
             )
         except Exception as exc:
             logger.warning(
                 "Could not load model CV outputs '{}': {}",
-                model_run.model_run_id,
+                model_record.model_id,
                 exc,
             )
             return None
@@ -2333,23 +2532,23 @@ class ModelingView(QWidget):
         self._cached_cv_outputs = cv_outputs if isinstance(cv_outputs, dict) else None
         return self._cached_cv_outputs
 
-    def _load_model_artifact(self, model_run) -> dict[str, Any] | None:
+    def _load_model_artifact(self, model_record) -> dict[str, Any] | None:
         project_path = self.project_state.project_path
         if not project_path:
             return None
-        cache_key = (project_path, model_run.model_run_id)
+        cache_key = (project_path, model_record.model_id)
         if self._cached_diagnostics_model_key == cache_key:
             return self._cached_diagnostics_model_artifact
         try:
-            artifact_refs = load_model_run_artifact_refs(
+            artifact_refs = load_model_artifact_refs(
                 project_path,
-                model_run.model_run_id,
+                model_record.model_id,
                 keys=("prediction_model", "diagnostics", "component_curve"),
             )
         except Exception as exc:
             logger.warning(
                 "Could not load model diagnostics artifact '{}': {}",
-                model_run.model_run_id,
+                model_record.model_id,
                 exc,
             )
             return None
@@ -2380,30 +2579,30 @@ class ModelingView(QWidget):
         self.view_state_changed.emit()
 
     def _update_model_status(self) -> None:
-        model_run = self._resolved_workspace_model_run()
-        sample_set = self._resolved_workspace_sample_set(model_run=model_run)
-        if sample_set is None:
-            self._sample_set_status.setText("Calibration set: none")
+        model_record = self._resolved_workspace_model()
+        calibration_set = self._resolved_workspace_calibration_set(model_record=model_record)
+        if calibration_set is None:
+            self._calibration_set_status.setText("Calibration set: none")
         else:
             suffix = (
                 " (stale: deleted ROI)"
-                if self.project_state.missing_roi_ids_for_sample_set(sample_set.sample_set_id)
+                if self.project_state.missing_roi_ids_for_calibration_set(calibration_set.calibration_set_id)
                 else ""
             )
-            self._sample_set_status.setText(
-                f"Calibration set: {self._sample_set_label(sample_set)}{suffix}")
+            self._calibration_set_status.setText(
+                f"Calibration set: {self._calibration_set_label(calibration_set)}{suffix}")
 
-        if model_run is None:
+        if model_record is None:
             self._model_status.setText("Model: none")
         else:
-            metric = model_run.metrics.get("rmsecv")
+            metric = model_record.metrics.get("rmsecv")
             suffix = "" if metric is None else f" | RMSECV (per ROI)={float(metric):.4g}"
-            self._model_status.setText(f"Model: {model_label(model_run)}{suffix}")
+            self._model_status.setText(f"Model: {model_label(model_record)}{suffix}")
         self._update_readiness_status()
         self.view_state_changed.emit()
 
-    def _on_active_model_changed(self, model_run_id: str) -> None:
-        logger.info("Active model -> {}", model_run_id)
+    def _on_active_model_changed(self, model_id: str) -> None:
+        logger.info("Active model -> {}", model_id)
         self._invalidate_diagnostics_cache()
         self._update_model_status()
         self._show_selected_model_settings()
@@ -2433,13 +2632,13 @@ class ModelingView(QWidget):
         )
 
     def _update_readiness_status(self) -> None:
-        model_run = self._resolved_workspace_model_run()
-        if model_run is not None:
-            message = f"Ready: model {model_label(model_run)} is available for prediction."
-            stale_message = self.project_state.stale_sample_set_message(model_run.sample_set_id)
+        model_record = self._resolved_workspace_model()
+        if model_record is not None:
+            message = f"Ready: model {model_label(model_record)} is available for prediction."
+            stale_message = self.project_state.stale_calibration_set_message(model_record.calibration_set_id)
             if stale_message is not None:
                 message += f" {stale_message}"
-            codes = model_run.cv_spec.get("warnings")
+            codes = model_record.cv_spec.get("warnings")
             if codes:
                 message += " Validation likely optimistic: " + "; ".join(
                     fold_warning_text(codes)) + "."
@@ -2455,7 +2654,7 @@ class ModelingView(QWidget):
             roi_id
             for roi_id, roi in self.project_state.rois.items()
             if (roi_id, target.target_id) in self.project_state.target_assignments
-            and roi.job != "prediction"
+            and roi.role == "calibration"
         }
         if not self.project_state.rois:
             self._readiness_status.setText("Ready: draw ROIs in Explore.")
@@ -2463,7 +2662,7 @@ class ModelingView(QWidget):
         if not labeled_roi_ids:
             self._readiness_status.setText("Ready: assign target values to ROIs.")
             return
-        if self._default_sample_set_id() is None:
+        if self._default_calibration_set_id() is None:
             labeled_count = len(labeled_roi_ids)
             label = "ROI" if labeled_count == 1 else "ROIs"
             self._readiness_status.setText(
@@ -2471,22 +2670,22 @@ class ModelingView(QWidget):
             )
             return
 
-        sample_set_id = self._default_sample_set_id()
-        sample_set = (
-            None if sample_set_id is None else self.project_state.sample_sets.get(sample_set_id)
+        calibration_set_id = self._default_calibration_set_id()
+        calibration_set = (
+            None if calibration_set_id is None else self.project_state.calibration_sets.get(calibration_set_id)
         )
-        if model_run is None:
+        if model_record is None:
             details: list[str] = []
-            if sample_set is not None:
-                roi_count = len(sample_set.roi_ids)
+            if calibration_set is not None:
+                roi_count = len(calibration_set.roi_ids)
                 roi_label = "ROI" if roi_count == 1 else "ROIs"
-                n_roi_groups = self._sample_set_group_count(sample_set)
+                n_roi_groups = self._calibration_set_group_count(calibration_set)
                 group_label = "group" if n_roi_groups == 1 else "groups"
                 details.append(
                     f"{roi_count} labeled {roi_label} across {n_roi_groups} ROI {group_label}"
                 )
-                stale_message = self.project_state.stale_sample_set_message(
-                    sample_set.sample_set_id
+                stale_message = self.project_state.stale_calibration_set_message(
+                    calibration_set.calibration_set_id
                 )
                 if stale_message is not None:
                     details.append(stale_message)
@@ -2495,16 +2694,16 @@ class ModelingView(QWidget):
                         details.append("Grouped validation unavailable")
                     elif n_roi_groups < 7:
                         details.append("Auto validation will leave one ROI out at a time")
-                    signal_domain_error = self._validate_signal_domain_preflight(
-                        sample_set=sample_set,
+                    input_contract_error = self._validate_input_contract_preflight(
+                        calibration_set=calibration_set,
                         required_signal_unit=str(self.state.y_unit_effective),
                     )
-                    if signal_domain_error is not None:
+                    if input_contract_error is not None:
                         details.append(
-                            f"Current signal unit {self.state.y_unit_effective} is incompatible: {signal_domain_error}"
+                            f"Current signal unit {self.state.y_unit_effective} is incompatible: {input_contract_error}"
                         )
                     details += [f"Warning: {text}" for text in self.fold_warnings_for(
-                        sample_set, fit_spec=None) if "fewer than 7" not in text]
+                        calibration_set, fit_spec=None) if "fewer than 7" not in text]
             message = "Ready: fit a model from the selected calibration set."
             if details:
                 message += " " + " ".join(
@@ -2531,15 +2730,15 @@ class ModelingView(QWidget):
     def _on_fit_model_success(
         self,
         *,
-        model_run_result: Any,
-        signal_domain: SignalDomainContract,
+        model_result: Any,
+        input_contract: InputContract,
         project_path: str,
-        sample_set: SampleSet | None = None,
+        calibration_set: CalibrationSet | None = None,
         recipe: PreprocessingRecipe | None = None,
         fitted_key: tuple[Any, ...] | None = None,
         job_project: Any = None,
     ) -> None:
-        """Store the fitted run with its new sample set and recipe (``None``: already stored).
+        """Store the fitted run with its new calibration set and recipe (``None``: already stored).
 
         ``fitted_key`` is the form's :meth:`settings_key` when the fit started, so a
         setting changed while it ran shows as changed since the fit.
@@ -2549,25 +2748,25 @@ class ModelingView(QWidget):
         if self._fit_form is not None:  # before the run is stored and selected
             self._fitted_key = (self._fit_form.settings_key() if fitted_key is None
                                 else fitted_key)
-            self._fitted_run_id = model_run_result.model_run.model_run_id
+            self._fitted_run_id = model_result.model_record.model_id
         state = self.project_state
-        new_recipe = sample_set is not None and recipe is not None \
-            and sample_set.preprocessing_recipe_id not in state.recipes
-        new_sample_set = sample_set is not None and sample_set.sample_set_id not in state.sample_sets
+        new_recipe = calibration_set is not None and recipe is not None \
+            and calibration_set.preprocessing_recipe_id not in state.recipes
+        new_calibration_set = calibration_set is not None and calibration_set.calibration_set_id not in state.calibration_sets
 
         def write() -> None:
-            if new_recipe and sample_set is not None and recipe is not None:
-                state.register_recipe(sample_set.preprocessing_recipe_id, recipe.to_dict())
-            if new_sample_set and sample_set is not None:
-                state.create_sample_set(sample_set)
-            state.finalize_model_run_result(model_run_result=model_run_result,
-                                            signal_domain=signal_domain)
+            if new_recipe and calibration_set is not None and recipe is not None:
+                state.register_recipe(calibration_set.preprocessing_recipe_id, recipe.to_dict())
+            if new_calibration_set and calibration_set is not None:
+                state.create_calibration_set(calibration_set)
+            state.finalize_model_result(model_result=model_result,
+                                            input_contract=input_contract)
 
         def stored(_result: Any) -> None:
-            self._last_sample_set_id = model_run_result.model_run.sample_set_id
-            fitted = model_run_result.model_run
+            self._last_calibration_set_id = model_result.model_record.calibration_set_id
+            fitted = model_result.model_record
             if fitted is not None:  # the stored run carries the name given when it was saved
-                run = self.project_state.model_runs.get(fitted.model_run_id) or fitted
+                run = self.project_state.models.get(fitted.model_id) or fitted
                 self._service_status.set_idle(f"Service: model {model_label(run)}")
             self._update_model_status()
             self._update_fit_changed_mark()
@@ -2613,16 +2812,16 @@ class ModelingView(QWidget):
         self._btn_assign_target.setEnabled(True)
         self._btn_fit_model.setEnabled(True)
 
-    def _selected_workspace_model_run(self) -> ModelRun | None:
-        if self._selected_model_run_id is None:
+    def _selected_workspace_model(self) -> ModelRecord | None:
+        if self._selected_model_id is None:
             return None
-        model_run = self.project_state.model_runs.get(self._selected_model_run_id)
-        if model_run is None:
-            self._selected_model_run_id = None
+        model_record = self.project_state.models.get(self._selected_model_id)
+        if model_record is None:
+            self._selected_model_id = None
             return None
-        return model_run
+        return model_record
 
-    def _resolved_workspace_model_run(self) -> ModelRun | None:
+    def _resolved_workspace_model(self) -> ModelRecord | None:
         """The model the workspace shows: the selected one, else the active one, else the
         latest, of the chosen target.
 
@@ -2630,78 +2829,79 @@ class ModelingView(QWidget):
         have different calibration sets (other preprocessing, other ROIs), and
         each of them is a model of that target.
         """
-        selected_model_run = self._selected_workspace_model_run()
-        if selected_model_run is not None:
-            return selected_model_run
+        selected_model = self._selected_workspace_model()
+        if selected_model is not None:
+            return selected_model
 
         state = self.project_state
         current_target = self.current_target()
         # Latest by the time of the fit: a reopened project lists its models by id.
-        latest_first = sorted(reversed(state.model_runs),
-                              key=lambda run_id: str(state.model_runs[run_id].created_at),
+        latest_first = sorted(reversed(state.models),
+                              key=lambda run_id: str(state.models[run_id].created_at),
                               reverse=True)
         candidates = [*([state.active_model_name] if state.active_model_name else []),
                       *latest_first]
-        for model_run_id in candidates:
-            model_run = state.model_runs.get(model_run_id)
-            if model_run is None:
+        for model_id in candidates:
+            model_record = state.models.get(model_id)
+            if model_record is None:
                 continue
-            sample_set = state.sample_sets.get(model_run.sample_set_id)
-            if current_target is None or sample_set is None \
-                    or sample_set.target_id == current_target.target_id:
-                return model_run
+            calibration_set = state.calibration_sets.get(model_record.calibration_set_id)
+            if current_target is None or calibration_set is None \
+                    or calibration_set.target_id == current_target.target_id:
+                return model_record
         return None
 
-    def _resolved_workspace_sample_set(self, *, model_run: ModelRun | None) -> SampleSet | None:
-        if model_run is not None:
-            return self.project_state.sample_sets.get(model_run.sample_set_id)
-        sample_set_id = self._default_sample_set_id()
-        if sample_set_id is None:
+    def _resolved_workspace_calibration_set(self, *, model_record: ModelRecord | None) -> CalibrationSet | None:
+        if model_record is not None:
+            return self.project_state.calibration_sets.get(model_record.calibration_set_id)
+        calibration_set_id = self._default_calibration_set_id()
+        if calibration_set_id is None:
             return None
-        return self.project_state.sample_sets.get(sample_set_id)
+        return self.project_state.calibration_sets.get(calibration_set_id)
 
     def _resolved_workspace_target(
         self,
         *,
-        model_run: ModelRun | None,
-        sample_set: SampleSet | None,
+        model_record: ModelRecord | None,
+        calibration_set: CalibrationSet | None,
     ) -> TargetDefinition | None:
-        del model_run
-        if sample_set is not None:
-            target = self.project_state.targets.get(sample_set.target_id)
+        if model_record is not None and model_record.model_type == "PCA":
+            return None  # a PCA has no target
+        if calibration_set is not None:
+            target = self.project_state.targets.get(calibration_set.target_id)
             if target is not None:
                 return target
         return self.current_target()
 
     @staticmethod
-    def _sample_set_group_count(sample_set: Any) -> int:
-        return len({str(roi_id) for roi_id in sample_set.roi_ids})
+    def _calibration_set_group_count(calibration_set: Any) -> int:
+        return len({str(roi_id) for roi_id in calibration_set.roi_ids})
 
     @staticmethod
     def _validate_cv_preflight(*, n_roi_groups: int, cv: int | str) -> str | None:
         # Round-robin folds over fewer ROIs than requested folds hold out one
-        # ROI each (sample-set-model-run contract §4); only 2 ROIs are needed.
+        # ROI each (calibration-set-model contract §4); only 2 ROIs are needed.
         if n_roi_groups < 2:
             return ("Cross-validation requires at least 2 ROIs in the selected calibration set, "
                     f"it has {n_roi_groups}.")
         return None
 
-    def _validate_signal_domain_preflight(
+    def _validate_input_contract_preflight(
         self,
         *,
-        sample_set: SampleSet,
+        calibration_set: CalibrationSet,
         required_signal_unit: str,
     ) -> str | None:
-        stale_message = self._stale_message(sample_set)
+        stale_message = self._stale_message(calibration_set)
         if stale_message is not None:
             return stale_message
         state = self.project_state  # asked without logging: a readiness line, not an error
-        return training_signal_domain_problem(sample_set, state.rois, state.datasets,
+        return training_input_contract_problem(calibration_set, state.rois, state.datasets,
                                               state.reference_corrections, required_signal_unit)
 
 
 __all__ = [
-    "FitModelRunDialog",
+    "FitModelDialog",
     "ModelingView",
     "NewROIDialog",
     "NewTargetDialog",

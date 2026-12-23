@@ -48,6 +48,7 @@ def recipe_payload(**overrides: object) -> dict[str, object]:
         "asls_iterations": 10,
         "bands_keep": [],
         "bands_exclude": [],
+        "bands_unit": "",
     }
     payload.update(overrides)
     return payload
@@ -67,12 +68,19 @@ def prediction_model_payload(wavelengths: Any, target: str = "moisture") -> dict
     """A complete executable ``prediction_model`` artifact of one-component PLS."""
     wavelengths = np.asarray(wavelengths, dtype=np.float32)
     return {"model_type": "PLSRegression", "n_components": 1, "wavelengths": wavelengths,
+            "wavelength_unit": "nm",
             "target_names": [target], "coef_": np.ones(wavelengths.size, dtype=np.float32),
             "intercept_": np.zeros(1, dtype=np.float32),
             **projection_payload(wavelengths.size)}
 
 
 # -- typed objects ---------------------------------------------------------------
+
+
+def unit_of(wavelengths: Any) -> str:
+    from enginir.io import project_axis
+
+    return project_axis(wavelengths).unit
 
 
 def dataset(wavelengths: Any, dataset_id: str = "dataset_1", **fields: Any):
@@ -82,7 +90,8 @@ def dataset(wavelengths: Any, dataset_id: str = "dataset_1", **fields: Any):
     values: dict[str, Any] = dict(
         dataset_id=dataset_id, source_path=f"/tmp/{dataset_id}.eiff", source_format="eiff",
         source_modality="nir_hsi", cube_shape=(20, 15, wavelengths.size),
-        n_bands=wavelengths.size, wavelengths=wavelengths, loader_metadata={},
+        n_bands=wavelengths.size, wavelengths=wavelengths,
+        wavelength_unit=unit_of(wavelengths), loader_metadata={},
         import_timestamp=T0)
     values.update(fields)
     return DatasetRecord(**values)
@@ -116,19 +125,20 @@ def assignment(roi_id: str, target_id: str = "target_1", value: float = 1.0):
     return TargetAssignment(roi_id=roi_id, target_id=target_id, value=value, assigned_at=T0)
 
 
-def signal_domain(wavelengths: Any, signal_domain_id: str = "signal_1", **fields: Any):
+def input_contract(wavelengths: Any, input_contract_id: str = "signal_1", **fields: Any):
     """The input contract of raw counts (DN) of an EIFF file."""
-    from enginir.project import SignalDomainContract
+    from enginir.project import InputContract
 
     wavelengths = np.asarray(wavelengths, dtype=np.float32)
     values: dict[str, Any] = dict(
-        signal_domain_id=signal_domain_id, input_format="eiff", source_modality="nir_hsi",
+        input_contract_id=input_contract_id, input_format="eiff", source_modality="nir_hsi",
         required_signal_unit="DN", required_correction_mode="raw_dn",
         requires_dark_ref=False, requires_white_ref=False, corrected_input_allowed=True,
-        n_bands=wavelengths.size, wavelengths=wavelengths, wavelength_tolerance_nm=0.0,
+        n_bands=wavelengths.size, wavelengths=wavelengths,
+        wavelength_unit=unit_of(wavelengths), wavelength_tolerance_nm=0.0,
         band_mapping_policy="exact", output_dtype="float32", created_at=T0)
     values.update(fields)
-    return SignalDomainContract(**values)
+    return InputContract(**values)
 
 
 def roi(wavelengths: Any, roi_id: str = "roi_1", dataset_id: str = "dataset_1",
@@ -138,47 +148,47 @@ def roi(wavelengths: Any, roi_id: str = "roi_1", dataset_id: str = "dataset_1",
 
     values: dict[str, Any] = dict(
         roi_id=roi_id, dataset_id=dataset_id, reference_correction_id=reference_correction_id, name=roi_id,
-        wavelengths=np.asarray(wavelengths, dtype=np.float32), n_pixels=n_pixels,
+        wavelengths=np.asarray(wavelengths, dtype=np.float32), wavelength_unit=unit_of(wavelengths), n_pixels=n_pixels,
         spatial_bounds=spatial_bounds, source_file=f"/tmp/{dataset_id}.eiff", created_at=T0,
         provenance=roi_provenance(dataset_id=dataset_id, reference_correction_id=reference_correction_id))
     values.update(fields)
     return TrainingROI(**values)
 
 
-def sample_set(roi_ids: list[str], sample_set_id: str = "sample_set_1", *,
+def calibration_set(roi_ids: list[str], calibration_set_id: str = "calibration_set_1", *,
                target_id: str = "target_1", recipe_id: str = "recipe_1",
                dataset_ids: list[str] | None = None):
-    from enginir.project import SampleSet
+    from enginir.project import CalibrationSet
 
-    return SampleSet(
-        sample_set_id=sample_set_id, roi_ids=list(roi_ids), target_id=target_id,
+    return CalibrationSet(
+        calibration_set_id=calibration_set_id, roi_ids=list(roi_ids), target_id=target_id,
         observation_unit="pixel", target_level="roi", grouping_unit="roi",
         validation_unit="roi", weighting_policy="per_pixel_unweighted", reporting_level="roi",
         roi_aggregation="mean", preprocessing_recipe_id=recipe_id,
         dataset_ids=list(dataset_ids or ["dataset_1"]), created_at=T0)
 
 
-def model_run(model_run_id: str = "model_1", sample_set_id: str = "sample_set_1",
-              signal_domain_id: str = "signal_1", **fields: Any):
-    from enginir.project import FitSpec, ModelRun
+def model_record(model_id: str = "model_1", calibration_set_id: str = "calibration_set_1",
+              input_contract_id: str = "signal_1", **fields: Any):
+    from enginir.project import FitSpec, ModelRecord
     from enginir.project._models import software_versions
 
     values: dict[str, Any] = dict(software=software_versions(), 
-        model_run_id=model_run_id, sample_set_id=sample_set_id,
-        signal_domain_id=signal_domain_id, model_type="PLS", hyperparameters={"n_components": 1},
+        model_id=model_id, calibration_set_id=calibration_set_id,
+        input_contract_id=input_contract_id, model_type="PLS", hyperparameters={"n_components": 1},
         cv_spec={"type": "GroupKFold", "n_splits": 2}, metrics={"rmsecv": 1.0},
         artifact_refs={}, created_at=T0, fit_spec=FitSpec(groups=(0,)).to_dict())
     values.update(fields)
-    return ModelRun(**values)
+    return ModelRecord(**values)
 
 
 # -- a model project written with the low-level writers ---------------------------
 
 def register_dataset(path: str, dataset: Any, reference_correction: Any) -> None:
     """Store ``dataset`` and its reference correction: a stored prediction needs both."""
-    from enginir.io.project_store import save_dataset_ref, save_reference_correction
+    from enginir.io.project_store import save_dataset_record, save_reference_correction
 
-    save_dataset_ref(path, dataset.dataset_id, dataset.to_dict())
+    save_dataset_record(path, dataset.dataset_id, dataset.to_dict())
     save_reference_correction(path, dataset.dataset_id,
                               reference_correction.reference_correction_id,
                               reference_correction.to_dict())
@@ -187,18 +197,12 @@ def register_dataset(path: str, dataset: Any, reference_correction: Any) -> None
 def write_model_project(path: str) -> None:
     """Datasets, references, ROIs and a fitted PLS model of three bands (low-level writers)."""
     from enginir.io.project_store import (
-        create_project,
-        save_reference_correction,
-        save_dataset_ref,
-        save_preprocessing_recipe,
-        save_signal_domain_contract,
-        save_target_assignment,
-        save_target_definition,
-        save_training_roi,
+        create_project, save_reference_correction, save_dataset_record, save_preprocessing_recipe,
+        save_input_contract, save_target_assignment, save_target_definition, save_training_roi,
     )
     wavelengths = np.array([1000.0, 1100.0, 1200.0], dtype=np.float32)
     create_project(path)
-    save_dataset_ref(
+    save_dataset_record(
         path,
         "dataset_train",
         {
@@ -208,6 +212,7 @@ def write_model_project(path: str) -> None:
             "cube_shape": (4, 4, 3),
             "n_bands": 3,
             "wavelengths": wavelengths,
+            "wavelength_unit": "nm",
             "loader_metadata": {"instrument": "alpha"},
             "import_timestamp": "2026-04-02T10:00:00+00:00",
         },
@@ -245,9 +250,9 @@ def write_model_project(path: str) -> None:
         "recipe_msc",
         recipe_payload(msc=True, sg_edges="interp"),
     )
-    save_signal_domain_contract(
+    save_input_contract(
         path,
-        "signal_domain_1",
+        "input_contract_1",
         {
             "input_format": "hdf5",
             "source_modality": "nir_hsi",
@@ -258,6 +263,7 @@ def write_model_project(path: str) -> None:
             "corrected_input_allowed": False,
             "n_bands": 3,
             "wavelengths": wavelengths,
+            "wavelength_unit": "nm",
             "wavelength_tolerance_nm": 0.0,
             "band_mapping_policy": "exact",
             "output_dtype": "float32",
@@ -280,11 +286,12 @@ def write_model_project(path: str) -> None:
                 "reference_correction_id": "cal_train",
                 "name": roi_id.upper(),
                 "source_file": "/data/train.h5",
-                "job": "calibration",
+                "role": "calibration",
                 "n_pixels": int(spectra.shape[0]),
                 "created_at": f"2026-04-02T10:0{4 + index}:00+00:00",
                 "spatial_bounds": (index, index, 0, 1),
                 "wavelengths": wavelengths,
+                "wavelength_unit": "nm",
                 "provenance": roi_provenance(
                     dataset_id="dataset_train",
                     reference_correction_id="cal_train",
@@ -321,7 +328,7 @@ def write_prediction_cube(path: str, *, wavelengths: np.ndarray) -> None:
 
 
 __all__ = [
-    "T0", "assignment", "dataset", "model_run", "prediction_model_payload",
+    "T0", "assignment", "dataset", "model_record", "prediction_model_payload",
     "projection_payload", "recipe_payload", "reference_correction", "roi",
-    "roi_provenance", "sample_set", "signal_domain", "target", "write_model_project", "write_prediction_cube",
+    "roi_provenance", "calibration_set", "input_contract", "target", "write_model_project", "write_prediction_cube",
 ]

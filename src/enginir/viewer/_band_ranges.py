@@ -1,6 +1,6 @@
 """Band ranges of a recipe chosen on a plot (viewer-workspace-ui contract, band selection).
 
-:class:`BandRangeDialog` shows the mean spectrum of the sample set's ROIs on
+:class:`BandRangeDialog` shows the mean spectrum of the calibration set's ROIs on
 the recipe's axis after Savitzky-Golay, with an optional guide (the selected
 model's VIP or coefficients) below it, and lets the user drag keep and
 exclude regions. The spectra load in a background job.
@@ -53,8 +53,8 @@ class BandSource:
     """
 
     load: Callable[[], tuple[np.ndarray, np.ndarray]]
+    axis_label: str
     guide: tuple[np.ndarray, np.ndarray, str] | None = None
-    axis_label: str = "Wavelength (nm)"
 
 
 class BandRangeDialog(QDialog):

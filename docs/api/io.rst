@@ -23,10 +23,7 @@ file_format
 
 .. autofunction:: enginir.io.file_format
 
-EnginirIOError
-~~~~~~~~~~~~~~
-
-.. autoexception:: enginir.io.EnginirIOError
+Every reader raises the errors of :mod:`enginir.errors`.
 
 CSV / Excel
 -----------
@@ -147,31 +144,59 @@ wavelength_tables
 wavelength_table
 ~~~~~~~~~~~~~~~~
 
-.. autofunction:: enginir.io.wavelength_tables.wavelength_table
+.. autofunction:: enginir.io.wavelength_table
 
 load_wavelength_table
 ~~~~~~~~~~~~~~~~~~~~~
 
-.. autofunction:: enginir.io.wavelength_tables.load_wavelength_table
-
-is_band_numbers
-~~~~~~~~~~~~~~~
-
-.. autofunction:: enginir.io.wavelength_tables.is_band_numbers
+.. autofunction:: enginir.io.load_wavelength_table
 
 user_table_folder
 ~~~~~~~~~~~~~~~~~
 
-.. autofunction:: enginir.io.wavelength_tables.user_table_folder
+.. autofunction:: enginir.io.user_table_folder
 
 WavelengthTable
 ~~~~~~~~~~~~~~~
 
-.. autoclass:: enginir.io.wavelength_tables.WavelengthTable
+.. autoclass:: enginir.io.WavelengthTable
    :members:
+
+Tables of reference values
+--------------------------
+
+.. autofunction:: enginir.io.read_value_table
+
+.. autoclass:: enginir.io.ValueTable
+   :members: text, numbers
+
+Spectral axes
+-------------
+
+.. automodule:: enginir._axis
+   :no-members:
+
+.. autoclass:: enginir.io.SpectralAxis
+   :members: name, symbol, label, table_unit, in_nm, nearest, same_as, mismatch
+
+.. autodata:: enginir.io.AXIS_UNITS
+   :no-value:
+
+project_axis
+~~~~~~~~~~~~
+
+.. autofunction:: enginir.io.project_axis
+
+is_band_numbers
+~~~~~~~~~~~~~~~
+
+.. autofunction:: enginir.io.is_band_numbers
 
 Project files
 -------------
+
+For tools that keep their own bookkeeping; :class:`enginir.Project` is the normal way to work
+with a project. A minor release may change these functions (:ref:`stability`).
 
 .. automodule:: enginir.io.project_store
    :no-members:
@@ -183,20 +208,44 @@ Creating and loading
 
 .. autofunction:: enginir.io.project_store.load_project_store
 
+.. autofunction:: enginir.io.project_store.is_project_file
+
+.. autofunction:: enginir.io.project_store.has_project_meta
+
+.. autofunction:: enginir.io.project_store.format_refusal
+
+.. autofunction:: enginir.io.project_store.compact_project
+
+.. autofunction:: enginir.io.project_store.copy_project_objects
+
+.. autofunction:: enginir.io.project_store.file_writer_label
+
 FILE_SCHEMA_VERSION
 ~~~~~~~~~~~~~~~~~~~
 
-.. autodata:: enginir.io.FILE_SCHEMA_VERSION
+.. autodata:: enginir.io.project_store.FILE_SCHEMA_VERSION
 
-Converting projects of engiNIR 1.5 and 1.6
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Converting projects of engiNIR 1
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 .. autofunction:: enginir.io.migrate_project
+
+.. autofunction:: enginir.io.project_store.migrated_name
 
 Saving objects
 ~~~~~~~~~~~~~~
 
-.. autofunction:: enginir.io.project_store.save_dataset_ref
+.. autofunction:: enginir.io.project_store.save_dataset_record
+
+.. autofunction:: enginir.io.project_store.save_dataset_sensor
+
+.. autofunction:: enginir.io.project_store.save_target_classes
+
+.. autofunction:: enginir.io.project_store.save_result
+
+.. autofunction:: enginir.io.project_store.load_result
+
+.. autofunction:: enginir.io.project_store.load_audit_trail
 
 .. autofunction:: enginir.io.project_store.save_reference_correction
 
@@ -208,21 +257,17 @@ Saving objects
 
 .. autofunction:: enginir.io.project_store.save_preprocessing_recipe
 
-.. autofunction:: enginir.io.project_store.save_signal_domain_contract
+.. autofunction:: enginir.io.project_store.save_input_contract
 
 .. autofunction:: enginir.io.project_store.save_training_roi
 
-.. autofunction:: enginir.io.project_store.save_roi_sample
-
 .. autofunction:: enginir.io.project_store.save_roi_samples
 
-.. autofunction:: enginir.io.project_store.save_roi_job
+.. autofunction:: enginir.io.project_store.save_roi_roles
 
-.. autofunction:: enginir.io.project_store.save_roi_jobs
+.. autofunction:: enginir.io.project_store.save_calibration_set
 
-.. autofunction:: enginir.io.project_store.save_sample_set
-
-.. autofunction:: enginir.io.project_store.save_model_run
+.. autofunction:: enginir.io.project_store.save_model
 
 .. autofunction:: enginir.io.project_store.save_prediction_run
 
@@ -232,8 +277,21 @@ Saving objects
 
 .. autofunction:: enginir.io.project_store.load_roi_band_images
 
+.. autofunction:: enginir.io.project_store.as_roi_storage_array
 
-.. autofunction:: enginir.io.project_store.relocate_dataset_ref
+.. autofunction:: enginir.io.project_store.save_batch
+
+.. autofunction:: enginir.io.project_store.save_dataset_label
+
+.. autofunction:: enginir.io.project_store.save_dataset_orientation
+
+.. autofunction:: enginir.io.project_store.save_model_name
+
+.. autofunction:: enginir.io.project_store.retire_model
+
+.. autofunction:: enginir.io.project_store.remove_dataset
+
+.. autofunction:: enginir.io.project_store.relocate_dataset
 
 .. autofunction:: enginir.io.project_store.set_dataset_wavelengths
 
@@ -272,9 +330,11 @@ Loading arrays on demand
 
 .. autofunction:: enginir.io.project_store.iter_roi_reference_spectra
 
-.. autofunction:: enginir.io.project_store.load_model_run_artifact_refs
+.. autofunction:: enginir.io.project_store.load_model_artifact_refs
 
-.. autofunction:: enginir.io.project_store.load_model_run_prediction_artifact
+.. autofunction:: enginir.io.project_store.load_model_prediction_artifact
+
+.. autofunction:: enginir.io.project_store.load_model_diagnostics
 
 .. autofunction:: enginir.io.project_store.load_prediction_run_artifact_refs
 

@@ -10,6 +10,7 @@ from PyQt6.QtCore import QPointF
 
 from enginir import GridCell, false_color_image, roi_grid
 from enginir.io import save_hdf5
+from enginir.prediction import ModelLimits
 from enginir.viewer import (
     FalseColorCanvas,
     PredictionMapWidget,
@@ -21,6 +22,10 @@ from enginir.viewer import (
 )
 
 from ._scans import framed_scan
+
+
+def _limits(**values) -> ModelLimits:
+    return ModelLimits(model_id="m", model_name="PLS", target_id="t", **values)
 
 
 def _long_scan(path, *, wavelengths=True) -> tuple[str, np.ndarray, np.ndarray]:
@@ -119,7 +124,7 @@ def test_maps_given_as_arrays_show_each_layer_with_its_limit(qapp):
     prediction = rng.normal(5, 1, (30, 8)).astype(np.float32)   # (frames, rows)
     dmodx = rng.random((30, 8)).astype(np.float32)
     widget = PredictionMapWidget()
-    widget.show_maps(prediction, dmodx=dmodx, unit="%", dcrit=0.9, color_range=(3.0, 7.0))
+    widget.show_maps(prediction, dmodx=dmodx, limits=_limits(unit="%", dcrit_095=0.9), color_range=(3.0, 7.0))
 
     table = widget.plot_table()
     assert table is not None
@@ -163,7 +168,7 @@ def test_excluded_pixels_are_grayed_on_the_prediction_layer_and_counted(qapp):
     prediction, dmodx, _cells = _bed()
     excluded = dmodx > 1.0
     widget = PredictionMapWidget()
-    widget.show_maps(prediction, dmodx=dmodx, dcrit=1.2, color_range=(3.0, 7.0),
+    widget.show_maps(prediction, dmodx=dmodx, limits=_limits(dcrit_095=1.2), color_range=(3.0, 7.0),
                      excluded=excluded)
     def is_gray(image) -> bool:
         colors = getattr(image.get_cmap(), "colors", None)
@@ -186,7 +191,7 @@ def test_excluded_pixels_are_grayed_on_the_prediction_layer_and_counted(qapp):
 def test_regions_fade_the_rest_and_the_numbers_come_from_inside_them(qapp):
     prediction, dmodx, cells = _bed()
     widget = PredictionMapWidget()
-    widget.show_maps(prediction, dmodx=dmodx, dcrit=1.2, color_range=(3.0, 7.0), regions=cells)
+    widget.show_maps(prediction, dmodx=dmodx, limits=_limits(dcrit_095=1.2), color_range=(3.0, 7.0), regions=cells)
     inside = np.zeros(prediction.shape, dtype=bool)
     for cell in cells:
         inside[cell.frames[0]:cell.frames[1] + 1, cell.rows[0]:cell.rows[1] + 1] = True
@@ -220,8 +225,8 @@ def test_the_map_keeps_its_size_and_place_across_layers(qapp):
     # A fixed canvas size, no window: a window manager may resize a shown window later
     # (Windows scaling), and a new size rightly fits the margins anew.
     widget._canvas.resize(900, 450)
-    widget.show_maps(prediction, dmodx=dmodx * 1000, t2=dmodx, unit="%", dcrit=1200.0,
-                     t2crit=1.2, color_range=(3.0, 7.0))
+    widget.show_maps(prediction, dmodx=dmodx * 1000, t2=dmodx, color_range=(3.0, 7.0),
+                     limits=_limits(unit="%", dcrit_095=1200.0, t2_crit_095=1.2))
     places = {}
     for layer in ("Prediction", "DModXPS", "T²PS", "Prediction"):
         widget.set_layer(layer)
@@ -251,14 +256,14 @@ def test_the_dmodx_bar_has_a_level_scale_at_the_limits(qapp):
     plain._canvas.resize(900, 450)
     # Twice: a figure's first fit differs from a refit by about 1e-4 (tight_layout).
     for _ in range(2):
-        plain.show_maps(prediction, dmodx=dmodx, dcrit=dcrit)
+        plain.show_maps(prediction, dmodx=dmodx, limits=_limits(dcrit_095=dcrit))
     plain.set_layer("DModXPS")
     before = tuple(plain._ax.get_position().bounds)
     assert not plain._level_axis.get_visible()
 
     widget = PredictionMapWidget()
     widget._canvas.resize(900, 450)
-    widget.show_maps(prediction, dmodx=dmodx, dcrit=dcrit, limit_args=args)
+    widget.show_maps(prediction, dmodx=dmodx, limits=_limits(dcrit_095=dcrit, limit_args=args))
     places = set()
     for layer in ("Prediction", "DModXPS", "Prediction"):
         widget.set_layer(layer)
@@ -276,13 +281,14 @@ def test_the_dmodx_bar_has_a_level_scale_at_the_limits(qapp):
             in widget.describe_pixel(3, 2))
 
     # The same widget without (N, K, A): no level scale, the map where it was before.
-    widget.show_maps(prediction, dmodx=dmodx, dcrit=dcrit)
+    widget.show_maps(prediction, dmodx=dmodx, limits=_limits(dcrit_095=dcrit))
     widget.set_layer("DModXPS")
     assert not widget._level_axis.get_visible()
     assert tuple(widget._ax.get_position().bounds) == pytest.approx(before, abs=1e-6)
     assert "level" not in widget.describe_pixel(3, 2)
-    with pytest.raises(ValueError, match="K - A >= 1"):
-        widget.show_maps(prediction, dmodx=dmodx, limit_args=(50, 4, 4))
+    # As many components as bands: a model without a DModX limit has no levels.
+    widget.show_maps(prediction, dmodx=dmodx, limits=_limits(limit_args=(50, 4, 4)))
+    assert not widget._level_axis.get_visible()
 
 
 def test_levels_outside_the_bar_or_too_near_another_are_left_out():

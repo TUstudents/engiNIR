@@ -32,22 +32,26 @@ Developer reference for the `src/enginir/viewer/` module.
 | `_spatial_image.py` | `SpatialImage` (calculates the chosen band, band area, similarity or PCA score with `enginir._image_maps` in a job and gives it to the canvas) and `ImageSettings`, its group in the View settings |
 | `_table_import.py` | `RowsGroup` (Add Dataset > Make the rows ROIs), `ImportValuesDialog` (ROI table > Import Values...) and their `TargetColumns`; the rules are in `enginir._tables` |
 | `_contribution_plots.py`, `_compare_plots.py` | the plots of the Contributions and Compare pages; `ContributionBar` (which ROI, compared with what), `PixelContributions` ("Why?" of a map pixel) |
+| `_kind_plots.py` | what the Model plots show for a PCA and a PLS-DA (title, help, drawing and table by plot id) |
+| `_evidence_plots.py` | the Evidence page: its plots and `EvidenceBar`, which starts the tests of `Model.permutation_test`, `cv_anova` and `jack_knife` in a job |
+| `_report_dialog.py` | Model > Model Report...: the optional parts of the report that `Model.report` writes |
+| `_audit_trail.py` | `AuditTrailDialog` (Project > Audit Trail...) and `ask_reason`, which `ProjectState.ask_reason` calls when the library says that a change needs a reason |
+| `_convert.py` | asks to convert a project of an earlier format when it is opened, and opens the copy |
 | `_explain.py` | `Explanations`: reads what these pages show in background jobs, the newest request wins |
 | `_roi_export.py` | `RoiSpectraExportDialog`: signal, rows and preprocessing of the exported ROI spectra |
 | `_eda.py` | `EDAView` — signal, preprocessing and ROI controls (project actions are menu items) |
 | `_attachment.py` | Project/dataset binding validation |
-| `_modeling.py` | `ModelingView` — target (`TargetSelectionDialog` to select, `NewTargetDialog` for name and unit; `HSIViewer.new_target` then opens the ROI table on the new column), target values (ROI table) and the Fit settings: `FitModelRunDialog`, embedded in the Settings dock (`embed_fit_settings`), not opened as a dialog: foldable parts Data, Preprocessing, Bands, Model, Validation, Fitting (components or Auto with a rule; pixel subsample, scaling, DModX exclusion → `FitSpec` and hyperparameters), the selected model's settings until they are edited, and the actions (`take_fit_footer`: changed line, Load Model Settings, Fit Model) placed under the scrolling settings by the window. Load Model Settings presets the form from a stored run; the preset recipe's AsLS fields and `sg_edges` are kept, as the form has no controls for them, and so is the stored algorithm, which the form adds to its hyperparameters for the same model type. The Bands part (keep/exclude text, water-band menu, Select on Plot, Propose) feeds the recipe and the Explore preview (`ViewerState.bands_keep/bands_exclude`); `workspace_summary` gives the Fit summary (with the signal and preprocessing and the dataset count); `_component_payload` adds curve, loadings, CoeffCS, VIP, selectivity ratio, mean spectrum and calibration distances to the diagnostics payload; `_roi_score_payload` passes the ROI scores the fit stored (`diagnostics/roi_scores`) and never rebuilds them from pixel counts. `_app`'s dialog centring skips the embedded form (it centres windows only) |
+| `_modeling.py` | `ModelingView` — target (`TargetSelectionDialog` to select, `NewTargetDialog` for name and unit; `HSIViewer.new_target` then opens the ROI table on the new column), target values (ROI table) and the Fit settings: `FitModelDialog`, embedded in the Settings dock (`embed_fit_settings`), not opened as a dialog: foldable parts Data, Preprocessing, Bands, Model, Validation, Fitting (components or Auto with a rule; pixel subsample, scaling, DModX exclusion → `FitSpec` and hyperparameters), the selected model's settings until they are edited, and the actions (`take_fit_footer`: changed line, Load Model Settings, Fit Model) placed under the scrolling settings by the window. Load Model Settings presets the form from a stored run; the preset recipe's AsLS fields and `sg_edges` are kept, as the form has no controls for them, and so is the stored algorithm, which the form adds to its hyperparameters for the same model type. The Bands part (keep/exclude text, water-band menu, Select on Plot, Propose) feeds the recipe and the Explore preview (`ViewerState.bands_keep/bands_exclude`); `workspace_summary` gives the Fit summary (with the signal and preprocessing and the dataset count); `_component_payload` adds curve, loadings, CoeffCS, VIP, selectivity ratio, mean spectrum and calibration distances to the diagnostics payload; `_roi_score_payload` passes the ROI scores the fit stored (`diagnostics/roi_scores`) and never rebuilds them from pixel counts. `_app`'s dialog centring skips the embedded form (it centres windows only) |
 | `_model_diagnostics.py` | Model workspace diagnostics surface (Spectral page: coefficients, CoeffCS, loadings, VIP, VIP sorted, selectivity ratio; lines over wavelength break at band-selection gaps) |
 | `_band_ranges.py` | `BandRangeDialog` (drag keep/exclude ranges on the mean spectrum of the target's ROIs, loaded in a job, with the selected model's VIP or coefficients as a guide) and `ProposeBandsDialog` (runs `Project.propose_bands` in a job, progress through a polled counter, cancel flag) |
 | `_prediction.py` | `PredictionView` (Predict ROIs and Predict map jobs, the ROI predictions of the session and their statistics for the current DModXPS exclusion, recalculated without predicting again) and `PredictionMapWidget` (color scale from the calibration range or user limits, ROI outlines, excluded pixels grayed, the Prediction interval layer of the 95 % pixel prediction intervals; public, with `show_maps` for plain arrays) |
 | `_predict_dialogs.py` | `PredictRoisDialog`, `PredictMapDialog` (models by name, the chain read-only, refusal with the reason), the `predict.roi_results` plot spec |
 | `_browser.py` | Read-only workspace object tree; retired models in their own section (`retired_models`) |
-| `_inspector.py` | Selection-driven metadata display, names first and ids last (`_show` puts the ids in the tooltip too); `fit_summary` describes how a model was fitted, with its stored algorithm (`stored_hyperparameters`: missing reads nipals or svd) (reads the stored exclusion arrays on demand) |
+| `_inspector.py` | Selection-driven metadata display, names first and ids last (`_show` puts the ids in the tooltip too); `fit_summary` describes how a model was fitted, with its stored algorithm (models of engiNIR 1 may name one that no longer exists) (reads the stored exclusion arrays on demand) |
 | `_jobs.py` | `BackgroundWorker`, `_CallbackRelay`, `start_background_job`, `BusyStatusWidget` |
 | `_loading.py` | Shared wait-cursor/status/progress helpers for startup and open flows |
-| `_data_helpers.py` | Dataset-shape and spectral array helpers shared by viewer workflows |
 | `_project_rois.py` | `ProjectRoisView` (Explore's Project ROIs tab), `RoiMosaic` (stored ROI pixels as tiles, a `PlotSource`; `mosaic_layout` places them in a compact grid from `grid_cells` (a grid's stored positions, mirrored by `_shown_positions` when the grid was drawn while its dataset was shown otherwise, as read from the positions against the bounds) or at their scan positions, with room for text drawn in mosaic units; outlines in the value color; stretch shared or per dataset; each dataset's tiles flipped by `shown_patch` and placed as it is shown), specs `explore.roi_means`/`explore.roi_pixels` fed by `enginir.modeling.roi_spectrum_summaries`. Tiles arrive in background batches of 40 and are drawn incrementally with the stretch of the first batch, then re-stretched once together; target and value changes update the labels in place (coalesced), without a new layout |
-| `_roi_table.py` | `RoiTableModel`/`RoiTableWidget`: sample labels and target values of all ROIs (a Sample column, one column per target), Enter-to-next-row editing, column paste, dataset and missing-value filters; **New Target...** (`new_target_requested`, handled by `HSIViewer.new_target`) and a hint while the project has no target; labels are written through `ProjectState.set_roi_samples` → `Project.save_roi_sample` |
+| `_roi_table.py` | `RoiTableModel`/`RoiTableWidget`: sample labels and target values of all ROIs (a Sample column, one column per target), Enter-to-next-row editing, column paste, dataset and missing-value filters; **New Target...** (`new_target_requested`, handled by `HSIViewer.new_target`) and a hint while the project has no target; labels are written through `ProjectState.set_roi_samples` → `Project.save_roi_samples` |
 | `_roi_grid.py` | `RoiGridDialog`: a grid of equal ROIs by number, size, origin and spacing (`roi_grid`), empty-position buttons, a live preview on the canvas (outside cells red); `GridDefaultsDialog` (ROI > ROI Grid Defaults...) and the shared `GridGeometryForm` |
 | `_grid_settings.py` | `GridDefaults` every new grid starts with, in the user settings (`roi_grid.json`) |
 | `_data_files.py` | `AddDataFileDialog` and `DataFileRequest`: the reference correction of a dataset added to a project, or another one for a dataset of the project (`replacing`) (reference files, frame ranges, shared references, levels, raw) and, for a file without wavelengths, the wavelength table and the display orientation (`orientation_boxes`, from Preferences or, from Predict, `HSIViewer._calibration_flips`); `DatasetOrientationDialog` (Project > Dataset Orientation, `HSIViewer.orient_dataset` → `ProjectState.set_dataset_orientation`); `SetWavelengthsDialog` (Project > Set Wavelengths) |
@@ -124,17 +128,17 @@ reference corrections and ROIs with the shared functions of `enginir._workflow`
 Runtime collections include:
 
 - `project_path`, `project_meta`
-- Collections: `datasets`, `reference_corrections`, `rois`, `targets`, `target_assignments`, `recipes`, `signal_domains`, `sample_sets`, `model_runs`
+- Collections: `datasets`, `reference_corrections`, `rois`, `targets`, `target_assignments`, `recipes`, `input_contracts`, `calibration_sets`, `models`
 - `predictions`: the in-memory `PredictionResult`s of this session (newest last, at most `SESSION_PREDICTIONS` = 3, cleared on a project switch); stored `/predictions` runs are not shown
 - `roi_results`: the per-ROI prediction statistics of this session, one `RoiPredictionSummary` per model (`set_roi_results`, signal `roi_results_changed`); `PredictionView` sets them after every recompute and the ROI table shows them as read-only columns; cleared on a project switch, never stored
 - `model_registry` (in-memory fitted model objects)
 
-**Signals:** `project_loaded()`, `datasets_changed()`, `reference_corrections_changed()`, `rois_changed()`, `targets_changed()`, `target_assignments_changed()`, `recipes_changed()`, `signal_domains_changed()`, `sample_sets_changed()`, `model_runs_changed()`, `predictions_changed()`, `model_fitted(str)`, `active_model_changed(str)`, `prediction_completed(str)`, `write_finished()`, `write_failed(str)`
+**Signals:** `project_loaded()`, `datasets_changed()`, `reference_corrections_changed()`, `rois_changed()`, `targets_changed()`, `target_assignments_changed()`, `recipes_changed()`, `input_contracts_changed()`, `calibration_sets_changed()`, `models_changed()`, `predictions_changed()`, `model_fitted(str)`, `active_model_changed(str)`, `prediction_completed(str)`, `write_finished()`, `write_failed(str)`
 
 **Key methods:**
 - `new_project(path)`, `open_project(path)` — create/load HDF5 project
 - `reload()` — re-read the project file. Several windows stay in step without it: every write (`_written`) hands the writer's objects to the other `ProjectState`s of the process on the same project file (`Project.update_from`, no file read), which refresh their views on the next event loop pass; a window in its own large write re-reads the file when it ends, before it hands its objects on (so another window's edit made meanwhile is kept)
-- small edits (`set_roi_values`, `set_roi_samples`, `set_roi_jobs`, `assign_target_to_roi`, `set_dataset_label`, `rename_model`) run inside `Project.writing_behind(queue)`: checked and mirrored at once, written by the process's write queue of the project file (`enginir._write_queue`, one per file, shared by the windows); every write to the file and every read of its objects waits for it first (`project_store`); a failed write emits `write_failed` after `reload()`; `wait_for_writes(window)` (closing, with a progress window after 0.4 s) and `pending_writes` (viewer contract, Small edits); at exit `wait_for_all_queued_writes` writes every queue to its end and gives one up only when none of its edits ended for 60 s
+- small edits (`set_roi_values`, `set_roi_samples`, `set_roi_roles`, `assign_target_to_roi`, `set_dataset_label`, `rename_model`) run inside `Project._writing_behind(queue)`: checked and mirrored at once, written by the process's write queue of the project file (`enginir._write_queue`, one per file, shared by the windows); every write to the file and every read of its objects waits for it first (`project_store`); a failed write emits `write_failed` after `reload()`; `wait_for_writes(window)` (closing, with a progress window after 0.4 s) and `pending_writes` (viewer contract, Small edits); at exit `wait_for_all_queued_writes` writes every queue to its end and gives one up only when none of its edits ended for 60 s
 - a project on a network drive is backed up before the session's first write (`io._backups`, set up in `_set_project`): every writer asks `_require_project(action)`, which makes a due backup on a helper thread behind a progress window, except for small edits (`behind=True`), whose backup the write queue makes (viewer contract, Backups and the local cache)
 - `write_in_background(window=, text=, write=, on_done=, on_error=)` — a large write (storing ROIs, saving a fitted model, compacting) in a background job: `writing` is set, the writers' `_written` and change signals are kept and replayed on the UI thread when it ends (also after a failure), then `write_finished`; the checks and the Project ROIs reads wait for it (viewer contract, Large writes)
 - `locate_data_file(dataset_id, path)` — `Dataset.locate`: accept a moved file only if its pixels equal the stored ROI pixels, then update `source_path` and `relative_path`
@@ -143,7 +147,7 @@ Runtime collections include:
 - `moved_data_files(old, new)` — missing data files that exist after the folder change of one Locate (`moved_path`), for `HSIViewer._locate_moved_data_files`
 - `register_dataset(...)`, `set_active_reference_correction(...)`, `add_roi(...)`, `define_target(...)`, `assign_target_to_roi(...)` — store through `Project` + emit
 - `add_prediction(result)` — keep a computed prediction for the session (the Predict page's job makes it with `prefer_saved_model=True`, so a model fitted in the session gets the DModXPS and T²PS maps); nothing is written
-- Fitting and predicting run in the viewer's jobs (`_jobs.py`); the library services they call are `enginir.modeling.fit_model_run` and `enginir.prediction.predict_with_model_run`
+- Fitting and predicting run in the viewer's jobs (`_jobs.py`); the library services they call are `enginir.modeling.fit_model` and `enginir.prediction.predict_with_model`
 
 ---
 
@@ -187,7 +191,7 @@ ViewerState.units_changed → status strip
 **ProjectState / service state → UI (coalesced shell refresh):**
 ```
 project_loaded, rois_changed, targets_changed, target_assignments_changed,
-sample_sets_changed, model_runs_changed, predictions_changed, active_model_changed
+calibration_sets_changed, models_changed, predictions_changed, active_model_changed
 ModelingView._service_status.status_changed
 PredictionView._service_status.status_changed
 ```
@@ -254,7 +258,7 @@ newest model (cached per project file, model and ROI in the library). When
 the job ends, `_apply_prediction_checks` replaces the Predict step's checks,
 unless a newer refresh came first (`_checks_generation`). The Predict page's
 ring is the `unusual` mark that `PredictionView` gives each result row from
-`enginir.prediction.unusual_rois`; the viewer compares no shares itself.
+`RoiStatistics.outside_model`; the viewer compares no shares itself.
 
 ---
 
@@ -269,9 +273,9 @@ ring is the `unusual` mark that `PredictionView` gives each result row from
 {"kind": "roi",                "id": "<uuid>"}
 {"kind": "target",             "id": "<uuid>"}
 {"kind": "target_assignment",  "target_id": "...", "roi_id": "..."}
-{"kind": "sample_set",         "id": "<uuid>"}
-{"kind": "signal_domain",      "id": "<uuid>"}
-{"kind": "model_run",          "id": "<uuid>"}
+{"kind": "calibration_set",         "id": "<uuid>"}
+{"kind": "input_contract",      "id": "<uuid>"}
+{"kind": "model_record",          "id": "<uuid>"}
 {"kind": "prediction",         "id": "<uuid>"}
 ```
 
@@ -294,11 +298,11 @@ contract, Public widgets): `apply_theme`, `theme_tokens`, `value_colormap`,
 - `PredictionMapWidget.show_maps` builds the same payload as the Predict
   workspace (`_map_previews`) from plain arrays, so both render through
   `update_data`. Its excluded mask (`excluded`) and the viewer's
-  (`removed_limit`, computed with `prediction._rois.excluded_mask` on the
+  (`removed_limit`, computed with `prediction._limits.excluded_mask` on the
   shown maps) are drawn by the same code; `regions` (cells, or the viewer's
   prediction ROIs with Dim outside ROIs) fade the rest and scope the numbers.
   `limit_args` (from `PredictionResult.limit_args` in the viewer, the caller's
-  in `show_maps`) gives the DModXPS `_LayerView` its `levels`
+  `limits` in `show_maps`) gives the DModXPS `_LayerView` its `levels`
   (`level_ticks`), drawn by `_show_levels` on a secondary y axis of the color
   bar; the gap between map and bar (`_bar_pad`) is the same for every layer
   of a payload, and a payload with another gap makes a new color bar after
@@ -446,7 +450,7 @@ lifetime):
 - `HSIViewer.closeEvent` first asks to stop a running fit or prediction
   (`_stop_running_jobs`: `ModelingView` and `PredictionView` report it with
   `running_job()` and stop it with `cancel_running_job()`, the fit through
-  `fit_model_run(cancel=)` between its steps and between its folds
+  `fit_model(cancel=)` between its steps and between its folds
   (`modeling._cancel`: the folds run in cloned estimators, so the fit makes
   its `cancel` visible to its thread with `cancellable` and each fold calls
   `stop_if_cancelled`), a prediction after its chunk and between the ROIs of

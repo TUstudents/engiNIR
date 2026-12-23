@@ -1,12 +1,12 @@
 """Typed objects of the engiNIR project workspace (headless, Qt-free).
 
 A project records datasets with their reference corrections, ROIs with their reference
-target values, preprocessing recipes, sample sets, fitted model runs and
+target values, preprocessing recipes, calibration sets, fitted models and
 prediction runs. :mod:`enginir.io.project_store` reads and writes them as
 plain dicts; this package turns those dicts into validated objects
 (:func:`hydrate_project_store`) and checks the references between them
-(:func:`validate_project_relationships`). :func:`transform_spectra_to_signal_domain`
-converts raw spectra into the signal domain of a model, identically for
+(:func:`validate_project_relationships`). :func:`transform_spectra_to_input_contract`
+converts raw spectra into the input contract of a model, identically for
 calibration and prediction. The normative specification is in
 ``contracts/*_v3.md`` and ``docs/workspace_domain_model.md``.
 """
@@ -15,44 +15,42 @@ from ._fit_spec import FitSpec
 from ._models import (
     ReferenceCorrection,
     DatasetRecord,
-    ModelRun,
+    FileLink,
+    ModelRecord,
     PredictionRun,
-    SampleSet,
-    SignalDomainContract,
+    CalibrationSet,
+    InputContract,
     TargetAssignment,
     TargetDefinition,
     TrainingROI,
 )
-from ._signal_domain import (
-    ReferenceCorrectionStats,
-    SignalDomainCompatibilityError,
-    check_reference_correction_compatibility,
-    check_signal_domain_compatibility,
-    transform_spectra_to_signal_domain,
-    viewable_signal_units,
+from ._input_contract import (
+    ReferenceCorrectionStats, check_reference_correction_compatibility,
+    check_input_contract_compatibility, transform_spectra_to_input_contract, viewable_signal_units,
 )
-from ._validation import ProjectRelationshipError, validate_project_relationships
+from ._validation import validate_project_relationships
 from ._hydration import ProjectWorkspace, hydrate_project_store
+from ._data_paths import DataFileCandidate
 
 __all__ = [
+    "DataFileCandidate",
+    "FileLink",
     "ReferenceCorrection",
     "FitSpec",
     "ReferenceCorrectionStats",
     "DatasetRecord",
-    "ModelRun",
+    "ModelRecord",
     "PredictionRun",
-    "ProjectRelationshipError",
     "ProjectWorkspace",
-    "SampleSet",
-    "SignalDomainCompatibilityError",
-    "SignalDomainContract",
+    "CalibrationSet",
+    "InputContract",
     "TargetAssignment",
     "TargetDefinition",
     "TrainingROI",
     "check_reference_correction_compatibility",
-    "check_signal_domain_compatibility",
+    "check_input_contract_compatibility",
     "hydrate_project_store",
-    "transform_spectra_to_signal_domain",
+    "transform_spectra_to_input_contract",
     "validate_project_relationships",
     "viewable_signal_units",
 ]

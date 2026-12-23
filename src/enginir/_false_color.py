@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
+from ._axis import SpectralAxis, project_axis
 from ._checks import log_and_raise
 from ._logging import get_logger
 
@@ -22,10 +23,9 @@ FALSE_COLOR_NM = (1650.0, 1300.0, 1050.0)
 _BLOCK_FRAMES = 256
 
 
-def false_color_bands(wavelengths: np.ndarray) -> list[int]:
-    """The band indices nearest :data:`FALSE_COLOR_NM` on ``wavelengths``."""
-    axis = np.asarray(wavelengths, dtype=np.float64)
-    return [int(np.argmin(np.abs(axis - nm))) for nm in FALSE_COLOR_NM]
+def false_color_bands(axis: SpectralAxis) -> list[int]:
+    """The band indices nearest :data:`FALSE_COLOR_NM` on ``axis``."""
+    return [axis.nearest(nm) for nm in FALSE_COLOR_NM]
 
 
 def stretch_rgb(raw: np.ndarray, ignore: float | None = None) -> np.ndarray:
@@ -86,7 +86,7 @@ def false_color_image(path: str | os.PathLike[str], *, bands: Sequence[int] | No
         ``(rows, frames, 3)`` float32 in [0, 1].
     """
     from ._workflow import _FRAME_FORMATS, read_frames, read_header
-    from .io import file_format, is_band_numbers
+    from .io import file_format
     from .io._no_data import ignore_value
 
     header = read_header(path, binning=binning)
@@ -101,13 +101,14 @@ def false_color_image(path: str | os.PathLike[str], *, bands: Sequence[int] | No
             wavelengths = WavelengthTable(name="wavelengths given to false_color_image",
                                           wavelengths=np.asarray(wavelengths, dtype=np.float64))
         table = _table_for_file(wavelengths, header, os.path.abspath(os.fspath(path)))
-        chosen = false_color_bands(table.wavelengths)
+        chosen = false_color_bands(SpectralAxis(table.wavelengths))
     elif bands is None:
-        if header.meta.get("x_units") == "band_index" or is_band_numbers(header.wavelengths):
+        axis = project_axis(header.wavelengths, header.meta)
+        if axis.in_nm() is None:
             log_and_raise("{} has no wavelengths: give its wavelengths (wavelengths=, e.g. a "
                           "wavelength table) or the three bands of the image (bands=(red, "
                           "green, blue))", os.fspath(path))
-        chosen = false_color_bands(header.wavelengths)
+        chosen = false_color_bands(axis)
     else:
         chosen = [int(b) for b in bands]
         if len(chosen) != 3 or not all(0 <= b < n_bands for b in chosen):

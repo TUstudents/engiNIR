@@ -7,18 +7,11 @@ import pytest
 from enginir import PreprocessingRecipe, Project
 from enginir.io import save_hdf5
 from enginir.io.project_store import (
-    create_project,
-    load_project_store,
-    load_roi_band_images,
-    save_reference_correction,
-    save_dataset_ref,
-    save_preprocessing_recipe,
-    save_signal_domain_contract,
-    save_target_assignment,
-    save_target_definition,
-    save_training_roi,
+    create_project, load_project_store, load_roi_band_images, save_reference_correction,
+    save_dataset_record, save_preprocessing_recipe, save_input_contract, save_target_assignment,
+    save_target_definition, save_training_roi,
 )
-from enginir.modeling import build_sample_set, fit_model_run, roi_spectrum_summaries
+from enginir.modeling import build_calibration_set, fit_model, roi_spectrum_summaries
 from enginir.models import PLSRegression
 from enginir.preprocessing._pipeline import (
     fitted_preprocessing_state,
@@ -38,7 +31,7 @@ from tests._project_payloads import recipe_payload, roi_provenance
 def _create_model_project(path: str, *, seed_rois: bool = True) -> None:
     wavelengths = np.array([1000.0, 1100.0, 1200.0], dtype=np.float32)
     create_project(path)
-    save_dataset_ref(
+    save_dataset_record(
         path,
         "dataset_1",
         {
@@ -48,6 +41,7 @@ def _create_model_project(path: str, *, seed_rois: bool = True) -> None:
             "cube_shape": (4, 4, 3),
             "n_bands": 3,
             "wavelengths": wavelengths,
+            "wavelength_unit": "nm",
             "loader_metadata": {"instrument": "alpha"},
             "import_timestamp": "2026-04-02T10:00:00+00:00",
         },
@@ -80,9 +74,9 @@ def _create_model_project(path: str, *, seed_rois: bool = True) -> None:
         "recipe_none",
         recipe_payload(sg_edges="interp"),
     )
-    save_signal_domain_contract(
+    save_input_contract(
         path,
-        "signal_domain_1",
+        "input_contract_1",
         {
             "input_format": "eiff",
             "source_modality": "nir_hsi",
@@ -93,6 +87,7 @@ def _create_model_project(path: str, *, seed_rois: bool = True) -> None:
             "corrected_input_allowed": False,
             "n_bands": 3,
             "wavelengths": wavelengths,
+            "wavelength_unit": "nm",
             "wavelength_tolerance_nm": 0.0,
             "band_mapping_policy": "exact",
             "output_dtype": "float32",
@@ -118,11 +113,12 @@ def _create_model_project(path: str, *, seed_rois: bool = True) -> None:
                 "reference_correction_id": "cal_1",
                 "name": roi_id.upper(),
                 "source_file": "/data/train.eiff",
-                "job": "calibration",
+                "role": "calibration",
                 "n_pixels": int(spectra.shape[0]),
                 "created_at": f"2026-04-02T10:0{4 + index}:00+00:00",
                 "spatial_bounds": (index, index, 0, 1),
                 "wavelengths": wavelengths,
+                "wavelength_unit": "nm",
                 "provenance": roi_provenance(
                     created_at=f"2026-04-02T10:0{4 + index}:00+00:00"
                 ),
@@ -138,7 +134,7 @@ def _create_model_project(path: str, *, seed_rois: bool = True) -> None:
 
 
 def test_a_fit_converts_each_roi_with_its_own_stored_reference_snapshot(tmp_path):
-    project_path = str(tmp_path / "model_run_roi_refs.h5")
+    project_path = str(tmp_path / "model_roi_refs.h5")
     _create_model_project(project_path, seed_rois=False)
     wavelengths = np.array([1000.0, 1100.0, 1200.0], dtype=np.float32)
     full_dark = np.array(
@@ -175,11 +171,12 @@ def test_a_fit_converts_each_roi_with_its_own_stored_reference_snapshot(tmp_path
                 "reference_correction_id": "cal_roi_refs",
                 "name": roi_id.upper(),
                 "source_file": "/data/train.eiff",
-                "job": "calibration",
+                "role": "calibration",
                 "n_pixels": int(spectra.shape[0]),
                 "created_at": f"2026-04-02T10:0{4 + index}:00+00:00",
                 "spatial_bounds": (index, index, 0, 1),
                 "wavelengths": wavelengths,
+                "wavelength_unit": "nm",
                 "provenance": roi_provenance(
                     reference_correction_id="cal_roi_refs",
                     created_at=f"2026-04-02T10:0{4 + index}:00+00:00"
@@ -198,18 +195,18 @@ def test_a_fit_converts_each_roi_with_its_own_stored_reference_snapshot(tmp_path
 
     state = CoreSession()
     state.open_project(project_path)
-    sample_set_data = state.build_sample_set(
+    calibration_set_data = state.build_calibration_set(
         target_id="target_moisture",
         preprocessing_recipe_id="recipe_none",
-        sample_set_id="sample_set_roi_refs",
+        calibration_set_id="calibration_set_roi_refs",
     )
-    result = state.fit_model_run(
-        sample_set_id=sample_set_data.sample_set.sample_set_id,
-        signal_domain_id="signal_domain_1",
+    result = state.fit_model(
+        calibration_set_id=calibration_set_data.calibration_set.calibration_set_id,
+        input_contract_id="input_contract_1",
         model_type="PLS",
         hyperparameters={"n_components": 1},
         cv="logo",
-        model_run_id="model_run_roi_refs",
+        model_id="model_roi_refs",
     )
 
     # Each ROI's pixels are 30 + 5k + (0, 10) over its own dark rows (the same two rows,
@@ -253,40 +250,40 @@ def test_msc_emsc_fitted_state_round_trips_without_refitting_prediction_data():
     np.testing.assert_array_equal(actual, expected)
 
 
-def test_fit_model_run_rejects_cross_validation_that_ignores_roi_groups(tmp_path):
-    from enginir.modeling import fit_model_run
+def test_fit_model_rejects_cross_validation_that_ignores_roi_groups(tmp_path):
+    from enginir.modeling import fit_model
 
     with pytest.raises(ValueError, match="cv must be 'auto', 'logo' or a number of folds"):
-        fit_model_run(
+        fit_model(
             project_path=str(tmp_path / "unused.h5"),
-            sample_set=None,  # type: ignore[arg-type]
+            calibration_set=None,  # type: ignore[arg-type]
             datasets={}, reference_corrections={}, rois={}, target_assignments={}, recipes={},
-            signal_domains={}, signal_domain_id="sd", model_type="PLS", cv="loo",
+            input_contracts={}, input_contract_id="sd", model_type="PLS", cv="loo",
         )
 
 
-def _fit_kwargs(project_path, state, sample_set, **overrides):
-    return {"project_path": project_path, "sample_set": sample_set, "datasets": state.datasets,
+def _fit_kwargs(project_path, state, calibration_set, **overrides):
+    return {"project_path": project_path, "calibration_set": calibration_set, "datasets": state.datasets,
             "reference_corrections": state.reference_corrections, "rois": state.rois,
             "target_assignments": state.target_assignments, "recipes": state.recipes,
-            "signal_domains": state.signal_domains, "signal_domain_id": "signal_domain_1",
+            "input_contracts": state.input_contracts, "input_contract_id": "input_contract_1",
             "model_type": "PLS", "hyperparameters": {"n_components": 1}, **overrides}
 
 
-def test_fit_model_run_fits_msc_inside_every_cross_validation_fold(tmp_path, monkeypatch):
+def test_fit_model_fits_msc_inside_every_cross_validation_fold(tmp_path, monkeypatch):
     """MSC learns a reference spectrum; fitting it on all pixels would leak held-out ROIs."""
     from sklearn.pipeline import Pipeline
 
-    project_path = str(tmp_path / "model_run_msc_folds.h5")
+    project_path = str(tmp_path / "model_msc_folds.h5")
     _create_model_project(project_path)
     save_preprocessing_recipe(project_path, "recipe_msc",
                               PreprocessingRecipe(msc=True).to_dict())
     state = CoreSession()
     state.open_project(project_path)
-    data = build_sample_set(project_path=project_path, rois=state.rois,
+    data = build_calibration_set(project_path=project_path, rois=state.rois,
                             target_assignments=state.target_assignments,
                             target_id="target_moisture", preprocessing_recipe_id="recipe_msc",
-                            roi_ids=["roi_1", "roi_2", "roi_3"], sample_set_id="sample_set_msc")
+                            roi_ids=["roi_1", "roi_2", "roi_3"], calibration_set_id="calibration_set_msc")
     seen = {}
 
     def _no_preprocessing_outside_cv(X, *, recipe, wavelengths):
@@ -303,28 +300,28 @@ def test_fit_model_run_fits_msc_inside_every_cross_validation_fold(tmp_path, mon
     monkeypatch.setattr("enginir.modeling._service.apply_preprocessing_recipe",
                         _no_preprocessing_outside_cv)
     monkeypatch.setattr("enginir.modeling._components.cross_validate", _record_cross_validate)
-    fit_model_run(**_fit_kwargs(project_path, state, data.sample_set))
+    fit_model(**_fit_kwargs(project_path, state, data.calibration_set))
 
     estimator = seen["estimator"]
     assert isinstance(estimator, Pipeline)  # refitted, MSC included, on every training fold
     assert [name for name, _ in estimator.steps] == ["msc", "model"]
 
 
-def test_fit_refuses_a_stored_sample_set_whose_roi_lost_its_target_value(tmp_path):
+def test_fit_refuses_a_stored_calibration_set_whose_roi_lost_its_target_value(tmp_path):
     """Refit-time blocker: unlabelled members are refused, not silently dropped."""
-    project_path = str(tmp_path / "model_run_unlabelled.h5")
+    project_path = str(tmp_path / "model_unlabelled.h5")
     _create_model_project(project_path)
     state = CoreSession()
     state.open_project(project_path)
-    data = build_sample_set(project_path=project_path, rois=state.rois,
+    data = build_calibration_set(project_path=project_path, rois=state.rois,
                             target_assignments=state.target_assignments,
                             target_id="target_moisture", preprocessing_recipe_id="recipe_none",
-                            roi_ids=["roi_1", "roi_2"], sample_set_id="sample_set_unlabelled")
+                            roi_ids=["roi_1", "roi_2"], calibration_set_id="calibration_set_unlabelled")
     without_roi_2 = {key: value for key, value in state.target_assignments.items()
                      if key[0] != "roi_2"}
 
     with pytest.raises(ValueError, match=r"without a value for target .*roi_2"):
-        fit_model_run(**_fit_kwargs(project_path, state, data.sample_set,
+        fit_model(**_fit_kwargs(project_path, state, data.calibration_set,
                                     target_assignments=without_roi_2))
 
 
@@ -337,7 +334,7 @@ def _create_two_roi_project(path: str, *, mismatch_second_roi: bool = False) -> 
         np.array([1000.0, 1150.0, 1200.0], dtype=np.float32) if mismatch_second_roi else wavelengths
     )
     create_project(path)
-    save_dataset_ref(
+    save_dataset_record(
         path,
         "dataset_1",
         {
@@ -347,6 +344,7 @@ def _create_two_roi_project(path: str, *, mismatch_second_roi: bool = False) -> 
             "cube_shape": (3, 3, 3),
             "n_bands": 3,
             "wavelengths": wavelengths,
+            "wavelength_unit": "nm",
             "loader_metadata": {"instrument": "alpha"},
             "import_timestamp": "2026-04-02T10:00:00+00:00",
         },
@@ -386,11 +384,12 @@ def _create_two_roi_project(path: str, *, mismatch_second_roi: bool = False) -> 
             "reference_correction_id": "cal_1",
             "name": "ROI 1",
             "source_file": "/data/train.eiff",
-            "job": "calibration",
+            "role": "calibration",
             "n_pixels": 2,
             "created_at": "2026-04-02T10:03:00+00:00",
             "spatial_bounds": (0, 0, 0, 1),
             "wavelengths": wavelengths,
+            "wavelength_unit": "nm",
             "provenance": roi_provenance(created_at="2026-04-02T10:05:00+00:00"),
         },
         np.array([[1, 2, 3], [4, 5, 6]], dtype=np.uint16),
@@ -403,11 +402,12 @@ def _create_two_roi_project(path: str, *, mismatch_second_roi: bool = False) -> 
             "reference_correction_id": "cal_1",
             "name": "ROI 2",
             "source_file": "/data/train.eiff",
-            "job": "calibration",
+            "role": "calibration",
             "n_pixels": 1,
             "created_at": "2026-04-02T10:04:00+00:00",
             "spatial_bounds": (1, 1, 0, 0),
             "wavelengths": second_wavelengths,
+            "wavelength_unit": "nm",
             "provenance": roi_provenance(created_at="2026-04-02T10:06:00+00:00"),
         },
         np.array([[7, 8, 9]], dtype=np.uint16),
@@ -420,11 +420,12 @@ def _create_two_roi_project(path: str, *, mismatch_second_roi: bool = False) -> 
             "reference_correction_id": "cal_1",
             "name": "ROI 3",
             "source_file": "/data/train.eiff",
-            "job": "calibration",
+            "role": "calibration",
             "n_pixels": 1,
             "created_at": "2026-04-02T10:05:00+00:00",
             "spatial_bounds": (2, 2, 0, 0),
             "wavelengths": wavelengths,
+            "wavelength_unit": "nm",
             "provenance": roi_provenance(created_at="2026-04-02T10:07:00+00:00"),
         },
         np.array([[10, 11, 12]], dtype=np.uint16),
@@ -443,15 +444,15 @@ def _create_two_roi_project(path: str, *, mismatch_second_roi: bool = False) -> 
     )
 
 
-def test_build_sample_set_rejects_incompatible_wavelength_axes(tmp_path):
-    project_path = str(tmp_path / "sample_set_mismatch.h5")
+def test_build_calibration_set_rejects_incompatible_wavelength_axes(tmp_path):
+    project_path = str(tmp_path / "calibration_set_mismatch.h5")
     _create_two_roi_project(project_path, mismatch_second_roi=True)
 
     state = CoreSession()
     state.open_project(project_path)
 
     with pytest.raises(ValueError, match="different wavelength axis"):
-        build_sample_set(
+        build_calibration_set(
             project_path=project_path,
             rois=state.rois,
             target_assignments=state.target_assignments,
@@ -460,14 +461,14 @@ def test_build_sample_set_rejects_incompatible_wavelength_axes(tmp_path):
         )
 
 
-def test_build_sample_set_rejects_repeated_rois(tmp_path):
-    project_path = str(tmp_path / "sample_set_repeated.h5")
+def test_build_calibration_set_rejects_repeated_rois(tmp_path):
+    project_path = str(tmp_path / "calibration_set_repeated.h5")
     _create_two_roi_project(project_path)
     state = CoreSession()
     state.open_project(project_path)
 
     with pytest.raises(ValueError, match=r"more than once.*roi_1"):
-        build_sample_set(
+        build_calibration_set(
             project_path=project_path,
             rois=state.rois,
             target_assignments=state.target_assignments,
@@ -477,8 +478,8 @@ def test_build_sample_set_rejects_repeated_rois(tmp_path):
         )
 
 
-def test_build_sample_set_needs_at_least_one_labelled_roi(tmp_path):
-    project_path = str(tmp_path / "sample_set_empty.h5")
+def test_build_calibration_set_needs_at_least_one_labelled_roi(tmp_path):
+    project_path = str(tmp_path / "calibration_set_empty.h5")
     _create_two_roi_project(project_path)
     state = CoreSession()
     state.open_project(project_path)
@@ -487,9 +488,9 @@ def test_build_sample_set_needs_at_least_one_labelled_roi(tmp_path):
               "preprocessing_recipe_id": "recipe_none"}
 
     with pytest.raises(ValueError, match="No ROIs selected"):
-        build_sample_set(**common, roi_ids=[])
+        build_calibration_set(**common, roi_ids=[])
     with pytest.raises(ValueError, match="No selected ROI has a value for target"):
-        build_sample_set(**common, roi_ids=["roi_3"])  # roi_3 has no assignment
+        build_calibration_set(**common, roi_ids=["roi_3"])  # roi_3 has no assignment
 
 
 # -- Stored ROIs read back without data files: patches and spectra as the fit sees them ----
@@ -549,13 +550,13 @@ def test_the_fit_and_the_summaries_convert_identically(project):
 
     project_obj, _cube = project
     calls: list[str] = []
-    original = _service.roi_to_signal_domain
+    original = _service.roi_to_input_contract
 
     def spy(*args, **kwargs):
         calls.append(kwargs["roi"].name)
         return original(*args, **kwargs)
 
-    _service.roi_to_signal_domain = spy
+    _service.roi_to_input_contract = spy
     try:
         project_obj.add_target("API", unit="%")
         project_obj.set_value("T1", "API", 1.0)
@@ -563,7 +564,7 @@ def test_the_fit_and_the_summaries_convert_identically(project):
         project_obj.fit("API", n_components=1, cv="logo")
         _summaries(project_obj, "Absorbance")
     finally:
-        _service.roi_to_signal_domain = original
+        _service.roi_to_input_contract = original
     # Each training ROI went through it once for the fit and once for the summaries.
     assert calls.count("T1") == 2 and calls.count("T2") == 2
 
@@ -578,26 +579,26 @@ def test_the_viewer_shows_missing_roi_scores_as_not_available():
     assert _roi_score_payload({"roi_scores": nan_row})["scores_without_pixels"] == 1
 
 
-def test_fit_model_run_uses_roi_aggregated_primary_metrics(tmp_path, monkeypatch):
-    project_path = str(tmp_path / "model_run_aggregated.h5")
+def test_fit_model_uses_roi_aggregated_primary_metrics(tmp_path, monkeypatch):
+    project_path = str(tmp_path / "model_aggregated.h5")
     _create_model_project(project_path)
 
     state = CoreSession()
     state.open_project(project_path)
-    sample_set_data = build_sample_set(
+    calibration_set_data = build_calibration_set(
         project_path=project_path,
         rois=state.rois,
         target_assignments=state.target_assignments,
         target_id="target_moisture",
         preprocessing_recipe_id="recipe_none",
         roi_ids=["roi_1", "roi_2"],
-        sample_set_id="sample_set_agg",
+        calibration_set_id="calibration_set_agg",
     )
 
     def _fake_cross_validate(estimator, X, y, cv, groups, scoring=None, return_train_score=False):
         del estimator, X, scoring, return_train_score
         assert isinstance(cv, RoundRobinGroups) and cv.n_splits == 7  # cv="auto"
-        # One label per ROI: its position in the sample set's roi_ids.
+        # One label per ROI: its position in the calibration set's roi_ids.
         np.testing.assert_array_equal(groups, [0, 0, 1, 1])
         np.testing.assert_array_equal(y, np.array([1.0, 1.0, 2.0, 2.0], dtype=np.float32))
         return {
@@ -608,93 +609,94 @@ def test_fit_model_run_uses_roi_aggregated_primary_metrics(tmp_path, monkeypatch
         }
 
     monkeypatch.setattr("enginir.modeling._components.cross_validate", _fake_cross_validate)
+    monkeypatch.setattr("enginir.modeling._gram_fit.fits_on_statistics", lambda _recipe: False)
 
-    result = fit_model_run(
+    result = fit_model(
         project_path=project_path,
-        sample_set=sample_set_data.sample_set,
+        calibration_set=calibration_set_data.calibration_set,
         datasets=state.datasets,
         reference_corrections=state.reference_corrections,
         rois=state.rois,
         target_assignments=state.target_assignments,
         recipes=state.recipes,
-        signal_domains=state.signal_domains,
-        signal_domain_id="signal_domain_1",
+        input_contracts=state.input_contracts,
+        input_contract_id="input_contract_1",
         model_type="PLS",
-        # the pipeline path (its cross_validate is replaced); kernel fits run on sums
-        hyperparameters={"n_components": 1, "algorithm": "nipals"},
-        model_run_id="model_run_agg",
+        hyperparameters={"n_components": 1},
+        model_id="model_agg",
     )
 
-    assert result.model_run.metrics["rmsecv"] == pytest.approx(0.0)
-    assert result.model_run.metrics["bias"] == pytest.approx(0.0)
-    assert result.model_run.cv_spec["type"] == "LeaveOneGroupOut"
-    assert result.model_run.cv_spec["requested"] == "auto"
-    assert result.model_run.metrics["pixel_rmsecv"] == pytest.approx(1.0)
-    assert result.model_run.metrics["pixel_bias"] == pytest.approx(0.0)
+    assert result.model_record.metrics["rmsecv"] == pytest.approx(0.0)
+    assert result.model_record.metrics["bias"] == pytest.approx(0.0)
+    assert result.model_record.cv_spec["type"] == "LeaveOneGroupOut"
+    assert result.model_record.cv_spec["requested"] == "auto"
+    assert result.model_record.metrics["pixel_rmsecv"] == pytest.approx(1.0)
+    assert result.model_record.metrics["pixel_bias"] == pytest.approx(0.0)
     np.testing.assert_array_equal(result.roi_ids, np.array(["roi_1", "roi_2"], dtype=object))
     np.testing.assert_allclose(result.roi_y_true, np.array([1.0, 2.0], dtype=np.float32))
     np.testing.assert_allclose(result.roi_y_pred, np.array([1.0, 2.0], dtype=np.float32))
 
 
-def test_model_run_working_arrays_are_float32(tmp_path):
+def test_model_working_arrays_are_float32(tmp_path):
     """Targets, CV predictions and persisted ROI diagnostics use the float32 working dtype."""
     project_path = str(tmp_path / "dtype.h5")
     _create_model_project(project_path)
     state = CoreSession()
     state.open_project(project_path)
-    sample_set_data = state.build_sample_set(
+    calibration_set_data = state.build_calibration_set(
         target_id="target_moisture",
         preprocessing_recipe_id="recipe_none",
     )
-    result = state.fit_model_run(
-        sample_set_id=sample_set_data.sample_set.sample_set_id,
-        signal_domain_id="signal_domain_1",
+    result = state.fit_model(
+        calibration_set_id=calibration_set_data.calibration_set.calibration_set_id,
+        input_contract_id="input_contract_1",
         model_type="PLS",
         hyperparameters={"n_components": 1},
         cv="logo",
     )
 
-    assert sample_set_data.y.dtype == np.float32
+    assert calibration_set_data.y.dtype == np.float32
     for array in (result.pixel_y_true, result.pixel_y_pred, result.roi_y_true, result.roi_y_pred):
         assert array.dtype == np.float32
-    cv_outputs = result.model_run.artifact_refs["cv_outputs"]
+    cv_outputs = result.model_record.artifact_refs["cv_outputs"]
     assert cv_outputs["y_true_roi"].dtype == cv_outputs["y_pred_roi"].dtype == np.float32
 
 
-def test_fit_model_run_rejects_a_signal_domain_the_training_data_cannot_produce(tmp_path):
-    from enginir.project import SignalDomainCompatibilityError
+def test_fit_model_rejects_a_input_contract_the_training_data_cannot_produce(tmp_path):
+    from enginir.errors import IncompatibleInputError
 
-    project_path = str(tmp_path / "model_run_incompatible.h5")
+    project_path = str(tmp_path / "model_incompatible.h5")
     _create_model_project(project_path)
-    domain = load_project_store(project_path)["signal_domains"]["signal_domain_1"]
-    save_signal_domain_contract(project_path, "signal_domain_swir",
+    domain = load_project_store(project_path)["input_contracts"]["input_contract_1"]
+    save_input_contract(project_path, "input_contract_swir",
                                 {**domain, "source_modality": "swir_line_scan"})
     state = CoreSession()
     state.open_project(project_path)
-    data = build_sample_set(project_path=project_path, rois=state.rois,
+    data = build_calibration_set(project_path=project_path, rois=state.rois,
                             target_assignments=state.target_assignments,
                             target_id="target_moisture", preprocessing_recipe_id="recipe_none",
-                            roi_ids=["roi_1", "roi_2"], sample_set_id="sample_set_swir")
+                            roi_ids=["roi_1", "roi_2"], calibration_set_id="calibration_set_swir")
 
-    with pytest.raises(SignalDomainCompatibilityError, match="source_modality"):
-        fit_model_run(**_fit_kwargs(project_path, state, data.sample_set,
-                                    signal_domain_id="signal_domain_swir"))
+    with pytest.raises(IncompatibleInputError, match="source_modality"):
+        fit_model(**_fit_kwargs(project_path, state, data.calibration_set,
+                                    input_contract_id="input_contract_swir"))
 
 
-def _fit_again(project, model, cancel, **hyperparameters):
-    from enginir.modeling import fit_model_run as fit
+def _fit_again(project, model, cancel):
+    from enginir.modeling import fit_model as fit
 
     ws, record = project.workspace, model.record
-    return fit(project_path=project.path, sample_set=ws.sample_sets[record.sample_set_id],
+    return fit(project_path=project.path, calibration_set=ws.calibration_sets[record.calibration_set_id],
                datasets=ws.datasets, reference_corrections=ws.reference_corrections,
                rois=ws.rois, target_assignments=ws.target_assignments, recipes=ws.recipes,
-               signal_domains=ws.signal_domains, signal_domain_id=record.signal_domain_id,
-               model_type="PLS", hyperparameters={"n_components": 2, **hyperparameters},
+               input_contracts=ws.input_contracts, input_contract_id=record.input_contract_id,
+               model_type="PLS", hyperparameters={"n_components": 2},
                cancel=cancel)
 
 
 def test_cancelled_fit_stops_before_reading_the_next_batch(tmp_path, monkeypatch):
-    from enginir.modeling import FitCancelledError, _service
+    from enginir.errors import CancelledError
+    from enginir.modeling import _service
     from tests._scans import labelled_project
 
     project, _dataset = labelled_project(tmp_path)
@@ -708,7 +710,7 @@ def test_cancelled_fit_stops_before_reading_the_next_batch(tmp_path, monkeypatch
         return original(*args, **kwargs)
 
     monkeypatch.setattr(_service, "load_roi_spectra_batch", read_batch)
-    with pytest.raises(FitCancelledError):
+    with pytest.raises(CancelledError):
         _fit_again(project, model, lambda: bool(reads))
     assert len(reads) == 1
 
@@ -721,7 +723,7 @@ def test_a_fit_stops_between_its_steps_when_cancelled(tmp_path, monkeypatch, end
     """Closing a window cancels its fit (viewer-workspace-ui, Window lifetime); the fit
     polls ``cancel`` between its steps and stops without a result. Here ``cancel`` turns
     true when the step before ``after`` ends."""
-    from enginir.modeling import FitCancelledError
+    from enginir.errors import CancelledError
     from enginir.modeling import _service
     from tests._scans import labelled_project
 
@@ -737,24 +739,26 @@ def test_a_fit_stops_between_its_steps_when_cancelled(tmp_path, monkeypatch, end
             return result
 
         monkeypatch.setattr(_service, ends, ended)
-    with pytest.raises(FitCancelledError, match=f"after {after}"):
+    with pytest.raises(CancelledError, match=f"after {after}"):
         _fit_again(project, model, lambda: cancelled[0])
 
 
-@pytest.mark.parametrize(("hyperparameters", "fit_spec_exclusion"), [
-    ({}, False), ({"algorithm": "nipals"}, False), ({}, True)])
+@pytest.mark.parametrize(("on_statistics", "fit_spec_exclusion"), [
+    (True, False), (False, False), (True, True)])
 def test_a_fit_stops_within_its_cross_validation_when_cancelled(
-        tmp_path, monkeypatch, hyperparameters, fit_spec_exclusion):
+        tmp_path, monkeypatch, on_statistics, fit_spec_exclusion):
     """Review of 1.9.1: a fit was cancelled only between its steps, and its
-    cross-validation can take minutes; the folds poll ``cancel`` too (kernel PLS on
-    statistics, NIPALS on the pixels, and with DModX exclusion)."""
-    from enginir.modeling import FitCancelledError
+    cross-validation can take minutes; the folds poll ``cancel`` too (on
+    statistics, on the pixels, and with DModX exclusion)."""
+    from enginir.errors import CancelledError
     from enginir.modeling import _service
     from tests._scans import EXCLUSION, labelled_project
 
     project, _dataset = labelled_project(tmp_path)
     model = project.fit("API", n_components=2,
                         **({"fit_spec": EXCLUSION} if fit_spec_exclusion else {}))
+    monkeypatch.setattr("enginir.modeling._gram_fit.fits_on_statistics",
+                        lambda _recipe: on_statistics)
     curve_ended = []
     real = _service._chosen_components
     monkeypatch.setattr(_service, "_chosen_components",
@@ -765,6 +769,6 @@ def test_a_fit_stops_within_its_cross_validation_when_cancelled(
         polls.append(1)
         return len(polls) >= 2
 
-    with pytest.raises(FitCancelledError, match="during the (component curve|DModX)"):
-        _fit_again(project, model, cancel, **hyperparameters)
+    with pytest.raises(CancelledError, match="during the (component curve|DModX)"):
+        _fit_again(project, model, cancel)
     assert curve_ended == [], "stopped within the component curve"

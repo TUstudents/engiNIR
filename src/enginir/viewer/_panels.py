@@ -31,7 +31,7 @@ from .._logging import get_logger
 from ._plot_panel import axis_in_mm, PlotColumn, PlotTable, print_copy
 from ._state import ViewerState, signal_label
 from ._theme import GUIDE_COLOR, HEAT_STOPS, heat_colormap, panel_colors, print_colors, tokens
-from ._ui_helpers import LayoutState, maybe_tight_layout, style_axes
+from ._ui_helpers import LayoutState, axis_head, maybe_tight_layout, style_axes
 
 logger = get_logger(__name__)
 
@@ -102,7 +102,10 @@ class _PanelBase(QWidget):
             values["row"] = state.row
         if "band" in keys:
             values["band"] = state.band
-            values["wavelength_nm"] = f"{float(state.wavelengths[state.band]):.6g}"
+            name, unit = axis_head(state.axis)
+            if name != "band":
+                values[f"{name}_{unit}" if unit else name] = \
+                    f"{float(state.wavelengths[state.band]):.6g}"
         return values
 
     def _defer_until_visible(self, callback: Callable[[], None]) -> bool:
@@ -503,13 +506,13 @@ class SensorPanel(_ImagePanel):
         if not self._state.has_dataset:
             self._show_empty("No dataset attached")
             return
-        # Wavelengths along x when the Spectral axis is nm, as in the Spectral profile.
+        # Wavelengths or wavenumbers along x when chosen, as in the Spectral profile.
         label = self._state.spectral_axis_label()
         in_mm = self._state.x_spatial_unit == "mm"
         # Rows stay in pixels (shared with the image); in mm only the labels scale.
         self._plot.getAxis("left").setScale(self._state.pixel_size_mm[1] if in_mm else 1.0)
         self._set_labels(label, "Row (mm)" if in_mm else "Row")
-        x_values = None if label == "Band" else self._state.spectral_x_axis()
+        x_values = self._state.spectral_x_axis() if self._state.draws_wavelengths else None
         self._set_image(self._state.current_frame_image(), (self._state.band, self._state.row),
                         x_values)
 
@@ -818,8 +821,7 @@ class SpectrumPanel(_BasePanelWidget):
         if self._line is None:
             return None
         x, y = self._line.get_data()
-        position = (("wavelength", "nm") if self._state.x_spectral_unit == "nm"
-                    else ("band", ""))
+        position = axis_head(self._state.axis) if self._state.draws_wavelengths else ("band", "")
         return PlotTable(columns=(PlotColumn(position[0], np.asarray(x), position[1]),
                                   PlotColumn("value", np.asarray(y),
                                              self._state.y_unit_effective),

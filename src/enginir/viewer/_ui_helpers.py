@@ -10,7 +10,7 @@ import warnings
 from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from PyQt6.QtCore import QLocale, QPoint, QRect, QSize, Qt, QUrl, pyqtSignal
 from PyQt6.QtGui import QDesktopServices
@@ -31,6 +31,9 @@ from PyQt6.QtWidgets import (
 
 from .._logging import get_logger
 from ._theme import panel_colors
+
+if TYPE_CHECKING:
+    from .._axis import SpectralAxis
 
 logger = get_logger(__name__)
 
@@ -128,17 +131,21 @@ class NumberSpin(QDoubleSpinBox):
             self.setValue(min(max(self.value(), min(low, before)), max(high, before)))
 
 
-def is_band_index_axis(wavelengths: Any) -> bool:
-    """Whether ``wavelengths`` is the axis given to a file without wavelengths: 0, 1, ..., n-1."""
-    import numpy as np
+def payload_axis(payload: Mapping[str, Any]) -> SpectralAxis | None:
+    """The spectral axis of a model's plots: ``spectral_axis`` in its ``axis_unit``."""
+    import numpy as np  # the welcome window imports this module, without the science stack
 
-    values = np.asarray(wavelengths, dtype=float).ravel()
-    return values.size > 1 and bool(np.array_equal(values, np.arange(values.size)))
+    from .._axis import SpectralAxis
+
+    values = payload.get("spectral_axis")
+    if values is None:
+        return None
+    return SpectralAxis(np.asarray(values, dtype=float).reshape(-1), payload.get("axis_unit", "nm"))
 
 
-def spectral_axis_label(wavelengths: Any) -> tuple[str, str]:
-    """Axis label and CSV unit of a spectral axis: band numbers or wavelengths in nm."""
-    return ("Band", "band") if is_band_index_axis(wavelengths) else ("Wavelength (nm)", "nm")
+def axis_head(axis: SpectralAxis) -> tuple[str, str]:
+    """Name and unit of an axis in the head of an exported table, e.g. ``("wavelength", "nm")``."""
+    return axis.name.lower().replace(" ", "_"), axis.table_unit
 
 
 def ask_save_path(parent: QWidget | None, title: str, file_filter: str, suffix: str,
@@ -308,11 +315,11 @@ def reveal_in_file_manager(path: Path) -> bool:
 
 
 __all__ = [
-    "is_band_index_axis",
+    "axis_head",
     "legend_above",
     "maybe_tight_layout",
     "reveal_in_file_manager",
-    "spectral_axis_label",
+    "payload_axis",
     "style_axes",
     "unique_labels",
     "natural_key",

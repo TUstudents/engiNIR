@@ -24,7 +24,7 @@ MIN_MODELS, MAX_MODELS = 2, 5
 class ComparedModel:
     """What a comparison shows of one model; arrays are empty where the model stores none."""
 
-    model_run_id: str
+    model_id: str
     name: str
     components: int
     #: RMSECV (per ROI) with 1, 2, ... components.
@@ -36,6 +36,7 @@ class ComparedModel:
     #: Target values and cross-validated predictions of the ROIs.
     y_true: np.ndarray
     y_pred: np.ndarray
+    wavelength_unit: str = "nm"
 
 
 @dataclass(frozen=True)
@@ -77,7 +78,9 @@ def _compared(model: Model) -> ComparedModel:
         wavelengths if wavelengths.size == coef_cs.size else np.arange(coef_cs.size, dtype=float),
         coef_cs, tuple(str(roi_id) for roi_id in np.asarray(cv["roi_ids"]).reshape(-1)),
         np.asarray(cv["y_true_roi"], dtype=np.float64).reshape(-1),
-        np.asarray(cv["y_pred_roi"], dtype=np.float64).reshape(-1))
+        np.asarray(cv["y_pred_roi"], dtype=np.float64).reshape(-1),
+        model.input_contract.wavelength_unit if wavelengths.size == coef_cs.size
+        else "band_index")
 
 
 def _notes(models: Sequence[Model], compared: Sequence[ComparedModel]) -> list[str]:

@@ -9,13 +9,13 @@ import pytest
 
 from scipy import stats
 from enginir import PreprocessingRecipe, Project
-from enginir.io import load_model_run_prediction_artifact, load_spectra
+from enginir.io import load_spectra
+from enginir.io.project_store import load_model_prediction_artifact
 from enginir.prediction import (
     _diagnostics,
     _service,
-    roi_prediction_statistics,
 )
-from enginir.project import transform_spectra_to_signal_domain
+from enginir.project import transform_spectra_to_input_contract
 from tests._scans import (
     N_BANDS,
     TRAY_BANDS,
@@ -86,7 +86,7 @@ def test_a_prediction_writes_nothing_to_the_project_and_logs_one_entry(tmp_path)
     assert _file_digest(project.path) == digest, "the project file is unchanged"
     assert new not in Project.open(project.path).datasets
     entries = [m for m in messages if "Prediction with model" in m]
-    assert len(entries) == 2 and model.record.model_run_id in entries[0]
+    assert len(entries) == 2 and model.record.model_id in entries[0]
     record = prediction.provenance["files"][0]
     assert record["sha256"] == _file_digest(new) and record["size"] > 0
     assert "sha256" not in model.predict(new).provenance["files"][0]
@@ -98,7 +98,7 @@ def test_a_stored_model_without_a_core_member_is_refused_at_open(tmp_path):
     # member is a dataset or a short vector stored as an attribute.
     project, _scan = labelled_project(tmp_path)
     model = project.fit("API", n_components=2)
-    location = f"model_runs/{model.record.model_run_id}/artifact_refs/prediction_model"
+    location = f"models/{model.record.model_id}/artifact_refs/prediction_model"
     Project.open(project.path)
     for key in ("coef_", "score_variances"):
         copy = tmp_path / f"without_{key}.h5"
@@ -231,12 +231,12 @@ def test_another_scan_at_a_moved_projects_relative_path_is_not_predicted(tmp_pat
     scan_file(copy / "scan.h5", offset=300.0)  # same name and header, other pixels
     moved = Project.open(copy / "project.h5")
     model = moved.model(model_name)
-    assert "pixels of ROI" in model.check_file(copy / "scan.h5")
+    assert "pixels of ROI" in model.check_input(copy / "scan.h5")
     with pytest.raises(ValueError, match="Not predicted: .*pixels of ROI"):
         model.predict(copy / "scan.h5")
 
     shutil.copy(first / "scan.h5", copy / "scan.h5")  # the dataset's own file, moved
-    assert model.check_file(copy / "scan.h5") is None
+    assert model.check_input(copy / "scan.h5") is None
     assert model.predict(copy / "scan.h5").map.shape[0] > 0
 
 
@@ -248,15 +248,15 @@ N_TRAINING_ROIS = 7
 
 def _scores(project, model, path) -> np.ndarray:
     """Scores of every scan pixel, from the stored projection data (independent of prediction)."""
-    blob = load_model_run_prediction_artifact(project.path, model.record.model_run_id)
+    blob = load_model_prediction_artifact(project.path, model.record.model_id)
     dataset = project._dataset_ref(str(path))
     reference_correction = project.workspace.reference_corrections[
         project.workspace.active_reference_correction_ids[dataset.dataset_id]]
-    domain = project.workspace.signal_domains[model.record.signal_domain_id]
+    domain = project.workspace.input_contracts[model.record.input_contract_id]
     raw = load_spectra(path).X
-    X = transform_spectra_to_signal_domain(
+    X = transform_spectra_to_input_contract(
         raw.reshape(-1, TRAY_BANDS), dataset=dataset, reference_correction=reference_correction,
-        signal_domain=domain, spatial_shape=raw.shape[:2]).astype(np.float64)
+        input_contract=domain, spatial_shape=raw.shape[:2]).astype(np.float64)
     return ((X - blob["x_mean"]) / blob["x_std"]) @ np.asarray(blob["rotations"], np.float64)
 
 
@@ -315,8 +315,7 @@ def test_the_mean_interval_of_a_prediction_roi_uses_the_calibration_roi_scores(t
             return float("nan")
         return q * model.metrics["rmsee"] * np.sqrt(1 + 1 / r + d2 / (r - 1))
 
-    assignments = project.workspace.target_assignments
-    summary = roi_prediction_statistics(prediction, target_assignments=assignments)
+    summary = prediction.statistics(exclude_dmodx=False)
     for row in summary.rois:
         pixels = prediction.pixels[row.roi_id]
         assert pixels.scores is not None
@@ -332,11 +331,10 @@ def test_the_mean_interval_of_a_prediction_roi_uses_the_calibration_roi_scores(t
     dmodx[:3] = 50.0
     prediction.pixels[roi_id] = type(pixels)(y=pixels.y, dmodx=dmodx, t2=pixels.t2,
                                              scores=scores)
-    glare = next(row for row in roi_prediction_statistics(
-        prediction, target_assignments=assignments).rois if row.roi_id == roi_id)
+    glare = next(row for row in prediction.statistics(
+        exclude_dmodx=False).rois if row.roi_id == roi_id)
     assert np.isnan(glare.interval), "the glare moves the mean beyond the ROI-level limit"
-    cleaned = next(row for row in roi_prediction_statistics(
-        prediction, target_assignments=assignments, exclude_dmodx=0.99).rois
+    cleaned = next(row for row in prediction.statistics(exclude_dmodx=0.99).rois
         if row.roi_id == roi_id)
     np.testing.assert_allclose(cleaned.interval, expected(scores[3:].mean(axis=0)), rtol=1e-5)
 
@@ -460,8 +458,8 @@ def test_input_pixels_that_are_not_finite_are_not_valid_and_the_rest_is_predicte
     assert any("not finite" in line for line in logged)
 
     masked_dataset = project.add_dataset(path, unit="Reflectance")
-    masked_dataset.add_roi("edge", frames=(0, 0), rows=(0, HEIGHT - 1), job="prediction")
-    masked_dataset.add_roi("part", frames=(5, 6), rows=(0, HEIGHT - 1), job="prediction")
+    masked_dataset.add_roi("edge", frames=(0, 0), rows=(0, HEIGHT - 1), role="prediction")
+    masked_dataset.add_roi("part", frames=(5, 6), rows=(0, HEIGHT - 1), role="prediction")
     rois = model.roi_prediction()
     assert "has no valid pixel" in rois.refused[project.roi("edge").roi_id]
     part = rois.pixels[project.roi("part").roi_id]

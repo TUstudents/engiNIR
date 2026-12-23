@@ -2,39 +2,31 @@
 
 from __future__ import annotations
 
+import os
+from pathlib import Path
 import shutil
+import struct
+import subprocess
+import sys
 import h5py
 from loguru import logger
 import numpy as np
 import pytest
 from enginir import PreprocessingRecipe, Project
 from enginir.io.project_store import (
-    load_roi_spectra_batch,
-    create_project,
-    discard_prediction_run_artifacts,
-    finalize_prediction_run_artifacts,
-    initialize_prediction_run_artifacts,
-    iter_roi_reference_spectra,
-    load_prediction_run_artifact_refs,
-    load_prediction_spatial_map_preview,
-    load_project_store,
-    open_prediction_run_artifact_writer,
-    save_reference_correction,
-    save_dataset_ref,
-    save_model_run,
-    save_prediction_run,
-    save_preprocessing_recipe,
-    save_sample_set,
-    save_signal_domain_contract,
-    save_target_assignment,
-    save_target_definition,
-    save_training_roi,
+    load_roi_spectra_batch, create_project, discard_prediction_run_artifacts, load_audit_trail,
+    finalize_prediction_run_artifacts, initialize_prediction_run_artifacts,
+    iter_roi_reference_spectra, load_prediction_run_artifact_refs,
+    load_prediction_spatial_map_preview, load_project_store, open_prediction_run_artifact_writer,
+    save_reference_correction, save_dataset_record, save_model, save_prediction_run,
+    save_preprocessing_recipe, save_calibration_set, save_input_contract, save_target_assignment,
+    save_target_definition, save_training_roi,
 )
 from enginir.project import FitSpec, hydrate_project_store
 from enginir.project._models import software_versions
 from tests._project_payloads import projection_payload, recipe_payload
 from tests._tables import check_all
-from tests._scans import every_stored_object_project, labelled_project
+from tests._scans import every_stored_object_project, labelled_project, tray_project
 
 
 # -- Contract tests for the v3 HDF5 project API and model artifact serializers ---------
@@ -73,7 +65,7 @@ def classification_data(rng, wavelengths):
 def _seed_dataset_context(
     path: str, wavelengths: np.ndarray, *, source_file: str = "/data/cube.eiff"
 ) -> None:
-    save_dataset_ref(
+    save_dataset_record(
         path,
         "dataset_1",
         {
@@ -83,6 +75,7 @@ def _seed_dataset_context(
             "cube_shape": (20, 15, len(wavelengths)),
             "n_bands": len(wavelengths),
             "wavelengths": wavelengths,
+            "wavelength_unit": "nm",
             "loader_metadata": {},
             "import_timestamp": "2026-03-28T10:00:00+00:00",
         },
@@ -117,8 +110,9 @@ def _roi_payload(
         "reference_correction_id": "cal_1",
         "name": name,
         "wavelengths": wavelengths,
+        "wavelength_unit": "nm",
         "source_file": source_file,
-        "job": "calibration",
+        "role": "calibration",
         "spatial_bounds": (0, n_pixels - 1, 0, 0),  # a rectangle of n_pixels
         "n_pixels": n_pixels,
         "created_at": "2026-03-28T10:00:00+00:00",
@@ -152,9 +146,9 @@ def test_v3_project_store_round_trip_and_skip_flags(project_path, rng, wavelengt
         "recipe_1",
         recipe_payload(filter="sg_d1", snv=True),
     )
-    save_signal_domain_contract(
+    save_input_contract(
         project_path,
-        "signal_domain_1",
+        "input_contract_1",
         {
             "input_format": "eiff",
             "source_modality": "nir_hsi",
@@ -165,6 +159,7 @@ def test_v3_project_store_round_trip_and_skip_flags(project_path, rng, wavelengt
             "corrected_input_allowed": False,
             "n_bands": len(wavelengths),
             "wavelengths": wavelengths,
+            "wavelength_unit": "nm",
             "wavelength_tolerance_nm": 0.0,
             "band_mapping_policy": "exact",
             "output_dtype": "float32",
@@ -173,8 +168,8 @@ def test_v3_project_store_round_trip_and_skip_flags(project_path, rng, wavelengt
     )
 
     spectra = rng.randint(0, 4095, (12, len(wavelengths))).astype(np.uint16)
-    dark_refs = np.zeros_like(spectra, dtype=np.float32)
-    white_refs = np.full_like(spectra, 4095.0, dtype=np.float32)
+    dark_refs = np.zeros((1, spectra.shape[1]), dtype=np.float32)
+    white_refs = np.full((1, spectra.shape[1]), 4095.0, dtype=np.float32)
     save_training_roi(
         project_path,
         "roi_1",
@@ -189,9 +184,9 @@ def test_v3_project_store_round_trip_and_skip_flags(project_path, rng, wavelengt
         "roi_1",
         {"value": 12.3, "assigned_at": "2026-04-02T10:06:00+00:00"},
     )
-    save_sample_set(
+    save_calibration_set(
         project_path,
-        "sample_set_1",
+        "calibration_set_1",
         {
             "roi_ids": ["roi_1"],
             "target_id": "target_moisture",
@@ -207,12 +202,12 @@ def test_v3_project_store_round_trip_and_skip_flags(project_path, rng, wavelengt
             "created_at": "2026-04-02T10:07:00+00:00",
         },
     )
-    save_model_run(
+    save_model(
         project_path,
-        "model_run_1",
+        "model_1",
         {
-            "sample_set_id": "sample_set_1",
-            "signal_domain_id": "signal_domain_1",
+            "calibration_set_id": "calibration_set_1",
+            "input_contract_id": "input_contract_1",
             "model_type": "PLS",
             "fit_spec": FitSpec(groups=(0,)).to_dict(),
             "software": software_versions(),
@@ -230,6 +225,7 @@ def test_v3_project_store_round_trip_and_skip_flags(project_path, rng, wavelengt
                     "y_mean_": np.zeros(1, dtype=np.float32),
                     "y_std_": np.ones(1, dtype=np.float32),
                     "wavelengths": wavelengths,
+                    "wavelength_unit": "nm",
                     "target_names": ["moisture"],
                     **projection_payload(50),
                 },
@@ -248,8 +244,8 @@ def test_v3_project_store_round_trip_and_skip_flags(project_path, rng, wavelengt
         {
             "dataset_id": "dataset_1",
             "reference_correction_id": "cal_1",
-            "model_run_id": "model_run_1",
-            "signal_domain_id": "signal_domain_1",
+            "model_id": "model_1",
+            "input_contract_id": "input_contract_1",
             "preprocessing_recipe_id": "recipe_1",
             "artifact_refs": {
                 "source_path": "/data/predict.eiff",
@@ -268,7 +264,7 @@ def test_v3_project_store_round_trip_and_skip_flags(project_path, rng, wavelengt
     trimmed_store = load_project_store(project_path)
 
     meta = full_store["project_meta"]
-    assert meta["FileSchemaVersion"] == "enginir-1.7"
+    assert meta["FileSchemaVersion"] == "enginir-2.0"
     assert meta["FileCreator"].startswith("engiNIR ") and meta["FileWriter"].startswith("engiNIR ")
     assert "schema_version" not in meta
     assert full_store["datasets"]["dataset_1"]["active_reference_correction_id"] == "cal_1"
@@ -284,15 +280,15 @@ def test_v3_project_store_round_trip_and_skip_flags(project_path, rng, wavelengt
     loaded_dark, loaded_white = loaded_refs["roi_1"]
     np.testing.assert_allclose(loaded_dark, dark_refs)
     np.testing.assert_allclose(loaded_white, white_refs)
-    assert full_store["sample_sets"]["sample_set_1"]["observation_unit"] == "pixel"
-    assert full_store["model_runs"]["model_run_1"]["metrics"]["rmsecv"] == pytest.approx(1.23)
+    assert full_store["calibration_sets"]["calibration_set_1"]["observation_unit"] == "pixel"
+    assert full_store["models"]["model_1"]["metrics"]["rmsecv"] == pytest.approx(1.23)
     np.testing.assert_allclose(
         full_store["predictions"]["prediction_run_1"]["artifact_refs"]["y_pred"],
         np.array([11.9, 12.1], dtype=np.float32),
     )
 
     assert "spectra" not in trimmed_store["rois"]["roi_1"]
-    assert trimmed_store["model_runs"]["model_run_1"]["artifact_refs"]["cv_outputs"] == {}
+    assert trimmed_store["models"]["model_1"]["artifact_refs"]["cv_outputs"] == {}
     assert (
         trimmed_store["predictions"]["prediction_run_1"]["artifact_refs"]["source_path"]
         == "/data/predict.eiff"
@@ -302,7 +298,7 @@ def test_v3_project_store_round_trip_and_skip_flags(project_path, rng, wavelengt
     workspace = hydrate_project_store(trimmed_store)
     assert workspace.datasets["dataset_1"].n_bands == len(wavelengths)
     assert workspace.rois["roi_1"].spectra_storage_key == "/rois/roi_1/spectra"
-    assert workspace.model_runs["model_run_1"].model_type == "PLS"
+    assert workspace.models["model_1"].model_type == "PLS"
     assert workspace.predictions["prediction_run_1"].dataset_id == "dataset_1"
 
     trimmed_store["datasets"]["dataset_1"]["legacy_label"] = "ignored"
@@ -342,8 +338,8 @@ def test_incremental_prediction_artifacts_are_staged_then_moved(project_path, wa
     payload = {
         "dataset_id": "dataset_1",
         "reference_correction_id": "cal_1",
-        "model_run_id": "model_run_1",
-        "signal_domain_id": "signal_domain_1",
+        "model_id": "model_1",
+        "input_contract_id": "input_contract_1",
         "preprocessing_recipe_id": "recipe_1",
         "artifact_refs": {
             "source_path": "/data/predict.eiff",
@@ -406,7 +402,7 @@ def test_a_staged_prediction_with_rows_missing_is_not_finalized(project_path, wa
     create_project(project_path)
     _seed_dataset_context(project_path, wavelengths)  # a stored prediction needs its dataset
     payload = {"dataset_id": "dataset_1", "reference_correction_id": "cal_1",
-               "model_run_id": "model_run_1", "signal_domain_id": "signal_domain_1",
+               "model_id": "model_1", "input_contract_id": "input_contract_1",
                "preprocessing_recipe_id": "recipe_1",
                "artifact_refs": {"spatial_map_shape": (18, 4)},
                "created_at": "2026-04-02T10:09:00+00:00"}
@@ -428,7 +424,7 @@ def test_a_staged_prediction_with_rows_missing_is_not_finalized(project_path, wa
 def test_hydration_rejects_calibration_id_collision_across_datasets(project_path, wavelengths):
     create_project(project_path)
     _seed_dataset_context(project_path, wavelengths)
-    save_dataset_ref(
+    save_dataset_record(
         project_path,
         "dataset_2",
         {
@@ -438,6 +434,7 @@ def test_hydration_rejects_calibration_id_collision_across_datasets(project_path
             "cube_shape": (10, 8, len(wavelengths)),
             "n_bands": len(wavelengths),
             "wavelengths": wavelengths,
+            "wavelength_unit": "nm",
             "loader_metadata": {},
             "import_timestamp": "2026-03-28T11:00:00+00:00",
         },
@@ -462,7 +459,7 @@ def test_a_crash_while_staging_leaves_a_project_that_opens(project_path, wavelen
     """Fault case of contract §7: the writer dies between initialize and finalize. The project
     still opens, the run is not in /predictions, and discard_staged_predictions removes it
     (as a write)."""
-    from enginir.io import discard_staged_predictions
+    from enginir.io.project_store import discard_staged_predictions
 
     create_project(project_path)
     _seed_dataset_context(project_path, wavelengths)
@@ -548,20 +545,20 @@ def test_stored_objects_never_change_except_their_labels(project_path, wavelengt
         save_training_roi(project_path, "roi_imm",
                           _roi_payload(wavelengths, name="Renamed", n_pixels=2), spectra + 1)
 
-    run = {"sample_set_id": "s", "signal_domain_id": "d", "model_type": "PLS",
+    run = {"calibration_set_id": "s", "input_contract_id": "d", "model_type": "PLS",
            "hyperparameters": {"n_components": 1}, "cv_spec": {"type": "KFold"},
            "metrics": {"rmsecv": np.nan}, "artifact_refs": {},
            "fit_spec": FitSpec().to_dict(), "software": software_versions(),
            "created_at": "2026-01-01T00:00:00+00:00"}
-    with pytest.raises(ValueError, match="refers to sample_set_id"):
-        save_model_run(project_path, "run_1", run)  # its sample set is not stored
+    with pytest.raises(ValueError, match="refers to calibration_set_id"):
+        save_model(project_path, "run_1", run)  # its calibration set is not stored
     with h5py.File(project_path, "r+") as f:  # stand-ins: only their ids are looked up
-        f["sample_sets"].create_group("s")
-        f["signal_domains"].create_group("d")
-    save_model_run(project_path, "run_1", run)
-    save_model_run(project_path, "run_1", run)
+        f["calibration_sets"].create_group("s")
+        f["input_contracts"].create_group("d")
+    save_model(project_path, "run_1", run)
+    save_model(project_path, "run_1", run)
     with pytest.raises(ValueError, match="Refusing to overwrite"):
-        save_model_run(project_path, "run_1", {**run, "metrics": {"rmsecv": 0.0}})
+        save_model(project_path, "run_1", {**run, "metrics": {"rmsecv": 0.0}})
 
     store = load_project_store(project_path)
     assert store["targets"]["target_imm"]["name"] == "renamed"
@@ -731,7 +728,7 @@ def test_child_object_writers_validate_too(project_path, wavelengths):
     assert "roi_1" not in store["target_assignments"].get("target_1", {})
 
 
-# -- The project file format ``enginir-1.7``: a strict core and tolerant display data ----
+# -- The project file format ``enginir-2.0``: a strict core and tolerant display data ----
 
 
 #: Core fields of the format, as HDF5 paths: ``group@attribute`` or a
@@ -752,7 +749,7 @@ CORE_FIELDS = (
         "mode", "output_signal_unit", "created_at")),
     *(f"rois/{{roi}}@{name}" for name in (
         "dataset_id", "reference_correction_id", "name", "n_pixels", "created_at", "spatial_bounds",
-        "source_file", "job")),
+        "source_file", "role")),
     "rois/{roi}/wavelengths",
     "rois/{roi}/spectra",
     "rois/{roi}/provenance",
@@ -765,40 +762,40 @@ CORE_FIELDS = (
         "detrend_order", "sg_edges", "asls", "asls_lambda", "asls_p", "asls_iterations")),
     "recipes/{recipe}/bands_keep",
     "recipes/{recipe}/bands_exclude",
-    *(f"signal_domains/{{signal_domain}}@{name}" for name in (
+    *(f"input_contracts/{{input_contract}}@{name}" for name in (
         "input_format", "source_modality", "required_signal_unit", "required_correction_mode",
         "requires_dark_ref", "requires_white_ref", "corrected_input_allowed", "n_bands",
         "wavelength_tolerance_nm", "band_mapping_policy", "output_dtype", "created_at")),
-    "signal_domains/{signal_domain}/wavelengths",
-    *(f"sample_sets/{{sample_set}}@{name}" for name in (
+    "input_contracts/{input_contract}/wavelengths",
+    *(f"calibration_sets/{{calibration_set}}@{name}" for name in (
         "target_id", "observation_unit", "target_level", "grouping_unit", "validation_unit",
         "weighting_policy", "reporting_level", "roi_aggregation", "preprocessing_recipe_id",
         "created_at")),
-    "sample_sets/{sample_set}/roi_ids",
-    "sample_sets/{sample_set}/dataset_ids",
-    *(f"model_runs/{{model}}@{name}" for name in (
-        "sample_set_id", "signal_domain_id", "model_type", "created_at")),
-    "model_runs/{model}/hyperparameters",
-    "model_runs/{model}/fit_spec",
-    "model_runs/{model}/software",
-    *(f"model_runs/{{model}}/software@{package}"
+    "calibration_sets/{calibration_set}/roi_ids",
+    "calibration_sets/{calibration_set}/dataset_ids",
+    *(f"models/{{model}}@{name}" for name in (
+        "calibration_set_id", "input_contract_id", "model_type", "created_at")),
+    "models/{model}/hyperparameters",
+    "models/{model}/fit_spec",
+    "models/{model}/software",
+    *(f"models/{{model}}/software@{package}"
       for package in ("enginir", "numpy", "scipy", "scikit-learn")),
-    "model_runs/{model}/artifact_refs",
-    "model_runs/{model}/artifact_refs/prediction_model",
-    "model_runs/{model}/artifact_refs/prediction_model@model_type",
-    "model_runs/{model}/artifact_refs/prediction_model@n_components",
-    # the limits in use, SIMCA's 0.95 level (format enginir-1.7)
-    "model_runs/{model}/artifact_refs/prediction_model@dcrit_095",
-    "model_runs/{model}/artifact_refs/prediction_model@t2_crit_095",
+    "models/{model}/artifact_refs",
+    "models/{model}/artifact_refs/prediction_model",
+    "models/{model}/artifact_refs/prediction_model@model_type",
+    "models/{model}/artifact_refs/prediction_model@n_components",
+    # the limits in use, SIMCA's 0.95 level (since format enginir-1.7)
+    "models/{model}/artifact_refs/prediction_model@dcrit_095",
+    "models/{model}/artifact_refs/prediction_model@t2_crit_095",
 )
 
 
 #: Display data: removing it never stops the project from opening.
 DISPLAY_FIELDS = (
-    "model_runs/{model}/metrics",
-    "model_runs/{model}/cv_spec",
-    "model_runs/{model}/artifact_refs/prediction_model@dcrit_099",
-    "model_runs/{model}/artifact_refs/prediction_model@t2_crit_099",
+    "models/{model}/metrics",
+    "models/{model}/cv_spec",
+    "models/{model}/artifact_refs/prediction_model@dcrit_099",
+    "models/{model}/artifact_refs/prediction_model@t2_crit_099",
 )
 
 
@@ -816,9 +813,9 @@ def complete_project(tmp_path_factory):
         "roi": roi,
         "target": next(iter(ws.targets)),
         "recipe": next(iter(ws.recipes)),
-        "signal_domain": next(iter(ws.signal_domains)),
-        "sample_set": next(iter(ws.sample_sets)),
-        "model": model.record.model_run_id,
+        "input_contract": next(iter(ws.input_contracts)),
+        "calibration_set": next(iter(ws.calibration_sets)),
+        "model": model.record.model_id,
     }
     return project.path, ids
 
@@ -863,12 +860,12 @@ def needing_project(tmp_path_factory):
     path = every_stored_object_project(tmp_path)
     project = Project.open(path)
     msc = project.fit("API", recipe=PreprocessingRecipe(msc=True), n_components=2)
-    roi = next(roi.roi_id for roi in project.workspace.rois.values() if roi.job == "calibration")
-    return path, {"roi": roi, "model": msc.record.model_run_id}
+    roi = next(roi.roi_id for roi in project.workspace.rois.values() if roi.role == "calibration")
+    return path, {"roi": roi, "model": msc.record.model_id}
 
 
 def _damage_rotations(f, ids):
-    model = f[f"model_runs/{ids['model']}/artifact_refs/prediction_model"]
+    model = f[f"models/{ids['model']}/artifact_refs/prediction_model"]
     rotations = model["rotations"][()]
     del model["rotations"]
     model["rotations"] = rotations[:-1]  # one band short
@@ -881,7 +878,7 @@ def _damage_bounds(f, ids):
 @pytest.mark.parametrize("damage, message", [
     ("rois/{roi}/reference_spectra", "no reference_spectra"),
     ("predictions/stored-prediction/artifact_refs/y_pred", "no artifact_refs/y_pred"),
-    ("model_runs/{model}/artifact_refs/prediction_model/preprocessing_state/msc",
+    ("models/{model}/artifact_refs/prediction_model/preprocessing_state/msc",
      "no fitted MSC state"),
     (_damage_rotations, "arrays of different bands"),
     (_damage_bounds, "spatial_bounds .* hold 1 pixels"),
@@ -908,12 +905,12 @@ def test_a_malformed_interval_input_leaves_the_intervals_out_not_the_prediction(
     copy = tmp_path / "copy.h5"
     shutil.copy(path, copy)
     with h5py.File(copy, "r+") as f:
-        metrics = f[f"model_runs/{ids['model']}/metrics"].attrs
+        metrics = f[f"models/{ids['model']}/metrics"].attrs
         metrics["pixel_rmsee"] = "n/a"
         metrics["rmsee"] = "n/a"
     project = Project.open(copy)
     model = project.models[next(name for name, m in project.models.items()
-                                if m.record.model_run_id == ids["model"])]
+                                if m.record.model_id == ids["model"])]
     dataset = next(d for d in project.datasets.values() if d.record.binning == 1
                    and d.reference_correction.mode == "dark_white_reference")
     result = model.predict(dataset.record.source_path)
@@ -938,11 +935,11 @@ def test_undefined_values_are_written_not_left_out(complete_project):
 
     path, ids = complete_project
     with h5py.File(path, "r") as f:
-        exclusion = f[f"model_runs/{ids['model']}/artifact_refs/exclusion"]
+        exclusion = f[f"models/{ids['model']}/artifact_refs/exclusion"]
         assert np.isnan(exclusion.attrs["dcrit"]), "no DModX exclusion: dcrit not defined"
         assert np.size(exclusion.get("counts", exclusion.attrs.get("counts"))) == 0
         assert f[f"rois/{ids['roi']}"].attrs["sample"] == "", "no sample label: empty"
-        metrics = f[f"model_runs/{ids['model']}/metrics"].attrs
+        metrics = f[f"models/{ids['model']}/metrics"].attrs
         for key in ("rmsee", "pixel_rmsee", "interval_coverage_roi", "interval_coverage_pixel"):
             assert key in metrics, f"{key} is written even when it is not defined"
 
@@ -1106,7 +1103,7 @@ def test_roi_spectra_preserve_float32_for_already_corrected_sources(project_path
 def test_a_value_for_an_roi_another_handle_removed_is_refused(tmp_path):
     project, _dataset = labelled_project(tmp_path)
     other = Project.open(project.path)
-    project.remove_roi(project.roi("s0").roi_id)
+    project.remove_roi("s0")
     with pytest.raises(KeyError, match="no longer has that ROI"):
         other.set_value("s0", "API", 9.9)
     assert "s0" not in {roi.name for roi in Project.open(project.path).rois.values()}
@@ -1118,7 +1115,7 @@ def test_an_roi_of_a_dataset_another_handle_removed_is_refused(tmp_path):
     project = Project.create(tmp_path / "project.h5")
     dataset = project.add_dataset(scan_file(tmp_path / "scan.h5"))
     other = Project.open(project.path)
-    other.remove_dataset(dataset.record.dataset_id)
+    other.remove_dataset(dataset)
     with pytest.raises(ValueError, match="no longer has"):
         dataset.add_roi("s0", frames=(0, 2), rows=(0, 3))
     assert not Project.open(project.path).rois
@@ -1132,7 +1129,7 @@ def test_a_dataset_another_handle_gave_an_roi_is_not_removed(tmp_path):
     other = Project.open(project.path)
     dataset.add_roi("s0", frames=(0, 2), rows=(0, 3))
     with pytest.raises(ValueError, match="is not removed: rois"):
-        other.remove_dataset(dataset.record.dataset_id)
+        other.remove_dataset(dataset)
     reopened = Project.open(project.path)
     assert len(reopened.datasets) == 1 and len(reopened.rois) == 1
 
@@ -1141,7 +1138,7 @@ def test_a_dataset_is_not_removed_while_a_prediction_of_it_is_written(tmp_path):
     """A prediction stored for a removed dataset makes the project refuse to open
     (relationship validation): removal waits for the staged run, and a run whose dataset
     is gone (removed by an older engiNIR meanwhile) is not stored."""
-    from enginir.io import discard_staged_predictions
+    from enginir.io.project_store import discard_staged_predictions
     from tests._scans import scan_file
 
     project = Project.create(tmp_path / "project.h5")
@@ -1149,7 +1146,7 @@ def test_a_dataset_is_not_removed_while_a_prediction_of_it_is_written(tmp_path):
     run = {"dataset_id": dataset_id, "artifact_refs": {}}
     initialize_prediction_run_artifacts(project.path, "running", run, y_pred_shape=(2,))
     with pytest.raises(ValueError, match="'running' of it are being written"):
-        project.remove_dataset(dataset_id)
+        project.remove_dataset(project.dataset(dataset_id=dataset_id))
     with h5py.File(project.path, "a") as handle:  # what a version without the check did
         del handle[f"datasets/{dataset_id}"]
     with pytest.raises(ValueError, match="is not stored: its dataset"):
@@ -1178,7 +1175,7 @@ def test_checks_work_when_two_handles_gave_two_models_one_name(tmp_path):
     project.fit("API", model="PLS", n_components=1)
     other.fit("API", model="PLS", n_components=1)  # the same default name, from its own copy
     reopened = Project.open(project.path)
-    assert len({run.name for run in reopened.workspace.model_runs.values()}) == 1
+    assert len({run.name for run in reopened.workspace.models.values()}) == 1
     model_checks = [check for check in reopened.checks(files=False, predict=False)
                     if check.step == "model"]
     assert model_checks  # both models checked (it raised KeyError on the repeated name)
@@ -1202,7 +1199,95 @@ def test_a_model_another_handle_retired_does_not_predict(tmp_path):
     model = project.fit("API", recipe=PreprocessingRecipe(snv=True), n_components=2)
     stale = Project.open(project.path).models[model.name]
     model.retire("replaced")
-    refusal = stale.check_file(dataset.record.source_path)
+    refusal = stale.check_input(dataset.record.source_path)
     assert refusal is not None and "retired" in refusal and "another window" in refusal
     with pytest.raises(ValueError, match="was retired"):
         stale.predict(dataset.record.source_path)
+
+
+# -- What the format promises for the years to come --------------------------------------
+
+
+def test_a_project_that_needs_a_later_version_is_refused_with_its_name(tmp_path):
+    path = Project.create(tmp_path / "p.h5").path
+    with h5py.File(path, "r+") as f:
+        f["project_meta/required_features"].attrs["calibration_transfer"] = "2.1"
+        f["project_meta/required_features"].attrs["opus"] = "2.10.1"
+    for access in (Project.open, load_audit_trail):
+        with pytest.raises(ValueError, match="needs engiNIR 2.10.1 or later.*calibration_transfer"):
+            access(path)
+
+
+def test_a_dataset_file_that_changed_since_it_was_added_is_named(tmp_path):
+
+
+    project, scan, _path = tray_project(tmp_path)
+    reopened = Project.open(project.path)
+    dataset_id = scan.record.dataset_id
+    assert reopened.data_file_change(dataset_id) == ""
+    stamp = os.stat(scan.path)
+    os.utime(scan.path, (stamp.st_atime, stamp.st_mtime + 3600))
+    changed = Project.open(project.path)
+    assert "modified at" in changed.data_file_change(dataset_id)
+    (check,) = [c for c in changed.checks() if c.check_id == "data.files_changed"]
+    assert check.severity == "attention" and check.dataset_ids == (dataset_id,)
+    changed.dataset(scan.path).locate(scan.path)  # it is this file: its time is taken
+    assert Project.open(project.path).data_file_change(dataset_id) == ""
+
+
+def test_a_field_is_stored_the_same_way_whatever_its_length(tmp_path):
+    from enginir.io._hdf5_groups import read_mapping, write_mapping
+
+    with h5py.File(tmp_path / "x.h5", "w") as f:
+        for n in (0, 1, 16, 17):
+            group = f.create_group(str(n))
+            write_mapping(group, {"values": np.arange(n), "cube_shape": np.arange(3)}, "blosc")
+            assert list(group) == ["values"] and list(group.attrs) == ["cube_shape"]
+            np.testing.assert_array_equal(read_mapping(group)["values"], np.arange(n))
+
+
+def test_a_program_that_dies_while_writing_leaves_a_project_that_opens(tmp_path):
+    """The file header of HDF5 1.10 would keep such a file "already open for write"."""
+    project = labelled_project(tmp_path)[0]
+    before = project.workspace.target_assignments
+    code = ("import os, signal, sys\n"
+            "from enginir.io.project_store import _open_project\n"
+            "with _open_project(sys.argv[1], writable=True) as f:\n"
+            "    f['targets'].attrs['half'] = 'written'\n"
+            "    f.flush()\n"
+            "    os._exit(9)\n")
+    assert subprocess.run([sys.executable, "-c", code, project.path]).returncode == 9
+    reopened = Project.open(project.path)
+    assert reopened.workspace.target_assignments == before
+    reopened.set_value("s0", "API", 5.5)
+    assert Project.open(project.path).verify_audit_trail() == ""
+
+
+def test_a_damaged_target_value_is_noticed(tmp_path):
+    """An attribute has no checksum of its own; the header it is in has one."""
+    project = labelled_project(tmp_path)[0]
+    project.set_value("s0", "API", 1234.5678)
+    data = bytearray(Path(project.path).read_bytes())
+    pattern = struct.pack("<d", 1234.5678)
+    damaged = 0
+    for position in range(len(data)):
+        if data.startswith(pattern, position):
+            data[position + 6] ^= 1
+            damaged += 1
+    assert damaged
+    Path(project.path).write_bytes(data)
+    with pytest.raises(OSError, match="/target_assignments/.* cannot be read .* open a backup"):
+        Project.open(project.path)
+
+
+def test_damaged_pixels_name_the_roi(tmp_path):
+    project = labelled_project(tmp_path)[0]
+    roi_id = project.roi("s0").roi_id
+    with h5py.File(project.path, "r") as f:
+        chunk = f[f"rois/{roi_id}/spectra"].id.get_chunk_info(0)
+    data = bytearray(Path(project.path).read_bytes())
+    data[chunk.byte_offset + chunk.size // 2] ^= 1
+    Path(project.path).write_bytes(data)
+    reopened = Project.open(project.path)  # the pixels are read when they are needed
+    with pytest.raises(OSError, match=f"/rois/{roi_id}/spectra cannot be read"):
+        reopened.fit("API", n_components=1)

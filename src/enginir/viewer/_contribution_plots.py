@@ -21,13 +21,14 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from .._axis import SpectralAxis
 from .._contributions import Contribution, Explanation
 from .._guidance import figure_text
 from ._plot_grid import PlotGrid, PlotPage, PlotSlot
 from ._plot_help import MODEL_PLOT_HELP
 from ._plot_panel import PlotColumn, PlotSpec, PlotTable, draw_placeholder
 from ._theme import GUIDE_COLOR
-from ._ui_helpers import is_band_index_axis, style_axes, with_unit, wrap_tooltip
+from ._ui_helpers import axis_head, style_axes, with_unit, wrap_tooltip
 
 #: What a spectrum is compared with unless another ROI is chosen.
 AVERAGE = "the calibration average"
@@ -48,7 +49,8 @@ class ContributionView:
 
 
 def _contribution(view: ContributionView, of: str) -> Contribution | None:
-    if of == "dmodx" and view.explanation.explained is None:
+    if (of == "dmodx" and view.explanation.explained is None) \
+            or (of == "prediction" and view.explanation.coefficients is None):
         return None
     return view.explanation.contribution(of, view.component)
 
@@ -60,7 +62,8 @@ def _render(of: str, label: str) -> Callable[[Figure, Any, Mapping[str, str]], N
         found = _contribution(view, of)
         if found is None:
             draw_placeholder(ax, "DModX needs the spectra of all calibration ROIs of the model; "
-                                 "one was deleted.", colors)
+                                 "one was deleted." if of == "dmodx" else
+                             "Only models that predict a number have this plot.", colors)
             return
         x = found.wavelengths
         step = float(np.median(np.abs(np.diff(x)))) if x.size > 1 else 1.0
@@ -74,7 +77,7 @@ def _render(of: str, label: str) -> Callable[[Figure, Any, Mapping[str, str]], N
             text += f" ({other} {figure_text(found.compared_amount)})"
         ax.text(0.01, 1.01, text, transform=ax.transAxes, ha="left", va="bottom", fontsize=8,
                 color=colors["fg"])
-        ax.set_xlabel("Band" if is_band_index_axis(x) else "Wavelength", color=colors["fg"])
+        ax.set_xlabel(SpectralAxis(x, found.wavelength_unit).label, color=colors["fg"])
         ax.set_ylabel("Contribution", color=colors["fg"])
     return render
 
@@ -90,8 +93,9 @@ def _table(of: str) -> Callable[[Any], PlotTable]:
                          "compared_value": f"{found.compared_amount:.6g}"}
         if found.component is not None:
             metadata["component"] = str(found.component)
+        name, unit = axis_head(SpectralAxis(found.wavelengths, found.wavelength_unit))
         return PlotTable(columns=(
-            PlotColumn("wavelength", found.wavelengths),
+            PlotColumn(name, found.wavelengths, unit),
             PlotColumn("contribution", found.values)), metadata=metadata)
     return table
 

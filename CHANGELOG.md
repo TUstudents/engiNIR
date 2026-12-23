@@ -1,5 +1,153 @@
 # Changelog
 
+## 2.0.0rc3 (2026-12-23)
+
+The Python API in its final form for 2.x, for programs that use engiNIR. The project file is that
+of 2.0.0rc2, and models predict as before. The guide page "engiNIR in your own program" shows a
+complete example and says what stays the same through 2.x.
+
+As with every release candidate, **use it only with copies of your projects:** the file format can
+still change before 2.0.0.
+
+**Please check**
+
+- **Scripts need the new names** below. There are no old names beside them.
+
+### Added
+
+- **Predict data in memory:** `model.predict` takes a NumPy array or `SpectralData` as well as a
+  file, with the same result.
+- `progress=` and `cancel=` for `model.predict`, `cancel=` for `model.predict_rois`.
+- **`model.limits`**: the few numbers that judge a prediction, as data (`to_dict`, `from_dict`).
+  With them, `RoiPrediction.from_maps` computes the statistics of kept maps without the project,
+  and `limits.excluded_pixels` their mask.
+- **Results name the ROI**, the target and the unit, and say whether an ROI is outside the model
+  (`outside_model`); `rows()` and `save_csv()` give the table.
+- **One error class, `EnginirError`,** for everything engiNIR raises about an input, a file or a
+  project; its kinds are in `enginir.errors`. They are still `ValueError`, `KeyError` and so on.
+- `model.type`; `project.model()` without a name for a project with one model.
+- `Dataset`, `Model`, `Prediction` and what they return can be imported from `enginir`.
+- `enginir.io.read_value_table`.
+
+### Changed
+
+| 2.0.0rc2 | now |
+|---|---|
+| `model.check_file` | `model.check_input` |
+| `roi_prediction_statistics(p, target_assignments=, exclude_dmodx=)` | `p.statistics(exclude_dmodx=)`; `None` is now the model's own setting, `False` no exclusion |
+| `unusual_rois(p)` | `RoiStatistics.outside_model` |
+| `row.roi_id` of a layout's cell | `row.name` |
+| `RoiPrediction.model_name`, `limit_args`, `dcrit_095` ... | `RoiPrediction.limits` |
+| `Prediction.limit_args` | `Prediction.limits` |
+| `show_maps(unit=, dcrit=, t2crit=, limit_args=)` | `show_maps(limits=)` |
+| `PredictionCancelledError`, `FitCancelledError`, `BandProposalCancelledError` | `enginir.errors.CancelledError` |
+| `InputContractCompatibilityError`, `EnginirIOError` | `IncompatibleInputError`, `DataFileError` in `enginir.errors` |
+| writers and loaders of project objects in `enginir.io` | `enginir.io.project_store` |
+| `save_dataset_ref`, `relocate_dataset_ref`, `build_dataset_ref_from_spectral_data` | `save_dataset_record`, `relocate_dataset`, `make_dataset_record` |
+| `Project.save_roi_role`, `save_roi_sample`, `save_assignment`, `remove_assignment` | `save_roi_roles`, `save_roi_samples`, `save_assignments` (`remove=`) |
+| `project.remove_roi(id)`, `remove_dataset(id)` | take the ROI or its name, the dataset or its path |
+| `model.explain_rois` | `model.explain_roi` |
+| `progress_callback=`, `cancel_callback=` | `progress=`, `cancel=` |
+
+- `model.limits` is read once per session, so the statistics of many scans read the project once.
+
+### Fixed
+
+- **Some errors were logged in the name of the calling program:** printed although engiNIR's log
+  was off, and missing in its log file when it was on.
+- `prediction.contributions` failed for a scan that is not registered in the project.
+- Opening a missing project printed a traceback besides the error.
+- A type checker took every name of `enginir` for known, also a misspelt one.
+- An example in the guide imported a name that did not exist.
+
+## 2.0.0rc2 (2026-12-23)
+
+The first published release candidate of 2.0.0, for testing (rc1 was tagged, but not published).
+**Use it only with copies of your projects:** the file format can still change before 2.0.0, and a
+project made with a release candidate may not open in it.
+
+Records and routine work: every project has an audit trail, targets can be classes, PCA, O-PLS
+and PLS-DA are project models, three tests show whether a model is more than chance, and a method
+file runs a finished model on new scans from the command line. The new file format `enginir-2.0`
+is made to last: every engiNIR 2 will read the projects of every earlier engiNIR 2.
+
+**Please check**
+
+- **Projects of engiNIR 1 are converted into a copy** when you open them in the viewer, or by
+  `enginir-migrate OLD NEW`. The original is not changed. engiNIR 1 cannot open the copy, so
+  update every computer that uses the project. The models predict as before.
+- **Files in wavenumbers stay in cm⁻¹.** engiNIR 1 converted them to nm. Plots, exports and the
+  band ranges of a model are then in cm⁻¹. Converted projects keep their nm.
+- **Scripts need the new names** below: the project file and Python now use the names of the
+  viewer.
+- **The viewer asks for a reason** when you change or remove a target value that a model was
+  fitted with, exclude an ROI, remove an ROI that a model used, or retire a model. Scripts run as
+  before; `reason=` or `with project.because(...)` gives theirs, and without one the log warns.
+- **NIPALS and the full SVD are gone.** Models fitted with them predict as before; a refit uses
+  the kernel engine and compares the metrics. `algorithm="nipals"` and `"svd"` are refused. A PCR
+  has only as many components as the spectra support.
+
+### Added
+
+- **Audit trail** (Project > Audit Trail..., `Project.audit_trail`): who, when, what, old and new
+  value and reason, linked so that a changed or removed entry is found
+  (`verify_audit_trail`), with an export.
+- **Excluded ROIs** (ROI > Exclude ROI..., "Set" in the ROI table): kept with the reason, but in no
+  fit, prediction or RMSEP.
+- **Targets with classes** (`add_target(classes=)`), chosen from a list in the ROI table.
+- **PCA** without target values, with scores, T² and DModX per ROI and as maps.
+- **PLS-DA** for classes: confusion table, sensitivity and specificity per ROI from
+  cross-validation, a class map, the class of each tablet. Outside the model there is no class.
+- **O-PLS:** the PLS with one predictive component and the rest apart, with SIMCA's three VIP
+  values.
+- **Evidence** page: permutation test, CV-ANOVA, and jack-knife intervals of coefficients and VIP.
+  They count samples, not pixels.
+- **Model Report...** (`Model.report`): one HTML file with verdict, data, settings, validation,
+  plots, versions and ids; it prints to PDF.
+- **Methods:** `enginir validate method.toml` tests a model against limits on independent samples,
+  `enginir run method.toml scan.eiff` predicts a scan and writes a result file
+  (`enginir.Method`).
+- The camera of a dataset (`Dataset.set_camera`).
+- **Damage to a project file is found:** spectra, models, target values, names and positions have
+  checksums. Reading a damaged one gives an error that names it, instead of a wrong number.
+- **A changed data file is named** (Checks): the project keeps the size and time of each
+  dataset's file and of its reference files.
+- `enginir.io.SpectralAxis`, a spectral axis with its unit, and `bands_unit` in a recipe.
+- **The example project** has a class target, an excluded tablet, and a PCA, a PLS-DA and an
+  O-PLS beside its PLS. It is created again when you open it.
+- Guide pages "Methods for routine work" and "Coming from SIMCA".
+
+### Changed
+
+- **New names,** in the file and in Python:
+
+  | engiNIR 1 | engiNIR 2 |
+  |---|---|
+  | `sample_sets`, `sample_set_id`, `SampleSet` | `calibration_sets`, `calibration_set_id`, `CalibrationSet` |
+  | `signal_domains`, `signal_domain_id`, `SignalDomainContract` | `input_contracts`, `input_contract_id`, `InputContract` |
+  | `model_runs`, `model_run_id`, `ModelRun` | `models`, `model_id`, `ModelRecord` |
+  | ROI `job`, `add_roi(job=)`, `set_job` | `role`, `add_roi(role=)`, `set_role` |
+  | `transform_spectra_to_signal_domain`, `resolve_sample_set`, `resolve_signal_domain` | `transform_spectra_to_input_contract`, `resolve_calibration_set`, `resolve_input_contract` |
+  | `fit_model_run`, `predict_with_model_run` | `fit_model`, `predict_with_model` |
+  | `spectral_axis_in_nm`, `wavelength_mismatch` | `enginir.io.project_axis`, `SpectralAxis.mismatch` |
+
+  Other names change in the same way.
+- **Project files are smaller:** an ROI keeps one dark and one white spectrum per sensor row, not
+  per pixel, and small arrays take less space. Other programs need HDF5 1.10 (2016) or later to
+  open a project.
+- The source of a reference (`ReferenceCorrection.dark_ref_source`) is a `FileLink` with path,
+  frames, size and time, not a text; `str()` gives the text.
+- An audit entry names the computer too.
+
+### Fixed
+
+- **The frames of a round white standard** are named also when the standard has scratches or dust.
+  The check said "no frame is even in every row" for a used one.
+
+### Removed
+
+- The algorithms `nipals` (PLS) and `svd` (PCR).
+
 ## 1.10.2 (2026-12-23)
 
 Tables from the laboratory, and answers to "why": rows become ROIs, target values come

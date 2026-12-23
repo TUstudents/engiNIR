@@ -151,7 +151,7 @@ def test_values_are_matched_shown_and_written_only_where_they_are_certain(tmp_pa
     assert found.contradicting == ("r0",) and [c.new for c in found.changes] == [7.0]
     lab.write_text("Sample,API\nS,8\n", encoding="utf-8")
     for roi_id in ids[2:]:
-        project.save_roi_sample(roi_id, "S")
+        project.save_roi_samples([(roi_id, "S")])
     assert {c.roi_id for c in project.import_values(lab, by="sample").changes} == set(ids[2:])
 
 

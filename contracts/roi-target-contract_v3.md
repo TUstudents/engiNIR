@@ -3,7 +3,7 @@
 ## Status
 
 - Version: `v3`
-- Status: active contract for engiNIR 1.7; the file format `enginir-1.7` is the
+- Status: active contract for engiNIR 2.0; the file format `enginir-2.0` is the
   only format engiNIR reads and writes (project-schema contract, Compatibility policy)
 - Scope: persisted calibration ROIs, target definitions, target assignments, ROI provenance, modeling selection semantics
 
@@ -62,7 +62,7 @@ The model never points to a raw anonymous `y_value`.
 It points to:
 
 - a selected `TargetDefinition`
-- a `SampleSet` built from ROIs
+- a `CalibrationSet` built from ROIs
 
 ## Domain objects
 
@@ -82,12 +82,16 @@ Required fields:
 - `created_at`
 - `reference_correction_id`
 - `provenance`
-- `job`: `calibration` or `prediction` (`terminology_v3.md`, Calibration
-  and Prediction). A `prediction` ROI marks a sample to be predicted (e.g. a
+- `role`: `calibration`, `prediction` or `excluded` (`terminology_v3.md`, Calibration,
+  Prediction, Excluded). A `prediction` ROI marks a sample to be predicted (e.g. a
   tablet of a production tray): it never enters a calibration set, whatever
   target values it has; a value it has serves only the residual and RMSEP (per ROI) of
-  a prediction (`prediction-runtime-contract_v3.md`, Prediction ROIs). Any
-  other stored value, and a missing `job`, is refused on read with a logged
+  a prediction (`prediction-runtime-contract_v3.md`, Prediction ROIs). An
+  `excluded` ROI (engiNIR 2.0) is kept with its spectra and values but used for
+  nothing: it enters no new calibration set, is not predicted with the prediction
+  ROIs and counts in no RMSEP. It is how an ROI is taken out of the work with a
+  record of why; removing it would make the models fitted with it unrepeatable. Any
+  other stored value, and a missing `role`, is refused on read with a logged
   error
 
 Optional fields:
@@ -95,6 +99,8 @@ Optional fields:
 - `sample`: label of the physical sample the ROI was taken from (e.g. the
   blend or tablet); an empty string when the ROI is its own sample (no
   label)
+- `excluded_reason`: why the ROI is excluded; stored with `role` `excluded` only,
+  empty when a script gave none
 
 Required invariants:
 
@@ -103,7 +109,7 @@ Required invariants:
 - every ROI references exactly one applied reference correction context
 - `n_pixels` must match the stored spectra shape
 - `len(wavelengths)` must match the spectra band dimension
-- if the reference correction context uses full-sensor dark/white reference arrays, the ROI must persist ROI-local dark/white reference snapshots with the same `(n_pixels, n_bands)` shape and flattened pixel order as the raw ROI spectra
+- if the reference correction context uses full-sensor dark/white reference arrays, the ROI must persist its own dark and white references: one averaged spectrum per sensor row of the ROI, `(rows, n_bands)`, in the order of the rows. Pixel `i` of the raw spectra, stored frame by frame, belongs to row `i mod rows` (decided 2026-12-23, engiNIR 2.0; one per pixel before)
 - ROI identity is stable inside the project and must not depend only on its display name
 
 v3 rule:
@@ -113,22 +119,24 @@ v3 rule:
 - `sample` is a mutable label like `name`: setting, changing or removing it
   never changes the ROI's identity, spectra or other fields. It only says
   which ROIs belong to one physical sample, for fold groups
-  (`sample-set-model-run-contract_v3.md` §4.1). Every writer removes
+  (`calibration-set-model-contract_v3.md` §4.1). Every writer removes
   surrounding spaces and stores an empty result as no label; labels are
   then compared as exact Unicode strings (case and inner spaces matter, no
   further normalization). Because labels that differ only in case would
   split one physical sample into two groups, a fit warns when two labels of
   its calibration set are equal after case folding. A stored model keeps the
   fold groups it used, so later label edits do not change how it refits.
-  Only `save_roi_sample` sets, changes or removes the label; re-saving an
+  Only `save_roi_samples` sets, changes or removes the label; re-saving an
   ROI never changes it
-- `job` is set when the ROI is created (the ROI and ROI grid dialogs,
-  `Dataset.add_roi(..., job=...)`); afterwards it is mutable like `sample`:
-  only `save_roi_job` changes it, in place;
+- `role` is set when the ROI is created (the ROI and ROI grid dialogs,
+  `Dataset.add_roi(..., role=...)`); afterwards it is mutable like `sample`:
+  only `save_roi_roles` changes it, in place;
   it never changes the ROI's identity, spectra or other fields. Switching an
   ROI to `prediction` leaves stored calibration sets and models that contain
   it unchanged (they refit as they were fitted); new calibration sets leave it
-  out
+  out. The same holds for `excluded`, for which the viewer asks a reason
+  (`project-schema-contract_v3.md` §8); giving the ROI another role again removes
+  the reason from the ROI, and the audit trail keeps it
 - a `calibration` ROI has data in every pixel. One with pixels without data (a
   value that is not finite, or the file's `data ignore value` in every band) is
   refused, with its name and the number of such pixels, when it is stored, in a
@@ -137,7 +145,7 @@ v3 rule:
   (`prediction-runtime-contract_v3.md`). The switch reads the ROI's pixels only
   when its file can have them: corrected data, or a file with an ignore value
   (decided 2026-12-22, engiNIR 1.9.7)
-- raw ROI spectra remain the scientific truth; ROI-local reference snapshots preserve the sensor-row reference correction context needed to transform those raw spectra reproducibly
+- raw ROI spectra remain the scientific truth; the ROI's own references preserve the sensor-row reference correction context needed to transform those raw spectra reproducibly
 - ROI spectra persist in their source dtype: uint16 for Raw counts (DN) sources,
   float32 for already corrected floating sources; float spectra must never be
   truncated to integers, and already corrected ROIs carry no dark/white reference
@@ -193,7 +201,11 @@ Required fields:
 
 Allowed `value_type` values in v3:
 
-- `float`
+- `float`: the values are numbers with the target's unit
+- `class` (engiNIR 2.0): the values are names from the target's list `classes`, e.g.
+  suppliers. A stored value is the position of the class in the list, from 0; the
+  list only grows at its end (`Project.add_class`), so a stored value never changes
+  its meaning. A class target has no unit; class names are not empty and differ
 
 Allowed `missing_value_policy` values in v3:
 
@@ -221,11 +233,10 @@ Required invariants:
 
 v3 scope:
 
-- numeric scalar regression targets only
+- one number or one class per ROI
 
 Out of scope for v3:
 
-- categorical class labels
 - vector-valued targets
 - hierarchical target schemas
 
@@ -243,7 +254,10 @@ Required fields:
 Required invariants:
 
 - each `(roi_id, target_id)` pair has at most one active assignment in v3
-- `value` must conform to the `TargetDefinition.value_type`
+- `value` must conform to the `TargetDefinition.value_type`; for a class target it is
+  a position in `classes`, and a script and the viewer give and show the name
+- a value a stored model was fitted with is changed or removed only with a reason
+  (`project-schema-contract_v3.md` §8)
 - missing assignment is different from assigned null semantics
 
 v3 interpretation:
@@ -357,6 +371,7 @@ Examples:
 
 - `name = "moisture"`, `unit = "% w/w"`, `value_type = "float"`
 - `name = "protein"`, `unit = "% w/w"`, `value_type = "float"`
+- `name = "supplier"`, `value_type = "class"`, `classes = ["A", "B", "C"]`
 
 ## 3. Assign targets to ROI
 
@@ -379,7 +394,7 @@ When a model is created:
 
 1. choose one `TargetDefinition`
 2. choose included ROIs
-3. filter to ROIs that have an assignment for that target and whose `job`
+3. filter to ROIs that have an assignment for that target and whose `role`
    is `calibration`
 4. build `X` from pixel-level raw ROI spectra
 5. build `Y` by repeating the selected ROI-level target assignment across those ROI pixels
@@ -387,7 +402,8 @@ When a model is created:
 
 v3 rule:
 
-- one model uses one selected target definition
+- one model uses one selected target definition; a PCA uses none and takes every
+  calibration ROI (`calibration-set-model-contract_v3.md` §8)
 - multi-target projects are allowed
 - multi-target model fitting is out of scope for v3
 - pixel-level spectral diversity is preserved in `X`
@@ -400,8 +416,12 @@ editor holds the stored value with every digit, so leaving it unchanged changes
 nothing (decided 2026-12-22, engiNIR 1.9.7):
 
 - one row per ROI, showing its dataset, name and pixel count
-- a "Set" column, Calibration or Prediction chosen from a drop-down, switched in
-  place (`save_roi_job`)
+- a "Set" column, Calibration, Prediction or Excluded, chosen from a drop-down and
+  switched in place (`save_roi_roles`)
+- the cell of a class target is a drop-down of its classes; a pasted or typed name must
+  be one of them
+- a change that needs a reason asks for it once per edit or paste; without a reason
+  nothing is written
 - a "Sample" column with the ROI's sample label; typing a label sets it
   when the cell is left, clearing the cell removes it, and pasting a column
   fills consecutive rows (labels are text, so any text is accepted;
@@ -457,7 +477,7 @@ v3 supports:
 - project-owned persisted ROIs
 - explicit target definitions
 - one or more target assignments per ROI
-- numeric scalar regression targets
+- numbers and classes as target values
 - one selected target per model
 - pixel-level spectra as the data points of the fit
 - ROI-level target semantics
@@ -467,7 +487,6 @@ v3 rejects:
 
 - implicit anonymous `y_value` as the core project contract
 - modeling multiple targets simultaneously in one model
-- category labels as first-class target values
 - mixed incompatible wavelength axes inside one model
 
 ## Persistence requirements
@@ -495,6 +514,7 @@ v3 persistence decision:
 - `reference_correction_id`
 - provenance
 - `sample`, when set
+- `excluded_reason`, when excluded
 - raw spectra storage
 - ROI-local dark/white reference storage when the active reference correction has embedded full-sensor references
 
@@ -513,6 +533,7 @@ Required creation-time invariants for newly created ROIs:
 - `value_type`
 - `missing_value_policy`
 - `created_at`
+- `classes`, for a class target
 
 ## Required persisted target-assignment information
 
@@ -528,7 +549,7 @@ v3 requires project-internal groups shaped like:
 ```text
 /rois/{roi_id}/
   /reference_spectra/
-    dark
+    dark      (rows, n_bands)
     white
 /targets/{target_id}/
 /target_assignments/{target_id}/{roi_id}
@@ -565,12 +586,10 @@ The UI must not imply:
 
 These are intentionally deferred:
 
-- classification labels as a target type
 - multi-output models
 - target inheritance or grouping
 - assay-version tracking
 - multiple active assignments for the same `(roi_id, target_id)` pair
-- full target history/audit beyond latest assignment timestamp
 
 ## Open questions after this decision
 
@@ -607,7 +626,7 @@ Decision:
 - v3 modeling uses pixel-level spectra with ROI-level target semantics
 - v3 validation groups pixels by `roi_id`; folds may join the ROIs
   of one physical sample (ROI `sample` label) or of one target value
-  (`sample-set-model-run-contract_v3.md` §4.1), never split an ROI
+  (`calibration-set-model-contract_v3.md` §4.1), never split an ROI
 
 Out of scope for v3:
 
@@ -633,3 +652,5 @@ This contract is implemented correctly when:
 - the sample label can be set, changed and removed in the ROI table and by
   script without changing the ROI's identity, spectra or other fields
 - an ROI grid is written completely or not at all
+- an excluded ROI enters no new calibration set, prediction or RMSEP
+- a class target stores positions, shows names and never loses or moves a class

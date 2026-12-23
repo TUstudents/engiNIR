@@ -8,28 +8,20 @@ Human-facing product name: `engiNIR`
 Technical identifiers that stay unchanged:
 
 - Python package: `enginir`
-- CLI: `enginir-viewer`
+- CLI: `enginir-viewer`, `enginir`, `enginir-migrate`
 - source tree: `src/enginir/`
 
-## Published documentation surface
+## What is where
 
-The main published docs are organized into:
-
-- `index.rst`
-  the documentation landing page
-- `user_guide/`
-  installation, workflows, viewer use, modeling, validation, and I/O
-- `api/`
-  curated API reference for the public package surface
-- top-level references such as:
-  - `eiff_format.md`
-  - `spc_format.md`
-  - `hdf5_format.md`
-  - `workspace_domain_model.md`
-  - `viewer_architecture.md`
-
-`examples/` holds scripts included in the guide; `tests/test_docs_examples.py`
-runs them.
+- `index.rst`: the start page, with the ways into the documentation
+- `user_guide/`: installation, workflows, the viewer, models, validation, methods, file formats
+  to read, and engiNIR in other programs
+- `api/`: the API reference; every exported function has its own entry
+- `glossary.rst`: the terms, as fixed by `contracts/terminology_v3.md`
+- `hdf5_format.md`, `eiff_format.md`, `spc_format.md`: file formats
+- `workspace_domain_model.md`, `viewer_architecture.md`: for developers
+- `examples/`: scripts that the guides show. `tests/test_docs_examples.py` runs them and checks
+  that every import in the documentation exists.
 
 ## Build
 
@@ -38,12 +30,11 @@ uv sync --extra docs
 uv run python -m sphinx -W -E -b html docs docs/_build/html
 ```
 
-## Documentation goal
+Warnings are errors, also a reference to an engiNIR name that is not documented.
 
-The docs should present engiNIR as a durable HSI chemometric workbench:
+## Writing
 
-- clear to install
-- clear to start using
-- clear on current workflow strengths
-- honest about current product scope
-- precise enough for API and file-format reference use
+- Say what the reader can do and what comes out, then how it works.
+- Use the terms of the glossary.
+- Describe the current version; what changed belongs in `CHANGELOG.md`.
+- No notebooks, internal addresses or local paths.

@@ -3,7 +3,7 @@
 Stores the maximized plot of each workspace (Plot panel policy,
 ``viewer-workspace-ui-contract_v3.md``) in ``plot_layout.json`` next to the
 recent-files list. Floating docks and the active page are not stored: a dock
-maximize is transient, and a new model run always opens the `Fit` page.
+maximize is transient, and a new model always opens the `Fit` page.
 """
 
 from __future__ import annotations

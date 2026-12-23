@@ -3,7 +3,7 @@ Viewer
 
 ``enginir-viewer`` is a desktop application for hyperspectral images, built
 on PyQt6 and pyqtgraph. It runs the whole workflow interactively in three
-workspaces and stores every step in a project file through
+workspaces, Explore, Model and Predict, and stores every step in a project file through
 :class:`enginir.Project`, so a project edited in the viewer and one written
 from Python follow the same rules. :doc:`/viewer_architecture` describes
 how it is built, for developers.
@@ -132,9 +132,12 @@ their places. **View > Reset Layout** restores the default.
    :width: 80%
 
 **The example project** (first button of the welcome screen, or **File > Open
-Example Project**) has five synthetic tablet scans with a fitted model:
-each calibration scan holds tablets with different numbers of layers, and
-each tablet is its own sample. It opens with one open check, in the Predict
+Example Project**) has five synthetic tablet scans with fitted models:
+each calibration scan holds tablets with different numbers of layers and a binder
+from one of two suppliers, and each tablet is its own sample. A PLS and an
+O-PLS predict the layers, a PLS-DA tells the suppliers apart, and a PCA
+shows the spectra without either. One tablet is cracked and excluded with that
+reason; **Project > Audit Trail...** shows it. The project opens with one open check, in the Predict
 step: the prediction tablet P_T4 lies outside the model (**Go to ROI**
 shows it). A prediction ROI that the newest model cannot predict at all (its
 dataset has another source format or a reference correction the model cannot
@@ -162,8 +165,20 @@ reference corrections; the file on disk is not touched and can be added
 again, e.g. with another binning. A dataset that ROIs, a calibration set or
 a stored prediction refer to is not removed; the message names them.
 
+**Project > Audit Trail...** lists every change of the project: when, by which account on which computer, what it
+was before and after, and why. The filter finds an ROI, a user or a word of a reason;
+**Export...** writes the list to Excel or CSV. engiNIR asks for a reason when you change or remove a
+target value that a model was fitted with, exclude an ROI, remove an ROI that a model used, or
+retire a model. The line above the list says whether the trail holds together
+(:doc:`regulatory`).
+
+**ROI > Exclude ROI...** takes the selected ROI out of the work, for example one that stands
+apart in a score plot because the tablet is broken. The ROI and its values stay in the project,
+the next fit leaves it out, and it counts in no RMSEP. In the ROI table, **Set** does the same
+and undoes it.
+
 **Model > Rename Model...** renames a model. **Model > Retire Model...**
-keeps a model as a record that predicts no more, with an optional reason: it
+keeps a model as a record that predicts no more, with the reason: it
 moves to **Retired models** in the Project tree (Properties shows the date,
 the reason and what was kept), leaves the Models panel and Predict's
 choices, and loses its per-pixel diagnostics, most of its size. It cannot be
@@ -207,8 +222,7 @@ cursor:
   preprocessing;
 - **Band area:** the area of the signal between two wavelengths above the straight line
   that joins them, without preprocessing, for example around an absorption band
-  of a coating.
-
+  of a coating;
 - **Similarity to ROI:** how much the shape of a pixel's spectrum is like the mean spectrum
   of an ROI, from -1 to 1. The ROI may lie in another dataset with the same wavelengths,
   for example a scan of the pure substance;
@@ -273,7 +287,7 @@ To record calibration data:
 1. Create or open a project (**File > New Project...** or **Open Project...**). A new project
    gets the ``.h5`` extension even when you type the name without it.
 2. Define the target to model with **New Target...** (a name and a unit, e.g.
-   ``API`` in ``% w/w``), or choose an existing one with **Targets...**.
+   ``API`` in ``% w/w``; or **Classes** with their names, e.g. suppliers), or choose an existing one with **Targets...**.
 3. Click **Add ROI** and drag a rectangle on the Spatial Image.
 4. Name the ROI and, optionally, enter its target value.
 
@@ -426,11 +440,16 @@ Model shows the selected model and its diagnostics:
   bars colored by the target value: ROIs whose spectra the model does
   not describe (a different substrate, saturation, drift along a scan) stand
   out there. Click a bar to select the ROI.
+- the **Evidence** page: whether the model is more than chance. **Test** starts a permutation
+  test, CV-ANOVA and the 95 % intervals of the coefficients and VIP (:doc:`validation`)
 - the **Contributions** page: which bands make an ROI different in a score, T²,
   DModX or its predicted value, compared with the calibration average or
   another ROI (:doc:`model_plots`)
 - the **Compare** page: two to five models of one target side by side. Select them
   in the **Models** panel and press **Compare**
+- for a **PCA** and a **PLS-DA** the pages show what these models have instead: the R²X of the
+  components, the scores and the distances per ROI; or the classes in cross-validation, with
+  sensitivity and specificity (:doc:`model_plots`)
 - click a point to select its ROI
 - click a point of the RMSECV or Q² curve on the Components page to put that number of
   components into the Fit settings; **Fit Model** then fits with it
@@ -441,6 +460,9 @@ or ``Esc`` restores it. The ⋯ menu saves the plot as PNG or SVG (300 dpi,
 light background) or copies it to the clipboard. **Export CSV** writes the
 plotted values. The CSV starts with ``#`` lines that record the project,
 model, calibration set, recipe, components and cross-validation it came from.
+
+**Model > Model Report...** writes a report of the shown model as one HTML file and opens it in
+the browser, which prints it to PDF (:doc:`method`).
 
 **File > Export Plots...** saves every plot of the current workspace (PNG and
 CSV, named by plot) into one folder. That includes Model pages you have not
@@ -464,8 +486,9 @@ or opening it on either tab is kept for that tab.
 - One row per ROI (dataset, name, pixel count, **Set**, sample) and one
   column per target. A project without a target has no value column yet; the
   table says so, and its **New Target...** adds one (a name and a unit, e.g.
-  ``API`` in ``% w/w``). **Set** is Calibration or Prediction; a prediction ROI
-  is a tablet to predict and is never used to fit a model. The dataset
+  ``API`` in ``% w/w``). **Set** is Calibration, Prediction or Excluded; a prediction ROI
+  is a tablet to predict and is never used to fit a model, an excluded one is used for
+  nothing, and its tooltip shows the reason. The dataset
   column shows the data file's name without its folder (the ROI name tells
   the sample); its tooltip shows the folder. Rows stay grouped by data file,
   also when several files share one name.
@@ -477,6 +500,8 @@ or opening it on either tab is kept for that tab.
 - It opens on the ROIs of the page and the target selected in Model: the
   shown dataset on the Dataset tab, the datasets chosen on the Project
   ROIs tab, all datasets in Model and Predict. The filters choose a dataset, or only ROIs that still lack a value.
+- A target with classes offers them in a drop-down in each cell; pasted names must be among
+  them.
 - Type a value and press **Enter**: it is stored at once and the next row
   is edited. A decimal comma is accepted.
 - Clear a cell to remove a value; the ROI is then left out of models for
@@ -500,7 +525,8 @@ six parts that fold to their headers (a folded part says what it holds, for
 example "all bands"): **Data** (the target, the signal unit and how many
 ROIs the model uses), **Preprocessing** (it follows changes of the Explore
 preview, but what the settings show is what the model is fitted with),
-**Bands**, **Model** (PLS or PCR and the number of components),
+**Bands**, **Model** (PLS, PCR or O-PLS for numbers, PLS-DA for classes, PCA without a
+target, and the number of components; :doc:`models`),
 **Validation** (the folds and which ROIs are held out together under
 **Hold out**: each ROI, ROIs with the same **Sample** label, or ROIs with
 the same target value) and **Fitting**. **Fit Model** (F5) stays in view
@@ -526,8 +552,7 @@ smallest ROI, with a seed so the draw repeats), the scaling of X and Y, and
 leaving out outlying pixels by DModX (level, one or two rounds, at most a
 share of every ROI, unweighted or weighted as in SIMCA). **Properties**
 in the Project dock shows these settings for a stored model, with its
-algorithm (kernel PLS or NIPALS, PCA from XᵀX or by full SVD; **Load Model Settings**
-keeps it), the excluded pixels per ROI and the flagged ROIs. The line under the target says how many ROIs the model uses, or why a fit
+algorithm, the excluded pixels per ROI and the flagged ROIs. The line under the target says how many ROIs the model uses, or why a fit
 cannot run yet (its tooltip counts the ROIs with a value per dataset). The model uses all ROIs with a
 value, from all datasets. Fitting again with the same target, ROIs and
 preprocessing reuses the stored calibration set; the calibration set and preprocessing
@@ -547,8 +572,8 @@ Predict works on project data only: the tablets to predict are ROIs marked
 choose its reference correction there, as for a calibration tray (the references of this
 session, or the detector levels). Draw the tablets with **Add ROI** or **Add
 ROI grid** and tick **Prediction only**; the choice is remembered for the
-dataset. The **Set** column of the ROI table (Calibration or Prediction, chosen from a
-drop-down) switches an ROI later.
+dataset. The **Set** column of the ROI table (Calibration, Prediction or Excluded, chosen
+from a drop-down) switches an ROI later.
 Prediction ROIs never enter a model fit, even with a value: a value they
 have only gives the residual and the RMSEP (per ROI) of the prediction, an independent
 test. They are dashed in the mosaic and in the ROI spectra.
@@ -567,6 +592,12 @@ DCrit and residual (read-only, not stored); click a header to sort the
 tablets, for example by predicted value. Its CSV is the per-ROI table: ROI, dataset, model, pixels, excluded pixels, mean, median,
 SD, 5 % and 95 %, mean DModXPS and T²PS, shares above the limits, target value and
 residual, with RMSEP (per ROI) and bias per model.
+
+With a **PLS-DA** model the plot shows the share of each ROI's pixels per class, with the class of
+the ROI above the bar; "none" means that most of its pixels lie outside the model. The map opens
+on the layer **Class**, in the same colors, and leaves pixels outside the model empty. The
+distribution counts the pixels per class. A **PCA** map shows the scores; choose the component in
+the map's header.
 
 **Exclude pixels above the DModXPS limit** (with its level) leaves glare,
 exposed substrate and direct reflections out of every ROI statistic; the
@@ -641,6 +672,10 @@ memory and reports its phase.
 Projects
 --------
 
+A project of engiNIR 1 is converted when you open it: engiNIR asks, writes a copy named
+"... (enginir-2.0)" next to it and opens that. The original stays as it is, and its models predict
+the same in the copy (:doc:`io`).
+
 A project collects ROIs from any number of datasets. **Project > Add Dataset...** adds a file to the
 project in the same window. Its **Name** field gives the dataset a short name
 ("Layer 7"), shown instead of the file name and used by ``{name}`` in ROI grid
@@ -664,8 +699,7 @@ later). The dialog asks how the file is corrected:
   white, editable: for a camera that has already corrected its counts with
   its own dark and white reference (EVK cameras do). The levels stored in
   the file, else those of **Edit > Preferences** (128 and 3100 by default,
-  the EVK Helios white balance; 3500 before engiNIR 1.7.3). This is the
-  preselected choice;
+  the EVK Helios white balance). This is the preselected choice;
 - **Raw counts**, without references or levels (only raw counts (DN) can be
   shown and modeled).
 
@@ -827,7 +861,7 @@ white references recorded once. From an empty project to a model:
    Defaults** (rows, columns, ROI size, spacing). **Add ROI Grid** then
    shows the grid on the tray; correct the origin if the tray sits elsewhere,
    click empty positions, and **OK**. Every cell becomes an ROI named after the file and its position,
-   e.g. ``tray01-B04``, with its raw pixels and reference pixels.
+   e.g. ``tray01-B04``, with its raw pixels and the references of its rows.
 4. **Add the next trays.** Repeat **Add Dataset...** and choose **Same
    references as** the first tray for the rest of the session, then draw their
    grids. The dataset list in the image header switches between the trays;
@@ -845,7 +879,7 @@ white references recorded once. From an empty project to a model:
    or a misplaced cell shows up here; double-click its tile to see it on its
    tray.
 7. **Fit.** In the Model step the **Fit settings** say how many ROIs have a
-   value. Choose the signal unit, preprocessing, PLS or PCR, the number of
+   value. Choose the signal unit, preprocessing, the model type, the number of
    components and the validation, then **Fit Model** (F5). The fit uses every ROI with a value from all
    trays; cross-validation keeps the pixels of one sample together.
 8. **Come back later.** Opening the project shows the Project ROIs tab at
@@ -907,17 +941,16 @@ predictions as the viewer does, with the viewer's own widgets and look:
 
    maps = PredictionMapWidget()              # Prediction, DModXPS and T²PS, as in Predict
    maps.show_maps(prediction.map, dmodx=prediction.dmodx_map, t2=prediction.t2_map,
-                  unit="%", dcrit=prediction.diagnostics["dcrit_095"],
-                  t2crit=prediction.diagnostics["t2_crit_095"], color_range=(80, 120),
+                  limits=prediction.limits,                # unit, DCrit, T²Crit, levels
+                  color_range=(80, 120),
                   excluded=prediction.excluded_pixels(),   # grayed, as in Predict
-                  regions=layout,                          # the rest faded
-                  limit_args=prediction.limit_args)        # levels on the DModXPS bar
+                  regions=layout)                          # the rest faded
 
 ``excluded`` grays the pixels the statistics leave out on the Prediction
 layer; ``regions`` fades everything outside the layout's cells and computes
 the stats line, the counts and the diagnostics scales inside them.
-``limit_args`` (the model's *N*, *K*, *A*) adds a level scale to the DModXPS
-color bar, as in Predict: 50, 90, 95 and 99 % at their DCrit, so a DModXPS
+``limits`` (:class:`~enginir.prediction.ModelLimits`) also gives the DModXPS color bar a
+level scale, as in Predict: 50, 90, 95 and 99 % at their DCrit, so a DModXPS
 reads in the terms of the exclusion level
 (:func:`~enginir.validation.dmodx_level` gives the level of any value).
 ``show_maps`` takes plain arrays, so maps read back from the application's

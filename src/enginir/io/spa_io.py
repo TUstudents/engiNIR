@@ -36,7 +36,8 @@ import numpy as np
 from enginir._checks import log_and_raise
 from enginir._logging import get_logger
 
-from ._common import EnginirIOError, base_meta, require_file
+from ..errors import DataFileError
+from ._common import base_meta, require_file
 from ._types import SpectralData
 
 logger = get_logger(__name__)
@@ -61,7 +62,7 @@ _Y_UNITS = {
 _EPOCH = datetime(1899, 12, 31, tzinfo=timezone.utc)
 
 
-class SPAError(EnginirIOError):
+class SPAError(DataFileError):
     """Raised for invalid or unreadable SPA files."""
 
 

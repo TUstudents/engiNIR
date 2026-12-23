@@ -2,8 +2,9 @@ enginir.project
 ===============
 
 The typed objects of a project and their validators: datasets, their
-reference corrections, ROIs, targets and values, input contracts, calibration sets, models and prediction runs. :class:`enginir.Project` creates and stores them;
-use this package directly for advanced work on project files.
+reference corrections, ROIs, targets and values, input contracts, calibration sets,
+models and prediction runs. :class:`enginir.Project` creates and stores them, and its
+methods return them. Build them yourself only for advanced work on project files.
 
 .. automodule:: enginir.project
    :no-members:
@@ -28,9 +29,8 @@ hydrate_project_store
 
 .. autofunction:: enginir.project.hydrate_project_store
 
-``hydrate_project_store()`` converts the metadata-first dictionary returned by
-``load_project_store()`` into current typed objects and validates all id-based
-relationships without importing Qt.
+``hydrate_project_store()`` turns the dictionary of ``load_project_store()`` into typed
+objects and checks every reference between them.
 
 DatasetRecord
 -------------
@@ -50,6 +50,12 @@ ReferenceCorrection
 ``ReferenceCorrection`` checks on construction that it describes one executable
 reference correction. For ``dark_white_reference`` this means exactly one of:
 embedded dark/white arrays or scalar black/white levels.
+
+FileLink
+--------
+
+.. autoclass:: enginir.project.FileLink
+   :members: frames
 
 TrainingROI
 -----------
@@ -73,27 +79,27 @@ TargetAssignment
 .. autoclass:: enginir.project.TargetAssignment
    :members:
 
-SignalDomainContract
---------------------
+InputContract
+-------------
 
-.. autoclass:: enginir.project.SignalDomainContract
+.. autoclass:: enginir.project.InputContract
    :members:
 
-SampleSet
----------
+CalibrationSet
+--------------
 
-.. autoclass:: enginir.project.SampleSet
+.. autoclass:: enginir.project.CalibrationSet
    :members:
 
-``SampleSet`` fixes the modeling semantics:
+``CalibrationSet`` fixes the modeling semantics:
 ``observation_unit=pixel``, ``target_level=roi``, ``grouping_unit=roi``,
 ``validation_unit=roi``, ``weighting_policy=per_pixel_unweighted``,
 ``reporting_level=roi``, and ``roi_aggregation=mean``.
 
-ModelRun
---------
+ModelRecord
+-----------
 
-.. autoclass:: enginir.project.ModelRun
+.. autoclass:: enginir.project.ModelRecord
    :members:
 
 FitSpec
@@ -102,7 +108,7 @@ FitSpec
 .. autoclass:: enginir.project.FitSpec
    :members:
 
-The stored form and its rules are in ``sample-set-model-run-contract_v3.md``
+The stored form and its rules are in ``calibration-set-model-contract_v3.md``
 §7 and :doc:`/hdf5_format` (``fit_spec/``).
 
 PredictionRun
@@ -111,28 +117,23 @@ PredictionRun
 .. autoclass:: enginir.project.PredictionRun
    :members:
 
-ProjectRelationshipError
-------------------------
-
-.. autoexception:: enginir.project.ProjectRelationshipError
-
 validate_project_relationships
 ------------------------------
 
 .. autofunction:: enginir.project.validate_project_relationships
 
 The validator checks id-based references between first-class project objects
-and logs failures before raising ``ProjectRelationshipError``.
+and raises :class:`~enginir.errors.ProjectRelationshipError`.
 
 Input contract
 --------------
 
-.. automodule:: enginir.project._signal_domain
+.. automodule:: enginir.project._input_contract
    :no-members:
 
-.. autofunction:: enginir.project.transform_spectra_to_signal_domain
+.. autofunction:: enginir.project.transform_spectra_to_input_contract
 
-.. autofunction:: enginir.project.check_signal_domain_compatibility
+.. autofunction:: enginir.project.check_input_contract_compatibility
 
 .. autofunction:: enginir.project.check_reference_correction_compatibility
 
@@ -140,5 +141,3 @@ Input contract
 
 .. autoclass:: enginir.project.ReferenceCorrectionStats
    :members:
-
-.. autoexception:: enginir.project.SignalDomainCompatibilityError

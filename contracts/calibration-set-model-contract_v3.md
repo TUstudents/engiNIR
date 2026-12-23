@@ -3,7 +3,7 @@
 ## Status
 
 - Version: `v3`
-- Status: active contract for engiNIR 1.7; the file format `enginir-1.7` is the
+- Status: active contract for engiNIR 2.0; the file format `enginir-2.0` is the
   only format engiNIR reads and writes (project-schema contract, Compatibility policy)
 - Scope: sample-building, fitting semantics, grouped validation, model identity, v3 PLS/PCR fitting behavior
 
@@ -26,11 +26,12 @@ This contract exists to prevent two common errors:
 - v3 preserves pixel-level spectra as the data points of the fit
 - v3 targets remain ROI-level
 - v3 grouping and validation are ROI-level
-- one model uses one selected target definition
+- one model uses one selected target definition; a PCA uses none
 - one model uses one preprocessing recipe
 - working spectral arrays should default to `float32` unless a concrete backend
   contract requires higher precision
-- v3 may support PLS and PCR, but both obey the same calibration-set contract
+- PLS, PCR, O-PLS, PCA and PLS-DA (the last three since engiNIR 2.0) obey the same
+  calibration-set contract
 
 ## Problem this contract solves
 
@@ -54,26 +55,27 @@ The contract must therefore separate:
 
 There are two core objects:
 
-1. `SampleSet`
+1. `CalibrationSet`
    The reproducible description of how `X`, `Y`, and grouping are built.
-2. `ModelRun`
+2. `ModelRecord`
    The reproducible description of how a model was fit and validated from one calibration set.
 
 ## Domain objects
 
-## 1. SampleSet
+## 1. CalibrationSet
 
 Represents one modeling dataset built from project objects.
 
-A new calibration set takes every ROI with a value for its target, except ROIs
-whose `job` is `prediction` (`roi-target-contract_v3.md`): those are never
+A new calibration set takes every ROI whose `role` is `calibration`
+(`roi-target-contract_v3.md`) and that has a value for its target; without a target
+(PCA) every calibration ROI. ROIs with the role `prediction` or `excluded` are never
 calibration data. A stored calibration set keeps its `roi_ids`; refitting it uses
 them as stored, and logs a warning when one of them has since been switched
-to `prediction`.
+to `prediction` or `excluded`.
 
 Required fields:
 
-- `sample_set_id`
+- `calibration_set_id`
 - `roi_ids`
 - `target_id`
 - `observation_unit`
@@ -117,7 +119,8 @@ Allowed `roi_aggregation` values in v3:
 
 Required invariants:
 
-- one calibration set references exactly one selected `target_id`
+- one calibration set references exactly one selected `target_id`, or an empty one for a
+  PCA
 - one calibration set references exactly one preprocessing recipe
 - `observation_unit = pixel` in v3
 - `target_level = roi` in v3
@@ -127,21 +130,21 @@ Required invariants:
 - `reporting_level = roi` in v3
 - `roi_aggregation = mean` in v3
 - all included ROIs must have compatible wavelength axes
-- all included ROIs must have valid assignments for the selected target
+- all included ROIs must have valid assignments for the selected target, if there is one
 - `dataset_ids` must contain the `dataset_id` of every included ROI that still
   exists in the project; service-built calibration sets record exactly the ordered
   unique dataset ids of the included ROIs at build time
 - a persisted `dataset_ids` entry without a matching live ROI may remain when
   included ROIs were later deleted (the stale calibration-set policy)
 
-## 2. ModelRun
+## 2. ModelRecord
 
 Represents one fitted and validated model.
 
 Required fields:
 
-- `model_run_id`
-- `sample_set_id`
+- `model_id`
+- `calibration_set_id`
 - `model_type`
 - `hyperparameters`
 - `cv_spec`
@@ -159,11 +162,18 @@ Allowed `model_type` values in v3:
 
 - `PLS`
 - `PCR`
+- `OPLS` (shown as O-PLS; §7)
+- `PCA` (§8)
+- `PLS-DA` (§9)
+
+`OPLS`, `PLS` and `PCR` predict a target of the type `float`, `PLS-DA` one of the type
+`class`; any other combination is refused.
 
 Required invariants:
 
 - one model references exactly one calibration set
-- one model references exactly one target definition through that calibration set
+- one model references exactly one target definition through that calibration set; a PCA
+  none
 - one model references exactly one preprocessing recipe through that calibration set
 - model metrics must be interpreted under ROI-grouped validation rules
 
@@ -436,11 +446,11 @@ Decided 2026-11-22 (engiNIR 1.7.7):
 
 - `Model.rename(name)` changes the model's name, a mutable label; an empty name
   or another model's name (active or retired) is refused, nothing written
-- `Model.retire(reason="")` keeps the model as a record that predicts no more
+- `Model.retire(reason=None)` keeps the model as a record that predicts no more
   (project-schema contract §5, the retiring exception): its per-pixel
   diagnostics are deleted, its predictive core, metrics and every object it
-  refers to stay; the reason is optional and stored with the date and the
-  engiNIR version. A retired model stays retired
+  refers to stay; the reason (`project-schema-contract_v3.md` §8)
+  is stored with the date and the engiNIR version. A retired model stays retired
 - `Project.models` lists the active models, `Project.retired_models` the
   retired ones; `Project.model(...)` finds either. A retired model is not
   checked (`Project.checks`) and has no verdict in the Models panel
@@ -512,32 +522,46 @@ Centering and scaling are learnt from the calibration pixels of each fold, like
 every other fitted step; standard deviations use N − 1.
 
 The numerical algorithm is a model setting too, stored in `hyperparameters`
-as `algorithm` (decided 2026-11-13):
+as `algorithm` (decided 2026-11-13; one algorithm per type since 2.0):
 
-- PLS: `kernel` (improved kernel PLS on the cross-product matrix XᵀX,
-  Dayal and MacGregor 1997) or `nipals` (scikit-learn's NIPALS). New fits
-  use `kernel`; a script may request `nipals`.
-- PCR: `gram` (a symmetric eigendecomposition of the centered, scaled XᵀX)
-  or `svd` (a full SVD of X). A new fit requests `auto`, which uses `gram`
-  when σ_Amax / σ₁ ≥ 10⁻⁶ (σ the singular values of the centered, scaled X
-  of the whole calibration set, *A*max the largest number of components the
-  fit computes) and `svd` otherwise, with the reason logged; the run stores
-  the algorithm it used, never `auto`.
-- A stored model without `algorithm` (models of 1.5 projects) reads
-  `nipals` (PLS) or `svd` (PCR). This is the one compatibility rule of the
-  key; `nipals` and `svd` are removed in 2.0.
-- A refit and "Load Model Settings" followed by "Fit Model" use the stored algorithm, so a refit reproduces
-  the model exactly.
+- PLS, O-PLS and PLS-DA: `kernel` (improved kernel PLS on the cross-product matrix XᵀX,
+  Dayal and MacGregor 1997).
+- PCR and PCA: `gram` (a symmetric eigendecomposition of the centered, scaled XᵀX). It
+  gives the components with σₐ / σ₁ ≥ 10⁻⁶ (σ the singular values of the centered,
+  scaled X); below that XᵀX no longer holds them. The curve ends at the last one, and
+  a larger number is refused, naming the number that is possible.
+- `nipals` (PLS) and `svd` (PCR), which earlier versions also offered, are removed in 2.0
+  (decided 2026-12-22): a request for them is refused. A stored model with one of
+  them, or without `algorithm` (models of 1.5 projects), keeps its record and
+  predicts from its stored arrays. Its refit uses `kernel` or `gram`, says so in the
+  log and compares the metrics as every refit does (§6); so does "Load Model Settings".
 
 The algorithm does not change what a model means: the definitions of §5,
-§7.2, §7.4 and §7.5 hold for every algorithm, and two algorithms give the
-same model within floating-point precision (tested to 10⁻⁸ relative on
+§7.2, §7.4 and §7.5 hold, and the results agree with scikit-learn's NIPALS and
+full SVD within floating-point precision (tested to 10⁻⁸ relative on
 coefficients, weights, loadings, scores and every stored metric). Rule
 choices that differ only by that noise may fall differently; a refit
-reports that as any other difference (§7.4). The weights and loadings of
-every algorithm follow scikit-learn's sign convention (PLS: the largest
+reports that as any other difference (§7.4). The weights and loadings
+follow scikit-learn's sign convention (PLS: the largest
 absolute element of each X weight vector is positive; PCR: that of each
-loading vector), so stored plots do not flip between algorithms.
+loading vector), so stored plots do not flip.
+
+O-PLS (`OPLS`, decided 2026-12-22, engiNIR 2.0) is the PLS model with the same *A*
+components, turned (Trygg and Wold 2002): component 1 is predictive, components 2 … *A*
+are orthogonal to the target. `n_components` is the total *A*. Coefficients,
+predictions, fit statistics, component curve, T², DModX and intervals are those of the
+PLS; weights, loadings, rotations and scores are those of the turned components, and
+the y loadings of the orthogonal ones are zero. The component rules (§7.4) choose *A* on
+the PLS curve. The name reads "O-PLS 1 + 3 LV". `vip` is the total VIP by SIMCA's
+formula for OPLS, `vip_predictive` and `vip_orthogonal` its predictive and orthogonal part, by
+loadings, not weights:
+
+- VIP² = K/2 (Σₐ pₐ² SSXₐ/SSX + Σₐ pₐ² SSYₐ/SSY)
+- VIP_pred² = K (p₁² SSX₁/SSX + p₁² SSY₁/SSY), SSX and SSY over all components
+- VIP_orth² the same over components 2 … *A*, for which SSY is zero
+
+with p scaled to length 1 per component, SSXₐ and SSYₐ the sums of squares component *a*
+explains.
 
 The short `cv` argument of the facade maps to the fold rule: `"auto"` →
 `round_robin` with *F* = 7, an integer *F* → `round_robin` with that *F*,
@@ -656,13 +680,13 @@ fitted with.
 ### 7.3 Removed
 
 Earlier versions read and refitted models without a fit specification
-(legacy runs). The `enginir-1.5` and `enginir-1.7` formats have none: every model has a
+(legacy runs). The formats since `enginir-1.5` have none: every model has a
 complete `fit_spec` (`project-schema-contract_v3.md`, Compatibility
 policy).
 
 ### 7.4 Component curve
 
-Every PLS or PCR run stores, for *a* = 1 … *A*max (`components/max`),
+Every PLS, PCR or O-PLS run stores, for *a* = 1 … *A*max (`components/max`),
 how cross-validated prediction and fit change with the number of
 components (`artifact_refs/component_curve`). The curve uses the run's
 folds, fold groups, pixel subsample, scaling and preprocessing; DModX pixel
@@ -826,20 +850,17 @@ it was fitted on):
   its sum of squares (at least 10⁻¹⁰), or with zero variance, gets NaN with
   a warning. Both are computed from the final model without a refit
 
-PCR computes its principal components deterministically, with the full SVD
-of X (`svd`) or the symmetric eigendecomposition of XᵀX (`gram`), so a fit
-is reproducible and its first *a* components are those of an *a*-component
-fit, for both algorithms. Likewise the first *a* components of a PLS fit
-are the *a*-component PLS model for both `kernel` and `nipals`.
+PCR computes its principal components deterministically, with the symmetric
+eigendecomposition of XᵀX, so a fit is reproducible and its first *a* components are
+those of an *a*-component fit. Likewise the first *a* components of a PLS fit are the
+*a*-component PLS model. This does not hold for the turned components of O-PLS.
 
 A PLS fit asked for more components than y needs keeps them, as NIPALS does
-(decided 2026-12-12, engiNIR 1.9.2): once y is fitted (`kernel`: the
-deflated XᵀY below 1e-10 of the first), `kernel` takes the next weight along
-the largest X variance left (`nipals` follows rounding noise of its X
-residual). Such components have X variance and a Y loading of about zero, so
-they change no prediction; before 1.9.2 `kernel` stopped there and left them
+(decided 2026-12-12, engiNIR 1.9.2): once y is fitted (the deflated XᵀY below 1e-10 of
+the first), it takes the next weight along the largest X variance left. Such components have X variance and a Y loading of about zero, so
+they change no prediction; before 1.9.2 the fit stopped there and left them
 zero. Only an exhausted X residual (e.g. SNV lowers the rank by one) leaves
-the remaining components zero, with a warning, for both algorithms; their
+the remaining components zero, with a warning; their
 score variance is then NaN (below `1e-10` of the total X variance, the
 reference of this stop: `prediction-runtime-contract_v3.md`) and
 `Model.checks()` reports `model.supported_components`.
@@ -850,6 +871,85 @@ data (`x_mean`, `x_std`, `rotations`, `loadings`, `score_variances`, `s0`,
 `t2_crit_099`, `dcrit_099`), the same values the
 calibration diagnostics above use, so predictions can compute DModXPS and T²PS
 (`prediction-runtime-contract_v3.md`, Applicability diagnostics).
+
+## 8. PCA
+
+Decided 2026-12-22 (engiNIR 2.0). A PCA describes the calibration spectra without a
+target; it is a stored model like every other, so it has a verified record, T², DModX and
+maps.
+
+- its calibration set has no target and holds every calibration ROI, with or without
+  values; preprocessing, bands, scaling (`x_scaling`), pixel subsample and refit follow
+  the rules above. DModX pixel exclusion is refused
+- nothing is cross-validated: `cv_spec/type` is `none`, `cv_outputs` holds the ROI ids
+  only, and there is no Q², RMSECV or verdict
+- the metrics are `r2x`, `n_rois` and `n_pixels`; the component curve holds R²X(cum) for
+  *a* = 1 … *A*max and `suggested_delta_r2x`, the number of leading components that each
+  explain at least 1 % of the spectra (the noise rule of §7.4), which `"auto"` takes
+- the executable model is a linear one, the scores (t = (x − x̄)/s · P) as its outputs:
+  `target_names` are `PC1` …, `coef_` has a column per component
+
+## 9. PLS-DA
+
+Decided 2026-12-22 (engiNIR 2.0). A PLS-DA tells the classes of a class target apart, as
+SIMCA's PLS-DA.
+
+- the response has a column per class with 1 for the pixels of its ROIs and 0 for the
+  others; one PLS is fitted on all columns together (PLS2), each scaled to unit
+  variance (`y_scaling = uv`), with the ROI rules of §2 and §3. Classes of the target's
+  list without a calibration ROI are not part of the model; `class_positions` says
+  which are
+- **the class of an ROI** is that with the largest prediction of the ROI's mean; that of
+  a pixel the largest of its own. Outside the model no class is given
+  (`prediction-runtime-contract_v3.md`, Classes)
+- cross-validation is that of §4; every class needs at least two fold groups, and
+  `group_by = target` is refused, because it would hold out whole classes. An ROI's
+  class in cross-validation is the largest of its mean out-of-fold predictions; the
+  limits are not applied to it
+- metrics, per ROI and cross-validated: `accuracy`, `balanced_accuracy` (the mean
+  sensitivity), `n_wrong_rois`, `n_classes`, and `q2` over all columns; `r2x` of the fit.
+  `cv_outputs` holds `y_true_roi` and `y_pred_roi` as positions in the target's list and
+  `class_values`. `Model.class_report()` gives the confusion table (rows the true, columns
+  the given class), the sensitivity (the share of a class's ROIs that were given it) and
+  the specificity (the share of the other ROIs that were not)
+- the component curve holds `n_wrong_rois`, `balanced_accuracy` and `q2_cum`;
+  `"auto"` takes the smallest number with the fewest wrong ROIs
+  (`suggested_fewest_wrong`). `fit_spec/components/rule` is `fixed` in every case: the rules of §7.4 are
+  for one target with numbers
+- the DModX pixel exclusion is refused; `coef_cs` has a column per class, `vip` is summed
+  over the classes
+
+A class is a statement of the model about spectra like those it was calibrated on. It is
+no identity test: a substance that is in no class can still be given one when its
+spectrum lies within the limits.
+
+## 10. Evidence
+
+Three tests ask whether a model is more than chance (decided 2026-12-22, engiNIR 2.0).
+Nothing is stored; each is computed on demand from the stored model, its folds and the
+stored spectra (`Model.permutation_test`, `cv_anova`, `jack_knife`; viewer: Evidence
+page; the report). A PCA has none.
+
+They count **samples** (fold groups, §4.1), not pixels or ROIs, because the ROIs of a sample
+and the pixels of an ROI share one reference value. A sample with several values, such as a
+tablet after each printed layer, counts once per value: the ROIs of one fold group with the
+same value are one observation. A DModX pixel exclusion of the
+model is not repeated.
+
+- **Permutation test** (PLS, PCR, O-PLS, PLS-DA): the reference values are exchanged
+  between these observations *n* times (100 by default, seeded), and each time the model with the
+  same number of components is fitted and cross-validated with the same folds. Reported: R²Y and
+  Q² per ROI of every permutation and of the model, computed the same way; the
+  correlation of the exchanged with the real values; the intercepts of the lines through
+  the model's point; p = (1 + the number of permutations with a Q² at least as large) /
+  (1 + *n*)
+- **CV-ANOVA** (PLS, PCR, O-PLS; Eriksson, Trygg and Wold 2008): with *N* observations, *SS* the
+  sum of squares of their values around the mean and PRESS that of their
+  cross-validated errors, F = ((SS − PRESS)/2A) / (PRESS/(N − 1 − 2A)), with 2A and
+  N − 1 − 2A degrees of freedom; undefined below 1, with a warning
+- **Jack-knife** (PLS, PCR, O-PLS): the scaled coefficients and the VIP of the model of every
+  fold; standard error √((m − 1)/m Σ (bᵢ − b̄)²) over *m* folds, and the interval ± t(level,
+  m − 1) times it around the final model's values
 
 ## Weighting rule
 
@@ -880,7 +980,9 @@ Out of scope for v3:
 Model fitting for a calibration set must block or warn when:
 
 - no ROIs are selected
-- selected ROIs do not have assignments for the chosen target
+- selected ROIs do not have assignments for the chosen target (not for a PCA)
+- the model type does not fit the type of the target (§2)
+- a class with fewer than two fold groups (PLS-DA)
 - ROI wavelength axes are incompatible
 - ROI reference correction or input-contract requirements are incompatible with the chosen recipe/model contract
 - grouping metadata cannot be constructed by ROI
@@ -903,11 +1005,11 @@ Model fitting for a calibration set must block or warn when:
 
 ## Persistence requirements
 
-`SampleSet` and `ModelRun` must be persisted inside the project file.
+`CalibrationSet` and `ModelRecord` must be persisted inside the project file.
 
 ## Required persisted calibration-set information
 
-- `sample_set_id`
+- `calibration_set_id`
 - included `roi_ids`
 - selected `target_id`
 - `observation_unit`
@@ -923,8 +1025,8 @@ Model fitting for a calibration set must block or warn when:
 
 ## Required persisted model information
 
-- `model_run_id`
-- `sample_set_id`
+- `model_id`
+- `calibration_set_id`
 - `model_type`
 - hyperparameters
 - CV specification (what ran: fold type, fold and group counts)
@@ -961,8 +1063,8 @@ Stateful preprocessing persistence rules:
 v3 requires project-internal groups shaped like:
 
 ```text
-/sample_sets/{sample_set_id}/
-/model_runs/{model_run_id}/
+/calibration_sets/{calibration_set_id}/
+/models/{model_id}/
 ```
 
 Minimum expectation:
@@ -997,7 +1099,7 @@ These are intentionally deferred:
 
 - `roi_mean` as the primary model-fitting contract
 - `roi_feature` calibration sets
-- multi-target models
+- one model for several measured targets
 - user-selectable fitting-unit switching in the first modeling UI
 - weights other than 1
 - mixed fitting-unit comparisons in one comparison table
@@ -1047,4 +1149,8 @@ This contract is implemented correctly when:
 - every model stores its complete fit specification and its software
   versions, and a refit reproduces its pixel subsample, folds and metrics
 - DModX exclusion never sees held-out pixels
+- an O-PLS predicts exactly as the PLS with as many components
+- a PCA is stored, refitted and predicts without a target and claims no validation
+- a PLS-DA reports classes per ROI from cross-validation, never per pixel
+- the evidence counts samples, and no test counts pixels as observations
 - reported model performance cannot be mistaken for naive independent-pixel validation

@@ -246,20 +246,21 @@ def test_the_set_column_switches_an_roi_between_calibration_and_prediction(qapp,
     # The drop-down editor of the Set column (terminology contract, Calibration and Prediction).
     delegate = _SetDelegate()
     editor = delegate.createEditor(None, None, index)
-    assert [editor.itemText(i) for i in range(editor.count())] == ["Calibration", "Prediction"]
+    assert [editor.itemText(i) for i in range(editor.count())] == ["Calibration", "Prediction",
+                                                                    "Excluded"]
     delegate.setEditorData(editor, index)
     assert editor.currentText() == "Calibration"
     editor.setCurrentIndex(1)
     delegate.setModelData(editor, model, index)
     roi_id = model.roi_id(0)
-    assert state.rois[roi_id].job == "prediction"
+    assert state.rois[roi_id].role == "prediction"
     state.wait_for_writes()  # written behind (I5)
-    assert Project.open(project.path).workspace.rois[roi_id].job == "prediction", "stored"
+    assert Project.open(project.path).workspace.rois[roi_id].role == "prediction", "stored"
     assert model.data(model.index(0, 3)) == "Prediction"
     failed: list[str] = []
     model.edit_failed.connect(failed.append)
     assert not model.setData(model.index(0, 3), "Test", Qt.ItemDataRole.EditRole)
-    assert failed and state.rois[roi_id].job == "prediction", "an unknown set is refused"
+    assert failed and state.rois[roi_id].role == "prediction", "an unknown set is refused"
 
 
 def test_the_dataset_column_shows_the_file_name_and_rows_stay_grouped_by_file(tmp_path, qapp):

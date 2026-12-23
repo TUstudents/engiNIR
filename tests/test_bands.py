@@ -7,7 +7,7 @@ import pytest
 from enginir import PreprocessingRecipe, Project
 from enginir._workflow import recipe_id_for
 from enginir.io import save_hdf5
-from enginir.modeling import BandProposalCancelledError
+from enginir.errors import CancelledError
 from enginir.modeling._components import band_importance
 from enginir.models import PCR, PLSRegression
 from enginir.preprocessing import BandSelection
@@ -145,9 +145,9 @@ def test_a_model_on_selected_bands_predicts_like_it_was_trained(tmp_path, msc):
     model = project.fit("API", recipe=recipe, n_components=2)
     assert model.name.endswith("bands")
     n_model = N_BANDS - 2 - 2
-    from enginir.io import load_model_run_prediction_artifact
+    from enginir.io.project_store import load_model_prediction_artifact
 
-    blob = load_model_run_prediction_artifact(project.path, model.record.model_run_id)
+    blob = load_model_prediction_artifact(project.path, model.record.model_id)
     assert np.shape(blob["coef_"])[0] == np.size(blob["wavelengths"]) == n_model
     np.testing.assert_allclose(blob["wavelengths"], np.delete(wavelengths[1:-1], [1, 2]),
                                rtol=1e-6)
@@ -155,8 +155,8 @@ def test_a_model_on_selected_bands_predicts_like_it_was_trained(tmp_path, msc):
         assert np.size(blob["preprocessing_state"]["msc"]["reference"]) == N_BANDS - 2
     prediction = predicts_its_training_scan(model, scan)
     assert np.isfinite(prediction.map).all()
-    reopened = type(project).open(project.path).model(model_run_id=model.record.model_run_id)
-    assert reopened.recipe == recipe if hasattr(reopened, "recipe") else True
+    reopened = type(project).open(project.path).model(model_id=model.record.model_id)
+    assert reopened.recipe == recipe.in_unit("nm"), "the unit of the ranges is stored"
 
 
 def test_the_explore_preview_shows_unselected_bands_as_missing():
@@ -177,10 +177,10 @@ def test_the_explore_preview_shows_unselected_bands_as_missing():
 
 def _dialog(recipe, band_source=None):
     from enginir.viewer._app import ensure_app
-    from enginir.viewer._modeling import FitModelRunDialog
+    from enginir.viewer._modeling import FitModelDialog
 
     ensure_app()
-    return FitModelRunDialog([("t", "target")], default_target_id="t", recipe=recipe,
+    return FitModelDialog([("t", "target")], default_target_id="t", recipe=recipe,
                              default_signal_unit="Absorbance",
                              readiness=lambda _t: ("ready", True), band_source=band_source)
 
@@ -189,7 +189,7 @@ def test_the_fit_dialog_reads_keeps_and_suggests_band_ranges(boxes):
     preset = PreprocessingRecipe(snv=True, bands_keep=[(1100, 1350)],
                                  bands_exclude=[(1200, 1250)])
     dialog = _dialog(preset)
-    assert dialog.recipe == preset, "Fit again keeps the stored ranges"
+    assert dialog.recipe == preset.in_unit("nm"), "Fit again keeps the stored ranges"
     assert dialog._keep_edit.text() == "1100-1350"
     dialog._exclude_edit.setText("")
     dialog._add_exclude((1400.0, 1500.0))  # the water-band suggestion, only when chosen
@@ -211,6 +211,7 @@ def test_the_range_dialog_turns_regions_into_ranges(qapp):
 
     axis = np.linspace(1000, 2000, 50)
     dialog = BandRangeDialog(BandSource(load=lambda: (axis, np.sin(axis / 100)),
+                                        axis_label="Wavelength (nm)",
                                         guide=(axis, np.abs(np.cos(axis / 100)) + 0.5, "VIP")),
                              keep=((1100.0, 1300.0),), exclude=((1200.0, 1210.0),))
     # The spectrum loads on a worker thread. Closing the dialog while that thread was
@@ -254,13 +255,13 @@ def test_the_band_source_and_explore_follow_the_fit_dialog(tmp_path):
 
     # The mean is that of the ROIs a fit uses: a prediction ROI with a value is none.
     rois = list(project_state.rois.values())
-    project_state.set_roi_jobs([(rois[0].roi_id, "prediction")])
+    project_state.set_roi_roles([(rois[0].roi_id, "prediction")])
     raw = PreprocessingRecipe()
     _axis, without = _loaded(view._band_source(target_id, "DN", raw))
     stored = [load_roi_spectra(str(project.path), roi.spectra_storage_key) for roi in rois[1:]]
     expected = np.mean([spectra.mean(axis=0) for spectra in stored], axis=0)
     np.testing.assert_allclose(without, expected, rtol=1e-5)
-    project_state.set_roi_jobs([(roi.roi_id, "prediction") for roi in rois])
+    project_state.set_roi_roles([(roi.roi_id, "prediction") for roi in rois])
     assert view._band_source(target_id, "DN", raw) is None
     chosen = PreprocessingRecipe(snv=True, bands_exclude=[(1100, 1200)])
     view._show_bands_in_explore(chosen)
@@ -373,9 +374,8 @@ def test_nested_proposal_replays_fitted_steps_when_fold_cache_is_full(tmp_path, 
     assert project.propose_bands("API", **options) == cached
 
 
-@pytest.mark.parametrize(("algorithm", "msc"), [("kernel", False), ("nipals", False),
-                                                  ("kernel", True)])
-def test_band_proposal_limits_memory_across_folds(tmp_path, algorithm, msc, monkeypatch):
+@pytest.mark.parametrize("msc", [False, True])
+def test_band_proposal_limits_memory_across_folds(tmp_path, msc, monkeypatch):
     """With 36 leave-one-out folds, storing all training indices alone costs 6 MB."""
     import tracemalloc
     from enginir.modeling import _bands
@@ -392,9 +392,9 @@ def test_band_proposal_limits_memory_across_folds(tmp_path, algorithm, msc, monk
 
     tracemalloc.start()
     try:
-        with pytest.raises(BandProposalCancelledError):
+        with pytest.raises(CancelledError):
             project.propose_bands("API", recipe=PreprocessingRecipe(msc=msc),
-                                  n_intervals=2, algorithm=algorithm, cancel=cancel,
+                                  n_intervals=2, cancel=cancel,
                                   fit_spec={"folds": {"rule": "leave_one_group_out"}})
     finally:
         tracemalloc.stop()
@@ -402,14 +402,16 @@ def test_band_proposal_limits_memory_across_folds(tmp_path, algorithm, msc, monk
 
 
 @pytest.mark.parametrize("rule", ["group_kfold", "leave_one_group_out"])
-def test_nested_proposal_keeps_uneven_roi_folds(tmp_path, rule):
+def test_nested_proposal_keeps_uneven_roi_folds(tmp_path, monkeypatch, rule):
+    from enginir.modeling import _gram_fit
     from tests._scans import uneven_project
 
     project = uneven_project(tmp_path)
     options = dict(n_intervals=3, max_steps=1, n_components=2,
                    fit_spec={"folds": {"rule": rule, "n_folds": 4}})
     proposal = project.propose_bands("API", **options)
-    reference = project.propose_bands("API", algorithm="nipals", **options)
+    monkeypatch.setattr(_gram_fit, "fits_on_statistics", lambda _recipe: False)
+    reference = project.propose_bands("API", **options)
     assert proposal.ranges == reference.ranges
     assert proposal.nested_rmsecv == pytest.approx(reference.nested_rmsecv, rel=1e-4)
     assert proposal.all_bands_rmsecv == pytest.approx(reference.all_bands_rmsecv, rel=1e-4)
@@ -421,7 +423,7 @@ def test_requests_that_cannot_be_met_are_refused(tmp_path):
         project.propose_bands("API", n_intervals=21)
     with pytest.raises(ValueError):
         project.propose_bands("API", n_intervals=1)
-    with pytest.raises(BandProposalCancelledError):
+    with pytest.raises(CancelledError):
         project.propose_bands("API", n_intervals=4, cancel=lambda: True)
     with pytest.raises(ValueError, match="at least 3 fold groups"):
         _two_rois(tmp_path).propose_bands("API", n_intervals=2)
@@ -495,25 +497,21 @@ def test_the_viewer_proposes_through_the_project_and_fills_the_fit_dialog(tmp_pa
 def test_the_proposal_on_statistics_equals_the_pipeline(tmp_path, monkeypatch, model, recipe,
                                                         kwargs):
     """Same ranges, steps and component counts; RMSECVs to 1e-5
-    (the pipeline predicts held-out pixels in float32, the statistics path ROI means). The
-    SVD reference gets float64 spectra: scikit-learn's PCA computes float32 in float32."""
+    (the pipeline predicts held-out pixels in float32, the statistics path ROI means)."""
     import time
 
-    import enginir.models.pcr as pcr
+    from enginir.modeling import _gram_fit
 
     tol = 1e-5
 
     project = _project(tmp_path, informative=True, seed=3)
-    reference_algorithm = "nipals" if model == "PLS" else "svd"
     start = time.perf_counter()
     ours = project.propose_bands("API", model=model, recipe=recipe, n_intervals=8, **kwargs)
     fast = time.perf_counter() - start
-    real_fit = pcr.PCA.fit
-    monkeypatch.setattr(pcr.PCA, "fit",
-                        lambda self, X, y=None: real_fit(self, np.asarray(X, dtype=np.float64)))
+    monkeypatch.setattr(_gram_fit, "fits_on_statistics", lambda _recipe: False)
     start = time.perf_counter()
     reference = project.propose_bands("API", model=model, recipe=recipe, n_intervals=8,
-                                      algorithm=reference_algorithm, **kwargs)
+                                      **kwargs)
     slow = time.perf_counter() - start
     assert ours.ranges == reference.ranges
     assert [(s.intervals, s.n_components) for s in ours.steps] == \

@@ -132,7 +132,10 @@ class AsLSBaseline(TransformerMixin, EnginirEstimator):
         self.direction = direction
 
     def fit(self, X: np.ndarray, y: object = None) -> AsLSBaseline:
-        """Return ``self`` unchanged; the baseline is fitted per spectrum in ``transform``."""
+        """Return ``self`` unchanged: the baseline is fitted per spectrum in ``transform``.
+
+        ``X`` and ``y`` are not used; they belong to scikit-learn's interface.
+        """
         return self
 
     def transform(self, X: np.ndarray) -> np.ndarray:
@@ -218,7 +221,10 @@ class Detrend(TransformerMixin, EnginirEstimator):
         self.wavelengths = wavelengths
 
     def fit(self, X: np.ndarray, y: object = None) -> Detrend:
-        """Return ``self`` unchanged; detrending has no fitted state."""
+        """Return ``self`` unchanged: detrending has no fitted state.
+
+        ``X`` and ``y`` are not used; they belong to scikit-learn's interface.
+        """
         return self
 
     def transform(self, X: np.ndarray) -> np.ndarray:
@@ -307,7 +313,10 @@ class Smoother(TransformerMixin, EnginirEstimator):
         self.order = order
 
     def fit(self, X: np.ndarray, y: object = None) -> Smoother:
-        """Return ``self`` unchanged; smoothing has no fitted state."""
+        """Return ``self`` unchanged: smoothing has no fitted state.
+
+        ``X`` and ``y`` are not used; they belong to scikit-learn's interface.
+        """
         return self
 
     def transform(self, X: np.ndarray) -> np.ndarray:

@@ -3,7 +3,7 @@
 enginir uses HDF5 for two distinct storage shapes:
 
 1. **Simple spectral files** via `save_hdf5()` / `load_hdf5()`
-2. **Project files** (format `enginir-1.7`) via the project-file API in `enginir.io`
+2. **Project files** (format `enginir-2.0`) via the project-file API in `enginir.io`
 
 This page is the concrete on-disk reference for the current implementation. For
 scientific workflow semantics, read it together with the v3 contracts in
@@ -68,7 +68,7 @@ file is detected and rejected with an error pointing to `load_project_store()`. 
 
 ---
 
-## 2. Project files (format `enginir-1.7`)
+## 2. Project files (format `enginir-2.0`)
 
 A v3 project file is the persistent scientific workspace. It stores first-class
 objects and relationships keyed by stable ids, not by labels.
@@ -76,22 +76,38 @@ objects and relationships keyed by stable ids, not by labels.
 Project file format (`/project_meta/@FileSchemaVersion`):
 
 ```text
-enginir-1.7
+enginir-2.0
 ```
 
-engiNIR 1.7 reads and writes only this format. A file with any other
-format, or without `FileSchemaVersion`, is refused with one message. A
-project in the previous format `enginir-1.5` (engiNIR 1.5.1 to 1.6.1) is
-converted into a new file by `enginir-migrate SOURCE TARGET`, which renames
-the stored names of the reference correction (`calibrations/` →
-`reference_corrections/`, `calibration_id` → `reference_correction_id`,
-`calibration_refs` → `reference_spectra`, `precalibrated_import` →
-`already_corrected`, and the input contract's `required_correction_mode`
-and `corrected_input_allowed`) and changes nothing else; projects written
-before 1.5 (`schema_version = "viewer-v3"`) must be created again. The
-format changes only when a field becomes required, is removed, is renamed
-or changes meaning; later releases keep writing `enginir-1.7` while it
-does not.
+engiNIR 2.0 reads and writes only this format. A file with any other
+format, or without `FileSchemaVersion`, is refused with one message.
+
+**Later versions.** Every engiNIR 2.x writes `enginir-2.0` and reads every project of an
+earlier 2.x directly. When a later 2.x stores something that an earlier one would misread,
+the file names it in `/project_meta/required_features/`, with the version that brought it;
+an engiNIR that does not know it refuses the project and says which version it needs. A
+later major version converts 2.x projects.
+
+**Earlier versions.** A project of format `enginir-1.7` (engiNIR 1.7 to 1.10) or
+`enginir-1.5` (1.5.1 to 1.6.1) is converted into a new file by
+`enginir-migrate SOURCE TARGET`; the source is not changed. Every id, value and array is
+kept, so is a root group of another program, and the converted models predict exactly as
+before. What is stored differently:
+
+| engiNIR 1.7 to 1.10 | engiNIR 2 |
+|---|---|
+| `/sample_sets/`, `sample_set_id` | `/calibration_sets/`, `calibration_set_id` |
+| `/signal_domains/`, `signal_domain_id` | `/input_contracts/`, `input_contract_id` |
+| `/model_runs/`, `model_run_id` | `/models/`, `model_id` |
+| ROI `@job` | `@role` |
+| ROI references, one spectrum per pixel | one per sensor row |
+| `@dark_ref_source`, a text with path and frames | `dark_ref_source/`, a link (§3.2) |
+| vectors of up to 16 values as attributes | datasets (§2.2) |
+| axis in nm, a cm⁻¹ file converted | the same axis, with its unit; new files keep cm⁻¹ |
+
+An ROI whose references differ between the pixels of a sensor row stops the conversion:
+engiNIR has never written one. Projects written before 1.5
+(`schema_version = "viewer-v3"`) must be created again.
 
 ### 2.1. Required top-level structure
 
@@ -105,18 +121,18 @@ namespaces. The groups may be empty in a newly created project.
 ├── targets/
 ├── target_assignments/
 ├── recipes/
-├── signal_domains/
+├── input_contracts/
 ├── rois/
-├── sample_sets/
-├── model_runs/
+├── calibration_sets/
+├── models/
 ├── predictions/     empty unless a script stores a prediction
+├── transfers/       empty in 2.0; for the calibration transfers of a later version
+├── audit_trail/     every change, with who, when, what and why (§3.10)
+├── result/          optional; the outcome of a method run (§3.11)
 └── staging/         optional; staged prediction writes not yet finalized (§3.9)
 ```
 
-Canonical v3 project files must not use root `/calibration` or root `/models`
-as their scientific source of truth. Root `/calibration` is refused. A root `/models`
-group is an extra: it is ignored with a warning; models are read exclusively
-from `/model_runs`.
+Any other root group is an extra: it is ignored with a warning.
 
 ### 2.2. Generic encoding rules
 
@@ -127,20 +143,17 @@ The object-specific save helpers all use the same mapping encoder:
   attributes
 - zero-dimensional arrays become attributes
 - string/object arrays become UTF-8 string datasets
-- numeric arrays with `ndim <= 1` and `size <= 16` become attributes
-- larger numeric arrays become compressed datasets
+- the vectors `cube_shape`, `source_shape`, `spatial_bounds`, `spatial_shape` and
+  `spatial_map_shape`, whose length is given by what they are, become attributes
+- every other numeric array becomes a compressed dataset with a checksum, whatever its
+  length, also with one value or none
 - values that are not defined in a case are written, never omitted: NaN for
   numbers, an empty string for text, an empty array for arrays (Python
   `None` is written the same way)
 
 Consequences for readers:
 
-- contract field names are stable, but a small vector may be an attribute while
-  a larger vector is a dataset
-- readers must handle both HDF5 attrs and datasets for array-like metadata,
-  and so must a writer that updates a vector in place (Set Wavelengths on a
-  dataset of 16 bands or fewer, the `y_pred` of a prediction of 16 pixels or
-  fewer)
+- a field is stored the same way in every project
 - object ids are represented by their group names, not duplicated as required
   child fields
 - no Python pickle state is part of the v3 project schema
@@ -153,24 +166,32 @@ registers itself. Other tools need them too: in Python,
 `import hdf5plugin` before `h5py.File(...)`; HDFView and MATLAB need the
 HDF5 Blosc plugin installed. `save_hdf5` writes gzip by default.
 
+**Checksums.** Every numeric dataset has a Fletcher-32 checksum per chunk. HDF5 checks it on
+every read, in engiNIR and in other programs, and refuses an array of which a bit was damaged
+in storage or transfer. Attributes are covered as well: projects are written in the object layout
+of HDF5 1.10, where the header of every group and array has a checksum. Only the text in string
+datasets has none, and that of the audit trail has its hashes. Other programs need HDF5 1.10
+(2016) or later. A checksum finds damage, not a
+change: a value written by another program gets a valid one.
+
 ### 2.3. Strict rejection rules
 
 `load_project_store()` and the project-specific helpers reject non-canonical v3
 files before reading project objects:
 
 - missing `/project_meta`
-- `project_meta/@FileSchemaVersion` other than `enginir-1.7`, or missing
+- `project_meta/@FileSchemaVersion` other than `enginir-2.0`, or missing
   (checked first, before anything else is read)
 - any missing required top-level object group
+- a name in `/project_meta/required_features/` that this engiNIR does not know
 - a missing or malformed **core** field: ids and references, datasets and
-  reference corrections, ROI spectra, wavelengths, references and `job`, targets and
+  reference corrections, ROI spectra, wavelengths, references and `role`, targets and
   target values, every recipe field, input contracts, calibration sets,
   a model's `model_type`, `hyperparameters`, `fit_spec`, `software` and
   executable `prediction_model` (with its wavelengths and target names), and a stored prediction's references, `y_pred`,
   shapes and dtype (`project-schema-contract_v3.md`, Core and display data);
   nothing is filled from a default
 - a timestamp that does not parse or has no UTC offset
-- root `/calibration`
 
 **Display data** never stops a project from opening: metrics, the component
 curve, the calibration diagnostics, `cv_spec`, `cv_outputs`, prediction
@@ -180,9 +201,7 @@ shows "–" in its place. Writers still write all of it.
 
 Unknown extra groups, datasets, and attributes (e.g. an ROI `@y_value`) are
 warning-only when the file otherwise satisfies the format. Their contents are not
-loaded, merged, or used as aliases for missing fields. A root `/models`
-group is one example of a harmless ignored extra; `/model_runs` remains
-authoritative. `/staging/` is not an extra: a stale staging group (left by
+loaded, merged, or used as aliases for missing fields. `/staging/` is not an extra: a stale staging group (left by
 a crash) is logged once and otherwise ignored (§3.9).
 
 ### 2.4. Metadata-first loading contract
@@ -218,8 +237,8 @@ Explicit lazy-load helpers:
 
 - `load_roi_spectra()`, `load_roi_spectra_batch()`, `load_roi_spectra_matrix()`
 - `iter_roi_reference_spectra()`
-- `load_model_run_artifact_refs()` (optionally only selected `keys`)
-- `load_model_run_prediction_artifact()`
+- `load_model_artifact_refs()` (optionally only selected `keys`)
+- `load_model_prediction_artifact()`
 - `load_prediction_run_artifact_refs()` (optionally only selected `keys`)
 - `load_prediction_spatial_map_preview()`
 
@@ -227,7 +246,7 @@ Explicit lazy-load helpers:
 
 ## 3. Object layouts
 
-The following layouts describe the fields of the `enginir-1.7` format.
+The following layouts describe the fields of the `enginir-2.0` format.
 Writers write every field shown, except those marked "optional"; a value
 that is not defined in a case is NaN (numbers), an empty string or an empty
 array. The reader refuses a file with a missing core field and tolerates
@@ -239,9 +258,10 @@ ignored.
 ```text
 /project_meta/
 ├── @project_id
-├── @FileSchemaVersion       "enginir-1.7", the file format; set once
+├── @FileSchemaVersion       "enginir-2.0", the file format; set once
 ├── @FileCreator             "engiNIR <version>" that created the file; set once
 ├── @FileWriter              "engiNIR <version>" that last wrote the file; every write
+├── required_features/       what a reader must know, name = engiNIR version; empty in 2.0
 ├── @created_at              set once
 └── @updated_at              every write, together with @FileWriter
 ```
@@ -258,6 +278,8 @@ offset and microseconds, e.g. `2026-11-12T09:56:05.852000+00:00`.
 ```text
 /datasets/{dataset_id}/
 ├── @source_path
+├── @source_size_bytes       size and modification time (UTC) of the file when it was added or
+├── @source_modified_at      located; absent when not known. A file that differs gives a warning
 ├── @relative_path           relative to the project file's folder, "/" separators; "" when not computable (display data)
 ├── @label                   the user's short name for the dataset; "" for none (display data, engiNIR 1.6; missing reads "")
 ├── @flip_frames             True: shown with frames right to left; only when set (display data, engiNIR 1.9; missing reads False)
@@ -267,35 +289,51 @@ offset and microseconds, e.g. `2026-11-12T09:56:05.852000+00:00`.
 ├── @wavelength_table        name of the wavelength table that gave a file without wavelengths its axis; "" for none (display data, engiNIR 1.7.2; missing reads "")
 ├── @wavelength_table_id     the table's content id, "wlt-" and 16 hex digits; "" for none (display data, engiNIR 1.7.2)
 ├── @binning                 k: every read averages k × k blocks of frames and rows; only when above 1 (content, engiNIR 1.8; missing reads 1)
+├── @sensor_name             the camera, named by the user; optional (engiNIR 2.0)
 ├── @source_format
 ├── @source_modality
 ├── @cube_shape              (n_frames, height, n_bands), after binning
 ├── @n_bands
 ├── @import_timestamp
 ├── @active_reference_correction_id   the dataset's reference correction (written with the dataset)
-├── wavelengths              float32, shape (n_bands,), in nm (a cm-1 or µm axis converted; see below)
-├── loader_metadata/         the reader's metadata; @x_units "nm" and @x_units_in_file after a conversion
+├── wavelengths              float32, shape (n_bands,), in the unit below
+├── @wavelength_unit         nm | cm-1 | raman_shift | band_index | unknown (see below)
+├── @wavelength_unit_in_file what the file calls its unit, e.g. "um" or "eV" (display data)
+├── loader_metadata/         the reader's metadata
 └── reference_corrections/{reference_correction_id}/
     ├── @mode                raw_dn | dark_white_reference | already_corrected
     ├── @output_signal_unit  DN | Reflectance | Absorbance
-    ├── @dark_ref_source     empty string when the mode does not use it
-    ├── @white_ref_source    empty string when the mode does not use it
+    ├── dark_ref_source/     link to the file the reference was read from; absent when not used
+    │   ├── @path, @relative_path
+    │   ├── @first_frame, @last_frame   the frames averaged, both included; absent: all
+    │   ├── @note            what of the file, when it is neither, e.g. "references"
+    │   └── @size_bytes, @modified_at   of the file when it was read; absent when not known
+    ├── white_ref_source/    the same
     ├── @black_level         NaN when the mode does not use it
     ├── @white_level         NaN when the mode does not use it
     ├── @created_at
-    ├── dark_ref_data        embedded reference array; absent when not used
+    ├── dark_ref_data        the averaged spectra over the full width of the sensor, (rows,
+    │                        n_bands), or one spectrum (n_bands,); absent when not used
     └── white_ref_data       embedded reference array; absent when not used
 ```
 
-A dataset's wavelengths are in nm. A file whose reader gives the axis in
-wavenumbers (`x_units` `cm-1`, e.g. JCAMP, SPA, SPC, ENVI `Wavenumber`) is stored as 10⁷ / ν,
-one in micrometers × 1000, in the file's band order; an axis of unknown unit
-and the band-index fallback are stored as they are.
+Every spectral axis of a project has its unit beside it: the axis of a dataset, an ROI, an
+input contract, and a model's `prediction_model` and `diagnostics`.
+
+| `@wavelength_unit` | The axis |
+|---|---|
+| `nm` | wavelengths; other lengths (µm, mm, Å) are converted when the file is read |
+| `cm-1` | wavenumbers, as the file gives them (JCAMP, SPA, SPC, ENVI `Wavenumber`, ...) |
+| `raman_shift` | cm⁻¹ from the laser line |
+| `band_index` | the band numbers 0 … n − 1 of a file without either |
+| `unknown` | the numbers of a file in any other unit, e.g. eV or Hz |
+
+The values are float32 in the file's band order, so an axis may run downwards.
 A file without wavelengths that was added with a wavelength table (or given
 one by Set Wavelengths) stores the table's values here, and the table's name
 and id in `@wavelength_table` and `@wavelength_table_id`; its ROIs store the
 same axis. The file itself keeps band numbers: compare it with the dataset
-by those (`enginir._workflow.file_wavelengths`).
+by those (`enginir._workflow.file_axis`).
 
 A binned dataset (`@binning` k, `Project.add_dataset(path, binning=k)`)
 averages k × k blocks of frames and rows of its file on every read, before
@@ -326,16 +364,18 @@ accepted when it equals the path id and rejected when it contradicts it. An
 ├── @name                   mutable display label
 ├── @sample                 sample label (mutable; empty string: none); ROIs with equal
 │                           labels are one physical sample for fold groups
-├── @job                    calibration | prediction (mutable, save_roi_job);
-│                           prediction ROIs never enter a calibration set
+├── @role                    calibration | prediction | excluded (mutable, save_roi_roles);
+│                           only calibration ROIs enter a new calibration set
+├── @excluded_reason        why ("" when not given); only with role excluded (engiNIR 2.0)
 ├── @source_file
 ├── @n_pixels
 ├── @created_at
 ├── @spatial_bounds         (x0, x1, y0, y1)
 ├── wavelengths             float32, shape (n_bands,)
+├── @wavelength_unit        as for the dataset (§3.2)
 ├── spectra                 raw ROI matrix, shape (n_pixels, n_bands)
-├── reference_spectra/       optional ROI-local extraction references
-│   ├── dark
+├── reference_spectra/      the ROI's own references; only when its reference correction has some
+│   ├── dark                float32, one spectrum per sensor row, shape (y1 - y0 + 1, n_bands)
 │   └── white
 └── provenance/
 ```
@@ -343,7 +383,9 @@ accepted when it equals the path id and rejected when it contradicts it. An
 `spectra` is the persisted raw ROI matrix and remains the scientific truth for
 ROI extraction in v3. It keeps the source dtype: uint16 for Raw counts (DN) sources,
 float32 for already corrected floating sources (float values are never truncated
-to integers). Already corrected ROIs store no `reference_spectra/`, because their
+to integers). Its pixels are stored frame by frame: pixel `i` belongs to sensor row
+`i % n_rows` of the ROI, whose dark and white spectra are that row of
+`reference_spectra`. Already corrected ROIs store no `reference_spectra/`, because their
 reference correction mode carries no dark/white reference context. Target values do
 not live on ROIs.
 
@@ -353,12 +395,13 @@ not live on ROIs.
 /targets/{target_id}/
 ├── @name
 ├── @unit
-├── @value_type             currently float
+├── @value_type             float | class (engiNIR 2.0)
+├── classes                 string array, the class names in order; class targets only
 ├── @missing_value_policy   allowed | forbidden_for_modeling
 └── @created_at
 
 /target_assignments/{target_id}/{roi_id}/
-├── @value                  finite float
+├── @value                  finite float; for a class target the position in classes, from 0
 └── @assigned_at
 ```
 
@@ -384,7 +427,8 @@ logged and ignored.
 ├── @asls_p              float64 (0.001 when @asls is false)
 ├── @asls_iterations     integer (10 when @asls is false)
 ├── bands_keep           float64 (n, 2), inclusive [low, high] ranges to keep; n = 0: every band
-└── bands_exclude        float64 (n, 2), inclusive ranges to leave out; n may be 0
+├── bands_exclude        float64 (n, 2), inclusive ranges to leave out; n may be 0
+└── @bands_unit          the unit of the ranges, as @wavelength_unit; "" without ranges
 ```
 
 Recipes are replayed during calibration-set building, model fitting, and
@@ -399,8 +443,8 @@ coefficients, VIP) use that shorter axis (the "model bands" below); MSC/EMSC
 state uses the axis after Savitzky-Golay, before a band selection. `@asls_lambda` and `@asls_p` are float64,
 `@asls_iterations` an integer. `bands_keep` and `bands_exclude` (band
 selection, the last step) are always written, with shape (0, 2) when empty;
-their values are on the axis after Savitzky-Golay (nm, or band numbers for data
-without wavelengths), ordered, sorted and merged, and the model and its
+their values are on the axis after Savitzky-Golay, in `@bands_unit` (that of the model's
+axis), ordered, sorted and merged, and the model and its
 stored wavelengths use the selected bands. Unknown fields are logged and discarded
 rather than treated as executable parameters.
 Recipe content is immutable under one `{recipe_id}`: re-saving identical
@@ -410,7 +454,7 @@ state before reopened-project prediction can use it.
 
 For models using MSC or EMSC, the prediction-critical model artifact stores
 that state under
-`/model_runs/{model_run_id}/artifact_refs/prediction_model/preprocessing_state/`.
+`/models/{model_id}/artifact_refs/prediction_model/preprocessing_state/`.
 MSC stores its fitted reference spectrum. EMSC stores its fitted reference,
 weights, optional interference basis, method, and polynomial order. Prediction
 restores these values without fitting on prediction data.
@@ -418,7 +462,7 @@ restores these values without fitting on prediction data.
 ### 3.6. Input contracts
 
 ```text
-/signal_domains/{signal_domain_id}/
+/input_contracts/{input_contract_id}/
 ├── @input_format
 ├── @source_modality
 ├── @required_signal_unit
@@ -428,6 +472,7 @@ restores these values without fitting on prediction data.
 ├── @corrected_input_allowed
 ├── @n_bands
 ├── wavelengths
+├── @wavelength_unit
 ├── @wavelength_tolerance_nm
 ├── @band_mapping_policy    exact (the only value; reserved for a future remapping contract)
 ├── @output_dtype           float32
@@ -441,9 +486,9 @@ the imported data is already aligned for the saved model workflow.
 ### 3.7. Calibration sets
 
 ```text
-/sample_sets/{sample_set_id}/
+/calibration_sets/{calibration_set_id}/
 ├── roi_ids
-├── @target_id
+├── @target_id              empty for a PCA
 ├── @observation_unit       pixel
 ├── @target_level           roi
 ├── @grouping_unit          roi
@@ -462,10 +507,10 @@ grouped and validated by ROI, then reported at ROI level using mean aggregation.
 ### 3.8. Models
 
 ```text
-/model_runs/{model_run_id}/
-├── @sample_set_id
-├── @signal_domain_id
-├── @model_type             PLS | PCR
+/models/{model_id}/
+├── @calibration_set_id
+├── @input_contract_id
+├── @model_type             PLS | PCR | OPLS | PCA | PLS-DA
 ├── @name                   display name (mutable label; empty string: none)
 ├── hyperparameters/
 ├── cv_spec/
@@ -485,9 +530,7 @@ grouped and validated by ROI, then reported at ROI level using mean aggregation.
 
 Retiring a model (``Model.retire``) deletes its per-pixel diagnostics
 (``artifact_refs/diagnostics/x_scores_`` or ``scores_``, ``t2``, ``dmodx``)
-in the same write; everything else stays. The format stays ``enginir-1.7``:
-engiNIR 1.7.6 and older ignore the ``retired_*`` attributes with a logged
-warning and treat a retired model as active. HDF5 does not shrink a file when
+in the same write; everything else stays. HDF5 does not shrink a file when
 data are deleted: ``Project.compact`` (File > Compact Project…) rewrites the
 project without the free space, with the same content.
 
@@ -497,7 +540,8 @@ and semantics to interpret the artifacts through the calibration set, input cont
 #### `hyperparameters/`
 
 Constructor keyword arguments for the normalized `model_type` backend
-(`PLS` → `enginir.models.pls.PLSRegression`, `PCR` → `enginir.models.pcr.PCR`).
+(`PLS` and `PLS-DA` → `enginir.models.PLSRegression`, `OPLS` →
+`enginir.models.OPLSRegression`, `PCR` and `PCA` → `enginir.models.PCR`).
 The estimator is reconstructable as `Backend(**hyperparameters)`; no pickled
 state is stored.
 
@@ -505,19 +549,18 @@ Scaling of X and Y:
 
 ```text
 @x_scaling               center | uv | pareto   (default center)
-@y_scaling               center | uv | pareto   (PLS only, default uv)
-@algorithm               PLS: kernel | nipals   (new fits: kernel)
-                         PCR: gram | svd        (new fits: chosen by the conditioning guard)
+@y_scaling               center | uv | pareto   (not for PCR and PCA; default uv)
+@algorithm               kernel (PLS, OPLS, PLS-DA) | gram (PCR, PCA)
 ```
 
-A model without `@algorithm` (written by 1.5) reads `nipals` (PLS) or `svd`
-(PCR); a refit uses the stored algorithm
-(`sample-set-model-run-contract_v3.md` §7).
+Models of engiNIR 1 may hold `nipals` or `svd`, or none (written by 1.5); they predict
+from their stored arrays, and a refit uses `kernel` or `gram`
+(`calibration-set-model-contract_v3.md` §7).
 
 #### `cv_spec/`
 
 ```text
-@type                    RoundRobinGroups | GroupKFold | LeaveOneGroupOut
+@type                    RoundRobinGroups | GroupKFold | LeaveOneGroupOut | none (PCA)
 @n_splits                number of CV folds actually run
 @requested               the requested strategy: "auto", "logo", an integer fold count,
                          or "fit_spec" when the folds came from a fit specification
@@ -527,12 +570,13 @@ A model without `@algorithm` (written by 1.5) reads `nipals` (PLS) or `svd`
 @reporting_level         roi
 @roi_aggregation         mean
 @warnings                comma-separated fold warnings: few_groups, one_level_per_file,
-                         sample_split; empty string when none (§7.4 of the model-run contract)
+                         sample_split; empty string when none (§7.4 of the
+                         calibration-set-model contract)
 ```
 
 #### `fit_spec/`
 
-What was requested (`sample-set-model-run-contract_v3.md` §7).
+What was requested (`calibration-set-model-contract_v3.md` §7).
 
 ```text
 folds/
@@ -543,7 +587,7 @@ folds/
   groups                 int64, one per ROI in sample-set roi_ids order: index of
                          its fold group in group order, as used by the fit;
                          exactly 0 .. G-1, each used (attribute, or a dataset
-                         for large sample sets)
+                         for large calibration sets)
 pixels/
   @per_roi               "all" or the number of pixels drawn per ROI
   @seed                  integer seed of the pixel subsample, 0 <= seed < 2**63
@@ -575,7 +619,7 @@ Every key is written for every model, also when it has no effect.
 
 Written by every fit and refit, from the package metadata; part of the
 model's content. A refit whose metrics differ names the versions that differ
-(`sample-set-model-run-contract_v3.md` §6).
+(`calibration-set-model-contract_v3.md` §6).
 
 #### `metrics/`
 
@@ -610,6 +654,17 @@ per-pixel diagnostics.
 @pixel_rpiq              secondary per-pixel RPIQ
 ```
 
+A PCA has `r2x`, `n_rois`, `n_pixels` and `n_excluded_pixels` only. A PLS-DA has besides the counts:
+
+```text
+@accuracy                share of the ROIs with the right class, cross-validated
+@balanced_accuracy       mean sensitivity of the classes, cross-validated
+@n_wrong_rois            ROIs with a wrong class
+@n_classes               classes of the model
+@q2                      Q² over all class columns, per ROI
+@r2x                     share of the spectra explained
+```
+
 #### `artifact_refs/prediction_model`
 
 This is the lightweight payload used for reopened-project prediction. Loading it
@@ -618,9 +673,11 @@ must not hydrate diagnostics arrays.
 Fields:
 
 ```text
-@model_type              PLSRegression | PCR
+@model_type              PLSRegression | PCR | OPLSRegression | PCA | PLS-DA
 wavelengths             float32, shape (n_bands,)
-target_names            string array
+@wavelength_unit        the unit of the model's axis (§3.2)
+target_names            string array: the target, PC1 ... (PCA) or the classes (PLS-DA)
+class_positions         int64, PLS-DA only: the position of each class in the target's classes
 coef_                    shape (n_bands,) or (n_bands, n_targets)
 intercept_               shape (1,) or (n_targets,)
 preprocessing_state      optional group, fitted MSC/EMSC parameters
@@ -639,10 +696,10 @@ folded in (`x_mean_ + pca_.mean_ * x_std_`), and `rotations` = `loadings` =
 the PCA components.
 
 The projection fields serve the applicability diagnostics of predictions
-(DModXPS, T²PS; `prediction-runtime-contract_v3.md`). Every PLS and PCR
-model has them.
+(DModXPS, T²PS; `prediction-runtime-contract_v3.md`). Every model has
+them.
 
-Both model types are replayed as the affine map
+Every model type is replayed as the affine map
 `y = X_preprocessed @ coef_ + intercept_`, where `X_preprocessed` is the
 dataset after signal conversion and the calibration set's preprocessing
 recipe.
@@ -652,10 +709,10 @@ recipe.
 Diagnostics are loaded only by diagnostics workflows. The calibration scores
 (`x_scores_`, `scores_`) have one row per pixel.
 
-PLSRegression diagnostics:
+Diagnostics of PLS, O-PLS and PLS-DA:
 
 ```text
-wavelengths
+wavelengths, @wavelength_unit
 coef_
 x_loadings_
 x_weights_
@@ -663,16 +720,16 @@ y_loadings_
 x_scores_
 ```
 
-PCR diagnostics:
+Diagnostics of PCR and PCA (a PCA without `coef_`):
 
 ```text
-wavelengths
+wavelengths, @wavelength_unit
 coef_
 loadings_
 scores_
 ```
 
-Both (`sample-set-model-run-contract_v3.md` §7.5):
+All (`calibration-set-model-contract_v3.md` §7.5; a PCA without `coef_cs`):
 
 ```text
 coef_cs                  coefficients for scaled, centered X and scaled Y (CoeffCS)
@@ -687,17 +744,19 @@ roi_scores               float32 (n_rois, A), mean calibration score of each ROI
 roi_score_pixels         int (n_rois,), fitted pixels behind each ROI score (0: NaN scores)
 ```
 
-Both (band importance, §7.5; one target):
+Band importance (§7.5):
 
 ```text
 mean_spectrum            float32, mean preprocessed spectrum of the fitted pixels (model axis)
-vip                      float32, VIP per band (PLS only; mean of VIP² is 1)
+vip                      float32, VIP per band (PLS, O-PLS, PLS-DA; mean of VIP² is 1)
+vip_predictive           float32, its predictive part (O-PLS)
+vip_orthogonal           float32, its orthogonal part (O-PLS)
 selectivity_ratio        float32, explained / residual variance of the target projection per band (one target; NaN: no residual)
 ```
 
 #### `artifact_refs/component_curve`
 
-Every PLS and PCR model (§7.4). One entry per number of components
+Every PLS, PCR and O-PLS model (§7.4). One entry per number of components
 1 … Amax:
 
 ```text
@@ -720,13 +779,20 @@ noise                    bool: ΔR²X < 0.01 and Q²ₐ ≤ L, a noise component
 @structure_ceiling       1 + number of components with ΔR²X ≥ 0.005, at most Amax
 ```
 
+A PCA has `n_components`, `r2x_cum` and `@suggested_delta_r2x`; a PLS-DA `n_components`,
+`n_wrong_rois`, `balanced_accuracy`, `q2_cum` and `@suggested_fewest_wrong`.
+
 #### `artifact_refs/cv_outputs`
 
 ```text
 roi_ids                  string array, one per held-out ROI
 y_true_roi               float32, target value per ROI
 y_pred_roi               float32, aggregated cross-validated prediction per ROI
+class_values             float32 (n_rois, n_classes), PLS-DA only; y_true_roi and y_pred_roi
+                         are then positions in the target's classes
 ```
+
+A PCA has only `roi_ids`.
 
 #### `artifact_refs/exclusion`
 
@@ -735,7 +801,7 @@ empty and `@dcrit` is NaN. Indices refer to the row order of each ROI's
 stored spectra.
 
 ```text
-roi_ids                  string array, ROIs with excluded pixels, sample-set order
+roi_ids                  string array, ROIs with excluded pixels, calibration-set order
 counts                   int32, number of excluded pixels per listed ROI
 pixel_indices            uint32, the excluded indices, concatenated in roi_ids order
 flagged_roi_ids          string array, ROIs with more pixels above DCrit than max_fraction allows
@@ -748,8 +814,8 @@ flagged_roi_ids          string array, ROIs with more pixels above DCrit than ma
 /predictions/{prediction_run_id}/     a stored prediction (only when a script stores one)
 ├── @dataset_id                    core
 ├── @reference_correction_id                core
-├── @model_run_id                  core
-├── @signal_domain_id              core
+├── @model_id                  core
+├── @input_contract_id              core
 ├── @preprocessing_recipe_id       core
 ├── @created_at                    core
 └── artifact_refs/
@@ -799,12 +865,45 @@ Prediction summary views should use metadata such as `prediction_shape`,
 hydrating `y_pred`. `y_pred` is stored once; spatial views are derived from
 `spatial_map_shape`.
 
+### 3.10. Audit trail
+
+```text
+/audit_trail/
+├── entries                string dataset, one JSON text per change; only appended
+├── hashes                 the SHA-256 of each entry, 64 characters
+└── @last_hash             the hash of the last entry
+```
+
+An entry has `number`, `at`, `user`, `computer`, `enginir`, `action`, `kind`, `object_id`,
+`name`, `field`, `old`, `new` and `reason`; a later version may add more. Its hash is the
+SHA-256 of the previous hash (64 zeros for the first) followed by the entry's text exactly as
+stored (`project-schema-contract_v3.md` §8).
+`Project.audit_trail()` reads it, `Project.verify_audit_trail()` checks the chain.
+
+### 3.11. Result of a method run
+
+```text
+/result/                   only in the result file of `enginir run`
+├── @status                limits met | limits not met | no limits set
+├── @method                the text of the method file
+├── @method_sha256, @method_name, @method_version, @method_state
+├── @created_at
+├── @limits                JSON: name, value, limit, unit, met, note per figure
+├── @files                 JSON: path, size, time and SHA-256 of the scan's files
+└── rois/                  one array per column, one row per ROI
+```
+
+The columns are `name`, `roi_id`, `mean`, `interval`, `sd`, `median`, `p05`, `p95`,
+`n_pixels`, `n_removed`, `mean_dmodx`, `mean_t2`, `share_outside` and `assigned_class`. The rest
+of the file is a project: the model, the scan's dataset and reference correction, its ROIs
+with their pixels, and the prediction (`method-contract_v3.md`).
+
 ---
 
 ## 4. Creating and writing a project
 
 ```python
-from enginir.io import create_project
+from enginir.io.project_store import create_project
 
 create_project("project.h5")
 ```
@@ -814,18 +913,17 @@ This creates the full top-level layout and writes `project_meta` with
 later write updates `FileWriter` and `updated_at`. The
 object writers:
 
-- `save_dataset_ref()`
+- `save_dataset_record()`
 - `save_reference_correction()`
 - `save_training_roi()`
-- `save_roi_job()`, `save_roi_sample()` (labels, in place; `save_roi_jobs()`,
-  `save_roi_samples()` for several ROIs in one open)
-- `save_target_definition()`
+- `save_roi_roles()`, `save_roi_samples()` (labels, in place)
+- `save_target_definition()`, `save_target_classes()`
 - `save_target_assignment()` (`save_target_assignments()` for several values
   and removals in one open)
 - `save_preprocessing_recipe()`
-- `save_signal_domain_contract()`
-- `save_sample_set()`
-- `save_model_run()`
+- `save_input_contract()`
+- `save_calibration_set()`
+- `save_model()`
 - `save_prediction_run()`
 
 For normal work, use `enginir.Project`, which creates the bookkeeping objects
@@ -845,10 +943,10 @@ chunk is 512 frames; raw chunks retain their stored dtype until reference correc
 
 ## 5. Loading the project graph
 
-Use `load_project_store()` for the canonical v3 read path:
+`load_project_store()` reads a project's objects:
 
 ```python
-from enginir.io import load_project_store
+from enginir.io.project_store import load_project_store
 
 store = load_project_store("project.h5")
 print(store["project_meta"]["FileSchemaVersion"], store["project_meta"]["FileWriter"])
@@ -859,13 +957,13 @@ print(store["rois"]["roi_1"]["dataset_id"])
 Use explicit loaders for heavy arrays:
 
 ```python
-from enginir.io import (
-    load_model_run_prediction_artifact,
+from enginir.io.project_store import (
+    load_model_prediction_artifact,
     load_prediction_run_artifact_refs,
     load_prediction_spatial_map_preview,
 )
 
-model_blob = load_model_run_prediction_artifact("project.h5", "model_run_1")
+model_blob = load_model_prediction_artifact("project.h5", "model_1")
 preview = load_prediction_spatial_map_preview("project.h5", "prediction_run_1")
 y_pred = load_prediction_run_artifact_refs(
     "project.h5",
@@ -891,7 +989,7 @@ For runtime prediction and large maps, the canonical scalable path is:
 Example:
 
 ```python
-from enginir.io import (
+from enginir.io.project_store import (
     initialize_prediction_run_artifacts,
     open_prediction_run_artifact_writer,
     finalize_prediction_run_artifacts,
@@ -903,8 +1001,8 @@ initialize_prediction_run_artifacts(
     {
         "dataset_id": "dataset_1",
         "reference_correction_id": "cal_1",
-        "model_run_id": "model_run_1",
-        "signal_domain_id": "signal_domain_1",
+        "model_id": "model_1",
+        "input_contract_id": "input_contract_1",
         "preprocessing_recipe_id": "recipe_1",
         "artifact_refs": {
             "source_path": "/data/predict.eiff",
@@ -954,8 +1052,8 @@ h5dump -A -g /project_meta project.h5
 # Show one ROI group
 h5dump -A -g /rois/roi_1 project.h5
 
-# Show one model-run prediction artifact group
-h5dump -A -g /model_runs/model_run_1/artifact_refs/prediction_model project.h5
+# Show the prediction model of one model
+h5dump -A -g /models/model_1/artifact_refs/prediction_model project.h5
 
 # Show one prediction-run output dataset
 h5dump -d /predictions/prediction_run_1/artifact_refs/y_pred project.h5

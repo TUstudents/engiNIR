@@ -347,12 +347,12 @@ class ImportValuesDialog(QDialog):
         self._changes.setItem(row, 0, first)
         by_header = {change.header: change for change in changes}
         stored = {change.header: list(dict.fromkeys(
-            self._text(other.old) for other in changes if other.header == change.header))
+            self._text(other.old, other.header) for other in changes if other.header == change.header))
             for change in changes}
         for column, texts in enumerate((
                 [self._what(header) for header in by_header],
                 [" / ".join(stored[header]) for header in by_header],
-                [self._text(change.new) for change in by_header.values()]), 1):
+                [self._text(change.new, change.header) for change in by_header.values()]), 1):
             item = _item("; ".join(texts))
             if column == 3 and any(change.old is not None for change in changes):
                 font = item.font()
@@ -382,9 +382,15 @@ class ImportValuesDialog(QDialog):
             return with_unit(*target)
         return with_unit(self._state.targets[target].name, self._state.targets[target].unit)
 
-    @staticmethod
-    def _text(value: float | str | None) -> str:
-        return "–" if value is None else value if isinstance(value, str) else number_text(value)
+    def _text(self, value: float | str | None, header: str | None = None) -> str:
+        target = self._state.targets.get(str(self._found.targets.get(header))) \
+            if self._found is not None and header is not None else None
+        if value is None:
+            return "–"
+        if isinstance(value, str):
+            return value
+        return target.value_text(value) if target is not None and target.is_class \
+            else number_text(value)
 
     def several(self) -> list[str]:
         """The ticked names of several ROIs."""

@@ -3,7 +3,7 @@
 ## Status
 
 - Version: `v3`
-- Status: active contract for engiNIR 1.7; the file format `enginir-1.7` is the
+- Status: active contract for engiNIR 2.0; the file format `enginir-2.0` is the
   only format engiNIR reads and writes (project-schema contract, Compatibility policy)
 - Scope: `Model` workspace visual hierarchy, required diagnostics, PLS/PCR plot contract, persistence expectations for reopening saved models
 
@@ -33,7 +33,7 @@ This contract exists to prevent the `Model` workspace from regressing into:
 This contract depends on:
 
 - `viewer-workspace-ui-contract_v3.md`
-- `sample-set-model-run-contract_v3.md`
+- `calibration-set-model-contract_v3.md`
 - `dataset-reference-correction-contract_v3.md`
 
 If this contract conflicts with a looser UI convenience, scientific
@@ -44,9 +44,10 @@ interpretability wins.
 - the `Model` workspace is a diagnostics workspace, not only a fit-control form
 - one model has one primary diagnostics view and multiple secondary diagnostics
 - `Predicted vs target value` is the required primary plot after fit
-- diagnostics must render for reopened saved `ModelRun`s without refitting
-- the diagnostics shell is model-agnostic first, with PLS/PCR-specific detail plots layered underneath
-- ROI-grouped validation semantics from `sample-set-model-run-contract_v3.md` remain authoritative
+- diagnostics must render for reopened saved `ModelRecord`s without refitting
+- the diagnostics shell is model-agnostic first, with the detail plots of each model type
+  layered underneath
+- ROI-grouped validation semantics from `calibration-set-model-contract_v3.md` remain authoritative
 
 ## Layout contract
 
@@ -126,7 +127,7 @@ Required v3 pages, in this order:
      the mean spectrum behind it
    Plots over wavelength leave a gap where a band selection leaves out
    bands
-3. `Components` (`sample-set-model-run-contract_v3.md` §7.4),
+3. `Components` (`calibration-set-model-contract_v3.md` §7.4),
    2 × 2, every plot naming its level:
    - **RMSECV (per ROI)** with its standard error, RMSEE (per ROI) as a
      second line, the model's number marked, and every rule's
@@ -143,7 +144,7 @@ Required v3 pages, in this order:
      level of each; noise components drawn gray
    - **per pixel**: R²X(cum) and R²Y(cum) over the drawn pixels, with a note
      that single pixels are noisy, so R²Y per pixel stays below the ROI value
-4. `Distance` (`sample-set-model-run-contract_v3.md` §7.5)
+4. `Distance` (`calibration-set-model-contract_v3.md` §7.5)
    - the calibration pixels' normalized DModX with DCrit (0.95) and the share
      above it next to the 5 % a 0.95 limit expects; bins up to the 99.5th
      percentile and the pixels above it as one overflow bar (count and
@@ -153,7 +154,12 @@ Required v3 pages, in this order:
      by target value) and above T²Crit (markers), sorted from the largest
      DModX share, with the expected 5 % as a line; a bar selects its ROI
 
-5. `Contributions` (since 1.10.2): which bands make an ROI different. Four plots, for a
+5. `Evidence` (since 2.0): is the model more than chance? Permutation test, CV-ANOVA,
+   and CoeffCS and VIP with their jack-knife intervals
+   (`calibration-set-model-contract_v3.md` §10). A button above the plots starts them in a
+   background job with the chosen number of permutations; nothing starts by itself and
+   nothing is stored. A plot that does not exist for the model says so
+6. `Contributions` (since 1.10.2): which bands make an ROI different. Four plots, for a
    score, T², DModX and the predicted value, of the mean spectrum of the chosen ROI,
    compared with the calibration average or another ROI
    - as SIMCA 18: the difference in the model's scaled units times a weight. Score: |w*|
@@ -168,7 +174,7 @@ Required v3 pages, in this order:
    - an ROI selected anywhere is explained while the page is shown; the spectra are read
      only then, in a background job. The same plots explain a pixel of the prediction map
      (`Why?`)
-6. `Compare` (since 1.10.2): two to five models of one target, one color each, chosen in
+7. `Compare` (since 1.10.2): two to five models of one target, one color each, chosen in
    the Models panel: RMSECV by components with the used number marked, CoeffCS,
    predicted against target value, and the error per ROI ordered by target value
    - from stored values only; models of different targets are refused
@@ -179,7 +185,22 @@ A click on a point of the RMSECV or Q² curve of `Components` puts its number in
 Fit settings and fits nothing. Settings of another model are replaced by those of the
 shown one first; changes made to its own settings stay.
 
-Every model stores every diagnostic of pages 1 to 4; there are no "refit"
+**PCA and PLS-DA** (since 2.0) use the same pages. Where a plot needs a number to predict,
+the same place shows what these models have, with its own title and help:
+
+| Place | PCA | PLS-DA |
+|---|---|---|
+| Predicted vs target value | R²X of each component | classes in cross-validation: the confusion table per ROI |
+| Residuals | scores of components 1 and 3 | sensitivity and specificity per class |
+| Target distribution | per ROI: pixels above T²Crit against pixels above DCrit | ROIs per class |
+| RMSECV vs components | R²X(cum) | ROIs with a wrong class |
+| R²Y and Q² | – | Q² over all classes |
+| CoeffCS | – | a curve per class |
+
+Scores and ROI bars of a PLS-DA are colored by class, with the colors of the class map.
+A plot that a type does not have says so in its place.
+
+Every model stores every diagnostic of pages 1 to 4 that its type has; there are no "refit"
 placeholders. A value that is not defined in a case (NaN, e.g. DCrit when
 K − A < 1 or RMSEE (per ROI) when R − 1 − A < 1) or missing is shown as "–"
 in its place, with the reason where it is known; the pages never fail on
@@ -269,7 +290,7 @@ Metric definitions in v3:
 
 - all primary metrics are computed from one aggregated cross-validated
   prediction per held-out ROI (arithmetic mean of that ROI's held-out pixel
-  predictions), per `sample-set-model-run-contract_v3.md`
+  predictions), per `calibration-set-model-contract_v3.md`
 - `bias = mean(y_pred - y_ref)` over those ROI-level pairs, so a positive bias
   means over-prediction; this matches the residual definition below and
   `enginir.validation.metrics.bias`
@@ -350,7 +371,7 @@ Required behavior:
 - the ROI-level score is the arithmetic mean of the calibration scores of that
   ROI's fitted pixels (the drawn pixels with a pixel subsample, the kept pixels
   with DModX exclusion), computed and stored by the fit (`diagnostics/
-  roi_scores`, sample-set-model-run contract §7.5); the viewer never
+  roi_scores`, sample-set-calibration-set-model contract §7.5); the viewer never
   reconstructs it from pixel counts
 - an ROI without fitted pixels has no point, and the plot says how many
   ROIs that are
@@ -365,7 +386,7 @@ Required v3 spectral diagnostic families:
 - regression coefficients
 - loadings
 
-Stored by every model (`sample-set-model-run-contract_v3.md` §7.5):
+Stored by every model (`calibration-set-model-contract_v3.md` §7.5):
 
 - VIP (PLS)
 - selectivity ratio (PLS and PCR)
@@ -429,7 +450,7 @@ empty.
 
 ## Persistence contract
 
-Diagnostics must reopen from a persisted `ModelRun` without requiring refit.
+Diagnostics must reopen from a persisted `ModelRecord` without requiring refit.
 
 Required persisted or reconstructable information:
 
@@ -455,7 +476,7 @@ ratio, the component curve and the calibration distances.
 
 Forbidden behavior:
 
-- refitting the model just to render diagnostics for a saved `ModelRun`
+- refitting the model just to render diagnostics for a saved `ModelRecord`
 
 ## Selection and coordination
 
@@ -463,7 +484,7 @@ The `Model` workspace must coordinate with the persistent project browser and `P
 
 Required behavior:
 
-- selecting a `ModelRun` in the browser updates the diagnostics workspace
+- selecting a `ModelRecord` in the browser updates the diagnostics workspace
 - selecting a plotted ROI point should update the browser selection and `Properties` when feasible
 - browser selection remains authoritative when an explicit object is selected
 
@@ -484,6 +505,13 @@ Required UI behavior:
 - show the blocking reason in the fit summary / readiness region
 - do not launch a background fit job for obviously invalid runs
 
+## Model report
+
+Model > **Model Report...** writes the report of the model shown
+(`method-contract_v3.md`, Reports) as one HTML file, with a permutation test and
+jack-knife intervals when they are chosen, in a background job, and opens it in the
+browser (since 2.0).
+
 ## Verdict
 
 `Model.verdict()` condenses a model into one level, one sentence, its
@@ -500,6 +528,9 @@ Q² (`r2`).
 | `good` | RPD ≥ 2.5 and Q² ≥ 0.8 and no open check of the model |
 | `usable_with_care` | everything else: figures between the two rows, or good figures with an open check |
 
+- A PLS-DA is judged by its balanced accuracy in cross-validation, per ROI:
+  `not_usable` below 0.7, `good` from 0.9 without an open check (2.0). A PCA has no
+  verdict: it predicts nothing that could be wrong.
 - An open check lowers `good` to `usable_with_care`; it never makes a model
   `not_usable`.
 - A model without these figures of merit is judged by its checks alone.
@@ -535,8 +566,8 @@ v3 is satisfied when:
 
 - the `Model` workspace has a true diagnostics-first primary area
 - `Predicted vs target value` and `Residuals` are present after fit
-- PLS and PCR both show meaningful secondary diagnostics
-- reopened `ModelRun`s render diagnostics without refit
+- PLS, PCR, O-PLS, PCA and PLS-DA all show meaningful secondary diagnostics
+- reopened `ModelRecord`s render diagnostics without refit
 - ROI-grouped validation semantics remain explicit in the UI
 - fit readiness is visible before the user starts a background job
 - every diagnostic is a plot panel on the required pages and can be maximized

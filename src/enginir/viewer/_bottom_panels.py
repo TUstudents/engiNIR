@@ -162,8 +162,8 @@ class ChecksPanel(QWidget):
             text.setToolTip(wrap_tooltip(check.message))
             self.table.setItem(row, 1, text)
             where = STEP_LABELS.get(check.step, check.step)
-            if check.model_run_id in self._names:
-                where += f" › {self._names[check.model_run_id]}"
+            if check.model_id in self._names:
+                where += f" › {self._names[check.model_id]}"
             self.table.setItem(row, 2, QTableWidgetItem(where))
             self.table.setCellWidget(row, 3, self._fix_button(check.fix))
         self._fit_columns()
@@ -221,7 +221,7 @@ class ChecksPanel(QWidget):
 class ModelsPanel(QWidget):
     """The fitted models of the project with their figures of merit and verdict."""
 
-    #: The model run id of a double-clicked row.
+    #: The model id of a double-clicked row.
     model_selected = pyqtSignal(str)
     #: The ids of the selected models, in the table's order.
     compare_requested = pyqtSignal(list)

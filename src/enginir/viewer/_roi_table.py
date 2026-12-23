@@ -61,11 +61,11 @@ logger = get_logger(__name__)
 
 _FIXED = ("Dataset", "ROI", "Pixels", "Set", "Sample")
 _SAMPLE_COLUMN = _FIXED.index("Sample")
-#: The ROI's set, Calibration or Prediction, chosen from a drop-down (roi-target contract,
-#: ``job``; terminology contract, Calibration and Prediction).
+#: The ROI's set, chosen from a drop-down (roi-target contract, ``role``; terminology
+#: contract, Calibration, Prediction and Excluded).
 _SET_COLUMN = _FIXED.index("Set")
-#: Stored ``job`` -> the label of the Set column, in the drop-down's order.
-SET_LABELS = {"calibration": "Calibration", "prediction": "Prediction"}
+#: Stored ``role`` -> the label of the Set column, in the drop-down's order.
+SET_LABELS = {"calibration": "Calibration", "prediction": "Prediction", "excluded": "Excluded"}
 _ALL_FILES = "__all__"
 #: The source of the columns with the ROI's values in the shown Spatial Image.
 _IMAGE = "image"
@@ -140,7 +140,7 @@ class RoiTableModel(QAbstractTableModel):
         self._missing_target: str | None = None
         self._roi_ids: list[str] = []
         self._target_ids: list[str] = []
-        #: (source, its name, key) per result column; the source is a model run id or the image.
+        #: (source, its name, key) per result column; the source is a model id or the image.
         self._result_columns: list[tuple[str, str, str]] = []
         #: (source, roi id) -> the values by key.
         self._results: dict[tuple[str, str], dict[str, float | None]] = {}
@@ -183,10 +183,10 @@ class RoiTableModel(QAbstractTableModel):
         roi_ids = [roi.roi_id for roi in rois]
         label, image_values = state.image_values
         self._results = {(_IMAGE, roi_id): dict(values) for roi_id, values in image_values.items()}
-        self._results |= {(summary.model_run_id, row.roi_id): _prediction_values(row)
+        self._results |= {(summary.model_id, row.roi_id): _prediction_values(row)
                           for summary in state.roi_results for row in summary.rois}
         result_columns = [(_IMAGE, label, key) for key, _h, _f in _IMAGE_COLUMNS if image_values]
-        result_columns += [(summary.model_run_id, summary.model_name, key)
+        result_columns += [(summary.model_id, summary.model_name, key)
                            for summary in state.roi_results for key, _h, _f in _RESULT_COLUMNS]
         if (set(roi_ids) == set(self._roi_ids) and target_ids == self._target_ids
                 and result_columns == self._result_columns):
@@ -222,6 +222,23 @@ class RoiTableModel(QAbstractTableModel):
         self._roi_ids = self._sorted(self._roi_ids)
         self.layoutChanged.emit()
 
+    def parse(self, target_id: str, text: str) -> float | None:
+        """The stored value of a cell's text: a number, or a class by its name (``None`` for an
+        empty cell); :class:`ValueError` says what is wrong."""
+        target = self.project_state.targets[target_id]
+        if not target.is_class:
+            try:
+                return parse_value(text)
+            except ValueError:
+                raise ValueError(f"{text!r} is not a number") from None
+        name = text.strip()
+        if not name:
+            return None
+        classes = target.classes or []
+        if name not in classes:
+            raise ValueError(f"{name!r} is no class of {target.name} ({', '.join(classes)})")
+        return float(classes.index(name))
+
     def _sorted(self, roi_ids: list[str]) -> list[str]:
         if self._sort is None or not 0 <= self._sort[0] < self.columnCount():
             return roi_ids
@@ -235,7 +252,7 @@ class RoiTableModel(QAbstractTableModel):
         """A cell's sort key: a float for numbers, a natural key for text, None if empty."""
         roi = self.project_state.rois[roi_id]
         if column == _SET_COLUMN:
-            return SET_LABELS[roi.job]
+            return SET_LABELS[roi.role]
         if column == 0:
             return natural_key(self._file_key(roi.dataset_id))
         if column == 2:
@@ -293,7 +310,9 @@ class RoiTableModel(QAbstractTableModel):
         """The shown rows and columns, numbers with all their digits, and the ROI ids."""
         columns = [PlotColumn("roi_id", np.array(self._roi_ids, dtype=object))]
         for column in range(self.columnCount()):
-            numeric = column == 2 or column >= len(_FIXED)
+            target = self.project_state.targets.get(self.target_id(column) or "")
+            numeric = column == 2 or (column >= len(_FIXED)
+                                      and not (target is not None and target.is_class))
             values = [self._sort_value(roi_id, column) if numeric
                       else self.data(self.index(row, column)) or ""
                       for row, roi_id in enumerate(self._roi_ids)]
@@ -336,10 +355,10 @@ class RoiTableModel(QAbstractTableModel):
         column = index.column()
         if column == _SET_COLUMN:
             if role in (Qt.ItemDataRole.DisplayRole, Qt.ItemDataRole.EditRole):
-                return SET_LABELS[roi.job]
+                return SET_LABELS[roi.role]
             if role == Qt.ItemDataRole.ToolTipRole:
                 return ("Prediction ROI: predicted in Predict > Predict ROIs, never used to fit "
-                        "a model (double-click to change)" if roi.job == "prediction"
+                        "a model (double-click to change)" if roi.role == "prediction"
                         else "Calibration ROI: used to fit models (double-click to change)")
             return None
         result = self.result_column(column)
@@ -370,9 +389,10 @@ class RoiTableModel(QAbstractTableModel):
         assignment = state.target_assignments.get((roi.roi_id, self.target_id(column) or ""))
         if assignment is None:
             return ""
-        if role == Qt.ItemDataRole.EditRole:  # the whole value: leaving the editor stores it
-            return number_text(assignment.value)
-        return f"{assignment.value:g}"
+        target = state.targets[assignment.target_id]
+        if role == Qt.ItemDataRole.EditRole and not target.is_class:
+            return number_text(assignment.value)  # every digit: leaving the editor stores it
+        return target.value_text(assignment.value)
 
     def _text(self, roi: Any, column: int) -> str:
         if column == 0:
@@ -395,17 +415,17 @@ class RoiTableModel(QAbstractTableModel):
                 role: int = Qt.ItemDataRole.EditRole) -> bool:
         if role == Qt.ItemDataRole.EditRole and index.column() == _SET_COLUMN:
             roi_id = self._roi_ids[index.row()]
-            by_label = {label.lower(): job for job, label in SET_LABELS.items()}
-            job = by_label.get(str(value).strip().lower(), str(value))
-            if job not in SET_LABELS:
-                self.edit_failed.emit(f"{value!r} is not a set: choose Calibration or "
-                                      "Prediction.")
+            by_label = {label.lower(): new_role for new_role, label in SET_LABELS.items()}
+            new_role = by_label.get(str(value).strip().lower(), str(value))
+            if new_role not in SET_LABELS:
+                self.edit_failed.emit(f"{value!r} is not a set: choose "
+                                      f"{', '.join(SET_LABELS.values())}.")
                 return False
-            if job != self.project_state.rois[roi_id].job:
+            if new_role != self.project_state.rois[roi_id].role:
                 try:
-                    self.project_state.set_roi_jobs([(roi_id, job)])
+                    self.project_state.set_roi_roles([(roi_id, new_role)])
                 except (OSError, ValueError, KeyError) as exc:
-                    logger.error("ROI job not stored: {}", exc)
+                    logger.error("ROI role not stored: {}", exc)
                     self.edit_failed.emit(str(exc))
                     return False
             return True
@@ -420,10 +440,10 @@ class RoiTableModel(QAbstractTableModel):
             return False
         roi_id = self._roi_ids[index.row()]
         try:
-            parsed = parse_value(str(value))
+            parsed = self.parse(target_id, str(value))
         except ValueError as exc:
             logger.warning("Target value not stored: {}", exc)
-            self.edit_failed.emit(f"{value!r} is not a number; the value was not changed.")
+            self.edit_failed.emit(f"{exc}; the value was not changed.")
             return False
         current = self.project_state.target_assignments.get((roi_id, target_id))
         if (current is None and parsed is None) or (
@@ -450,13 +470,13 @@ class RoiTableModel(QAbstractTableModel):
 
 
 class _SetDelegate(QStyledItemDelegate):
-    """The Set column's editor: a drop-down with Calibration and Prediction."""
+    """The Set column's editor: a drop-down with Calibration, Prediction and Excluded."""
 
     def createEditor(self, parent: QWidget | None, option: Any,  # noqa: N802 (Qt API)
                      index: QModelIndex) -> QWidget:
         combo = QComboBox(parent)
-        for job, label in SET_LABELS.items():
-            combo.addItem(label, job)
+        for stored, label in SET_LABELS.items():
+            combo.addItem(label, stored)
         return combo
 
     def setEditorData(self, editor: QWidget | None, index: QModelIndex) -> None:  # noqa: N802
@@ -467,6 +487,34 @@ class _SetDelegate(QStyledItemDelegate):
                      index: QModelIndex) -> None:
         if isinstance(editor, QComboBox) and model is not None:
             model.setData(index, editor.currentData(), Qt.ItemDataRole.EditRole)
+
+
+class _ValueDelegate(QStyledItemDelegate):
+    """Numbers are typed; a class is chosen from its target's list."""
+
+    def createEditor(self, parent: QWidget | None, option: Any,  # noqa: N802 (Qt API)
+                     index: QModelIndex) -> QWidget | None:
+        model: Any = index.model()
+        target_id = model.target_id(index.column())
+        target = None if target_id is None else model.project_state.targets.get(target_id)
+        if target is None or not target.is_class:
+            return super().createEditor(parent, option, index)
+        combo = QComboBox(parent)
+        combo.addItems(["", *(target.classes or [])])
+        return combo
+
+    def setEditorData(self, editor: QWidget | None, index: QModelIndex) -> None:  # noqa: N802
+        if isinstance(editor, QComboBox):
+            editor.setCurrentIndex(max(0, editor.findText(str(index.data() or ""))))
+        else:
+            super().setEditorData(editor, index)
+
+    def setModelData(self, editor: QWidget | None, model: Any,  # noqa: N802 (Qt API)
+                     index: QModelIndex) -> None:
+        if isinstance(editor, QComboBox) and model is not None:
+            model.setData(index, editor.currentText(), Qt.ItemDataRole.EditRole)
+        else:
+            super().setModelData(editor, model, index)
 
 
 class _RoiTableView(QTableView):
@@ -565,6 +613,7 @@ class RoiTableWidget(QWidget):
         self._no_target_hint.setWordWrap(True)
         self.view = _RoiTableView()
         self.view.setModel(self.model)
+        self.view.setItemDelegate(_ValueDelegate(self.view))
         self.view.setItemDelegateForColumn(_SET_COLUMN, _SetDelegate(self.view))
         self.view.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectItems)
         self.view.setEditTriggers(QAbstractItemView.EditTrigger.DoubleClicked
@@ -750,10 +799,9 @@ class RoiTableWidget(QWidget):
         for offset, line in enumerate(lines):
             field = line.split("\t", 1)[0]
             try:
-                value = parse_value(field)
-            except ValueError:
-                self._show_error(f"Line {offset + 1}: {field!r} is not a number; "
-                                 "nothing pasted.")
+                value = self.model.parse(target_id, field)
+            except ValueError as exc:
+                self._show_error(f"Line {offset + 1}: {exc}; nothing pasted.")
                 return False
             changes.append((self.model.roi_id(current.row() + offset), target_id, value))
         if changes:

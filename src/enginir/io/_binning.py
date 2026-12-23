@@ -130,9 +130,21 @@ def bin_frame_chunks(chunks: Iterable[tuple[int, np.ndarray]],
                      ignore: float | None = None) -> Iterator[tuple[int, np.ndarray]]:
     """Bin consecutive ``(offset, frames)`` blocks of a cube, in file order.
 
-    Blocks of any size are joined so that no ``k``-frame block is split; the
-    offsets are those of the binned frames. Frames left over at the end are
-    dropped, as by :func:`bin_blocks`, which ``ignore`` is passed to.
+    Parameters
+    ----------
+    chunks:
+        ``(first frame, block of frames)``, without gaps. Blocks of any size are joined so that
+        no ``binning``-frame block is split.
+    binning:
+        Frames and rows averaged into one, 1 to 4.
+    ignore:
+        The file's value for pixels without data, as for :func:`bin_blocks`.
+
+    Yields
+    ------
+    tuple
+        ``(first binned frame, binned block)``. Frames left over at the end are dropped, as by
+        :func:`bin_blocks`.
     """
     k = check_binning(binning)
     if k == 1:

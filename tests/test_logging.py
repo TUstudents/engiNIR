@@ -170,17 +170,13 @@ def test_background_job_failures_are_logged_with_traceback(qapp):
     assert "job exploded" in str(records[0]["exception"].value)
 
 
-@pytest.mark.parametrize("cancelled", ["band proposal", "prediction"])
-def test_a_canceled_background_job_is_reported_but_not_logged_as_a_failure(qapp, cancelled):
+def test_a_canceled_background_job_is_reported_but_not_logged_as_a_failure(qapp):
     """Cancel is the user's choice: the caller hears of it, the log has no error or traceback."""
-    from enginir.modeling import BandProposalCancelledError
-    from enginir.prediction import PredictionCancelledError
+    from enginir.errors import CancelledError
     from enginir.viewer._jobs import BackgroundWorker
 
-    error = BandProposalCancelledError if cancelled == "band proposal" else PredictionCancelledError
-
     def canceled_job():
-        raise error(f"{cancelled} canceled")
+        raise CancelledError("Prediction canceled")
 
     records: list = []
     reported: list[str] = []
@@ -191,7 +187,7 @@ def test_a_canceled_background_job_is_reported_but_not_logged_as_a_failure(qapp,
         worker.run()
     finally:
         logger.remove(sink_id)
-    assert reported == [f"{cancelled} canceled"]
+    assert reported == ["Prediction canceled"]
     assert [r["level"].name for r in records] == ["INFO"]
     assert records[0]["exception"] is None
 

@@ -88,9 +88,9 @@ def test_names_are_labels_and_may_repeat(tmp_path):
     for i, roi in enumerate(repeated):
         reopened.set_value(reopened.roi(roi_id=roi.roi_id), api, float(CONTENT[i]))
     model = reopened.fit(api, n_components=1)
-    sample_set = reopened.workspace.sample_sets[model.record.sample_set_id]
-    assert len(sample_set.roi_ids) == 2 * N_SAMPLES
-    assert reopened.model(model_run_id=model.record.model_run_id).name == model.name
+    calibration_set = reopened.workspace.calibration_sets[model.record.calibration_set_id]
+    assert len(calibration_set.roi_ids) == 2 * N_SAMPLES
+    assert reopened.model(model_id=model.record.model_id).name == model.name
     assert reopened.dataset(dataset_id=other.record.dataset_id).path == other.path
 
 
@@ -141,9 +141,8 @@ def test_an_roi_takes_its_reference_pixels_from_per_band_or_per_pixel_references
     _roi, spectra, refs = make_roi(scan.record, correction, name="r", frames=(0, 1),
                                    rows=(1, 2), pixels=read_frames(scan.path, 0, 1))
     assert refs is not None
-    expected = np.tile(dark[1:3], (2, 1)) if per_sensor_pixel \
-        else np.broadcast_to(dark, spectra.shape)
-    assert refs[0].shape == spectra.shape
+    expected = dark[1:3] if per_sensor_pixel else np.broadcast_to(dark, (2, n_bands))
+    assert refs[0].shape == (2, n_bands) and spectra.shape == (4, n_bands), "one per sensor row"
     np.testing.assert_array_equal(refs[0], expected)
     np.testing.assert_array_equal(refs[1] - refs[0], 1000.0)
 
@@ -196,7 +195,7 @@ def test_calibration_follows_the_data_and_unit(tmp_path, dtype, kwargs, mode, le
 
 
 def test_reference_spectra_calibrate_and_travel_with_each_roi(tmp_path):
-    from enginir.io import load_roi_spectra_batch, iter_roi_reference_spectra
+    from enginir.io.project_store import iter_roi_reference_spectra
 
     dark = np.full((HEIGHT, N_BANDS), 100.0)
     white = np.full((2, HEIGHT, N_BANDS), 3000.0)  # a cube: averaged over frames
@@ -205,20 +204,20 @@ def test_reference_spectra_calibrate_and_travel_with_each_roi(tmp_path):
     reference_correction = next(iter(project.datasets.values())).reference_correction
     np.testing.assert_array_equal(reference_correction.white_ref_data, white.mean(axis=0))
     roi = project.roi("s1")
-    dark_pixels, _ = dict(iter_roi_reference_spectra(project.path, [roi.roi_id]))[roi.roi_id]
-    assert dark_pixels.shape == load_roi_spectra_batch(
-        project.path, [roi.spectra_storage_key])[roi.spectra_storage_key].shape
+    dark_rows, _ = dict(iter_roi_reference_spectra(project.path, [roi.roi_id]))[roi.roi_id]
+    f0, f1, r0, r1 = roi.spatial_bounds
+    assert dark_rows.shape == (r1 - r0 + 1, N_BANDS), "one spectrum per sensor row"
     with pytest.raises(ValueError, match="both dark and white"):
         project.add_dataset(scan_file(tmp_path / "other.h5"), dark=dark)
 
 
-def test_refitting_reuses_sample_set_recipe_and_signal_domain(tmp_path):
+def test_refitting_reuses_calibration_set_recipe_and_input_contract(tmp_path):
     project, _ = labelled_project(tmp_path)
     project.fit("API", recipe=PreprocessingRecipe(snv=True), n_components=1)
     project.fit("API", recipe=PreprocessingRecipe(snv=True), n_components=2)
     counts = stored_counts(project)
-    assert (counts["recipes"], counts["sample_sets"], counts["signal_domains"],
-            counts["model_runs"]) == (1, 1, 1, 2)
+    assert (counts["recipes"], counts["calibration_sets"], counts["input_contracts"],
+            counts["models"]) == (1, 1, 1, 2)
 
 
 def test_cross_validation_does_not_depend_on_the_random_roi_ids(tmp_path, monkeypatch):
@@ -298,7 +297,7 @@ def test_prediction_is_refused_before_an_incompatible_file_is_registered(tmp_pat
     assert stored_counts(project) == before
 
 
-def test_refit_reproduces_a_model_from_its_stored_sample_set(tmp_path):
+def test_refit_reproduces_a_model_from_its_stored_calibration_set(tmp_path):
     project, scan = labelled_project(tmp_path)
     model = project.fit("API", recipe=PreprocessingRecipe(snv=True), n_components=2, cv=3)
     # A value added later changes what fit() would use, not what refit() uses.
@@ -308,9 +307,9 @@ def test_refit_reproduces_a_model_from_its_stored_sample_set(tmp_path):
     # The test project has fewer than 7 fold groups: the fold warning is expected, a refit
     # difference is not.
     assert [w for w in warnings if "likely optimistic" not in w] == []
-    assert refitted.record.model_run_id != model.record.model_run_id
+    assert refitted.record.model_id != model.record.model_id
     assert refitted.name == "PLS 2 LV, SNV (2)"
-    for key in ("sample_set_id", "signal_domain_id", "model_type", "hyperparameters"):
+    for key in ("calibration_set_id", "input_contract_id", "model_type", "hyperparameters"):
         assert getattr(refitted.record, key) == getattr(model.record, key)
     assert refitted.record.fit_specification == model.record.fit_specification
     assert refitted.record.cv_spec["type"] == model.record.cv_spec["type"] == "RoundRobinGroups"
@@ -321,14 +320,14 @@ def test_refit_reproduces_a_model_from_its_stored_sample_set(tmp_path):
                        cv=3).metrics["n_rois"] == N_SAMPLES + 1
 
     reopened = Project.open(project.path)
-    again = reopened.model(model_run_id=model.record.model_run_id).refit(name="check")
+    again = reopened.model(model_id=model.record.model_id).refit(name="check")
     assert again.metrics["rmsecv"] == pytest.approx(model.metrics["rmsecv"], rel=1e-9)
 
 
 def test_refit_reports_changed_values_and_refuses_deleted_rois(tmp_path):
     project, scan = labelled_project(tmp_path)
     model = project.fit("API", n_components=1, cv="logo")
-    project.set_value("s2", "API", 7.5)
+    project.set_value("s2", "API", 7.5, reason="assay repeated")
     refitted, warnings = warnings_during(model.refit)
     assert any("1 target value(s) changed" in w for w in warnings)
     assert any("differs in" in w and "rmsecv" in w for w in warnings)
@@ -336,15 +335,15 @@ def test_refit_reports_changed_values_and_refuses_deleted_rois(tmp_path):
     with pytest.raises(ValueError, match="model called 'PLS 1 LV, raw' already exists"):
         model.refit(name="PLS 1 LV, raw")
 
-    project.remove_roi(project.roi("s0").roi_id)
+    project.remove_roi("s0", reason="wrong tablet")
     with pytest.raises(ValueError, match="Cannot refit the model: calibration set .* lists deleted"):
         model.refit()
 
 
-def test_previewing_the_sample_set_logs_nothing_and_says_what_a_fit_would_refuse(tmp_path):
+def test_previewing_the_calibration_set_logs_nothing_and_says_what_a_fit_would_refuse(tmp_path):
     """The viewer asks whether a fit is possible after every edit; asking logged an ERROR
     and a WARNING with every ROI id each time (plan network-speed, P6)."""
-    from enginir._workflow import preview_sample_set, resolve_sample_set
+    from enginir._workflow import preview_calibration_set, resolve_calibration_set
 
     project = Project.create(tmp_path / "p.h5")
     target = project.add_target("API", unit="%")
@@ -354,23 +353,23 @@ def test_previewing_the_sample_set_logs_nothing_and_says_what_a_fit_would_refuse
     ws = project.workspace
 
     def ask():
-        return preview_sample_set(rois=ws.rois, target_assignments=ws.target_assignments,
+        return preview_calibration_set(rois=ws.rois, target_assignments=ws.target_assignments,
                                   target_id=target.target_id, target_name="API")
 
     reason, messages = warnings_during(ask)
     assert reason == "No selected ROI has a value for target 'API'" and messages == []
     with pytest.raises(ValueError) as refused:
-        warnings_during(lambda: resolve_sample_set(
+        warnings_during(lambda: resolve_calibration_set(
             rois=ws.rois, target_assignments=ws.target_assignments, target_id=target.target_id,
-            recipe_id="r", sample_sets={}, target_name="API"))
+            recipe_id="r", calibration_sets={}, target_name="API"))
     assert str(refused.value) == reason, "the same rule, the same words"
 
     project.set_value(first, "API", 5.0)
     planned, messages = warnings_during(ask)
     assert planned.roi_ids == [first.roi_id] and messages == []
-    _resolved, messages = warnings_during(lambda: resolve_sample_set(
+    _resolved, messages = warnings_during(lambda: resolve_calibration_set(
         rois=ws.rois, target_assignments=ws.target_assignments, target_id=target.target_id,
-        recipe_id="r", sample_sets={}, target_name="API"))
+        recipe_id="r", calibration_sets={}, target_name="API"))
     assert any("Skipping 1 ROI(s) without a value" in m for m in messages), "a fit still says so"
 
 
@@ -411,7 +410,7 @@ def test_a_corrected_file_at_a_new_path_holds_what_the_calibration_files_held(tm
     np.testing.assert_allclose(model.predict(copy, unit="Reflectance").map, registered,
                                rtol=1e-5)
     assert not np.allclose(model.predict(copy, unit="Absorbance").map, registered, rtol=0.1)
-    assert model.check_file(copy) is None
+    assert model.check_input(copy) is None
     with pytest.raises(ValueError, match="must be 'Reflectance' or 'Absorbance'"):
         model.predict(copy, unit="DN")
     with pytest.raises(ValueError, match="registered as holding reflectance"):
@@ -423,7 +422,7 @@ def test_a_corrected_file_needs_its_unit_when_the_calibration_files_disagree(tmp
         tmp_path, units=("Reflectance", "Absorbance"))
     copy = tmp_path / "copy.h5"
     copy.write_bytes(open(reflectance, "rb").read())
-    assert "give unit=" in (model.check_file(copy) or "")
+    assert "give unit=" in (model.check_input(copy) or "")
     np.testing.assert_allclose(model.predict(copy, unit="Reflectance").map,
                                model.predict(reflectance).map, rtol=1e-5)
     counts = scan_file(tmp_path / "counts.h5")
@@ -435,7 +434,7 @@ def test_project_fit_works_in_the_unit_asked_for_as_the_viewer_does(tmp_path):
     """Reflectance files fitted in absorbance predict as the same samples stored as
     absorbance; raw counts (DN) are not a unit of corrected data."""
     project, model, [path] = _corrected_project(tmp_path)
-    assert project.workspace.signal_domains[model.record.signal_domain_id] \
+    assert project.workspace.input_contracts[model.record.input_contract_id] \
         .required_signal_unit == "Absorbance"
     other, same, [absorbance] = _corrected_project(tmp_path / "abs", units=("Absorbance",))
     np.testing.assert_allclose(model.predict(path).map, same.predict(absorbance).map,
@@ -448,25 +447,25 @@ def test_the_fit_rule_builds_one_input_contract_per_dataset_and_reference_correc
         tmp_path, monkeypatch):
     """The viewer asks the fit rule for its readiness line: building a domain for every ROI
     cost 38 ms at 406 ROIs on each update (review of 1.9.3)."""
-    from enginir._workflow import recipe_id_for, resolve_sample_set, training_signal_domain
-    from enginir.project import SignalDomainContract
+    from enginir._workflow import recipe_id_for, resolve_calibration_set, training_input_contract
+    from enginir.project import InputContract
 
     project, _dataset = labelled_project(tmp_path)
     ws = project.workspace
-    sample_set, _new = resolve_sample_set(
+    calibration_set, _new = resolve_calibration_set(
         rois=ws.rois, target_assignments=ws.target_assignments,
         target_id=next(iter(ws.targets)), recipe_id=recipe_id_for(PreprocessingRecipe()),
-        sample_sets=ws.sample_sets)
+        calibration_sets=ws.calibration_sets)
     built: list[int] = []
-    real = SignalDomainContract.for_training_data.__func__
+    real = InputContract.for_training_data.__func__
 
     def counted(cls, **kwargs):
         built.append(1)
         return real(cls, **kwargs)
 
-    monkeypatch.setattr(SignalDomainContract, "for_training_data", classmethod(counted))
-    domain = training_signal_domain(sample_set, ws.rois, ws.datasets, ws.reference_corrections)
-    assert len(sample_set.roi_ids) == N_SAMPLES and built == [1]
+    monkeypatch.setattr(InputContract, "for_training_data", classmethod(counted))
+    domain = training_input_contract(calibration_set, ws.rois, ws.datasets, ws.reference_corrections)
+    assert len(calibration_set.roi_ids) == N_SAMPLES and built == [1]
     assert domain.required_signal_unit == "Absorbance"
 
 
@@ -575,16 +574,16 @@ def test_a_calibration_roi_needs_data_in_every_pixel(tmp_path, marked):
         dataset.add_rois(cells)
     assert stored_counts(project) == stored, "nothing of the grid was stored"
 
-    edge = dataset.add_roi("edge", **area, job="prediction", values={"API": 9.0})
+    edge = dataset.add_roi("edge", **area, role="prediction", values={"API": 9.0})
     with pytest.raises(ValueError, match=refused):
-        project.set_job(edge, "calibration")
-    assert Project.open(project.path).roi("edge").job == "prediction"
+        project.set_role(edge, "calibration")
+    assert Project.open(project.path).roi("edge").role == "prediction"
     model = project.fit("API", n_components=1)
     values = model.roi_prediction().pixels[edge.roi_id].y
     assert np.isnan(values).sum() == 1 and np.isfinite(values).sum() == 2 * HEIGHT - 1
 
     # A project that already has one: the fit names it.
-    project_store.save_roi_job(project.path, edge.roi_id, "calibration")
+    project_store.save_roi_roles(project.path, [(edge.roi_id, "calibration")])
     with pytest.raises(ValueError, match=refused):
         Project.open(project.path).fit("API", n_components=1)
 
@@ -593,10 +592,10 @@ def test_a_job_change_of_counts_reads_no_pixels(tmp_path, monkeypatch):
     from enginir.io import project_store
 
     project, _dataset = labelled_project(tmp_path)
-    project.set_job("s0", "prediction")
+    project.set_role("s0", "prediction")
     monkeypatch.setattr(project_store, "load_roi_spectra", lambda *a: pytest.fail("pixels read"))
-    project.set_job("s0", "calibration")
-    assert project.roi("s0").job == "calibration"
+    project.set_role("s0", "calibration")
+    assert project.roi("s0").role == "calibration"
 
 
 def test_a_target_with_one_value_is_refused_before_the_fit(tmp_path):

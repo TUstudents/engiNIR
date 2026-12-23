@@ -141,7 +141,7 @@ def test_a_failed_backup_is_logged_and_the_write_goes_on(network, qapp, monkeypa
                         lambda: (_ for _ in ()).throw(OSError("disk full")))
     _backups.keep_backups(project.path)
     roi_id = sorted(project.workspace.rois)[0]
-    project_store.save_roi_sample(project.path, roi_id, "S-1")
+    project_store.save_roi_samples(project.path, [(roi_id, "S-1")])
     assert Project.open(project.path).workspace.rois[roi_id].sample == "S-1"
     assert not _backups.needs_backup(project.path), "not tried again at every write"
     assert not list(_backups.backup_root().rglob("*.part")), "no partial copy is left"

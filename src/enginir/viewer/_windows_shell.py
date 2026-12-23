@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any, NoReturn
 
 from .._logging import get_logger
+from ..errors import MissingFileError
 
 logger = get_logger(__name__)
 
@@ -93,7 +94,7 @@ def launcher_path() -> Path:
     if found is None:
         _fail("The viewer launcher {} was not found next to {} or on PATH; "
                       "install engiNIR with 'uv tool install enginir'",
-                      _LAUNCHER, sys.executable, error=FileNotFoundError)
+                      _LAUNCHER, sys.executable, error=MissingFileError)
     return Path(found)
 
 

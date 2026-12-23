@@ -19,7 +19,8 @@ import numpy as np
 from enginir._checks import log_and_raise
 from enginir._logging import get_logger
 
-from ._common import EnginirIOError, base_meta, read_exact, require_file
+from ..errors import DataFileError
+from ._common import base_meta, read_exact, require_file
 from ._types import SpectralData
 
 logger = get_logger(__name__)
@@ -88,7 +89,7 @@ _Y_TYPES: dict[int, str] = {
 }
 
 
-class SPCError(EnginirIOError):
+class SPCError(DataFileError):
     """Raised for invalid or unsupported SPC files."""
 
 

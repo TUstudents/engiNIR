@@ -1,4 +1,4 @@
-"""Model workspace diagnostics: the plots of one model run on the `Fit`, `Spectral`,
+"""Model workspace diagnostics: the plots of one model on the `Fit`, `Spectral`,
 `Components` and `Distance` pages, with the `Contributions` and `Compare` pages.
 
 Every diagnostic is a :class:`~enginir.viewer._plot_panel.PlotSpec`
@@ -21,10 +21,12 @@ from scipy.stats import f as f_distribution
 from PyQt6.QtCore import pyqtSignal
 from PyQt6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
+from .._axis import SpectralAxis
 from .._comparison import ModelComparison
 from .._guidance import figure_text
 from ..validation import bias, r2_score, rmsecv
 from ..validation.outliers import LIMIT_LEVEL
+from . import _kind_plots
 from ._compare_plots import COMPARE_PAGE, COMPARE_SPECS
 from ._contribution_plots import (
     CONTRIBUTION_PAGE,
@@ -32,6 +34,7 @@ from ._contribution_plots import (
     ContributionBar,
     ContributionView,
 )
+from ._evidence_plots import EVIDENCE_PAGE, EVIDENCE_SPECS, Evidence, EvidenceBar
 from ._plot_grid import PlotGrid, PlotPage, PlotSlot
 from ._plot_help import MODEL_PLOT_HELP
 from ._plot_panel import (
@@ -43,8 +46,8 @@ from ._plot_panel import (
     draw_placeholder,
 )
 from ._plot_registry import PLOT_SPECS, WORKSPACE_PAGES, register_pages, register_plot
-from ._theme import GUIDE_COLOR, value_colormap
-from ._ui_helpers import is_band_index_axis, legend_above, style_axes
+from ._theme import GUIDE_COLOR, series_colors, value_colormap
+from ._ui_helpers import axis_head, payload_axis, legend_above, style_axes
 
 _EMPTY = "No fitted model diagnostics yet."
 _WORKSPACE = "Model"
@@ -91,21 +94,27 @@ def _scores(payload: Mapping[str, Any], n: int) -> np.ndarray | None:
     return scores
 
 
-def _spectrum(payload: Mapping[str, Any], key: str) -> tuple[np.ndarray, np.ndarray, str] | None:
-    """(x, y, x label) of a spectral diagnostic; band index without a wavelength axis."""
+def _spectrum(payload: Mapping[str, Any], key: str) -> tuple[SpectralAxis, np.ndarray] | None:
+    """The axis and the values of a spectral diagnostic; band numbers without an axis."""
     values = payload.get(key)
     if values is None:
         return None
     y = np.asarray(values, dtype=float).squeeze()
     if y.ndim != 1 or y.size == 0:
         return None
-    axis = payload.get("spectral_axis")
-    if axis is not None:
-        x = np.asarray(axis, dtype=float).squeeze()
-        if x.ndim == 1 and x.size == y.size:
-            # A file without wavelengths carries band numbers 0..n-1 as its axis.
-            return x, y, "Band" if is_band_index_axis(x) else "Wavelength"
-    return np.arange(y.size, dtype=float), y, "Band"
+    return _axis_of(payload, y.size), y
+
+
+def _axis_column(axis: SpectralAxis) -> PlotColumn:
+    name, unit = axis_head(axis)
+    return PlotColumn(name, axis.values, unit)
+
+
+def _axis_of(payload: Mapping[str, Any], n_bands: int) -> SpectralAxis:
+    axis = payload_axis(payload)
+    if axis is not None and axis.values.size == n_bands:
+        return axis
+    return SpectralAxis(np.arange(n_bands, dtype=float), "band_index")
 
 
 def _legend(ax: Any, colors: Mapping[str, str], **kwargs: Any) -> None:
@@ -380,7 +389,18 @@ def _render_scores(fig: Figure, payload: Any, colors: Mapping[str, str]
     if missing:  # every pixel of these ROIs was excluded: no point (§2)
         ax.text(0.01, 0.97, f"{missing} ROI(s) without fitted pixels not shown",
                 transform=ax.transAxes, va="top", fontsize=8, color=colors["fg"])
-    ax.scatter(scores[:, 0], scores[:, 1], c=pairs[0], s=36, alpha=0.8, edgecolors="none")
+    if payload.get("kind") == "PCA":
+        ax.scatter(scores[:, 0], scores[:, 1], color=colors["accent"], s=36, alpha=0.8,
+                   edgecolors="none")
+    elif payload.get("class_report") is not None:
+        palette = series_colors()
+        names = payload["class_report"].names
+        for index, position in enumerate(np.unique(pairs[0])):
+            mine = pairs[0] == position
+            ax.scatter(scores[mine, 0], scores[mine, 1], color=palette[index % len(palette)],
+                       s=36, alpha=0.8, edgecolors="none", label=names[index])
+    else:
+        ax.scatter(scores[:, 0], scores[:, 1], c=pairs[0], s=36, alpha=0.8, edgecolors="none")
     ax.axhline(0.0, color=GUIDE_COLOR, linewidth=0.6, linestyle="--")
     ax.axvline(0.0, color=GUIDE_COLOR, linewidth=0.6, linestyle="--")
     variances = payload.get("score_variances")
@@ -398,7 +418,10 @@ def _render_scores(fig: Figure, payload: Any, colors: Mapping[str, str]
             ax.plot(ellipse[:, 0], ellipse[:, 1], color=colors["accent"], linewidth=1.1,
                     linestyle=style, label=f"T² {level:.0%} ROIs".replace("%", " %"))
     if ax.get_legend_handles_labels()[0]:
-        _legend(ax, colors, loc="upper right", ncols=2, handlelength=2.2)
+        if payload.get("class_report") is not None:
+            legend_above(ax, colors, ncols=4)  # inside, the longer list would cover ROIs
+        else:
+            _legend(ax, colors, loc="upper right", ncols=2, handlelength=2.2)
     prefix = _component_prefix(payload)
     _label(ax, f"{prefix}1 calibration score", f"{prefix}2 calibration score", colors)
     ids = _roi_ids(payload, pairs[0].size)
@@ -431,17 +454,18 @@ def _spectral_spec(key: str, plot_id: str, title: str, ylabel: str, empty: str) 
         if spectrum is None:
             draw_placeholder(ax, empty, colors)
             return
-        x, y, xlabel = spectrum
+        axis, y = spectrum
+        x = axis.values
         ax.plot(*_gapped(x, y), linewidth=1.2, color=colors["accent"])
         ax.axhline(0.0, color=GUIDE_COLOR, linewidth=0.6, linestyle="--")
-        _label(ax, xlabel, ylabel, colors)
+        _label(ax, axis.label, ylabel, colors)
 
     def table(payload: Any) -> PlotTable:
         spectrum = _spectrum(payload, key)
         if spectrum is None:
             return PlotTable()
-        x, y, xlabel = spectrum
-        return PlotTable(columns=(PlotColumn(xlabel.lower(), x), PlotColumn(key, y)))
+        axis, y = spectrum
+        return PlotTable(columns=(_axis_column(axis), PlotColumn(key, y)))
 
     return PlotSpec(plot_id, title, render, table, empty_text=_EMPTY)
 
@@ -713,21 +737,18 @@ def _table_r2_pixels(payload: Any) -> PlotTable:
 def _render_loadings(fig: Figure, payload: Any, colors: Mapping[str, str]) -> None:
     ax = _axes(fig, colors)
     matrix = payload.get("loadings_matrix")
-    axis = payload.get("spectral_axis")
     if matrix is None:
         draw_placeholder(ax, "No loadings yet.", colors)
         return
     matrix = np.asarray(matrix, dtype=float)
-    x = (np.asarray(axis, dtype=float) if axis is not None and np.size(axis) == matrix.shape[0]
-         else np.arange(matrix.shape[0], dtype=float))
-    gapped_x, gapped = _gapped(x, matrix)
+    axis = _axis_of(payload, matrix.shape[0])
+    gapped_x, gapped = _gapped(axis.values, matrix)
     for c in range(matrix.shape[1]):
         ax.plot(gapped_x, gapped[:, c], linewidth=1.1,
                 label=f"{_component_prefix(payload)}{c + 1}")
     ax.axhline(0.0, color=GUIDE_COLOR, linewidth=0.6, linestyle="--")
     _legend(ax, colors)
-    band_axis = axis is None or is_band_index_axis(x)
-    _label(ax, "Band" if band_axis else "Wavelength", "Loading", colors)
+    _label(ax, axis.label, "Loading", colors)
 
 
 def _table_loadings(payload: Any) -> PlotTable:
@@ -735,10 +756,7 @@ def _table_loadings(payload: Any) -> PlotTable:
     if matrix is None:
         return PlotTable()
     matrix = np.asarray(matrix, dtype=float)
-    axis = payload.get("spectral_axis")
-    x = (np.asarray(axis, dtype=float) if axis is not None and np.size(axis) == matrix.shape[0]
-         else np.arange(matrix.shape[0], dtype=float))
-    return PlotTable(columns=(PlotColumn("wavelength" if axis is not None else "band", x),
+    return PlotTable(columns=(_axis_column(_axis_of(payload, matrix.shape[0])),
                               *(PlotColumn(f"{_component_prefix(payload).lower()}{c + 1}_loading",
                                            matrix[:, c])
                                 for c in range(matrix.shape[1]))))
@@ -768,7 +786,8 @@ def _render_vip(fig: Figure, payload: Any, colors: Mapping[str, str]) -> None:
     if spectrum is None:
         draw_placeholder(ax, "VIP exists for PLS models.", colors)
         return
-    x, y, xlabel = spectrum
+    axis, y = spectrum
+    x = axis.values
     _mean_behind(ax, payload, x, colors)
     ax.plot(*_gapped(x, y), linewidth=1.2, color=colors["accent"])
     ax.axhline(1.0, color=colors["fg"], linewidth=0.8, alpha=0.7)
@@ -776,28 +795,30 @@ def _render_vip(fig: Figure, payload: Any, colors: Mapping[str, str]) -> None:
     above = float(np.mean(y > 1.0))
     ax.text(0.97, 0.97, f"VIP > 1: {above:.0%} of bands", transform=ax.transAxes, ha="right",
             va="top", fontsize=8, color=colors["fg"])
-    _label(ax, xlabel, "VIP", colors)
+    _label(ax, axis.label, "VIP", colors)
 
 
 def _table_vip(payload: Any) -> PlotTable:
     spectrum = _spectrum(payload, "vip")
     if spectrum is None:
         return PlotTable()
-    x, y, xlabel = spectrum
-    columns = [PlotColumn(xlabel.lower(), x), PlotColumn("vip", y)]
+    axis, y = spectrum
+    x = axis.values
+    columns = [_axis_column(axis), PlotColumn("vip", y)]
     mean = payload.get("mean_spectrum")
     if mean is not None and np.size(mean) == x.size:
         columns.append(PlotColumn("mean_spectrum", np.asarray(mean, dtype=float).reshape(-1)))
     return PlotTable(columns=tuple(columns))
 
 
-def _sorted_vip(payload: Mapping[str, Any]) -> tuple[np.ndarray, np.ndarray, str] | None:
+def _sorted_vip(payload: Mapping[str, Any]) -> tuple[SpectralAxis, np.ndarray] | None:
     spectrum = _spectrum(payload, "vip")
     if spectrum is None:
         return None
-    x, y, xlabel = spectrum
+    axis, y = spectrum
+    x = axis.values
     order = np.argsort(-y, kind="stable")
-    return x[order], y[order], xlabel
+    return SpectralAxis(x[order], axis.unit), y[order]
 
 
 def _render_vip_sorted(fig: Figure, payload: Any, colors: Mapping[str, str]) -> None:
@@ -806,15 +827,15 @@ def _render_vip_sorted(fig: Figure, payload: Any, colors: Mapping[str, str]) -> 
     if ranked is None:
         draw_placeholder(ax, "VIP exists for PLS models.", colors)
         return
-    x, y, xlabel = ranked
+    axis, y = ranked
     rank = np.arange(1, y.size + 1)
     width = max(0.6, min(4.0, 300.0 / y.size))
     ax.vlines(rank, 0.0, y, colors=np.where(y > 1.0, colors["accent"], GUIDE_COLOR).tolist(),
               linewidth=width)
     # The five largest, listed where the short bars leave room (labels on the bars overlap).
-    top = "\n".join(f"{band:.0f} nm  {value:.2f}" if xlabel == "Wavelength"
-                     else f"band {band:g}  {value:.2f}" for band, value in zip(x[:5], y[:5],
-                                                                              strict=True))
+    top = "\n".join(f"{band:.0f} {axis.symbol}  {value:.2f}" if axis.symbol
+                     else f"band {band:g}  {value:.2f}"
+                     for band, value in zip(axis.values[:5], y[:5], strict=True))
     ax.text(0.97, 0.97, f"Largest VIP\n{top}", transform=ax.transAxes, ha="right", va="top",
             fontsize=7, color=colors["fg"], family="monospace")
     ax.axhline(1.0, color=colors["fg"], linewidth=0.8, alpha=0.7)
@@ -827,11 +848,12 @@ def _table_vip_sorted(payload: Any) -> PlotTable:
     ranked = _sorted_vip(payload)
     if ranked is None:
         return PlotTable()
-    x, y, xlabel = ranked
+    axis, y = ranked
     # The bands of each rank as metadata: the plot draws ranks, not wavelengths.
     return PlotTable(columns=(PlotColumn("rank", np.arange(1, y.size + 1)),
                               PlotColumn("vip", y)),
-                     metadata={f"{xlabel.lower()}_by_rank": ", ".join(f"{v:g}" for v in x)})
+                     metadata={f"{axis_head(axis)[0]}_by_rank":
+                               ", ".join(f"{v:g}" for v in axis.values)})
 
 
 def _render_selectivity(fig: Figure, payload: Any, colors: Mapping[str, str]) -> None:
@@ -840,18 +862,19 @@ def _render_selectivity(fig: Figure, payload: Any, colors: Mapping[str, str]) ->
     if spectrum is None:
         draw_placeholder(ax, "No selectivity ratio available for this model.", colors)
         return
-    x, y, xlabel = spectrum
+    axis, y = spectrum
+    x = axis.values
     _mean_behind(ax, payload, x, colors)
     ax.plot(*_gapped(x, y), linewidth=1.2, color=colors["accent"])
-    _label(ax, xlabel, "Selectivity ratio", colors)
+    _label(ax, axis.label, "Selectivity ratio", colors)
 
 
 def _table_selectivity(payload: Any) -> PlotTable:
     spectrum = _spectrum(payload, "selectivity_ratio")
     if spectrum is None:
         return PlotTable()
-    x, y, xlabel = spectrum
-    return PlotTable(columns=(PlotColumn(xlabel.lower(), x), PlotColumn("selectivity_ratio", y)))
+    axis, y = spectrum
+    return PlotTable(columns=(_axis_column(axis), PlotColumn("selectivity_ratio", y)))
 
 
 #: Share of the pixels the distance histograms show bin by bin; the rest is one overflow bar.
@@ -1000,7 +1023,15 @@ def _render_roi_distance(fig: Figure, payload: Any, colors: Mapping[str, str]
     low, high = float(np.min(reference)), float(np.max(reference))
     norm = Normalize(low - 1, high + 1) if low == high else Normalize(low, high)
     width = max(2.0, min(14.0, 320.0 / dmodx.size))
-    ax.vlines(x, 0.0, dmodx * 100.0, colors=[value_colormap(colors)(norm(v)) for v in reference],
+    kind, meaning = payload.get("kind"), " (bar color: target value)"
+    shades = [value_colormap(colors)(norm(v)) for v in reference]
+    if kind == "PLS-DA":
+        palette, meaning = series_colors(), " (bar color: class)"
+        shades = [palette[i % len(palette)]
+                  for i in np.unique(reference, return_inverse=True)[1].reshape(-1)]
+    elif kind == "PCA":
+        shades, meaning = [colors["accent"]] * dmodx.size, ""
+    ax.vlines(x, 0.0, dmodx * 100.0, colors=shades,
               linewidth=width, label="DModX > limit")
     if t2 is not None:
         ax.scatter(x, t2 * 100.0, marker="D", s=22, color=colors["fg"], zorder=3,
@@ -1012,7 +1043,7 @@ def _render_roi_distance(fig: Figure, payload: Any, colors: Mapping[str, str]
     ax.set_xticklabels(_roi_labels(payload, ids), rotation=60, ha="right", fontsize=7)
     ax.set_xlim(0.3, dmodx.size + 0.7)
     _legend(ax, colors, loc="upper right")
-    _label(ax, "ROI, from the largest DModX share (bar color: target value)",
+    _label(ax, f"ROI, from the largest DModX share{meaning}",
            "Pixels above the 0.95 limit (%)", colors)
     return [RoiPoints(ax, x, dmodx * 100.0, ids)]
 
@@ -1092,10 +1123,30 @@ _PAGES = (
                           PlotSlot("model.roi_distance", 1, 0, column_span=2))),
 )
 
-_SPECS = tuple(replace(spec, help=MODEL_PLOT_HELP.get(spec.plot_id, "")) for spec in _SPECS)
-for _spec in (*_SPECS, *CONTRIBUTION_SPECS, *COMPARE_SPECS):
+
+
+def _with_kinds(spec: PlotSpec) -> PlotSpec:
+    """``spec`` with its help, and what it shows for a PCA or a PLS-DA (:mod:`._kind_plots`)."""
+    plot_id = spec.plot_id
+
+    def render(fig: Figure, payload: Any, colors: Mapping[str, str]) -> Any:
+        if _kind_plots.draws(plot_id, payload):
+            return _kind_plots.render(plot_id, fig, payload, colors)
+        return spec.render(fig, payload, colors)
+
+    def table(payload: Any) -> PlotTable:
+        return (_kind_plots.table(plot_id, payload) if _kind_plots.draws(plot_id, payload)
+                else spec.table(payload))
+
+    return replace(spec, help=MODEL_PLOT_HELP.get(plot_id, ""), render=render, table=table,
+                   title_for=lambda payload: _kind_plots.title_of(plot_id, payload),
+                   help_for=lambda payload: _kind_plots.help_of(plot_id, payload))
+
+
+_SPECS = tuple(_with_kinds(spec) for spec in _SPECS)
+for _spec in (*_SPECS, *EVIDENCE_SPECS, *CONTRIBUTION_SPECS, *COMPARE_SPECS):
     register_plot(_spec)
-register_pages(_WORKSPACE, (*_PAGES, CONTRIBUTION_PAGE, COMPARE_PAGE))
+register_pages(_WORKSPACE, (*_PAGES, EVIDENCE_PAGE, CONTRIBUTION_PAGE, COMPARE_PAGE))
 
 
 class ModelDiagnosticsWidget(QWidget):
@@ -1106,6 +1157,8 @@ class ModelDiagnosticsWidget(QWidget):
     components_chosen = pyqtSignal(int)
     #: The contributions of an ROI are wanted, compared with another one (``""``: average).
     contributions_asked = pyqtSignal(str, str)
+    #: The tests of the Evidence page are wanted, with this many permutations.
+    evidence_asked = pyqtSignal(int)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -1117,6 +1170,10 @@ class ModelDiagnosticsWidget(QWidget):
         self._provenance: Mapping[str, Any] | None = None
         self._contributions: ContributionView | None = None
         self._comparison: ModelComparison | None = None
+        self._evidence: Evidence | None = None
+        #: Above the Evidence page.
+        self.evidence_bar = EvidenceBar()
+        self.evidence_bar.asked.connect(self.evidence_asked.emit)
         #: Above the Contributions page: which ROI is explained.
         self.contribution_bar = ContributionBar()
         self.contribution_bar.asked.connect(self._ask_contributions)
@@ -1128,6 +1185,7 @@ class ModelDiagnosticsWidget(QWidget):
         self._comparison_notes.setContentsMargins(6, 4, 6, 0)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(self.evidence_bar)
         layout.addWidget(self.contribution_bar)
         layout.addWidget(self._comparison_notes)
         layout.addWidget(self.grid, 1)
@@ -1137,6 +1195,7 @@ class ModelDiagnosticsWidget(QWidget):
 
     def _on_page_changed(self, *_args: Any) -> None:
         page = self.grid.current_page
+        self.evidence_bar.setVisible(page == EVIDENCE_PAGE.name)
         self.contribution_bar.setVisible(page == CONTRIBUTION_PAGE.name)
         self._comparison_notes.setVisible(page == COMPARE_PAGE.name
                                           and bool(self._comparison_notes.text()))
@@ -1165,6 +1224,12 @@ class ModelDiagnosticsWidget(QWidget):
         if self._contributions is not None:
             self.show_contributions(self._contributions)
 
+    def show_evidence(self, evidence: Evidence | None, problem: str = "") -> None:
+        """Show the outcome of the tests on the Evidence page, or say why there is none."""
+        self._evidence = evidence
+        self.evidence_bar.set_busy(False)
+        self._feed(evidence_reason=problem)
+
     def show_comparison(self, comparison: ModelComparison | None) -> None:
         """Show ``comparison`` on the Compare page and open it; ``None`` empties it."""
         self._comparison = comparison
@@ -1181,12 +1246,13 @@ class ModelDiagnosticsWidget(QWidget):
         empty_reason: str = "",
         provenance: Mapping[str, Any] | None = None,
     ) -> None:
-        """Show the diagnostics of one model run; ``None`` shows ``empty_reason``.
+        """Show the diagnostics of one model; ``None`` shows ``empty_reason``.
 
         A new run opens the `Fit` page. The same payload object is a no-op.
         """
         if payload is not self._payload:
-            self._contributions = None  # of the model shown before
+            self._contributions = self._evidence = None  # of the model shown before
+            self.evidence_bar.set_busy(False)
             if payload is not None:
                 self.contribution_bar.set_model(int(payload.get("n_components") or 1))
                 self.grid.set_current_page(self.grid.page_names[0])
@@ -1194,9 +1260,10 @@ class ModelDiagnosticsWidget(QWidget):
         self._provenance = provenance if provenance is not None else self._provenance
         self._feed()
 
-    def _feed(self, contributions_reason: str = "") -> None:
+    def _feed(self, contributions_reason: str = "", evidence_reason: str = "") -> None:
         payloads: dict[str, Any] = {}
         for specs, content in ((_SPECS, self._payload), (CONTRIBUTION_SPECS, self._contributions),
+                               (EVIDENCE_SPECS, self._evidence),
                                (COMPARE_SPECS, self._comparison)):
             if content is not None:
                 payloads |= {spec.plot_id: content for spec in specs}
@@ -1205,8 +1272,9 @@ class ModelDiagnosticsWidget(QWidget):
         reason = "" if self._payload is not None else self._empty_reason or _EMPTY
         self.grid.update_data(
             payloads, empty_reason=reason, provenance=self._provenance,
-            reasons={spec.plot_id: contributions_reason for spec in CONTRIBUTION_SPECS}
-            if contributions_reason else None)
+            reasons={spec.plot_id: text for specs, text in
+                     ((CONTRIBUTION_SPECS, contributions_reason),
+                      (EVIDENCE_SPECS, evidence_reason)) if text for spec in specs})
 
     def clear(self, *, empty_reason: str = "") -> None:
         """Show the empty state on every plot."""

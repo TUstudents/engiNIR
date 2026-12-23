@@ -15,6 +15,7 @@ import numpy as np
 
 from ._checks import log_and_raise
 from ._logging import get_logger
+from .errors import CancelledError
 from .models._gram import Moments, gram_pca
 
 if TYPE_CHECKING:
@@ -34,13 +35,9 @@ _EPS = 1e-10
 SignalReader = Callable[[int, int, np.ndarray | None], np.ndarray]
 
 
-class ImageCancelledError(RuntimeError):
-    """The calculation of an image was stopped by its caller."""
-
-
 def area_weights(wavelengths: np.ndarray, first: float, last: float
                  ) -> tuple[np.ndarray, np.ndarray]:
-    """The bands from ``first`` to ``last`` (nm) and the weights whose sum is their area.
+    """The bands from ``first`` to ``last`` of the axis and the weights whose sum is their area.
 
     The area between the spectrum and the straight line from its first to its last band,
     by the trapezoidal rule: positive for a band that rises above the line.
@@ -49,7 +46,7 @@ def area_weights(wavelengths: np.ndarray, first: float, last: float
     low, high = sorted((float(first), float(last)))
     bands = np.flatnonzero((axis >= low) & (axis <= high))
     if bands.size < 3:
-        log_and_raise("A band area needs at least 3 bands; {:g} to {:g} nm holds {}", low, high,
+        log_and_raise("A band area needs at least 3 bands; {:g} to {:g} holds {}", low, high,
                       bands.size)
     bands = bands[np.argsort(axis[bands])]
     steps = np.diff(axis[bands])
@@ -146,7 +143,7 @@ def scan_image(reader: SignalReader, n_frames: int, height: int, wavelengths: np
     image = np.empty((height, n_frames), dtype=np.float32)
     for start in range(0, n_frames, _BLOCK_FRAMES):
         if cancelled():
-            raise ImageCancelledError("The image was canceled")
+            raise CancelledError("The image was canceled")
         stop = min(start + _BLOCK_FRAMES, n_frames)
         spectra = reader(start, stop, bands)
         spectra = spectra.reshape(-1, spectra.shape[-1])

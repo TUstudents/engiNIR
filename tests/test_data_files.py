@@ -56,7 +56,9 @@ def test_a_reference_file_and_frames_combine(tmp_path, files):
     project = Project.create(tmp_path / "p.h5")
     reference_correction = project.add_dataset(paths["tray"], dark=paths["dark"],
                                       white_frames=(17, 19)).reference_correction
-    assert reference_correction.dark_ref_source == str(paths["dark"].resolve())
+    link = reference_correction.dark_ref_source
+    assert (link.path, link.relative_path) == (str(paths["dark"].resolve()), "dark.h5")
+    assert link.frames is None and link.size_bytes == paths["dark"].stat().st_size
     np.testing.assert_allclose(reference_correction.white_ref_data, tray[17:20].mean(axis=0), rtol=1e-6)
 
 
@@ -72,7 +74,7 @@ def test_a_reference_is_a_frame_range_of_another_file(tmp_path, files):
 
     correction, warnings = add((17, 19))
     np.testing.assert_allclose(correction.white_ref_data, tray[17:20].mean(axis=0), rtol=1e-6)
-    assert correction.white_ref_source == f"{paths['tray'].resolve()} frames 17-19"
+    assert str(correction.white_ref_source) == f"{paths['tray'].resolve()} frames 17-19"
     assert warnings == []
 
 
@@ -100,6 +102,23 @@ def test_the_frames_a_round_white_standard_covers_in_every_row_are_named(tmp_pat
     assert f"frames {first} to {last} are even in every row" in warning
 
 
+def test_scratches_on_a_round_standard_do_not_hide_its_even_frames():
+    """A used standard has dark specks and a bright spot: up to 1.10 no frame was even then."""
+    from enginir._workflow import reference_frame_warnings
+
+    frames, rows = np.mgrid[:600, :40]
+    white = np.where((frames - 300) ** 2 + (8 * (rows - 19.5)) ** 2 <= 250 ** 2, 3200.0, 1200.0)
+    covered = np.flatnonzero((white > 3000).all(axis=1))
+    first, last = int(covered[0]), int(covered[-1])
+    for row, frame in enumerate(range(first + 20, last - 20, 10)):
+        white[frame:frame + 5, row % 40] -= 400
+    white[300:303, :] += 220
+    dark = np.full((600, 40), 120.0)
+    assert reference_frame_warnings((dark, 0), (white[first:last + 1], first)) == []
+    (warning,) = reference_frame_warnings((dark, 0), (white, 0))
+    assert f"frames {first} to {last} are even in every row" in warning
+
+
 def test_a_session_shares_one_reference_set(tmp_path, files):
     paths, _tray = files
     project = Project.create(tmp_path / "p.h5")
@@ -123,12 +142,12 @@ def _tray_project(path, files, **references):
         roi = dataset.add_roi(f"T{i}", frames=(3 + 4 * i, 5 + 4 * i), rows=(i, i + 2),
                               values={"API": float(i)})
         project.set_sample(roi, f"blend {i}")
-    dataset.add_roi("P", frames=(15, 16), rows=(0, 1), job="prediction")
+    dataset.add_roi("P", frames=(15, 16), rows=(0, 1), role="prediction")
     return project, dataset
 
 
 def _contents(project):
-    """Name, bounds, job, sample, value and corrected spectra of every ROI, as stored."""
+    """Name, bounds, role, sample, value and corrected spectra of every ROI, as stored."""
     project = Project.open(project.path)
     ws = project.workspace
     summaries, skipped = roi_spectrum_summaries(
@@ -136,7 +155,7 @@ def _contents(project):
         reference_corrections=ws.reference_corrections, signal_unit="Absorbance")
     assert not skipped
     values = {roi_id: a.value for (roi_id, _target), a in ws.target_assignments.items()}
-    return {roi.name: (roi.spatial_bounds, roi.job, roi.sample, values.get(roi_id),
+    return {roi.name: (roi.spatial_bounds, roi.role, roi.sample, values.get(roi_id),
                        summaries[roi_id].mean.tolist()) for roi_id, roi in ws.rois.items()}
 
 
@@ -589,7 +608,7 @@ def test_a_moved_file_with_pixels_without_data_is_found(tmp_path):
     save_hdf5(str(share / "scan.h5"), cube, WAVELENGTHS)
     project = Project.create(share / "demo.h5")
     project.add_dataset(share / "scan.h5").add_roi("edge", frames=(1, 2), rows=(0, 1),
-                                                   job="prediction")
+                                                   role="prediction")
     (dataset_id,) = project.workspace.datasets
     moved = tmp_path / "moved"
     shutil.move(share, moved)

@@ -3,7 +3,7 @@
 ## Status
 
 - Version: `v3`
-- Status: active contract for engiNIR 1.7; the file format `enginir-1.7` is the
+- Status: active contract for engiNIR 2.0; the file format `enginir-2.0` is the
   only format engiNIR reads and writes (project-schema contract, Compatibility policy)
 - Scope: prediction execution, progress reporting, memory behavior, artifact
   persistence, and interactive map handoff
@@ -30,7 +30,7 @@ This contract complements:
   - dataset-local reference correction ownership
   - input-contract compatibility
   - prediction dataset reuse and override rules
-- `sample-set-model-run-contract_v3.md`
+- `calibration-set-model-contract_v3.md`
   - model input-contract and preprocessing semantics
 - `project-schema-contract_v3.md`
   - persisted prediction-run layout and disk-backed artifact rules
@@ -110,7 +110,7 @@ Required behavior:
   adapter
 - saved-artifact prediction must apply the input contract and saved
   preprocessing recipe exactly once before estimator inference
-- the executable model is read only from the ModelRun's
+- the executable model is read only from the ModelRecord's
   `artifact_refs/prediction_model`; runtime must not discover models by
   scanning an extra root `/models` group
 - saved-artifact prediction for `MSC` or `EMSC` must reconstruct those fitted
@@ -135,17 +135,17 @@ Required behavior:
   import/load sanity checks
 - prediction runtime must not repeatedly compare full wavelength axes once the
   dataset has been accepted into the project, apart from the wavelength warning (G18): preflight compares the scan's wavelength axis
-with the model's (the input contract's) once; when both are real axes (not
-empty and not the band-index fallback 0, 1, …, n − 1 that loaders use for
-files without wavelengths) and differ by more than
-`max(wavelength_tolerance_nm, 1e-6)` nm at any band, prediction logs a
+with the model's (the input contract's) once; when neither is band numbers and
+they differ by more than `max(wavelength_tolerance_nm, 1e-6)` at any band, or are of
+kinds that do not compare (a Raman shift and wavelengths), prediction logs a
 warning with the largest difference and records it in the result
 (`provenance["wavelength_warning"]`; the viewer shows it in the Predict
-summary). It never refuses or changes the prediction
+summary). A scan in nm and a model in cm⁻¹ with the same bands do not differ
+(`project-schema-contract_v3.md`, Spectral axes). It never refuses or changes the prediction
 - a scan that is not registered and stores band numbers only (e.g. a
   Kestreleye `stream_hsi.h5`) gets a wavelength table given to the
   prediction, else the model's own axis (the input contract's) when that is
-  a real axis and the band counts match; logged, recorded as the in-memory
+  in nm and the band counts match; logged, recorded as the in-memory
   dataset's `wavelength_table`, and read without the "no wavelengths" warning.
   This is metadata only: compatibility (the band count) is checked as for
   any scan (decided 2026-11-23)
@@ -328,7 +328,7 @@ Required behavior:
   every count, share and statistic, and is counted in the provenance as
   `invalid_input_pixels` (logged once); the other pixels are predicted as if it
   were absent. An ROI with no valid pixel is refused with its name. A
-  calibration ROI has no such pixel (ROI/target contract, `job`); a fit
+  calibration ROI has no such pixel (ROI/target contract, `role`); a fit
   refuses one that has, with its name (decided 2026-12-02, review; the name
   since 1.9.7)
 - a pixel whose every band holds the file's `data ignore value` (ENVI header,
@@ -397,9 +397,9 @@ Forbidden behavior:
 
 ## Applicability diagnostics
 
-Every PLS and PCR model stores projection data (`prediction_model`:
+Every model stores projection data (`prediction_model`:
 `x_mean`, `x_std`, `rotations`, `loadings`, `score_variances`, `s0`,
-`n_train`, `n_components`; `sample-set-model-run-contract_v3.md` §7.5), so
+`n_train`, `n_components`; `calibration-set-model-contract_v3.md` §7.5), so
 every predicted pixel also
 gets, from its preprocessed spectrum x (K bands after preprocessing, A
 components, N kept calibration pixels, i.e. after DModX exclusion):
@@ -420,7 +420,7 @@ components, N kept calibration pixels, i.e. after DModX exclusion):
   modeling-power weighting
 - limits from the calibration data at 0.95 (SIMCA's default): T²Crit =
   A(N − 1)/(N − A) · F(0.95; A, N − A) and DCrit
-  (`sample-set-model-run-contract_v3.md` §7.2), stored with the model as
+  (`calibration-set-model-contract_v3.md` §7.2), stored with the model as
   `t2_crit_095`, `dcrit_095`
 - summary over the scan: pixels above each limit (count, share), and the
   mean prediction of the pixels within both limits and of the others
@@ -428,7 +428,7 @@ components, N kept calibration pixels, i.e. after DModX exclusion):
 - pixels with a non-finite statistic are left out of the counts, shares and
   means; shares use the finite pixels as denominator
 - `t2_crit_095` is NaN when N − A < 1, and `s0`/`dcrit_095` when K − A < 1
-  or N − A₀ − A < 1 (as in `sample-set-model-run-contract_v3.md` §7.5); an
+  or N − A₀ − A < 1 (as in `calibration-set-model-contract_v3.md` §7.5); an
   undefined (NaN) limit means no pixel is counted above it.
   `score_variances` may be NaN (a component without variance), and then
   T²PS is NaN; with `s0` below `1e-10` DModXPS is not computed (NaN)
@@ -457,8 +457,8 @@ is: the leverage formula of ASTM E1655 and ISO 12099. Only this formula is
 used (no jack-knife, bootstrap or conformal intervals; SIMCA's YPredPS
 confidence intervals are jack-knifed, a different number). Pixels and ROI
 means have different errors, so there are two intervals with the same
-formula and different inputs. Intervals exist for regression runs of PLS
-and PCR with projection data and a single target; other models have none.
+formula and different inputs. Intervals exist for models that predict a number (PLS,
+PCR and O-PLS) and have projection data; PCA and PLS-DA have none.
 They are computed on demand and not stored: the pixel interval at a chosen
 `level` (`interval_map(level)`, default 0.95), the mean interval of
 prediction ROIs at 0.95. A `level` outside (0, 1) raises.
@@ -473,7 +473,7 @@ kind, and says so):
 - *R* the metric `n_rois`, the calibration ROIs
 - s for pixels: the metric `pixel_rmsee`, √(RSS / (N − A − 1)) over the
   fitted pixels; s for means: the metric `rmsee`, √(RSS / (R − A − 1)) over
-  the ROI means of the fitted values (`sample-set-model-run-contract_v3.md`
+  the ROI means of the fitted values (`calibration-set-model-contract_v3.md`
   §5, §7.5). RMSEE (per ROI and per pixel) is a fit error, as in ASTM E1655; the coverage metrics
   (§5 of that contract) say how well it holds on held-out data. A run whose
   ROI means are not all fitted (R′ < R, e.g. every pixel of a ROI excluded
@@ -536,16 +536,37 @@ and `float` for ROIs, and tests compare with an independent dense
 computation (the hat matrix of the centered calibration scores: for pixels its
 diagonal term scaled by (N − 1)/(R − 1)).
 
+## Scores and classes
+
+Decided 2026-12-22 (engiNIR 2.0). Two model types give several values per pixel, one per
+output, through the same chunked pass, input contract and diagnostics as every model:
+
+- a **PCA** gives the scores, an output per component (`PC1` …). There are maps of each
+  score, of T²PS and DModXPS; nothing is compared with a target
+- a **PLS-DA** gives a value per class, near 1 for the spectra of a class and near 0 for
+  others. **The class of a pixel** is the one with its largest value; a pixel above DCrit
+  or T²Crit at 0.95, or without data, has none (`Prediction.class_map`, -1). The class is
+  that of `Model.classes`, the classes the model was fitted with
+- **the class of an ROI** is the one with the largest mean value over its kept pixels
+  inside the model; an ROI with more than half of its valid pixels outside the model has
+  none (`RoiStatistics.assigned_class` is `None`), and it is outside the model by the
+  rule of Prediction ROIs. `class_shares` are the shares of its valid pixels given each
+  class, `share_outside` the share outside; `mean` and the other statistics are those of
+  the values of its class. The known class, where the ROI has one, is
+  `reference_class`; there is no residual, RMSEP or interval
+- a class value is no probability, and the limits say only that a spectrum resembles the
+  calibration: no class is given where the model knows nothing, but a wrong one can be
+
 ## Prediction ROIs
 
-ROIs whose `job` is `prediction` (`roi-target-contract_v3.md`) mark the
+ROIs whose `role` is `prediction` (`roi-target-contract_v3.md`) mark the
 samples to predict (tablets on a tray). A prediction of them reads only the
 project file: each ROI's stored pixels are converted with the ROI's own
-reference correction and stored references by `roi_to_signal_domain` (as model
+reference correction and stored references by `roi_to_input_contract` (as model
 fitting does; never another dataset's references), checked and preprocessed
 by the same preflight and recipe steps as a scan, predicted, and given
 DModXPS and T²PS per pixel. Several models may predict the same ROIs; the
-results are per model (v3 models have one output).
+results are per model.
 
 Per ROI, compatibility is checked as for a scan: an ROI whose reference correction
 cannot produce the model's signal unit, or whose band count differs, is
@@ -579,8 +600,7 @@ Per ROI and model, over its pixels:
 above the limit at a chosen level are excluded. The limit is
 `dmodx_limit(n_train, K, A, level, centred=True)` with the run's stored
 `n_train`, *K* the band count on the model's axis (after a band selection)
-and *A* its components (`limit_args`, on `RoiPrediction`, `PredictionResult`
-and `Prediction`); at 0.95 it is the stored DCrit. Its inverse,
+and *A* its components (`ModelLimits.limit_args`); at 0.95 it is the stored DCrit. Its inverse,
 `dmodx_level(value, N, K, A, centred=True)`, is the level whose DCrit a
 DModXPS reaches: the F distribution's cdf at DModXPS² with the same degrees
 of freedom (decided 2026-12-09, 1.8.8, asked by engiNIR-PRINT). DModXPS is
@@ -593,12 +613,13 @@ predicting again.
 
 For comparison, the 10th, 50th and 90th percentiles of the calibration ROIs'
 stored shares of pixels above DCrit (`roi_share_above_dcrit`, §7.5 of the
-model-run contract) are kept with the result, at level 0.95 only (the
+calibration-set-model contract) are kept with the result, at level 0.95 only (the
 calibration share uses calibration DModX and the drawn pixels). A prediction
 ROI whose share above DCrit (0.95) is above the 90th percentile is **outside
-the model**: `enginir.prediction.unusual_rois` is the one rule, used by the
+the model**, and with a PLS-DA also one without a class (Scores and classes; from
+2.0): `RoiStatistics.outside_model` is the one rule, used by the
 guidance check `predict.rois_outside` and by the Predict page's ring.
-Unavailable for runs without the 0.95 shares (a converted model before its
+`None` for runs without the 0.95 shares (a converted model before its
 refit).
 
 Per ROI the half-width of the mean interval at 0.95 (Prediction intervals)
@@ -612,11 +633,23 @@ statistics above are computed for the cells of a layout on a scan prediction
 unique name and inclusive frame and row ranges in the scan's pixels (binned
 pixels for a binned model; `GridCell`, e.g. from `roi_grid`); its pixels are
 the scan prediction's pixels there, with the scan's reference correction. The
-same function gives the statistics, the exclusion and `unusual_rois`, so a
+same function gives the statistics, the exclusion and `outside_model`, so a
 cell has the numbers an ROI stored with the same pixels and reference
 correction has. Keyed by cell name; no values, so no residuals or RMSEP; the
 interval of a cell's mean is NaN (a scan prediction keeps no pixel scores).
 A cell outside the scan or a repeated name is refused.
+
+**The limits without the model** (decided 2026-12-23, 2.0): `Model.limits` is a
+`ModelLimits`: the model's id and name, the target's id, name and unit, *N*, *K*, *A*, DCrit and
+T²Crit at 0.95, the model's own exclusion, the percentiles of the calibration ROIs' shares, the
+inputs of the prediction intervals and the classes. `to_dict()` is strict JSON data (a limit
+that is not defined is `None`), `from_dict()` gives it back and refuses a field it does not
+know. `RoiPrediction.from_maps(limits, layout, prediction, dmodx=, t2=)` with
+`statistics(exclude_dmodx=)` gives the statistics of kept maps, equal to those of
+`Prediction.roi_statistics` on the day, without the project;
+`ModelLimits.excluded_pixels(prediction, dmodx, exclude_dmodx)` is the mask of kept maps. A result names each ROI
+(`RoiStatistics.name`; `roi_id` is empty for a cell) and the target with its unit;
+`RoiPredictionSummary.rows()` and `save_csv()` are its table.
 
 **The excluded pixels of a scan** (decided 2026-12-06, 1.8.7):
 `Prediction.excluded_pixels(exclude_dmodx)` is the image `(frames, height)` of
@@ -627,7 +660,23 @@ it for the mask and for the statistics, so inside a cell the mask holds
 exactly the pixels its statistics remove. All False for a model without
 projection data (warned); nothing is read but the model's limits.
 
-**Checking a file before predicting it** (decided 2026-11-24): `Model.check_file`
+**Data in memory** (decided 2026-12-23, 2.0): `Model.predict` and `Model.check_input` take, in
+place of a path, a NumPy array of the model's bands (one spectrum, spectra or a cube) or
+`SpectralData`. The rules are those of a file with the same content, and so is the result, bit
+for bit:
+
+- integers are raw counts, floating-point values are already corrected; what they hold is asked
+  for as with a file (`unit=`)
+- the reference correction is given with the same arguments; reference frames are frames of the
+  cube, before binning; otherwise the detector levels in `meta`, or the defaults. A registered
+  dataset is never recognized in them, so its stored references are not used
+- the model's binning is applied, unless `meta["binning"]` says that they are binned
+- an array has the model's axis; the axis of `SpectralData` is compared with it and a difference
+  only warns; band numbers get the model's axis, as in a file
+- format and modality are checked when `meta` states them
+- the provenance names no file; a checksum of a file and a wavelength table are refused
+
+**Checking a file before predicting it** (decided 2026-11-24): `Model.check_input`
 takes the parameters of `Model.predict` and returns the refusal `predict`
 would raise (its message), or `None`. It resolves the file and its reference
 correction and runs the same preflight, reading the header and named
@@ -635,7 +684,7 @@ reference frames, never the pixels (except the smallest ROI's pixels of a
 registered dataset whose file is at another than its stored path, see above),
 and writes nothing; a retired model
 refuses every file. The public reading surface of a model and a scan is
-`Model.id` (the model run id), `Model.input_contract` (a copy of the input
+`Model.id` (the model id), `Model.input_contract` (a copy of the input
 contract: band count, axis, unit, correction mode, binning),
 `enginir.read_header` and `enginir.read_frames` (with the model's binning, a
 scan's pixels are the prediction map's pixels, so a layout is drawn on them).
@@ -653,7 +702,7 @@ content: by default nothing of a prediction is written to the project file.
 Required behavior:
 
 - `model.predict(...)` and the viewer return an in-memory result
-  (`Prediction`, `enginir._workflow`): the prediction map and vector, the DModXPS and
+  (`enginir.Prediction`): the prediction map and vector, the DModXPS and
   T²PS maps (`dmodx_map`, `t2_map`), the limits and summary
   (`diagnostics`), and the provenance (model id and name, dataset,
   reference correction settings, clipping counts, time)
@@ -680,7 +729,7 @@ Required behavior:
 - the caller writes the scan's `DatasetRecord` and its `ReferenceCorrection` first
   (dependency order; `project-schema-contract_v3.md` referential
   integrity), e.g. with `Project.add_dataset`, then calls
-  `predict_with_model_run(..., persist_artifacts=True)`; a run whose
+  `predict_with_model(..., persist_artifacts=True)`; a run whose
   dataset or reference correction is missing makes the project fail to open
   (relationship validation)
 
@@ -702,8 +751,9 @@ Required behavior:
 
 Multi-output provenance in v3:
 
-- service-fitted v3 models always produce single-output predictions,
-  because one model models one selected target through its calibration set
+- PLS, PCR and O-PLS models always produce single-output predictions,
+  because one model models one selected target through its calibration set;
+  PCA and PLS-DA have several outputs (Scores and classes)
 - the output-axis metadata and explicit output-selection rules keep
   prediction artifacts with more than one output interpretable (e.g. from
   in-memory multi-target predictors); they are not a v3 multi-target modeling
@@ -813,7 +863,7 @@ Runtime tests must cover:
   band count) without the "no wavelengths" warning, as with the table given
 - the statistics of a layout's cells on a scan equal those of ROIs stored with
   the same pixels; a cell outside the scan or a repeated name is refused
-- `check_file` returns `predict`'s refusal for another band count, levels with
+- `check_input` returns `predict`'s refusal for another band count, levels with
   references, reference frames outside the scan, a missing file and a retired
   model, and `None` for an accepted file, without predicting; a scan read with
   the model's binning has the prediction map's shape and the binned pixels;
@@ -821,6 +871,8 @@ Runtime tests must cover:
 - the data file is streamed chunk by chunk from every entry point (the viewer
   does not load it first); the header of a new EIFF, HDF5 or ENVI file is read
   without its pixels
+- the class map and the class of an ROI follow from the class values and the limits; an
+  ROI of an unknown kind gets no class and is named outside the model
 - signal-unit comparisons are case-normalized
 - the alignment of the dark/white references can infer spatial shape from
   `DatasetRecord.cube_shape` for flattened inputs

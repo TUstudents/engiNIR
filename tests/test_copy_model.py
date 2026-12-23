@@ -34,7 +34,7 @@ def test_a_copied_model_keeps_its_id_predicts_and_refits_the_same(source, tmp_pa
     np.testing.assert_array_equal(copy.predict(scan).map, model.predict(scan).map)
     assert copy.refit().metrics["rmsecv"] == pytest.approx(model.metrics["rmsecv"])
     assert _members(copy.project.path, "rois") == set(
-        project.workspace.sample_sets[model.record.sample_set_id].roi_ids)
+        project.workspace.calibration_sets[model.record.calibration_set_id].roi_ids)
     assert len(copy.project.workspace.target_assignments) == len(
         _members(copy.project.path, "rois"))
     # Nothing outside the model's chain: not the other dataset, not the stored prediction.
@@ -61,10 +61,10 @@ def test_each_object_is_written_once_for_two_models_of_one_calibration_set(sourc
     project.copy_model(model, target)
     project.copy_model(model, target)  # again: nothing new
     project.copy_model(other, target)
-    assert _members(target, "model_runs") == {model.id, other.id}
-    assert len(_members(target, "sample_sets")) == 1
+    assert _members(target, "models") == {model.id, other.id}
+    assert len(_members(target, "calibration_sets")) == 1
     assert len(_members(target, "rois")) == len(
-        project.workspace.sample_sets[model.record.sample_set_id].roi_ids)
+        project.workspace.calibration_sets[model.record.calibration_set_id].roi_ids)
 
 
 def test_an_object_of_the_target_with_the_same_id_and_other_content_is_refused(source,
@@ -74,10 +74,10 @@ def test_an_object_of_the_target_with_the_same_id_and_other_content_is_refused(s
     target = tmp_path / "line.h5"
     project.copy_model(model, target)
     with h5py.File(target, "r+") as f:  # the target's input contract is another one now
-        f[f"signal_domains/{model.record.signal_domain_id}"].attrs["n_bands"] = 999
+        f[f"input_contracts/{model.record.input_contract_id}"].attrs["n_bands"] = 999
     with pytest.raises(ValueError, match="other content.*n_bands"):
         project.copy_model(other, target)
-    assert _members(target, "model_runs") == {model.id}, "nothing written"
+    assert _members(target, "models") == {model.id}, "nothing written"
 
 
 def test_a_target_name_the_target_project_has_already_is_refused(source, tmp_path):
@@ -86,7 +86,7 @@ def test_a_target_name_the_target_project_has_already_is_refused(source, tmp_pat
     target.add_target("API", unit="%")  # another target of that name
     with pytest.raises(ValueError, match="already has a target called 'API'"):
         project.copy_model(model, target.path)
-    assert _members(target.path, "model_runs") == set()
+    assert _members(target.path, "models") == set()
 
 
 def test_the_copy_reads_no_pixels(source, tmp_path, monkeypatch):

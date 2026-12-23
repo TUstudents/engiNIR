@@ -7,9 +7,9 @@ models and validation code; they differ in who keeps track of the analysis.
 **Project mode** (:class:`enginir.Project`) records every step in a project
 file: datasets with their reference corrections, ROIs with target values, the
 preprocessing recipe, the calibration set and the model; predictions of new scans
-are returned in memory and logged, not stored. Results
-are reproducible and traceable without any bookkeeping code. Use it unless you
-know exactly which steps you need; it is also what the viewer uses.
+are returned in memory and logged, not stored. Results are reproducible and
+traceable without any bookkeeping code. It is the right choice for images and
+calibrations, and it is what the viewer uses.
 
 **Function mode** uses the building blocks directly on arrays, as
 scikit-learn estimators, for your own analysis. You decide every step and are
@@ -32,7 +32,8 @@ One call per step:
    * - Register a scan with its reference correction
      - ``project.add_dataset(path, dark=..., white=..., unit="Absorbance")``
    * - Define the property to model
-     - ``project.add_target("API content", unit="% w/w")``
+     - ``project.add_target("API content", unit="% w/w")``, or with classes
+       ``project.add_target("Supplier", classes=["A", "B"])``
    * - Record ROIs with target values
      - ``dataset.add_roi(name, frames=(first, last), rows=(first, last), values={...})``
    * - Make the rows of a table ROIs
@@ -42,19 +43,24 @@ One call per step:
      - ``found = project.import_values("lab.xlsx")``, look at ``found.changes``,
        ``found.several`` and ``found.unmatched``, then ``found.apply()``
    * - Fit and cross-validate
-     - ``project.fit(target, recipe=PreprocessingRecipe(...), model="PLS", n_components=...)``
+     - ``project.fit(target, recipe=PreprocessingRecipe(...), model="PLS", n_components=...)``;
+       without a target it fits a PCA, for classes a PLS-DA (:doc:`models`)
    * - Review the model
      - ``model.metrics``, ``model.diagnostics``,
        ``model.contributions("tablet 7", of="dmodx")`` (which bands make it
-       different), ``project.compare_models(["first", "second"])``
+       different), ``project.compare_models(["first", "second"])``,
+       ``model.permutation_test()`` (:doc:`validation`), ``model.report("model.html")``
    * - Predict a new scan
-     - ``model.predict(path)``, then ``prediction.map``, ``prediction.dmodx_map``,
+     - ``prediction = model.predict(path)``, or an array instead of a path
+       (:doc:`own_program`); then ``prediction.map``, ``prediction.dmodx_map``,
        ``prediction.t2_map``, ``prediction.interval_map()`` or
        ``prediction.diagnostics``
    * - Predict tablets (prediction ROIs)
-     - ``dataset.add_roi(name, ..., job="prediction")``, then
+     - ``dataset.add_roi(name, ..., role="prediction")``, then
        ``model.predict_rois()``: per-ROI statistics with the mean's prediction
-       interval, RMSEP (per ROI) over ROIs with a value
+       interval, RMSEP (per ROI) over ROIs with a value; ``save_csv(path)``
+   * - Do the same with every new scan
+     - ``enginir run method.toml scan.eiff`` (:doc:`method`)
 
 References need not be separate files. ``dark_frames=(first, last)`` and
 ``white_frames=(first, last)`` average frames of the same file (a white tile
@@ -79,9 +85,22 @@ dark="dark.eiff")`` corrects the dataset together with all its ROIs, as long as 
 uses them.
 
 ``project.set_value(roi, target, value)`` sets or replaces a target value;
-``value=None`` removes it.
+``value=None`` removes it. The project's audit trail records the old and the new value, and the
+reason you give:
 
-ROIs marked ``job="prediction"`` (or ``project.set_job(roi, "prediction")``)
+.. code-block:: python
+
+   project.set_value("tablet 7", "API content", 4.9, reason="assay repeated")
+   with project.because("sheet of 3 March was wrong"):      # one reason for several changes
+       project.set_value("tablet 8", "API content", 5.2)
+       project.set_role("tablet 9", "excluded")              # kept, but used for nothing
+   for entry in project.audit_trail()[-3:]:
+       print(entry.at, entry.user, entry.name, entry.field, entry.old, entry.new, entry.reason)
+
+Give a reason when you change a value that a model was fitted with, exclude an ROI, remove one that
+a model used, or retire a model. The viewer insists on it; a script gets a warning in the log.
+
+ROIs marked ``role="prediction"`` (or ``project.set_role(roi, "prediction")``)
 are samples to predict: they never enter a fit, even with a value. A model
 predicts them from the project file alone, each ROI with its own reference correction:
 
@@ -89,16 +108,17 @@ predicts them from the project file alone, each ROI with its own reference corre
 
    tray = project.add_dataset("production_tray.eiff", black_level=128, white_level=3500)
    for i, (first, last) in enumerate([(170, 349), (564, 743), (958, 1137)]):
-       tray.add_roi(f"tablet{i + 1}", frames=(first, last), rows=(70, 179), job="prediction")
+       tray.add_roi(f"tablet{i + 1}", frames=(first, last), rows=(70, 179), role="prediction")
    result = model.predict_rois(exclude_dmodx=0.99)   # leave glare and substrate out
    for row in result.rois:
-       print(project.workspace.rois[row.roi_id].name, row.mean, row.interval, row.n_removed)
+       print(row.name, row.mean, row.interval, row.n_removed)
    result.rmsep, result.bias, result.n_reference      # over ROIs with a value
 
 ``exclude_dmodx`` defaults to the model's own fit specification;
-``model.roi_prediction()`` returns the pixel predictions, and
-:func:`~enginir.prediction.roi_prediction_statistics` recalculates the
-statistics for another exclusion without predicting again. ``model.predict(path)``
+``model.roi_prediction()`` returns the pixel predictions, whose
+:meth:`~enginir.prediction.RoiPrediction.statistics` give the
+results for another exclusion without predicting again. ``result.save_csv(path)`` writes the
+table, ``result.rows()`` gives it to pandas. ``model.predict(path)``
 of a registered dataset uses the file's own reference correction. An already
 corrected (floating-point) file that is not registered is taken to hold what
 the model's calibration files held; ``model.predict(path, unit="Reflectance")``
@@ -132,19 +152,18 @@ applied to the scan's prediction. The statistics are those of
                      spacing=(10, 10))
    prediction = model.predict("layer_017/stream_hsi.h5", black_level=128, white_level=3100)
    for row in prediction.roi_statistics(layout).rois:   # one row per cell, by name
-       print(row.roi_id, row.mean, row.sd, row.share_above_dcrit, row.n_removed)
+       print(row.name, row.mean, row.sd, row.outside_model, row.n_removed)
 
 ``model.predict`` takes the reference choices of ``project.add_dataset``:
 ``dark``/``white`` files, ``dark_frames``/``white_frames`` of the scan, or
 ``black_level``/``white_level`` (levels exclude references). A new scan that
 stores band numbers only is given the model's wavelength axis when the band
 counts match. ``prediction.roi_prediction(layout)`` returns the pixel
-predictions, for :func:`~enginir.prediction.unusual_rois` or another
-exclusion. ``prediction.excluded_pixels()`` is the image of the pixels the
+predictions. ``prediction.excluded_pixels()`` is the image of the pixels the
 statistics leave out (the same argument as ``exclude_dmodx``), for showing
 or recording what a cell's value is made of.
 
-A setup is checked before the scans arrive: ``model.check_file(path, ...)``
+A setup is checked before the scans arrive: ``model.check_input(path, ...)``
 takes the parameters of ``model.predict`` and returns why the file would be
 refused, or ``None``, reading the file's header but not its pixels. The
 layout is drawn on the scan read with the model's binning, so its cells are
@@ -154,7 +173,7 @@ the prediction map's pixels:
 
    from enginir import read_frames, read_header
 
-   problem = model.check_file("layer_001/stream_hsi.h5", black_level=128, white_level=3100)
+   problem = model.check_input("layer_001/stream_hsi.h5", black_level=128, white_level=3100)
    k = model.input_contract.binning        # band count, axis, unit, binning of the model
    header = read_header("layer_001/stream_hsi.h5", binning=k)
    image = read_frames("layer_001/stream_hsi.h5", 0, header.cube_shape[0] - 1, binning=k)
@@ -250,7 +269,7 @@ of the smallest ROI). Finding a file never changes the project:
 
 .. code-block:: python
 
-   project = Project.open("Z:/NonKF/demo.h5")   # written on Linux under /mnt/z
+   project = Project.open("Z:/projects/demo.h5")   # written on Linux under /mnt/z
    found = project.find_data_file(dataset_id)   # e.g. "via drive Z:" or "next to the project"
    print(found.path, found.how)
 
@@ -288,11 +307,13 @@ pixels from every ROI, and leaving out outlying pixels by DModX. See
 
 Reopen the project later with ``Project.open("tablets.h5")``; datasets are
 available by path and ROIs, targets and models by name, e.g.
-``project.model("PLS 2 LV, SNV").diagnostics``.
+``project.model("PLS 2 LV, SNV").diagnostics``. A project with one model needs no name:
+``project.model()``.
 
 The layers below :class:`~enginir.Project` (:mod:`enginir.project`,
-:mod:`enginir.modeling`, :mod:`enginir.prediction`) remain available for
-advanced use. The project file layout is in :doc:`/hdf5_format`, the objects
+:mod:`enginir.modeling`, :mod:`enginir.prediction`, :mod:`enginir.io.project_store`) remain
+available for advanced use. How to use engiNIR inside another program, and what stays the same
+through 2.x, is in :doc:`own_program`. The project file layout is in :doc:`/hdf5_format`, the objects
 and their rules in :doc:`/workspace_domain_model`.
 
 .. _prediction-intervals:
@@ -301,8 +322,8 @@ Prediction intervals
 --------------------
 
 A prediction ŷ comes with an interval ŷ ± q · s · √(1 + h) that says how
-precise it is: the leverage formula of ASTM E1655 and ISO 12099, for PLS and
-PCR models with one target. *s* is the model's fit error (RMSEE (per ROI)), *q* the
+precise it is: the leverage formula of ASTM E1655 and ISO 12099, for PLS, PCR and
+O-PLS models. *s* is the model's fit error (RMSEE (per ROI)), *q* the
 Student t quantile with R − A − 1 degrees of freedom (R calibration ROIs, A
 components) and *h* the leverage, which grows with the distance of the
 spectrum from the center of the calibration data. Nothing is stored; the
@@ -346,7 +367,7 @@ same result later use the objects or their ids:
    api = project.target(target_id="91ab…")
    project.set_value(roi, api, 4.2)               # objects instead of names
    model = project.fit(api, n_components=3)
-   same = project.model(model_run_id=model.record.model_run_id)
+   same = project.model(model_id=model.id)
 
 A stored model can be fitted again on exactly its own data: ``model.refit()``
 uses its calibration set (the ROI ids), preprocessing, signal, model settings and
@@ -356,14 +377,14 @@ differing metrics are reported in the log:
 
 .. code-block:: python
 
-   again = project.model(model_run_id=model.record.model_run_id).refit()
+   again = project.model(model_id=model.id).refit()
    again.metrics["rmsecv"] == model.metrics["rmsecv"]   # True for unchanged data
 
 A model is renamed with ``model.rename("Tablets v2")`` and retired with
 ``model.retire("superseded by v3")``: a retired model stays in the project as
 a record (``project.retired_models``), with its metrics and predictive core,
 but predicts nothing and loses its per-pixel diagnostics; ``refit()`` gives it
-again as a new model. ``project.remove_dataset(dataset_id)`` removes a dataset
+again as a new model. ``project.remove_dataset(path)`` removes a dataset
 that no ROI, calibration set or stored prediction refers to (the data file is
 not touched), and ``project.compact()`` rewrites the project file without the
 space such deletions leave (HDF5 never shrinks a file by itself):

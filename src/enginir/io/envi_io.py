@@ -16,9 +16,11 @@ from typing import Any
 import numpy as np
 
 from enginir._checks import check_integer, log_and_raise
+from enginir.errors import MissingFileError
 from enginir._logging import get_logger
 
-from ._common import EnginirIOError, base_meta
+from ..errors import DataFileError
+from ._common import base_meta
 from ._types import SpectralData
 
 logger = get_logger(__name__)
@@ -58,7 +60,7 @@ _BRACE_KEYS = {"band names", "bbl", "coordinate system string", "data gain value
                "spectra names"}
 
 
-class ENVIError(EnginirIOError):
+class ENVIError(DataFileError):
     """Raised for invalid or unsupported ENVI files."""
 
 
@@ -320,10 +322,10 @@ def _resolve_paths(path: Path) -> tuple[Path, Path]:
                       ", ".join(suffix for suffix in _DATA_SUFFIXES if suffix), path,
                       error=ENVIError)
     if not header_path.is_file():
-        log_and_raise("ENVI header not found: {}", header_path, error=FileNotFoundError)
+        log_and_raise("ENVI header not found: {}", header_path, error=MissingFileError)
     data_path = next((candidate for candidate in candidates if candidate.is_file()), None)
     if data_path is None:
-        log_and_raise("No ENVI image file found for {}", header_path, error=FileNotFoundError)
+        log_and_raise("No ENVI image file found for {}", header_path, error=MissingFileError)
     return header_path, data_path
 
 
