@@ -10,6 +10,7 @@ Current contracts:
 
 - `dataset-reference-correction-contract_v3.md`
 - `headless-workflow-contract_v3.md`
+- `method-contract_v3.md`
 - `model-workspace-diagnostics-contract_v3.md`
 - `project-dataset-attachment-contract_v3.md`
 - `roi-target-contract_v3.md`

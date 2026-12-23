@@ -3,7 +3,7 @@
 ## Status
 
 - Version: `v3`
-- Status: active contract for engiNIR 1.7; the file format `enginir-1.7` is the
+- Status: active contract for engiNIR 2.0; the file format `enginir-2.0` is the
   only format engiNIR reads and writes (project-schema contract, Compatibility policy)
 - Scope: viewer workspace structure, phase-specific panels and controls, global status/progress behavior, project-only vs dataset-attached behavior
 
@@ -221,7 +221,11 @@ Minimum required behavior:
 - every time the viewer shows is UTC, as stored, and says so
   (`2026-12-22 14:05 UTC`; decided 2026-12-22, engiNIR 1.9.7; before, the
   Models panel showed UTC without saying so and Properties local time)
-- opening a file of another format shows one message naming its format (and
+- opening a project of an earlier format that can be converted
+  (`project-schema-contract_v3.md`, Compatibility policy) offers the conversion into a new
+  file next to it, and opens that; a copy made before is offered instead of a second one
+  (engiNIR 2.0)
+- opening a file of any other format shows one message naming its format (and
   `FileWriter`, when present) and saying that the project must be created
   again with this version; the file is not changed and stays in the recent
   list
@@ -234,13 +238,25 @@ Minimum required behavior:
   ("T2" before "T10") (decided 2026-11-16)
 
 Model > **Rename Model…** and **Retire Model…** (the model selected on the
-Model page preselected; Retire asks for an optional reason and says what is
+Model page preselected; Retire asks for the reason and says what is
 removed and that it cannot be undone), Project > **Remove Dataset…** (a
 confirmation names the file; refusals name what refers to the dataset) and
 File > **Compact Project…** (shows the sizes before and after) act through the
 library (`sample-set-model-run-contract_v3.md` §6.1,
 `project-dataset-attachment-contract_v3.md` Removing a dataset,
 `project-schema-contract_v3.md` §5; engiNIR 1.7.7).
+
+Records (engiNIR 2.0, `project-schema-contract_v3.md` §8):
+
+- a change that needs a reason asks for it, saying what changes; several changes of one
+  action ask once. Cancel changes nothing. An empty reason is not accepted
+- ROI > **Exclude ROI...** excludes the selected ROI; the ROI table's column "Set" does the
+  same and shows the reason in its tooltip
+- Project > **Audit Trail...** shows the entries, newest first, with a filter and whether the
+  trail holds together, and exports them to Excel or CSV with their hashes. It has no way to
+  change one
+- a result file (`method-contract_v3.md`) opens like every project; the Checks tab says
+  that it is a result, with its status
 
 Forbidden behavior:
 
@@ -682,6 +698,12 @@ Required controls:
   residuals (§7); it builds or reuses the calibration set of all calibration ROIs
   with a value for the target, from all datasets; the counts, fold
   warnings and readiness consider calibration ROIs only
+- the model types are PLS, PCR, O-PLS, PCA and PLS-DA (engiNIR 2.0). Those that do not fit
+  the target are shown disabled with the reason; choosing a class target chooses PLS-DA.
+  A PCA disables the target and what cross-validation needs. The Fit settings show only
+  what the type has; a fit runs through `Project.compute_fit` in the background and
+  `Project.save_fit`
+- a new target has a kind, numbers with a unit or classes with their names
 - **Load Model Settings** fills the Fit settings with every choice of the
   selected model (target, signal unit, preprocessing, model, components,
   scaling, folds, pixel subsample with its full seed range, exclusion, and
@@ -885,6 +907,10 @@ Required prediction-map interaction:
   or Hotelling T² (T²PS); on these two the pixels above the 0.95 limit are
   marked and the share above is shown (`prediction-runtime-contract_v3.md`,
   Applicability diagnostics)
+- a **Class** layer (PLS-DA, engiNIR 2.0) shows the class of each pixel in the colors of
+  the classes, empty outside the model; it is the first shown for such a model, with the
+  share of each class below the map. The ROI outlines carry the class, the plot per ROI shows
+  the share of its pixels per class and its class, and the distribution the pixels per class
 - a Prediction interval layer shows the ± half-width of each pixel's 0.95
   prediction interval (`prediction-runtime-contract_v3.md`, Prediction
   Intervals) with its own color scale over the shown half-widths; pixels without an interval

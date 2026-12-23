@@ -165,9 +165,16 @@ same quantity), and the words it replaces.
 
 **Target**
 : The quantity a model predicts (active ingredient content, layer count;
-  later class labels), with an optional unit.
+  or, from 2.0, a class such as the supplier), with an optional unit.
 : Elsewhere: ASTM E1655 *property*, *constituent*; SIMCA and The Unscrambler
   *Y variable*, *response*; PLS_Toolbox *y block*.
+
+**Class**
+: One of the names a class target can have ("Supplier": A, B, C). Said of what is known
+  ("known class", "true class") and of what a PLS-DA gives ("given class"); "no class"
+  means that the spectra lie outside the model.
+: Elsewhere: SIMCA *class*; *related*: the SIMCA method's class models (one PCA per
+  class), which engiNIR's projects do not use.
 
 **Target value**
 : The measured value of a target for an ROI, from the reference method.
@@ -198,6 +205,13 @@ same quantity), and the words it replaces.
 : Replaces: "training" in every user-visible meaning ("training range" →
   "calibration range", "training ROIs" → "calibration ROIs", "training
   scores" → "calibration scores").
+
+**Excluded** (ROI set, engiNIR 2.0)
+: An ROI that is kept and used for nothing, with the reason. Shown in the column "Set";
+  menu: ROI > Exclude ROI.... Different from *excluded pixels*, which a DModX limit leaves
+  out.
+: Stored as `job` = `excluded` with `excluded_reason`.
+: Elsewhere: SIMCA *excluded* observations.
 
 **Calibration set**
 : The frozen list of calibration ROIs, with their target values and the
@@ -234,9 +248,15 @@ same quantity), and the words it replaces.
   not part of it: a differing wavelength axis only warns (G18).
 : Replaces: "signal domain" in user-visible text.
 
+**O-PLS**, **PCA**, **PLS-DA** (engiNIR 2.0)
+: Model types: *O-PLS* is a PLS turned so that one component predicts and the others,
+  *orthogonal*, do not; *PCA* describes spectra without a target; *PLS-DA* tells classes
+  apart. Written with the hyphen; stored as `OPLS`, `PCA`, `PLS-DA`.
+: Elsewhere: SIMCA *OPLS*, *PCA-X*, *PLS-DA*.
+
 **LV**, **PC**, **components**
 : Model size: *LV* (latent variables) for PLS, *PC* (principal components)
-  for PCR ("PLS 7 LV", "PCR 5 PC"); *components* as the general word (the
+  for PCR and PCA ("PLS 7 LV", "PCR 5 PC", "O-PLS 1 + 6 LV"); *components* as the general word (the
   Components page, number of components).
 : Elsewhere: SIMCA *components*; The Unscrambler *factors*.
 
@@ -351,6 +371,23 @@ gives each with its words elsewhere.
 : An item the library evaluates about a project, often with a fix; the
   library's judgement of a model: good, usable with care or not usable.
 
+**Sensitivity**, **Specificity**, **Balanced accuracy** (engiNIR 2.0)
+: Per class, in cross-validation and per ROI: the share of its ROIs that were given it, the
+  share of the others that were not, and the mean sensitivity of all classes.
+
+**Permutation test**, **CV-ANOVA**, **Jack-knife** (engiNIR 2.0)
+: The tests of the Evidence page, counted in samples. The interval of a coefficient or VIP
+  from the jack-knife is a *95 % interval*, never "confidence" of the model.
+
+**Audit trail**, **Reason** (engiNIR 2.0)
+: The record of every change in the project file, and why a change was made. Never "history"
+  or "log": the log is the text file for error reports.
+
+**Method**, **Method file**, **Result file** (engiNIR 2.0)
+: A fixed model with everything a routine measurement needs, the TOML file that holds it,
+  and the project a run writes. A *limit* of a method is *met* or *not met*.
+: Elsewhere: ICH Q14 *analytical procedure*; Ph. Eur. 2.2.40 *method*.
+
 ## Internal names
 
 API, file and code names that stay as they are, and the term each stands
@@ -363,7 +400,8 @@ for:
 | `SignalDomainContract`, `signal_domain_id` | Input contract |
 | `SampleSet`, `sample_set_id`, `sample-set-model-run-contract_v3.md` | Calibration set |
 | `ModelRun`, `model_run_id` | Model |
-| `job` (ROI field), `TrainingROI.job` | Calibration and Prediction (ROI set) |
+| `job` (ROI field), `TrainingROI.job` | Calibration, Prediction and Excluded (ROI set) |
+| `sensor_name` (dataset) | Camera |
 | `PreprocessingRecipe`, `recipe_id` | Preprocessing recipe |
 | `raw_dn` (signal unit) | Raw counts (DN) |
 | `pixel_*` metric keys | Metrics per pixel |
@@ -439,9 +477,9 @@ Renamed in 1.5.x (format `enginir-1.5`, no reading of earlier files):
   (the scan above, fault-injected with one banned word).
 - Menu items and buttons are in title case, titles and labels in sentence
   case (the same scan, for strings passed to buttons, actions and titles),
-  with an allow-list of abbreviations (ROI, PLS, PCR, LV, PC, SNV, MSC,
+  with an allow-list of abbreviations (ROI, PLS, PCR, PCA, LV, PC, SNV, MSC,
   EMSC, SG, DModX, DCrit, T², RMSE…).
-- Every ROI stores `job` = `calibration` or `prediction`; a missing `job`
+- Every ROI stores `job` = `calibration`, `prediction` or `excluded`; a missing `job`
   or any other value is refused on read.
 - `Prediction.interval_map(level)` returns what `uncertainty_map` returned;
   `uncertainty_map` no longer exists.

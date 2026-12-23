@@ -3,7 +3,7 @@
 ## Status
 
 - Version: `v3`
-- Status: active contract for engiNIR 1.7; the file format `enginir-1.7` is the
+- Status: active contract for engiNIR 2.0; the file format `enginir-2.0` is the
   only format engiNIR reads and writes (project-schema contract, Compatibility policy)
 - Scope: prediction execution, progress reporting, memory behavior, artifact
   persistence, and interactive map handoff
@@ -397,7 +397,7 @@ Forbidden behavior:
 
 ## Applicability diagnostics
 
-Every PLS and PCR model stores projection data (`prediction_model`:
+Every model stores projection data (`prediction_model`:
 `x_mean`, `x_std`, `rotations`, `loadings`, `score_variances`, `s0`,
 `n_train`, `n_components`; `sample-set-model-run-contract_v3.md` §7.5), so
 every predicted pixel also
@@ -457,8 +457,8 @@ is: the leverage formula of ASTM E1655 and ISO 12099. Only this formula is
 used (no jack-knife, bootstrap or conformal intervals; SIMCA's YPredPS
 confidence intervals are jack-knifed, a different number). Pixels and ROI
 means have different errors, so there are two intervals with the same
-formula and different inputs. Intervals exist for regression runs of PLS
-and PCR with projection data and a single target; other models have none.
+formula and different inputs. Intervals exist for models that predict a number (PLS,
+PCR and O-PLS) and have projection data; PCA and PLS-DA have none.
 They are computed on demand and not stored: the pixel interval at a chosen
 `level` (`interval_map(level)`, default 0.95), the mean interval of
 prediction ROIs at 0.95. A `level` outside (0, 1) raises.
@@ -536,6 +536,27 @@ and `float` for ROIs, and tests compare with an independent dense
 computation (the hat matrix of the centered calibration scores: for pixels its
 diagonal term scaled by (N − 1)/(R − 1)).
 
+## Scores and classes
+
+Decided 2026-12-22 (engiNIR 2.0). Two model types give several values per pixel, one per
+output, through the same chunked pass, input contract and diagnostics as every model:
+
+- a **PCA** gives the scores, an output per component (`PC1` …). There are maps of each
+  score, of T²PS and DModXPS; nothing is compared with a target
+- a **PLS-DA** gives a value per class, near 1 for the spectra of a class and near 0 for
+  others. **The class of a pixel** is the one with its largest value; a pixel above DCrit
+  or T²Crit at 0.95, or without data, has none (`Prediction.class_map`, -1). The class is
+  that of `Model.classes`, the classes the model was fitted with
+- **the class of an ROI** is the one with the largest mean value over its kept pixels
+  inside the model; an ROI with more than half of its valid pixels outside the model has
+  none (`RoiStatistics.assigned_class` is `None`), and it is outside the model by the
+  rule of Prediction ROIs. `class_shares` are the shares of its valid pixels given each
+  class, `share_outside` the share outside; `mean` and the other statistics are those of
+  the values of its class. The known class, where the ROI has one, is
+  `reference_class`; there is no residual, RMSEP or interval
+- a class value is no probability, and the limits say only that a spectrum resembles the
+  calibration: no class is given where the model knows nothing, but a wrong one can be
+
 ## Prediction ROIs
 
 ROIs whose `job` is `prediction` (`roi-target-contract_v3.md`) mark the
@@ -545,7 +566,7 @@ reference correction and stored references by `roi_to_signal_domain` (as model
 fitting does; never another dataset's references), checked and preprocessed
 by the same preflight and recipe steps as a scan, predicted, and given
 DModXPS and T²PS per pixel. Several models may predict the same ROIs; the
-results are per model (v3 models have one output).
+results are per model.
 
 Per ROI, compatibility is checked as for a scan: an ROI whose reference correction
 cannot produce the model's signal unit, or whose band count differs, is
@@ -596,7 +617,8 @@ stored shares of pixels above DCrit (`roi_share_above_dcrit`, §7.5 of the
 model-run contract) are kept with the result, at level 0.95 only (the
 calibration share uses calibration DModX and the drawn pixels). A prediction
 ROI whose share above DCrit (0.95) is above the 90th percentile is **outside
-the model**: `enginir.prediction.unusual_rois` is the one rule, used by the
+the model**, and with a PLS-DA also one without a class (Scores and classes; from
+2.0): `enginir.prediction.unusual_rois` is the one rule, used by the
 guidance check `predict.rois_outside` and by the Predict page's ring.
 Unavailable for runs without the 0.95 shares (a converted model before its
 refit).
@@ -702,8 +724,9 @@ Required behavior:
 
 Multi-output provenance in v3:
 
-- service-fitted v3 models always produce single-output predictions,
-  because one model models one selected target through its calibration set
+- PLS, PCR and O-PLS models always produce single-output predictions,
+  because one model models one selected target through its calibration set;
+  PCA and PLS-DA have several outputs (Scores and classes)
 - the output-axis metadata and explicit output-selection rules keep
   prediction artifacts with more than one output interpretable (e.g. from
   in-memory multi-target predictors); they are not a v3 multi-target modeling
@@ -821,6 +844,8 @@ Runtime tests must cover:
 - the data file is streamed chunk by chunk from every entry point (the viewer
   does not load it first); the header of a new EIFF, HDF5 or ENVI file is read
   without its pixels
+- the class map and the class of an ROI follow from the class values and the limits; an
+  ROI of an unknown kind gets no class and is named outside the model
 - signal-unit comparisons are case-normalized
 - the alignment of the dark/white references can infer spatial shape from
   `DatasetRecord.cube_shape` for flattened inputs

@@ -3,7 +3,7 @@
 ## Status
 
 - Version: `v3`
-- Status: active contract for engiNIR 1.7; the file format `enginir-1.7` is the
+- Status: active contract for engiNIR 2.0; the file format `enginir-2.0` is the
   only format engiNIR reads and writes (project-schema contract, Compatibility policy)
 - Scope: the Qt-free public API surface for project-backed scientific
   workflows — creation, persistence, hydration, calibration-set building, model
@@ -67,7 +67,8 @@ and writes nothing they would reject.
 
 - `create_project` initializes an empty v3 workspace
 - `load_project_store` is the canonical metadata-first reader
-- object writers persist first-class objects (`save_dataset_ref`,
+- object writers persist first-class objects (`save_dataset_record`, before 2.0
+  `save_dataset_ref`, which stays as another name for it;
   `save_reference_correction`, `save_training_roi`, `save_roi_sample`,
   `save_roi_job`,
   `save_target_definition`,
@@ -125,16 +126,21 @@ and writes nothing they would reject.
   an existing one and validates it completely (`hydrate_project_store`)
 - `project.add_dataset(path, *, dark=None, white=None, unit="Absorbance")`
   registers a dataset with its reference correction and returns a dataset handle
-- `project.add_target(name, *, unit)` defines a target
+- `project.add_target(name, *, unit, classes=None)` defines a target; with `classes` its
+  values are names from this list, to which `project.add_class` adds
+  (`roi-target-contract_v3.md`)
 - `dataset.add_roi(name, *, frames, rows, values=None)` stores an ROI cut from
   the dataset, with its target values (`{target name: value}`)
 - `dataset.add_rois_from_rows(name=None, sample=True, values=None)` makes the rows
   of a table ROIs; `project.import_values(path, ...)` matches a table of values with
   the ROIs, writes nothing and returns a `ValueImport`, whose `apply(several=...)`
   writes (`roi-target-contract_v3.md`)
-- `project.fit(target, *, recipe, model, name=None, cv=None, fit_spec=None,
+- `project.fit(target=None, *, recipe, model=None, name=None, cv=None, fit_spec=None,
   unit=None, **hyperparameters)` builds the calibration set, fits and cross-validates, and
-  returns a model handle. `unit` is the signal the model works in
+  returns a model handle. Without `model` the target decides: PLS for numbers, PLS-DA for
+  classes, PCA without a target; `PLS`, `PCR` and `O-PLS` are the types for numbers.
+  `project.compute_fit(...)` does the same and writes nothing, `project.save_fit(...)`
+  stores its result. `unit` is the signal the model works in
   (`"Absorbance"`, `"Reflectance"`, `"DN"`); default the unit of the ROIs'
   reference corrections, so reflectance data fitted in absorbance are what the
   viewer's Signal choice gives (decided 2026-12-12, engiNIR 1.9.3). The input
@@ -171,6 +177,17 @@ and writes nothing they would reject.
   score, T², DModX or the predicted value; `project.compare_models(models)` gives two to
   five models of one target side by side (`model-workspace-diagnostics-contract_v3.md`).
   Both write nothing
+- a change that needs a reason (`project-schema-contract_v3.md` §8) takes `reason=` or
+  runs inside `with project.because(reason):`; without one it raises
+  `ReasonRequiredError` and writes nothing. `project.audit_trail()` lists the entries,
+  `project.verify_audit_trail()` says why the trail does not hold together (empty: it
+  does)
+- `model.classes`, `model.class_report()` and `prediction.class_map()` for a PLS-DA;
+  `model.permutation_test(n)`, `model.cv_anova()` and `model.jack_knife()` for the evidence
+  (`sample-set-model-run-contract_v3.md` §9, §10); `model.report(path)` writes one HTML
+  file (`method-contract_v3.md`, Reports)
+- `enginir.Method.load(path)` with `validate()` and `run(scan)`, and the command
+  `enginir` (`method-contract_v3.md`); `project.result` is the outcome a result file holds
 - `model.predict(path, *, dark=None, white=None, unit=None, checksum=False)` predicts a
   dataset and returns an in-memory `Prediction` (`enginir._workflow.Prediction`: `map`, `y_pred`,
   `dmodx_map`, `t2_map`, `diagnostics` with limits and summary,
@@ -198,7 +215,7 @@ and writes nothing they would reject.
   `exclude_dmodx` a level, `False` for none, `None` the model's own
   setting. `roi_prediction_statistics(...)` recalculates them for another
   exclusion without predicting again. `project.set_job(roi, job)` marks an
-  ROI (by id: `project.save_roi_job(roi_id, job)`);
+  ROI (by id: `project.save_roi_job(roi_id, job)`; `"excluded"` needs a reason);
   `scan.add_roi(..., job="prediction")` creates one
 - read access: `project.datasets`, `project.rois`, `project.targets`,
   `project.models`, `project.predictions`, keyed by name (datasets by path,
@@ -289,7 +306,8 @@ and writes nothing they would reject.
   every field) or a mapping; a mapping is the persisted form
   (`project-schema-contract_v3.md`, Object identity rules §4) and must have every field
 - `fit` names a model `"{model} {n} LV, {recipe summary}"` for PLS and
-  `"{model} {n} PC, {recipe summary}"` for PCR (e.g.
+  `"{model} {n} PC, {recipe summary}"` for PCR and PCA; an O-PLS reads
+  `"O-PLS 1 + {n − 1} LV, …"` (e.g.
   `"PLS 2 LV, SNV"`; the summary names AsLS, marks a Savitzky-Golay
   filter that keeps its edges and ends with `bands` when a band selection
   is set) unless `name` is given, adding ` (2)`, ` (3)`, … when the
@@ -324,7 +342,8 @@ and writes nothing they would reject.
   `spatial_bounds` convention; spectra, dark/white reference pixels and
   provenance are taken from the dataset and its active reference correction
 - **Calibration set**: `fit` (and `propose_bands`) builds it from every calibration
-  ROI with a value for the target (prediction ROIs are never included; with
+  ROI with a value for the target, for a PCA from every calibration ROI (prediction and
+  excluded ROIs are never included; with
   only prediction ROIs valued, the fit is refused saying how many were left
   out)
   (`build_sample_set`) and reuses an existing calibration set with the same ROIs,
@@ -401,6 +420,7 @@ Checks (id, severity when not `ok`):
 | Id | Condition | Severity | Fix |
 |---|---|---|---|
 | `data.none` | no dataset | attention | `add_dataset` |
+| `data.result` | the file is the result of a method run: method, version, state, time and status, naming the limits that are not met | attention when one is not met | |
 | `data.files_missing` / `data.files_found` | dataset files not found / all found | attention | `locate_dataset` |
 | `data.no_wavelengths` | datasets whose ROIs have the band index 0 … n − 1 as wavelengths; when exactly one wavelength table fits a band count, it is named | info | `set_wavelengths` with that table and its datasets (none without one) |
 | `rois.none` / `rois.present` | datasets but no ROI / counts per job | attention | `add_roi` |
@@ -479,7 +499,8 @@ Required behavior:
 - a stable plugin or extension API
 - remote/async execution services
 - notebook widgets or IPython display integrations
-- CLI workflow tooling beyond the existing viewer launcher
+- command-line tools beyond the viewer launcher, `enginir-migrate` and `enginir`
+  (`method-contract_v3.md`)
 
 ## Acceptance criteria
 

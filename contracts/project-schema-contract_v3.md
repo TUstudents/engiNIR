@@ -3,7 +3,7 @@
 ## Status
 
 - Version: `v3`
-- Status: active contract for engiNIR 1.7; the file format `enginir-1.7` is the
+- Status: active contract for engiNIR 2.0; the file format `enginir-2.0` is the
   only format engiNIR reads and writes (Compatibility policy)
 - Scope: project-level persistence structure, object ids, relationships, required HDF5 groups, the compatibility policy
 
@@ -18,6 +18,7 @@ Define the concrete project-level schema contract that ties together:
 - calibration sets
 - models
 - prediction runs
+- the audit trail
 
 This contract exists so the project file becomes the persistent scientific
 workspace, not just a loose container of ROI blobs and model artifacts.
@@ -128,7 +129,7 @@ Required fields of `/project_meta`:
 | Field | Value | Written |
 |---|---|---|
 | `project_id` | the project's stable id | once, at creation |
-| `FileSchemaVersion` | `enginir-1.7`, the file format | once, at creation |
+| `FileSchemaVersion` | `enginir-2.0`, the file format | once, at creation |
 | `FileCreator` | `engiNIR <version>`, the software that created the file | once, at creation |
 | `FileWriter` | `engiNIR <version>`, the software that last wrote the file | by every write |
 | `created_at` | timestamp of creation | once, at creation |
@@ -137,7 +138,7 @@ Required fields of `/project_meta`:
 Required invariants:
 
 - every project file declares exactly one `FileSchemaVersion`; the reader
-  requires the value `enginir-1.7` (Compatibility policy)
+  requires the value `enginir-2.0` (Compatibility policy)
 - `FileSchemaVersion` names the format, not the software: it changes only
   when a field becomes required, is removed or changes meaning. A new
   optional field does not change it (Schema validation and extra-field
@@ -332,9 +333,10 @@ scientific content. Writers enforce, per object:
   it is set, changed or cleared only by its own writer (`save_roi_sample`), in place; re-saving an
   ROI never changes or removes it (a re-save whose `sample` differs from the
   stored one is changed content)
-- `TrainingROI.job` (`calibration` | `prediction`) is set when the ROI is
-  created; afterwards only `save_roi_job` changes it, in place; a re-save
-  whose `job` differs from the stored one is changed content
+- `TrainingROI.job` (`calibration` | `prediction` | `excluded`) is set when the
+  ROI is created; afterwards only `save_roi_job` changes it, in place; a re-save
+  whose `job` differs from the stored one is changed content. `excluded_reason`
+  is stored with `excluded` and removed with it (engiNIR 2.0)
 - changed scientific content requires a new id
 
 Explicit exceptions, each already governed by its own contract rule:
@@ -368,6 +370,12 @@ Explicit exceptions, each already governed by its own contract rule:
 - `DatasetRecord.label`: a short display name the user gives a dataset
   ("Layer 7"); a mutable name like every name, set by `Dataset.set_label`,
   shown instead of the file name where datasets are listed (engiNIR 1.6)
+- `DatasetRecord.sensor_name`: the camera, named by the user; optional, set by
+  `save_dataset_sensor` (`Dataset.set_camera`), never compared by a re-save or a
+  copy (engiNIR 2.0)
+- `TargetDefinition.classes`: classes are added at the end of a class target's list
+  (`Project.add_class`); a stored class never moves, changes or goes, because a
+  value is its position in the list (engiNIR 2.0)
 - the wavelength axis of a dataset whose file stores no wavelengths, and of
   its ROIs: `Dataset.set_wavelengths` replaces band numbers 0 … n − 1 with
   the wavelengths of a wavelength table and records the table's name and id
@@ -381,7 +389,7 @@ Explicit exceptions, each already governed by its own contract rule:
 - **retiring a model** (decided 2026-11-22, engiNIR 1.7.7; direction ICH Q14:
   a model is a record and is never removed) is the one change of a stored
   model's content. `Model.retire(reason)` sets `retired_at`, `retired_reason`
-  (may be empty) and `retired_enginir` and, in the same write, deletes the
+  (required from 2.0, §8; empty in older models) and `retired_enginir` and, in the same write, deletes the
   model's per-pixel diagnostics: the training scores (`x_scores_` for PLS,
   `scores_` for PCR), `t2` and `dmodx` of every calibration pixel under
   `artifact_refs/diagnostics`, named, never chosen by their length. The
@@ -392,7 +400,7 @@ Explicit exceptions, each already governed by its own contract rule:
   predicts nothing (`Model.predict`, `predict_rois` refuse it) and is not
   checked; `refit` gives the same model again as a new model. The fields are
   absent on an active model, so active models keep their content.
-  The format stays `enginir-1.7` (decided 2026-11-23): engiNIR 1.7.6 and
+  The format stayed `enginir-1.7` (decided 2026-11-23): engiNIR 1.7.6 and
   older ignore the three fields with a logged warning ("Ignoring unknown
   field(s)") and treat a retired model as active, so they list it and predict
   with it. Retirement is enforced from engiNIR 1.7.7 on
@@ -453,7 +461,8 @@ v3 identity rule:
 ### Calibration-set relationships
 
 - `SampleSet.roi_ids -> TrainingROI.roi_id[]`
-- `SampleSet.target_id -> TargetDefinition.target_id`
+- `SampleSet.target_id -> TargetDefinition.target_id`; empty for the calibration set
+  of a PCA, which has no target (engiNIR 2.0)
 - `SampleSet.preprocessing_recipe_id -> PreprocessingRecipe.recipe_id`
 - `SampleSet.dataset_ids -> DatasetRecord.dataset_id[]`
 
@@ -503,12 +512,17 @@ v3 requires these top-level groups:
   sample_sets/
   model_runs/
   predictions/
+  transfers/
+  audit_trail/
 ```
 
 Required invariants:
 
 - all top-level groups exist even if some are empty; `/predictions` stays
-  empty unless a script stores a prediction (Open questions §1)
+  empty unless a script stores a prediction (Open questions §1); `/transfers`
+  is empty in 2.0, room for the calibration transfers of 2.1
+- one optional group, `/result/`, exists in the result file of a method run
+  only (`method-contract_v3.md`); it is written once and never changed
 - one optional top-level group, `/staging/`, holds staged prediction writes
   that are not finalized yet (§7); it is not an extra field
 
@@ -562,7 +576,7 @@ project.h5
 |
 +-- /project_meta/
 |   +-- @project_id
-|   +-- @FileSchemaVersion   "enginir-1.7"
+|   +-- @FileSchemaVersion   "enginir-2.0"
 |   +-- @FileCreator         "engiNIR <version>"
 |   +-- @FileWriter          "engiNIR <version>"
 |   +-- @created_at
@@ -575,6 +589,7 @@ project.h5
 |   +-- @wavelength_table    (display data; the wavelength table's name, "" for none)
 |   +-- @wavelength_table_id (display data; its content id, "" for none)
 |   +-- @binning             (content; k for k x k binning, stored only when above 1)
+|   +-- @sensor_name         (optional; the camera, set by the user)
 |   +-- @source_format
 |   +-- @source_modality
 |   +-- @cube_shape
@@ -598,7 +613,8 @@ project.h5
 |   +-- @reference_correction_id
 |   +-- @name
 |   +-- @sample              optional sample label (mutable)
-|   +-- @job                 calibration | prediction (mutable, save_roi_job)
+|   +-- @job                 calibration | prediction | excluded (mutable, save_roi_job)
+|   +-- @excluded_reason     stored only with job excluded
 |   +-- @source_file
 |   +-- @n_pixels
 |   +-- @created_at
@@ -613,7 +629,8 @@ project.h5
 +-- /targets/{target_id}/
 |   +-- @name
 |   +-- @unit
-|   +-- @value_type
+|   +-- @value_type          float | class
+|   +-- classes              class targets only: the names, in order (mutable at the end)
 |   +-- @missing_value_policy
 |   +-- @created_at
 |
@@ -690,7 +707,14 @@ project.h5
         +-- y_pred
         +-- preview_map (optional)
 
+/transfers/                    (empty in 2.0)
+
+/audit_trail/                  (§8)
+    +-- entries                one JSON text per change, only appended
+    +-- @last_hash
+
 /staging/{prediction_run_id}/  (optional; a staged prediction write, §7)
+/result/                       (optional; a method run, method-contract_v3.md)
 ```
 
 Prediction runtime metadata (source path, dtype, shapes, output-axis
@@ -803,6 +827,44 @@ either written in one operation or staged:
   it is a write (it updates `FileWriter` and `updated_at`)
 - nothing outside the staging writers reads `/staging/`
 
+### 8. Audit trail
+
+Every change of a project is recorded in the file, with who, when, what and why
+(decided 2026-12-22, engiNIR 2.0).
+
+- one entry per change, appended by the write that makes the change, so both are
+  stored or neither; a change to the same value is none
+- an entry holds: `number` (from 1), `at` (UTC), `user` (the account name of the
+  computer), `enginir`, `action` (`created`, `added`, `changed`, `removed`,
+  `retired`, `converted`), `kind` and `object_id` of the object with its `name`
+  then, `field`, `old`, `new`, `reason`, and `hash`
+- recorded: the project's creation and conversion; datasets added and removed,
+  their data file, active reference correction, wavelength table and camera;
+  ROIs added, removed or made again, their job, name and
+  sample label; targets, their classes and every target value; models added, renamed, retired; stored
+  predictions; a method's result; objects copied from another project, with the
+  id of that project
+- not recorded: recipes, input contracts, calibration sets and reference
+  corrections of their own, which never change and are named by the model, ROI or
+  dataset that is recorded; and what changes no result: a dataset's label,
+  display orientation and pixel size, compacting, and `/staging/`
+- **a reason is required** to change or remove a target value that a stored model,
+  active or retired, was fitted with, to exclude an ROI, to remove an ROI a
+  model was fitted with, and to retire a model. Without one the change is refused
+  (`ReasonRequiredError`) before anything is written. A script gives `reason=` or
+  works inside `Project.because(reason)`; the viewer asks. Any other change may
+  have a reason
+- `hash` is the SHA-256 of the entry and the hash of the entry before;
+  `@last_hash` repeats the last one. `Project.verify_audit_trail` names the first
+  entry that was changed, moved or removed. Who can write the file can also write
+  a new chain: protecting the file is the task of the storage, and engiNIR says so
+  (`docs/user_guide/regulatory.rst`)
+- entries are never changed or removed, neither by compacting nor by conversion; a
+  project converted from an earlier format begins with one `converted` entry, for
+  what happened before was not recorded
+- engiNIR has no accounts and no signatures; the account name is that of the
+  operating system
+
 ## Required serialization rules
 
 ### Arrays
@@ -855,12 +917,12 @@ v3 requirement:
 
 ## Schema validation and extra-field policy
 
-The reader reads only the format `enginir-1.7` (Compatibility policy).
+The reader reads only the format `enginir-2.0` (Compatibility policy).
 
 Required read behavior:
 
 1. scan the project structure before hydrating scientific objects
-2. require `FileSchemaVersion = "enginir-1.7"`; refuse any other value, or
+2. require `FileSchemaVersion = "enginir-2.0"`; refuse any other value, or
    its absence, before reading anything else
 3. require every top-level group and every core field (Core and display
    data, below)
@@ -936,10 +998,10 @@ Extra-field tolerance covers additions, never older files. In particular:
 
 - a file with another `FileSchemaVersion` is refused, whatever it contains
 - there are no aliases for earlier field names or values
-- a missing core field is refused; nothing is filled from a default, with
-  one exception: a model without `hyperparameters/algorithm` (written
-  before engiNIR 1.6) reads `nipals` (PLS) or `svd` (PCR)
-  (`sample-set-model-run-contract_v3.md` §7; removed in 2.0)
+- a missing core field is refused; nothing is filled from a default. A model
+  without `hyperparameters/algorithm` was written before engiNIR 1.6; it is
+  shown as such and predicts from its stored arrays
+  (`sample-set-model-run-contract_v3.md` §7)
 - objects are never transformed during project open
 - writes emit only the current format and do not preserve unknown extras
 - warning messages identify the project location and extra field names; repeated
@@ -963,13 +1025,14 @@ comparison but must not make a stored hash authoritative over that content.
 
 ## Required invariants
 
-- `FileSchemaVersion` is `enginir-1.7`, and `FileCreator`, `FileWriter` and
+- `FileSchemaVersion` is `enginir-2.0`, and `FileCreator`, `FileWriter` and
   the timestamps follow Object identity rules §1
 - every persisted id is unique within its object namespace
 - all inter-object references resolve to an existing object
 - every ROI references an existing dataset and reference correction
 - every target assignment references an existing ROI and target
-- every calibration set references existing ROIs, a target, and a recipe
+- every calibration set references existing ROIs, a target (none for a PCA), and a recipe
+- the audit trail has one entry for every recorded change (§8), and its chain holds
 - every model references an existing calibration set and input contract
 - every prediction run references an existing dataset, reference correction, model, input contract, and recipe; the input contract and recipe are those of its model
 - `/predictions` holds only complete runs, with unique ids; a staged write
@@ -982,10 +1045,11 @@ comparison but must not make a stored hash authoritative over that content.
 These are intentionally deferred:
 
 - reading an earlier project format (Compatibility policy: none); `enginir-migrate`
-  converts an `enginir-1.5` project into a new file
+  converts an `enginir-1.7` or `enginir-1.5` project into a new file
 - multiple active reference correction variants per dataset
 - project-external object registries as a requirement
-- object-level history/version timelines
+- object-level version timelines beyond the audit trail (§8), user accounts and
+  electronic signatures
 - distributed or split project storage
 - non-HDF5 backends
 
@@ -1040,33 +1104,42 @@ Resolved for v3:
   in-place exceptions
 - an ROI's `sample` label is a label-only change: it is set, changed or
   removed in place by `save_roi_sample`, never the ROI's other content
-- no object is append-only in v3; history/version timelines remain out of
-  scope
+- only the audit trail is append-only (§8)
 
 ### 3. Compatibility policy
 
 Decided for engiNIR 1.5 (2026-11-12): the reader is not backward
-compatible. Decided for engiNIR 1.7 (2026-11-18): one conversion from the
-previous format.
+compatible. Decided for engiNIR 1.7 (2026-11-18) and kept in 2.0: a conversion
+from the earlier formats.
 
-- engiNIR 1.7 reads and writes only the format `enginir-1.7`
+- engiNIR 2.0 reads and writes only the format `enginir-2.0`
   (`FileSchemaVersion`); a file with any other value, or without the field,
   is refused before anything else is read, with one logged message naming
   the file's format and, when present, its `FileWriter`
 - the reader has no reading rule for fields of earlier formats and repairs
   nothing
-- an `enginir-1.5` project (engiNIR 1.5.1 to 1.6.1) is converted by the
+- an `enginir-1.7` (engiNIR 1.7 to 1.10) or `enginir-1.5` project (engiNIR 1.5.1
+  to 1.6.1) is converted by the
   command `enginir-migrate SOURCE TARGET` (`enginir.io.migrate_project`),
   and the refusal message of such a file names the command. The conversion
-  writes a new file and never changes the source; it renames the stored
-  names of the reference correction (Renamed in format `enginir-1.7`,
-  below), sets `FileSchemaVersion` and `FileWriter`, and keeps
+  writes a new file and never changes the source; it adds the groups of
+  `enginir-2.0` with one `converted` entry in the audit trail (§8), first renames
+  in an `enginir-1.5` project the stored names of the reference correction
+  (Renamed in format `enginir-1.7`, below), sets `FileSchemaVersion` and `FileWriter`, and keeps
   `project_id`, `FileCreator`, `created_at` and every object id and value;
   it ends by reading the new file with the reader and removes it if that
-  fails
+  fails. The viewer offers the conversion when such a project is opened, with a new
+  name next to the old file, which stays as it is
 - a project of any earlier format must be created again
-- an `enginir-1.7` project may contain extra fields; the reader warns and
+- an `enginir-2.0` project may contain extra fields; the reader warns and
   ignores them (Schema validation and extra-field policy)
+
+#### New in format `enginir-2.0`
+
+The groups `/audit_trail` and `/transfers`, the job `excluded`, class targets,
+calibration sets without a target, the model types `OPLS`, `PCA` and `PLS-DA`, a
+dataset's `sensor_name` and the optional group `/result`. Nothing was renamed or
+removed, so the conversion of an `enginir-1.7` project changes no value.
 
 #### Renamed in format `enginir-1.7`
 
@@ -1098,7 +1171,7 @@ not converted. Nothing else changes.
 
 This contract is implemented correctly when:
 
-- the project file declares `FileSchemaVersion = "enginir-1.7"`, `FileCreator`
+- the project file declares `FileSchemaVersion = "enginir-2.0"`, `FileCreator`
   and `FileWriter`, and older files are refused up front
 - dataset identity and reference correction live inside the project file
 - persisted ROIs are keyed by stable `roi_id`
