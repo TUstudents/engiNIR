@@ -1,4 +1,4 @@
-"""Projects of an earlier format: the committed enginir-1.5 project (tests/data/enginir_1_5)."""
+"""Projects of other versions: the committed ones of format 1.5, 1.7 and 2.0 (tests/data)."""
 
 from __future__ import annotations
 
@@ -247,3 +247,54 @@ def test_the_viewer_opens_an_old_project_as_a_project_and_shows_the_command(tmp_
     assert _is_project_file(path)
     with pytest.raises(ValueError, match="enginir-migrate"):
         load_project_store(path)
+
+
+# -- A project of 2.0, which every 2.x reads directly ----------------------------------------
+
+
+@pytest.fixture()
+def project_2_0(tmp_path) -> Project:
+    shutil.copytree(OLD.with_name("enginir_2_0"), tmp_path / "p",
+                    ignore=shutil.ignore_patterns("*.py", "__pycache__"))
+    return Project.open(tmp_path / "p" / "project.h5")
+
+
+def test_a_2_0_project_opens_unchanged_with_everything_known(project_2_0):
+    """No field is unknown to this version, reading writes nothing, and what 2.0 added is there."""
+    before = Path(project_2_0.path).read_bytes()
+    project, warnings = warnings_during(lambda: Project.open(project_2_0.path))
+    assert warnings == [] and Path(project.path).read_bytes() == before
+    assert project.verify_audit_trail() == ""
+    entry = next(e for e in project.audit_trail() if e.reason == "counted again")
+    assert (entry.name, entry.field, entry.old, entry.new) == ("S1_T3", "Layers", 7.0, 7.1)
+    assert (entry.user, entry.computer) == ("analyst", "laboratory")
+    assert {model.record.model_type for model in project.models.values()} \
+        == {"PLS", "OPLS", "PCA", "PLS-DA"}
+    assert list(project.retired_models) == ["PLS 1 LV"]
+    assert project.target("Supplier").classes == ["A", "B"]
+    assert project.roi("S1_T7").excluded_reason == "The tablet is cracked"
+    records = project.workspace.datasets.values()
+    assert {record.wavelength_unit for record in records} == {"nm", "cm-1"}
+    (named,) = [record for record in records if record.sensor_name]
+    assert (named.sensor_name, named.flip_frames, named.frame_size_mm) \
+        == ("Example camera", True, 0.2)
+
+
+def test_a_2_0_project_predicts_and_refits_as_when_it_was_made(project_2_0):
+    folder = Path(project_2_0.path).parent
+    expected = np.load(folder / "expected.npz")
+    rois = {roi.name: roi for roi in project_2_0.rois.values()}
+    for name, model in project_2_0.models.items():
+        names = [key.split("|")[1] for key in expected.files if key.startswith(f"{name}|")]
+        for row in model.predict_rois([rois[roi] for roi in names]).rois:
+            roi = project_2_0.workspace.rois[row.roi_id].name
+            np.testing.assert_allclose(
+                [row.mean, row.mean_dmodx, row.mean_t2, row.share_outside],
+                expected[f"{name}|{roi}"], rtol=2e-3, atol=2e-3, err_msg=f"{name}, {roi}")
+        assert len(names) >= 8
+    model = project_2_0.model("PLS 2 LV")
+    np.testing.assert_allclose(model.predict(folder / "tablets_to_predict.h5").map,
+                               project_2_0.predictions["stored-prediction"].map, atol=2e-3)
+    model = project_2_0.model("Moisture, cm-1")
+    assert model.refit().metrics["rmsecv"] == pytest.approx(model.metrics["rmsecv"], rel=1e-3)
+    assert Project.open(project_2_0.path).verify_audit_trail() == "", "and it can be changed"

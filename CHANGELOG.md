@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased (after 2.0.0rc1)
+
+### Added
+
+- **The example project** has a class target, an excluded tablet, and a PCA, a PLS-DA and an
+  O-PLS beside its PLS. It is created again when you open it.
+
+- **Damage to target values, names and positions is found too,** not only to arrays, and the
+  message names the object. Small projects need less than half the space. Projects made with rc1
+  open as they are; other programs need HDF5 1.10 (2016) or later.
+
+### Fixed
+
+- Properties showed an empty target for the calibration set of a PCA.
+
 ## 2.0.0rc1 (2026-12-23)
 
 The first release candidate of 2.0.0, for testing. **Use it only with copies of your projects:** the

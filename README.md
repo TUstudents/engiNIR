@@ -24,8 +24,8 @@ library and as a desktop viewer that guides you through the whole workflow.
 
 Install the viewer (see [Installation](#installation)), start it and choose
 **Open Example Project**. The example is a synthetic tablet study: four
-calibration scans with six tablets each, one scan to predict, and a fitted
-PLS model, so every step of the workflow has something to show.
+calibration scans, one scan to predict, and fitted PLS, O-PLS, PLS-DA and PCA
+models, so every step of the workflow has something to show.
 
 ## Workflow
 

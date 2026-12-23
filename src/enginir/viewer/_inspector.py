@@ -269,7 +269,7 @@ class ProjectInspector(QWidget):
 
     def _target_name(self, target_id: str) -> str:
         target = self.project_state.targets.get(target_id)
-        return target.name if target is not None else target_id
+        return target.name if target is not None else target_id or "none"  # a PCA has none
 
     def _model_name(self, model: ModelRecord | str) -> str:
         run = self.project_state.models.get(model) if isinstance(model, str) else model

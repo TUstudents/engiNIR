@@ -65,9 +65,13 @@ from ._hdf5_groups import (
     PROJECT_COMPRESSION,
     array_options,
     child_group,
+    create_file,
     decode,
     is_scalar_like,
+    stored_members,
+    open_for_writing,
     read_mapping,
+    readable,
     replacement_group,
     values_equal,
     write_mapping,
@@ -201,7 +205,7 @@ def _create_project_file(path: PathLike, project_id: str | None, now: str, write
                       "project with overwrite=True", path, error=FileExistsError)
     try:
         # "x" refuses a file made since the check above.
-        handle = h5py.File(path, "w" if overwrite else "x")
+        handle = create_file(path, overwrite=overwrite)
     except OSError as exc:
         reason = os.strerror(exc.errno) if exc.errno else str(exc)
         log_and_raise("Cannot create project {}: {}", path, reason, error=type(exc), cause=exc)
@@ -271,15 +275,15 @@ def load_project_store(
 
     with _read_metadata(path) as f:
         def read_all(collection: str, **options: Any) -> dict[str, dict[str, Any]]:
-            return {key: read_mapping(group, **options) for key, group in f[collection].items()}
+            return {key: read_mapping(group, **options) for key, group in stored_members(f[collection])}
 
         # Every check below reads names, attributes and shapes only, no array data.
-        for roi_group in f["rois"].values():
+        for _id, roi_group in stored_members(f["rois"]):
             _check_roi_arrays(roi_group)
             _check_roi_references(f, roi_group)
-        for model_group in f["models"].values():
+        for _id, model_group in stored_members(f["models"]):
             _check_executable_model(model_group)
-        for prediction_group in f["predictions"].values():
+        for _id, prediction_group in stored_members(f["predictions"]):
             _check_prediction_values(prediction_group)
         predictions = read_all("predictions", **artifact_options)
         if not include_artifact_arrays:
@@ -296,8 +300,8 @@ def load_project_store(
             "datasets": read_all("datasets"),
             "targets": read_all("targets"),
             "target_assignments": {
-                target_id: {roi_id: read_mapping(group) for roi_id, group in assignments.items()}
-                for target_id, assignments in f["target_assignments"].items()
+                target_id: {roi_id: read_mapping(group) for roi_id, group in stored_members(assignments)}
+                for target_id, assignments in stored_members(f["target_assignments"])
             },
             "recipes": read_all("recipes"),
             "input_contracts": read_all("input_contracts"),
@@ -1020,7 +1024,7 @@ def compact_project(path: PathLike) -> tuple[int, int]:
         wait_for_queued_writes(source)
         _backups.back_up_before_write(source)
         with _file_access.writing(source):
-            with _open_project(source) as f, h5py.File(temporary, "w") as copy:
+            with _open_project(source) as f, create_file(temporary, overwrite=True) as copy:
                 copy.attrs.update(dict(f.attrs))
                 for name in f:
                     f.copy(f[name], copy, name=name)
@@ -1606,7 +1610,8 @@ def load_roi_spectra_batch(path: PathLike, hdf5_keys: Iterable[str]) -> dict[str
                 log_and_raise("HDF5 key '{}' not found in {}", key, path, error=KeyError)
             array = None if cache is None else cache.get(key, dataset)
             if array is None:
-                array = as_roi_storage_array(read_rows(dataset))
+                with readable(dataset):
+                    array = as_roi_storage_array(read_rows(dataset))
                 if cache is not None:
                     cache.put(key, array)
             spectra[key] = array
@@ -1658,9 +1663,11 @@ def load_roi_spectra_matrix(
             if cached is not None:
                 target[...] = cached
             elif cache is None:
-                read_rows(dataset, out=target)
+                with readable(dataset):
+                    read_rows(dataset, out=target)
             else:
-                stored = as_roi_storage_array(read_rows(dataset))
+                with readable(dataset):
+                    stored = as_roi_storage_array(read_rows(dataset))
                 target[...] = stored
                 cache.put(key, stored)
             start = rows[key].stop
@@ -2048,7 +2055,7 @@ def _open_project(path: PathLike, *, writable: bool = False) -> Iterator[h5py.Fi
             _check_project_file(f, path)
             yield f
         return
-    with access, h5py.File(path, "r+") as f, _audit.journal() as notes:
+    with access, open_for_writing(path) as f, _audit.journal() as notes:
         _check_project_file(f, path)
         yield f
         now = _now_iso()

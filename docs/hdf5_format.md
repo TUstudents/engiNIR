@@ -167,7 +167,10 @@ HDF5 Blosc plugin installed. `save_hdf5` writes gzip by default.
 
 **Checksums.** Every numeric dataset has a Fletcher-32 checksum per chunk. HDF5 checks it on
 every read, in engiNIR and in other programs, and refuses an array of which a bit was damaged
-in storage or transfer. Attributes and text lists have none. A checksum finds damage, not a
+in storage or transfer. Attributes are covered as well: projects are written in the object layout
+of HDF5 1.10, where the header of every group and array has a checksum. Only the text in string
+datasets has none, and that of the audit trail has its hashes. Other programs need HDF5 1.10
+(2016) or later. A checksum finds damage, not a
 change: a value written by another program gets a valid one.
 
 ### 2.3. Strict rejection rules

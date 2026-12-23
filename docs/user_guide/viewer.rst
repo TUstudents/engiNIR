@@ -132,9 +132,12 @@ their places. **View > Reset Layout** restores the default.
    :width: 80%
 
 **The example project** (first button of the welcome screen, or **File > Open
-Example Project**) has five synthetic tablet scans with a fitted model:
-each calibration scan holds tablets with different numbers of layers, and
-each tablet is its own sample. It opens with one open check, in the Predict
+Example Project**) has five synthetic tablet scans with fitted models:
+each calibration scan holds tablets with different numbers of layers and a binder
+from one of two suppliers, and each tablet is its own sample. A PLS and an
+O-PLS predict the layers, a PLS-DA tells the suppliers apart, and a PCA
+shows the spectra without either. One tablet is cracked and excluded with that
+reason; **Project > Audit Trail...** shows it. The project opens with one open check, in the Predict
 step: the prediction tablet P_T4 lies outside the model (**Go to ROI**
 shows it). A prediction ROI that the newest model cannot predict at all (its
 dataset has another source format or a reference correction the model cannot

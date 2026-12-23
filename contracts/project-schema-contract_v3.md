@@ -911,7 +911,13 @@ length is given by what they are (`FIXED_VECTORS`: the cube, map and source shap
 value or none. (`enginir-1.7` stored vectors of up to 16 values as attributes.)
 
 Every numeric dataset has a Fletcher-32 checksum per chunk (decided 2026-12-23), so HDF5
-refuses to read an array of which a bit was damaged. Text lists and attributes have none.
+refuses to read an array of which a bit was damaged. The objects are written in the file layout
+of HDF5 1.10 (decided 2026-12-23), whose object headers have checksums too: damage to an
+attribute (a target value, a name, an ROI's position) or to a group is refused as well. The text
+of a string dataset has none; that of the audit trail is covered by its hashes. The error names
+the object and says to open a backup or another copy. The file itself has the header of HDF5
+1.8: that of 1.10 marks a file as open for writing, and a program that dies while it writes
+would leave a project that no program opens. Another program needs HDF5 1.10 (2016) or later.
 The checksum is not a signature: a value written by another program has a valid one, and
 engiNIR keeps no hash of the content.
 

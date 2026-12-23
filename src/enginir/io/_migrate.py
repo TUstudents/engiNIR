@@ -48,7 +48,7 @@ from .._axis import SpectralAxis, is_band_numbers, project_axis, unit_in_file
 from .._checks import log_and_raise
 from .._logging import get_logger
 from . import _audit, _file_access
-from ._hdf5_groups import PROJECT_COMPRESSION, decode, read_mapping, write_mapping
+from ._hdf5_groups import PROJECT_COMPRESSION, create_file, decode, read_mapping, write_mapping
 from .project_store import (
     EARLIER_FILE_SCHEMA_VERSIONS,
     FILE_SCHEMA_VERSION,
@@ -163,7 +163,7 @@ def _convert(source: Path, target: Path, found: str) -> Counter[str]:
 
     now, counts = _now_iso(), Counter[str]()
     with _file_access.reading(source), h5py.File(source, "r") as old, \
-            _file_access.writing(target), h5py.File(target, "x") as new, \
+            _file_access.writing(target), create_file(target) as new, \
             _audit.journal() as notes:
         for name in PROJECT_TOP_LEVEL_GROUPS:
             new.create_group(name)

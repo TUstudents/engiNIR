@@ -229,14 +229,15 @@ def test_the_example_project_is_created_once_and_opens_with_a_model(qapp, tmp_pa
 
     path = create_example_project(tmp_path)
     project = Project.open(path)
-    assert len(project.workspace.datasets) == 5 and len(project.models) == 1
+    assert len(project.workspace.datasets) == 5 and len(project.models) == 4
     roles = [roi.role for roi in project.workspace.rois.values()]
     assert roles.count("prediction") == 5 and roles.count("calibration") == 24
+    assert roles.count("excluded") == 1
     assert all(roi.sample for roi in project.workspace.rois.values())
-    model = next(iter(project.models.values()))
-    assert model.verdict().level in ("good", "usable_with_care")
-    assert model.verdict().level == "good" and not [
-        check for check in model.checks() if check.is_open], "E1655's 24 samples (1.9.3)"
+    assert [check.check_id for check in project.checks() if check.is_open] \
+        == ["predict.rois_outside"], "the one the guide names; 24 samples as E1655 asks (1.9.3)"
+    for model in project.models.values():
+        assert model.record.model_type == "PCA" or model.verdict().level == "good", model.name
     stamp = path.stat().st_mtime_ns
     assert create_example_project(tmp_path) == path and path.stat().st_mtime_ns == stamp, \
         "reused, not written again"
@@ -260,7 +261,7 @@ def test_the_example_project_is_created_once_and_opens_with_a_model(qapp, tmp_pa
         window.open_example_project()
         wait_until(qapp, lambda: window.project_state.project_path is not None
                     and "example" in window.project_state.project_path)
-        assert len(window.project_state.models) == 1
+        assert len(window.project_state.models) == 4
     finally:
         window.close()
 
@@ -854,13 +855,13 @@ def test_menus_and_fixes_reach_pages_that_were_never_shown(qapp, tmp_path, monke
         window.close()
     window = _example_window(qapp, tmp_path)
     try:
-        target_id = next(iter(window.project_state.targets))
+        target_id = window.project_state.project.target("Layers").target_id
         window.run_fix(Fix("fit", "Fit", {"target_id": target_id}))
         form = window._modeling_view.fit_form
         assert form is not None and form._target_combo.currentData() == target_id
         window.run_fix(Fix("predict_rois", "Predict"))
         assert window._prediction_page is not None
-        run_id = next(iter(window.project_state.models))  # "PLS 2 LV"
+        run_id = window.project_state.project.model("PLS 2 LV").id
         window.run_fix(Fix("refit", "Refit with 1 Components",
                            {"model_id": run_id, "n_components": 1}))
         form = window._modeling_view.fit_form
@@ -1003,11 +1004,14 @@ def test_properties_give_names_first_and_the_ids_last_and_complete(qapp, window)
            f"Reference correction ID: {roi.reference_correction_id}"]
     assert lines[-3:] == ids and inspector.body_label.toolTip().split("\n") == ids
 
-    calibration_set_id, calibration_set = next(iter(state.calibration_sets.items()))
-    inspector.show_item({"kind": "calibration_set", "id": calibration_set_id})
-    text = inspector.body_label.text()
-    assert "Target: Layers" in text and "tablets_1.h5" in text
-    assert not [d for d in calibration_set.dataset_ids if d in text], "datasets by name"
+    targets = []
+    for calibration_set_id, calibration_set in state.calibration_sets.items():
+        inspector.show_item({"kind": "calibration_set", "id": calibration_set_id})
+        text = inspector.body_label.text()
+        targets.append(text.split("\n")[0])
+        assert "tablets_1.h5" in text
+        assert not [d for d in calibration_set.dataset_ids if d in text], "datasets by name"
+    assert sorted(targets) == ["Target: Layers", "Target: Supplier", "Target: none"]
 
     inspector.show_default()
     assert inspector.body_label.toolTip() == "", "no ids of the object before"

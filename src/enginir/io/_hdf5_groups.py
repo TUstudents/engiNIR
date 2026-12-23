@@ -13,6 +13,7 @@ of strings is written as :data:`NONE_SENTINEL`. Lists that mix numbers with
 
 from __future__ import annotations
 
+import os
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -96,6 +97,26 @@ def compression_options(compression: str | None) -> dict[str, Any]:
     return {"compression": compression}
 
 
+#: The HDF5 file layout of a project. Objects are written in the layout of HDF5 1.10: their
+#: headers have checksums, so damage to an attribute (a target value, a name) is noticed too,
+#: and a small array needs no index. The file itself is created with the header of HDF5 1.8:
+#: that of 1.10 marks a file as open for writing, and a program that dies in a write would
+#: leave a project no one can open (measured 2026-12-23).
+_FILE_LAYOUT, _OBJECT_LAYOUT = ("v108", "v110"), ("v110", "v110")
+
+
+def create_file(path: str | os.PathLike[str], *, overwrite: bool = False) -> h5py.File:
+    """A new, empty file for a project, open for writing; an existing one is refused unless
+    ``overwrite``."""
+    h5py.File(path, "w" if overwrite else "x", libver=_FILE_LAYOUT).close()
+    return open_for_writing(path)
+
+
+def open_for_writing(path: str | os.PathLike[str]) -> h5py.File:
+    """An existing project file, open for writing."""
+    return h5py.File(path, "r+", libver=_OBJECT_LAYOUT)
+
+
 def write_mapping(group: h5py.Group, payload: dict[str, Any], compression: str) -> None:
     """Write ``payload`` into ``group`` (see the module docstring for the layout)."""
     for key, value in payload.items():
@@ -163,7 +184,7 @@ def read_mapping(
         if metadata_only and isinstance(decoded, (np.ndarray, list)):
             continue
         result[key] = decoded
-    for key, item in group.items():
+    for key, item in stored_members(group):
         if (keys is not None and key not in keys) or key in skip_datasets:
             continue
         if isinstance(item, h5py.Group):
@@ -174,8 +195,31 @@ def read_mapping(
                 metadata_only=metadata_only or key in metadata_only_groups,
             )
         elif not metadata_only:
-            result[key] = decode(item[()])
+            with readable(item):
+                result[key] = decode(item[()])
     return result
+
+
+@contextmanager
+def readable(item: h5py.Group | h5py.Dataset, name: str = "") -> Iterator[None]:
+    """Say what is damaged when HDF5 cannot read ``item`` (or its member ``name``): its error
+    names a filter or an address, not the object or what to do."""
+    try:
+        yield
+    except (KeyError, OSError, RuntimeError) as exc:
+        log_and_raise("{} cannot be read from {} ({}). If the file is within reach, it is damaged "
+                      "there: open a backup or another copy of the project",
+                      f"{item.name}/{name}".replace("//", "/") if name else item.name,
+                      item.file.filename, exc, error=OSError, cause=exc, depth=3)
+
+
+def stored_members(group: h5py.Group) -> Iterator[tuple[str, Any]]:
+    """Names and members of a stored group. (``group.items()`` gives ``None`` for a damaged
+    one.)"""
+    for name in map(str, group):
+        with readable(group, name):
+            item = group[name]
+        yield name, item
 
 
 def values_equal(existing: Any, incoming: Any) -> bool:
@@ -234,9 +278,13 @@ __all__ = [
     "NONE_SENTINEL",
     "array_options",
     "child_group",
+    "create_file",
     "decode",
     "is_scalar_like",
+    "stored_members",
+    "open_for_writing",
     "read_mapping",
+    "readable",
     "replacement_group",
     "values_equal",
     "write_mapping",

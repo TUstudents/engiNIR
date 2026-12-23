@@ -3,7 +3,11 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 import shutil
+import struct
+import subprocess
+import sys
 import h5py
 from loguru import logger
 import numpy as np
@@ -1254,3 +1258,50 @@ def test_a_field_is_stored_the_same_way_whatever_its_length(tmp_path):
             write_mapping(group, {"values": np.arange(n), "cube_shape": np.arange(3)}, "blosc")
             assert list(group) == ["values"] and list(group.attrs) == ["cube_shape"]
             np.testing.assert_array_equal(read_mapping(group)["values"], np.arange(n))
+
+
+def test_a_program_that_dies_while_writing_leaves_a_project_that_opens(tmp_path):
+    """The file header of HDF5 1.10 would keep such a file "already open for write"."""
+    project = labelled_project(tmp_path)[0]
+    before = project.workspace.target_assignments
+    code = ("import os, signal, sys\n"
+            "from enginir.io.project_store import _open_project\n"
+            "with _open_project(sys.argv[1], writable=True) as f:\n"
+            "    f['targets'].attrs['half'] = 'written'\n"
+            "    f.flush()\n"
+            "    os._exit(9)\n")
+    assert subprocess.run([sys.executable, "-c", code, project.path]).returncode == 9
+    reopened = Project.open(project.path)
+    assert reopened.workspace.target_assignments == before
+    reopened.set_value("s0", "API", 5.5)
+    assert Project.open(project.path).verify_audit_trail() == ""
+
+
+def test_a_damaged_target_value_is_noticed(tmp_path):
+    """An attribute has no checksum of its own; the header it is in has one."""
+    project = labelled_project(tmp_path)[0]
+    project.set_value("s0", "API", 1234.5678)
+    data = bytearray(Path(project.path).read_bytes())
+    pattern = struct.pack("<d", 1234.5678)
+    damaged = 0
+    for position in range(len(data)):
+        if data.startswith(pattern, position):
+            data[position + 6] ^= 1
+            damaged += 1
+    assert damaged
+    Path(project.path).write_bytes(data)
+    with pytest.raises(OSError, match="/target_assignments/.* cannot be read .* open a backup"):
+        Project.open(project.path)
+
+
+def test_damaged_pixels_name_the_roi(tmp_path):
+    project = labelled_project(tmp_path)[0]
+    roi_id = project.roi("s0").roi_id
+    with h5py.File(project.path, "r") as f:
+        chunk = f[f"rois/{roi_id}/spectra"].id.get_chunk_info(0)
+    data = bytearray(Path(project.path).read_bytes())
+    data[chunk.byte_offset + chunk.size // 2] ^= 1
+    Path(project.path).write_bytes(data)
+    reopened = Project.open(project.path)  # the pixels are read when they are needed
+    with pytest.raises(OSError, match=f"/rois/{roi_id}/spectra cannot be read"):
+        reopened.fit("API", n_components=1)

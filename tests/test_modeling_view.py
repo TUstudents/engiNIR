@@ -845,7 +845,7 @@ def test_an_roi_edit_does_not_read_the_shown_models_results_again(qapp, edited_w
     assert view.workspace_diagnostics_payload() is not None
     assert reads == [], "an ROI edit read the model's stored results again"
 
-    run_id = next(iter(state.models))
+    run_id = state.project.model("PLS 2 LV").id  # the model shown
     state.rename_model(run_id, "Renamed model")  # while the edit's reads run (P7)
     qapp.processEvents()
     assert view.workspace_diagnostics_payload() is not None

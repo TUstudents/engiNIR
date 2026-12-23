@@ -28,8 +28,9 @@ What engiNIR guarantees
   version and time that wrote them. A refit is a new model; the original is
   never changed. Raw ROI spectra are stored as recorded
   (:doc:`../hdf5_format`).
-- **Damage is found.** Every array of a project has a checksum. When a bit of it changed in
-  storage or transfer, reading it gives an error, not a wrong number.
+- **Damage is found.** Spectra, models, target values, names and positions in a project have
+  checksums. When a bit of them changed in storage or transfer, reading gives an error that
+  names the object, not a wrong number.
 - **Changes are recorded.** Every project holds an audit trail: who (the account name and
   the computer), what, when, the old and the new value, and the reason. In the viewer, changing a
   value a model was fitted with, excluding an ROI and retiring a model need a reason; a script
