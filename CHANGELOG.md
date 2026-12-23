@@ -1,25 +1,10 @@
 # Changelog
 
-## Unreleased (after 2.0.0rc1)
+## 2.0.0rc2 (2026-12-23)
 
-### Added
-
-- **The example project** has a class target, an excluded tablet, and a PCA, a PLS-DA and an
-  O-PLS beside its PLS. It is created again when you open it.
-
-- **Damage to target values, names and positions is found too,** not only to arrays, and the
-  message names the object. Small projects need less than half the space. Projects made with rc1
-  open as they are; other programs need HDF5 1.10 (2016) or later.
-
-### Fixed
-
-- Properties showed an empty target for the calibration set of a PCA.
-
-## 2.0.0rc1 (2026-12-23)
-
-The first release candidate of 2.0.0, for testing. **Use it only with copies of your projects:** the
-file format can still change before 2.0.0, and a project made with a release candidate may not
-open in it.
+The first published release candidate of 2.0.0, for testing (rc1 was tagged, but not published).
+**Use it only with copies of your projects:** the file format can still change before 2.0.0, and a
+project made with a release candidate may not open in it.
 
 Records and routine work: every project has an audit trail, targets can be classes, PCA, O-PLS
 and PLS-DA are project models, three tests show whether a model is more than chance, and a method
@@ -63,11 +48,13 @@ is made to last: every engiNIR 2 will read the projects of every earlier engiNIR
   `enginir run method.toml scan.eiff` predicts a scan and writes a result file
   (`enginir.Method`).
 - The camera of a dataset (`Dataset.set_camera`).
-- **Damage to a project file is found:** every array has a checksum, and reading a damaged one
-  gives an error instead of a wrong number.
+- **Damage to a project file is found:** spectra, models, target values, names and positions have
+  checksums. Reading a damaged one gives an error that names it, instead of a wrong number.
 - **A changed data file is named** (Checks): the project keeps the size and time of each
   dataset's file and of its reference files.
 - `enginir.io.SpectralAxis`, a spectral axis with its unit, and `bands_unit` in a recipe.
+- **The example project** has a class target, an excluded tablet, and a PCA, a PLS-DA and an
+  O-PLS beside its PLS. It is created again when you open it.
 - Guide pages "Methods for routine work" and "Coming from SIMCA".
 
 ### Changed
@@ -87,7 +74,8 @@ is made to last: every engiNIR 2 will read the projects of every earlier engiNIR
   Other names change in the same way. `save_dataset_ref` is now `save_dataset_record`; that old
   name still works.
 - **Project files are smaller:** an ROI keeps one dark and one white spectrum per sensor row, not
-  per pixel.
+  per pixel, and small arrays take less space. Other programs need HDF5 1.10 (2016) or later to
+  open a project.
 - The source of a reference (`ReferenceCorrection.dark_ref_source`) is a `FileLink` with path,
   frames, size and time, not a text; `str()` gives the text.
 - An audit entry names the computer too.
