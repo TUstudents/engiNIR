@@ -56,7 +56,9 @@ def test_a_reference_file_and_frames_combine(tmp_path, files):
     project = Project.create(tmp_path / "p.h5")
     reference_correction = project.add_dataset(paths["tray"], dark=paths["dark"],
                                       white_frames=(17, 19)).reference_correction
-    assert reference_correction.dark_ref_source == str(paths["dark"].resolve())
+    link = reference_correction.dark_ref_source
+    assert (link.path, link.relative_path) == (str(paths["dark"].resolve()), "dark.h5")
+    assert link.frames is None and link.size_bytes == paths["dark"].stat().st_size
     np.testing.assert_allclose(reference_correction.white_ref_data, tray[17:20].mean(axis=0), rtol=1e-6)
 
 
@@ -72,7 +74,7 @@ def test_a_reference_is_a_frame_range_of_another_file(tmp_path, files):
 
     correction, warnings = add((17, 19))
     np.testing.assert_allclose(correction.white_ref_data, tray[17:20].mean(axis=0), rtol=1e-6)
-    assert correction.white_ref_source == f"{paths['tray'].resolve()} frames 17-19"
+    assert str(correction.white_ref_source) == f"{paths['tray'].resolve()} frames 17-19"
     assert warnings == []
 
 

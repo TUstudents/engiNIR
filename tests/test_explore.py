@@ -144,10 +144,8 @@ def test_training_roi_selection_persists_absorbance_calibration_context(
     loaded_refs = dict(iter_roi_reference_spectra(project.project_path or "", [roi.roi_id]))
     assert loaded_refs[roi.roi_id] is not None
     loaded_dark, loaded_white = loaded_refs[roi.roi_id]
-    expected_dark = np.tile(dark_ref[0:2], (2, 1)).astype(np.float32)
-    expected_white = np.tile(white_ref[0:2], (2, 1)).astype(np.float32)
-    np.testing.assert_allclose(loaded_dark, expected_dark)
-    np.testing.assert_allclose(loaded_white, expected_white)
+    np.testing.assert_allclose(loaded_dark, dark_ref[0:2])
+    np.testing.assert_allclose(loaded_white, white_ref[0:2])
 
 
 def test_training_roi_selection_requires_project_and_attached_dataset(qapp, tmp_path, boxes):

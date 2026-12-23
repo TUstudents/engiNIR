@@ -37,11 +37,13 @@ _RETIREMENT_FIELDS = ("retired_at", "retired_reason", "retired_enginir")
 _MODEL_DISPLAY_FIELDS = ("cv_spec", "metrics")
 #: Display data of a dataset: tolerated when missing or malformed (schema contract).
 _DATASET_DISPLAY_FIELDS = ("relative_path", "label", "wavelength_table", "wavelength_table_id",
-                           "sensor_name")
+                           "sensor_name", "wavelength_unit_in_file")
 #: A dataset's display orientation (engiNIR 1.9): missing or malformed read as not flipped.
 _DATASET_FLIPS = ("flip_frames", "flip_rows")
 #: A dataset's pixel size (engiNIR 1.10.1): missing or malformed read as not known.
 _DATASET_PIXEL_SIZE = ("frame_size_mm", "row_size_mm")
+#: Size and time of the data file; absent when not known (converted projects).
+_DATASET_FILE = ("source_size_bytes", "source_modified_at")
 _REFERENCE_FIELDS = ("dark_ref_source", "white_ref_source", "dark_ref_data",
                                  "white_ref_data", "black_level", "white_level")
 
@@ -268,7 +270,8 @@ def _dataset_ref(location: str, payload: dict[str, Any], dataset_id: str) -> Dat
     return _build(DatasetRecord, location, {**payload, **display, **flips,
                                             **dict(zip(_DATASET_PIXEL_SIZE, size)),
                                             "binning": payload.get("binning", 1)},
-                  {"dataset_id": dataset_id}, ignored={"reference_corrections", "active_reference_correction_id"})
+                  {"dataset_id": dataset_id}, optional=_DATASET_FILE,
+                  ignored={"reference_corrections", "active_reference_correction_id"})
 
 
 def _build_all(
@@ -353,8 +356,8 @@ _WRITABLE_MODELS: dict[str, type] = {
 }
 _WRITE_OPTIONS: dict[str, dict[str, Any]] = {
     "DatasetRecord": {"ignored": {"reference_corrections", "active_reference_correction_id"},
-                   "optional": (*_DATASET_DISPLAY_FIELDS, *_DATASET_FLIPS, *_DATASET_PIXEL_SIZE,
-                                   "binning")},
+                      "optional": (*_DATASET_DISPLAY_FIELDS, *_DATASET_FLIPS,
+                                   *_DATASET_PIXEL_SIZE, *_DATASET_FILE, "binning")},
     "ReferenceCorrection": {"optional": _REFERENCE_FIELDS},
     "TrainingROI": {"ignored": {"spectra", "reference_spectra"},
                     "optional": ("sample", "excluded_reason")},

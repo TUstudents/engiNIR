@@ -141,9 +141,8 @@ def test_an_roi_takes_its_reference_pixels_from_per_band_or_per_pixel_references
     _roi, spectra, refs = make_roi(scan.record, correction, name="r", frames=(0, 1),
                                    rows=(1, 2), pixels=read_frames(scan.path, 0, 1))
     assert refs is not None
-    expected = np.tile(dark[1:3], (2, 1)) if per_sensor_pixel \
-        else np.broadcast_to(dark, spectra.shape)
-    assert refs[0].shape == spectra.shape
+    expected = dark[1:3] if per_sensor_pixel else np.broadcast_to(dark, (2, n_bands))
+    assert refs[0].shape == (2, n_bands) and spectra.shape == (4, n_bands), "one per sensor row"
     np.testing.assert_array_equal(refs[0], expected)
     np.testing.assert_array_equal(refs[1] - refs[0], 1000.0)
 
@@ -196,7 +195,7 @@ def test_calibration_follows_the_data_and_unit(tmp_path, dtype, kwargs, mode, le
 
 
 def test_reference_spectra_calibrate_and_travel_with_each_roi(tmp_path):
-    from enginir.io import load_roi_spectra_batch, iter_roi_reference_spectra
+    from enginir.io import iter_roi_reference_spectra
 
     dark = np.full((HEIGHT, N_BANDS), 100.0)
     white = np.full((2, HEIGHT, N_BANDS), 3000.0)  # a cube: averaged over frames
@@ -205,9 +204,9 @@ def test_reference_spectra_calibrate_and_travel_with_each_roi(tmp_path):
     reference_correction = next(iter(project.datasets.values())).reference_correction
     np.testing.assert_array_equal(reference_correction.white_ref_data, white.mean(axis=0))
     roi = project.roi("s1")
-    dark_pixels, _ = dict(iter_roi_reference_spectra(project.path, [roi.roi_id]))[roi.roi_id]
-    assert dark_pixels.shape == load_roi_spectra_batch(
-        project.path, [roi.spectra_storage_key])[roi.spectra_storage_key].shape
+    dark_rows, _ = dict(iter_roi_reference_spectra(project.path, [roi.roi_id]))[roi.roi_id]
+    f0, f1, r0, r1 = roi.spatial_bounds
+    assert dark_rows.shape == (r1 - r0 + 1, N_BANDS), "one spectrum per sensor row"
     with pytest.raises(ValueError, match="both dark and white"):
         project.add_dataset(scan_file(tmp_path / "other.h5"), dark=dark)
 

@@ -25,10 +25,8 @@ from ._service import (
     PredictionProgressEvent,
     PredictionResult,
     build_dataset_ref_from_spectral_data,
-    spectral_axis_in_nm,
     predict_with_model,
     preflight_prediction,
-    wavelength_mismatch,
 )
 
 __all__ = [
@@ -50,8 +48,6 @@ __all__ = [
     "PredictionProgressEvent",
     "PredictionResult",
     "build_dataset_ref_from_spectral_data",
-    "spectral_axis_in_nm",
     "predict_with_model",
     "preflight_prediction",
-    "wavelength_mismatch",
 ]

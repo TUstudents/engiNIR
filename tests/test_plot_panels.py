@@ -269,6 +269,7 @@ def _explore_payload() -> dict:
 
 def _contributions_payload():
     from enginir._contributions import Explanation
+    from enginir._axis import SpectralAxis
     from enginir.prediction._diagnostics import Projection
     from enginir.viewer._contribution_plots import ContributionView
 
@@ -277,7 +278,8 @@ def _contributions_payload():
     projection = Projection(np.ones(20), np.ones(20), axes, axes, np.array([3.0, 2.0, 1.0]), 0.1,
                             9.0, 1.5)
     return ContributionView(Explanation(projection, rng.normal(size=20), 5.0,
-                                        np.linspace(1000, 1700, 20), rng.normal(size=20),
+                                        SpectralAxis(np.linspace(1000, 1700, 20)),
+                                        rng.normal(size=20),
                                         np.zeros(20), rng.uniform(size=20)),
                             2, "T7", "the calibration average", unit="%")
 
@@ -353,7 +355,7 @@ def _csv_numbers(path: Path) -> np.ndarray:
     header, *rows = list(csv.reader(lines))
     numbers = []
     for index, name in enumerate(header):
-        if name in ("model", "roi_name", "roi_id", "part"):
+        if name in ("model", "roi_name", "roi_id", "part", "wavelength_unit"):
             continue
         numbers += [float(row[index]) for row in rows]
     return np.array(numbers)

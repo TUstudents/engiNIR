@@ -107,7 +107,8 @@ def test_retiring_removes_only_the_per_pixel_diagnostics_and_stops_predicting(tr
     assert per_pixel <= set(before) and not per_pixel & set(after)
     changed = {key for key in set(before) | set(after) if before.get(key) != after.get(key)}
     assert changed == per_pixel | {f"models/{rid}@attrs", "project_meta@attrs",
-                                   "audit_trail@attrs", "audit_trail/entries"}, changed
+                                   "audit_trail@attrs", "audit_trail/entries",
+                                   "audit_trail/hashes"}, changed
     assert not any(key.startswith(f"models/{aid}") and before[key] != after.get(key)
                    for key in before), "the other model is unchanged"
 

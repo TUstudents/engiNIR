@@ -22,6 +22,7 @@ from typing import Any
 
 import numpy as np
 
+from ._axis import SpectralAxis
 from ._checks import log_and_raise
 from ._logging import get_logger
 from .prediction._diagnostics import Projection
@@ -44,7 +45,7 @@ class Contribution:
     component:
         The component of a score, else ``None``.
     wavelengths, values:
-        One value per band of the model. The sign of a score, T² or DModX contribution is
+        One value per band of the model; ``wavelength_unit`` names the axis. The sign of a score, T² or DModX contribution is
         that of the deviation: above or below what the spectrum is compared with.
     difference, weights:
         ``values = difference * weights``; ``difference`` in the model's scaled units (for
@@ -62,6 +63,7 @@ class Contribution:
     weights: np.ndarray
     amount: float
     compared_amount: float
+    wavelength_unit: str = "nm"
 
 
 @dataclass(frozen=True)
@@ -73,7 +75,7 @@ class Explanation:
     #: ``None`` for a PCA or a PLS-DA, which predict no single number.
     coefficients: np.ndarray | None
     offset: float
-    wavelengths: np.ndarray
+    axis: SpectralAxis
     #: The spectra in scaled units, centered on the calibration mean (the average is zeros).
     spectrum: np.ndarray
     compared: np.ndarray
@@ -112,9 +114,9 @@ class Explanation:
             difference = self._residual(self.spectrum)
             weights = np.sqrt(self.explained)
             amounts = tuple(self._dmodx(z) for z in (self.spectrum, self.compared))
-        return Contribution(of, component if of == "score" else None, self.wavelengths,
+        return Contribution(of, component if of == "score" else None, self.axis.values,
                             difference * weights, difference, weights, float(amounts[0]),
-                            float(amounts[1]))
+                            float(amounts[1]), self.axis.unit)
 
     def _residual(self, z: np.ndarray) -> np.ndarray:
         return z - (z @ self.projection.rotations) @ self.projection.loadings.T
@@ -135,7 +137,7 @@ def _unit(vector: np.ndarray) -> np.ndarray:
     return vector / length
 
 
-def explain(blob: dict[str, Any], projection: Projection, wavelengths: np.ndarray,
+def explain(blob: dict[str, Any], projection: Projection, axis: SpectralAxis,
             spectrum: np.ndarray, compared: np.ndarray | None,
             explained: np.ndarray | None) -> Explanation:
     """Two preprocessed spectra in the scaled units of a saved model; ``compared`` ``None``
@@ -148,7 +150,7 @@ def explain(blob: dict[str, Any], projection: Projection, wavelengths: np.ndarra
     offset = float(np.asarray(blob["intercept_"], dtype=np.float64).reshape(-1)[0]
                    + projection.x_mean @ columns[:, 0]) if single else 0.0
     return Explanation(projection, columns[:, 0] * projection.x_std if single else None, offset,
-                       np.asarray(wavelengths, dtype=np.float64), scaled(spectrum),
+                       axis, scaled(spectrum),
                        np.zeros(projection.x_mean.size) if compared is None else scaled(compared),
                        explained)
 

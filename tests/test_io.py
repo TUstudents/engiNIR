@@ -54,6 +54,7 @@ def test_project_store_round_trip_keeps_v3_workspace_objects(tmp_path):
             "cube_shape": (2, 2, 6),
             "n_bands": 6,
             "wavelengths": wavelengths,
+            "wavelength_unit": "nm",
             "loader_metadata": {"instrument": "alpha"},
             "import_timestamp": "2026-01-01T00:00:00+00:00",
         },
@@ -82,6 +83,7 @@ def test_project_store_round_trip_keeps_v3_workspace_objects(tmp_path):
             "reference_correction_id": "cal_1",
             "name": "roi_a",
             "wavelengths": wavelengths,
+            "wavelength_unit": "nm",
             "source_file": "/tmp/sample.eiff",
             "role": "calibration",
             "spatial_bounds": (0, 1, 0, 1),
@@ -519,9 +521,11 @@ def test_spc_reports_raman_shift_axis_and_rejects_per_spectrum_x_arrays(tmp_path
     # A Raman shift is relative to the laser line: kept as it is, never 1e7 / x in nm.
     assert (meta["x_label"], meta["x_units"]) == ("raman shift", "raman_shift")
     assert meta["timestamp"] is None
-    from enginir.prediction import spectral_axis_in_nm
+    from enginir.io import project_axis
 
-    np.testing.assert_allclose(spectral_axis_in_nm(data.wavelengths, meta)[0], [100, 200, 300, 400])
+    axis = project_axis(data.wavelengths, meta)
+    assert axis.unit == "raman_shift" and axis.in_nm() is None
+    np.testing.assert_allclose(axis.values, [100, 200, 300, 400])
 
     xyxy = tmp_path / "xyxy.spc"
     xyxy.write_bytes(_build_spc_header(4, 1.0, 4.0, ftflgs=0x40 | 0x04) + _build_spc_sub_header()
@@ -860,32 +864,42 @@ def test_an_envi_header_is_read_without_its_pixels(tmp_path):
     assert flat.cube_shape == (12, 1, 5)
 
 
-def test_a_wavenumber_axis_enters_a_project_in_nm(tmp_path):
-    # A project's wavelengths are in nm: a JCAMP axis of 5000 .. 4000 cm-1 is
-    # 2000 .. 2500 nm, in the file's band order (external review, 1.6.0).
+def test_a_wavenumber_axis_stays_in_a_project(tmp_path):
+    """A JCAMP file of 5000 .. 4000 cm-1 keeps its numbers and their unit, in the project and in
+    the viewer; micrometers are nm."""
     from enginir import Project
-    from enginir.io import load_spectra
-    from enginir.prediction import spectral_axis_in_nm
+    from enginir.io import load_spectra, project_axis
     from enginir.viewer._state import ViewerState
 
     x = np.linspace(5000.0, 4000.0, 11)
     path = tmp_path / "spectrum.jdx"
     path.write_text(_build_jcamp_xpluspy(x, np.linspace(0.1, 0.2, 11)), encoding="utf-8")
-    assert load_spectra(str(path)).meta["x_units"] == "cm-1"
-
     project = Project.create(tmp_path / "project.h5")
-    dataset = project.add_dataset(str(path))
-    assert np.allclose(dataset.record.wavelengths, 1e7 / x, atol=1e-3)
-    assert dataset.record.loader_metadata["x_units_in_file"] == "cm-1"
-    assert Project.open(project.path).dataset(str(path)).record.cube_shape == (1, 1, 11)
+    project.add_dataset(str(path))
+    record = Project.open(project.path).dataset(str(path)).record
+    np.testing.assert_allclose(record.wavelengths, x, rtol=1e-6)
+    assert (record.wavelength_unit, record.wavelength_unit_in_file) == ("cm-1", "cm-1")
+    assert record.axis.label == "Wavenumber (cm⁻¹)"
 
     data = load_spectra(str(path))
     state = ViewerState(np.asarray(data.X)[:, None, :], data.wavelengths, data.meta)
-    assert np.allclose(state.wavelengths, 1e7 / x, atol=1e-3)
-    # Converting again changes nothing; micrometers become nm.
-    axis, meta = spectral_axis_in_nm(state.wavelengths, state.meta)
-    assert np.allclose(axis, state.wavelengths) and meta["x_units"] == "nm"
-    assert np.allclose(spectral_axis_in_nm([1.0, 2.5], {"x_units": "um"})[0], [1000, 2500])
+    assert state.axis.same_as(record.axis) and state.spectral_axis_label() == record.axis.label
+    axis = project_axis([1.0, 2.5], {"x_units": "um"})
+    assert axis.values.tolist() == [1000, 2500] and axis.unit == "nm"
+
+
+def test_axes_in_nm_and_in_wavenumbers_are_compared_by_their_bands():
+    from enginir.io import SpectralAxis
+
+    wavenumbers = SpectralAxis(np.linspace(10000, 4000, 301), "cm-1")
+    in_nm = SpectralAxis((1e7 / wavenumbers.values).astype(np.float32), "nm")
+    assert in_nm.same_as(wavenumbers) and wavenumbers.same_as(in_nm)
+    assert wavenumbers.mismatch(in_nm) is None and wavenumbers.nearest(2000.0) == 250
+    shifted = SpectralAxis(wavenumbers.values + 1.0, "cm-1")
+    assert not shifted.same_as(in_nm) and "nm" in str(shifted.mismatch(in_nm))
+    assert "cm⁻¹" in str(shifted.mismatch(wavenumbers))
+    raman = SpectralAxis(wavenumbers.values, "raman_shift")
+    assert not raman.same_as(wavenumbers) and "raman shift" in str(raman.mismatch(wavenumbers))
 
 
 def test_hdf5_round_trip_and_metadata(tmp_path):
@@ -1039,16 +1053,17 @@ def test_load_spa_reads_values_wavelengths_and_metadata(synthetic_spa):
 def test_load_spa_keeps_a_raman_shift_and_refuses_what_it_cannot_read(tmp_path):
     """A Raman shift is relative to the laser line: kept, never converted to nm. A file
     without the directory's header or data, or cut short, is refused saying why."""
+    from enginir.io import project_axis
     from enginir.io.spa_io import SPAError, load_spa
-    from enginir.prediction import spectral_axis_in_nm
 
     y = np.linspace(0.0, 1.0, 50).astype(np.float32)
     raman = tmp_path / "raman.spa"
     raman.write_bytes(_build_spa_file(50, 500.0, 1500.0, y, data_type_code=31, x_unit_code=32))
     data = load_spa(str(raman))
     assert data.meta["x_units"] == "raman_shift" and data.meta["data_type"] == "raman_intensity"
-    np.testing.assert_allclose(spectral_axis_in_nm(data.wavelengths, data.meta)[0],
-                               data.wavelengths)
+    axis = project_axis(data.wavelengths, data.meta)
+    assert axis.label == "Raman shift (cm⁻¹)"
+    np.testing.assert_array_equal(axis.values, data.wavelengths)
 
     no_directory = tmp_path / "old.spa"
     no_directory.write_bytes(bytes(600) + y.tobytes())
@@ -1246,32 +1261,20 @@ def test_an_older_hdf5_file_with_a_unit_in_its_metadata_only_warns(tmp_path):
     assert any("read as nm" in line and "cm-1" in line for line in logged)
 
 
-def test_an_envi_dataset_registered_with_its_wavenumbers_keeps_them(tmp_path):
-    """Added before 1.9.7, when Wavenumber was no known unit: still the same file, shown on
-    its stored axis; a newly added file is stored in nm."""
+def test_an_envi_file_in_wavenumbers_is_the_dataset_a_1x_project_holds_in_nm(tmp_path):
     from dataclasses import replace
 
     from enginir import Project
-    from enginir._workflow import _header_mismatch, file_wavelengths
-    from enginir.io import load_spectra
-    from enginir.prediction import spectral_axis_in_nm
-    from enginir.viewer._viewer import _shown_axis
+    from enginir._workflow import _header_mismatch
 
     numbers = np.array([10000.0, 9090.9, 8333.3, 7692.3])
     hdr = _write_envi_raw(tmp_path, np.ones(24, "<u2").tobytes(),
                           wavelength="{" + ", ".join(map(str, numbers)) + "}",
                           **{"wavelength units": "Wavenumber"})
     new = Project.create(tmp_path / "p.h5").add_dataset(hdr).record
-    np.testing.assert_allclose(new.wavelengths, 1e7 / numbers, rtol=1e-6)
-    assert _header_mismatch(new, str(hdr)) is None
-
-    old = replace(new, wavelengths=numbers.astype(np.float32), loader_metadata={
-        **{key: value for key, value in new.loader_metadata.items() if key != "x_units_in_file"},
-        "x_units": "unknown"})
-    assert _header_mismatch(old, str(hdr)) is None
-    data = load_spectra(hdr)
-    in_nm = spectral_axis_in_nm(data.wavelengths, data.meta)[0].astype(np.float32)
-    np.testing.assert_array_equal(file_wavelengths(old), in_nm)
-    axis, meta = spectral_axis_in_nm(*_shown_axis(old, data))
-    np.testing.assert_array_equal(axis, old.wavelengths)
-    assert meta["x_units"] == "unknown"
+    np.testing.assert_allclose(new.wavelengths, numbers, rtol=1e-6)
+    assert (new.wavelength_unit, new.wavelength_unit_in_file) == ("cm-1", "Wavenumber")
+    converted = replace(new, wavelengths=(1e7 / numbers).astype(np.float32), wavelength_unit="nm")
+    assert _header_mismatch(new, str(hdr)) is None and _header_mismatch(converted, str(hdr)) is None
+    other = replace(converted, wavelengths=converted.wavelengths + 1)
+    assert "wavelengths differ" in str(_header_mismatch(other, str(hdr)))

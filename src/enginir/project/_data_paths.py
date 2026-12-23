@@ -13,10 +13,13 @@ import configparser
 import os
 import re
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from functools import cache
 from pathlib import PurePath, PurePosixPath, PureWindowsPath
 
 from enginir._logging import get_logger
+
+from ._models import FileLink
 
 logger = get_logger(__name__)
 
@@ -143,6 +146,52 @@ def data_file_candidates(project_path: str | os.PathLike[str], source_path: str,
     return unique
 
 
+#: Seconds by which a file's time may differ and still be the same: some file systems keep
+#: it to two seconds.
+_TIME_TOLERANCE_S = 2.0
+
+
+def file_stamp(path: str | os.PathLike[str]) -> tuple[int | None, str | None]:
+    """The size in bytes and the modification time (UTC, ISO 8601) of a file; ``(None, None)``
+    when it cannot be asked."""
+    try:
+        status = os.stat(path)
+    except OSError as exc:
+        logger.warning("The size and time of {} cannot be read: {}", path, exc)
+        return None, None
+    modified = datetime.fromtimestamp(status.st_mtime, timezone.utc)
+    return int(status.st_size), modified.isoformat(timespec="microseconds")
+
+
+def file_change(path: str | os.PathLike[str], size: int | None, modified_at: str | None) -> str:
+    """How the file at ``path`` differs from the recorded size and time, ``""`` when it does
+    not or nothing was recorded (projects of engiNIR 1.x)."""
+    if size is None or modified_at is None:
+        return ""
+    now, changed_at = file_stamp(path)
+    if now is None or changed_at is None:
+        return ""
+    if now != size:
+        return f"it has {now} bytes, it had {size}"
+    seconds = (datetime.fromisoformat(changed_at) - datetime.fromisoformat(modified_at))
+    if abs(seconds.total_seconds()) > _TIME_TOLERANCE_S:
+        return f"it was modified at {changed_at[:19]} UTC, before at {modified_at[:19]}"
+    return ""
+
+
+def find_linked_file(project_path: str | os.PathLike[str], link: FileLink) -> str | None:
+    """Where the file of a reference is now (:func:`data_file_candidates`), or ``None``; a
+    file with another size or time than recorded is logged."""
+    if link.note:
+        return None  # not read from the file itself
+    found = next((candidate.path for candidate in data_file_candidates(
+        project_path, link.path, link.relative_path) if os.path.isfile(candidate.path)), None)
+    if found is not None and (change := file_change(found, link.size_bytes, link.modified_at)):
+        logger.warning("The reference file {} is not as it was when it was used: {}", found,
+                       change)
+    return found
+
+
 def same_path(left: str, right: str) -> bool:
     """Whether two paths name the same file (case-insensitive on Windows)."""
     return os.path.normcase(os.path.normpath(left)) == os.path.normcase(os.path.normpath(right))
@@ -155,6 +204,9 @@ __all__ = [
     "DataFileCandidate",
     "data_file_candidates",
     "drive_mapped",
+    "file_change",
+    "file_stamp",
+    "find_linked_file",
     "moved_path",
     "native_path",
     "relative_data_path",

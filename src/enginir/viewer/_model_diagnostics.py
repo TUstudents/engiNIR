@@ -21,6 +21,7 @@ from scipy.stats import f as f_distribution
 from PyQt6.QtCore import pyqtSignal
 from PyQt6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
+from .._axis import SpectralAxis
 from .._comparison import ModelComparison
 from .._guidance import figure_text
 from ..validation import bias, r2_score, rmsecv
@@ -46,7 +47,7 @@ from ._plot_panel import (
 )
 from ._plot_registry import PLOT_SPECS, WORKSPACE_PAGES, register_pages, register_plot
 from ._theme import GUIDE_COLOR, series_colors, value_colormap
-from ._ui_helpers import is_band_index_axis, legend_above, style_axes
+from ._ui_helpers import axis_head, payload_axis, legend_above, style_axes
 
 _EMPTY = "No fitted model diagnostics yet."
 _WORKSPACE = "Model"
@@ -93,21 +94,27 @@ def _scores(payload: Mapping[str, Any], n: int) -> np.ndarray | None:
     return scores
 
 
-def _spectrum(payload: Mapping[str, Any], key: str) -> tuple[np.ndarray, np.ndarray, str] | None:
-    """(x, y, x label) of a spectral diagnostic; band index without a wavelength axis."""
+def _spectrum(payload: Mapping[str, Any], key: str) -> tuple[SpectralAxis, np.ndarray] | None:
+    """The axis and the values of a spectral diagnostic; band numbers without an axis."""
     values = payload.get(key)
     if values is None:
         return None
     y = np.asarray(values, dtype=float).squeeze()
     if y.ndim != 1 or y.size == 0:
         return None
-    axis = payload.get("spectral_axis")
-    if axis is not None:
-        x = np.asarray(axis, dtype=float).squeeze()
-        if x.ndim == 1 and x.size == y.size:
-            # A file without wavelengths carries band numbers 0..n-1 as its axis.
-            return x, y, "Band" if is_band_index_axis(x) else "Wavelength"
-    return np.arange(y.size, dtype=float), y, "Band"
+    return _axis_of(payload, y.size), y
+
+
+def _axis_column(axis: SpectralAxis) -> PlotColumn:
+    name, unit = axis_head(axis)
+    return PlotColumn(name, axis.values, unit)
+
+
+def _axis_of(payload: Mapping[str, Any], n_bands: int) -> SpectralAxis:
+    axis = payload_axis(payload)
+    if axis is not None and axis.values.size == n_bands:
+        return axis
+    return SpectralAxis(np.arange(n_bands, dtype=float), "band_index")
 
 
 def _legend(ax: Any, colors: Mapping[str, str], **kwargs: Any) -> None:
@@ -447,17 +454,18 @@ def _spectral_spec(key: str, plot_id: str, title: str, ylabel: str, empty: str) 
         if spectrum is None:
             draw_placeholder(ax, empty, colors)
             return
-        x, y, xlabel = spectrum
+        axis, y = spectrum
+        x = axis.values
         ax.plot(*_gapped(x, y), linewidth=1.2, color=colors["accent"])
         ax.axhline(0.0, color=GUIDE_COLOR, linewidth=0.6, linestyle="--")
-        _label(ax, xlabel, ylabel, colors)
+        _label(ax, axis.label, ylabel, colors)
 
     def table(payload: Any) -> PlotTable:
         spectrum = _spectrum(payload, key)
         if spectrum is None:
             return PlotTable()
-        x, y, xlabel = spectrum
-        return PlotTable(columns=(PlotColumn(xlabel.lower(), x), PlotColumn(key, y)))
+        axis, y = spectrum
+        return PlotTable(columns=(_axis_column(axis), PlotColumn(key, y)))
 
     return PlotSpec(plot_id, title, render, table, empty_text=_EMPTY)
 
@@ -729,21 +737,18 @@ def _table_r2_pixels(payload: Any) -> PlotTable:
 def _render_loadings(fig: Figure, payload: Any, colors: Mapping[str, str]) -> None:
     ax = _axes(fig, colors)
     matrix = payload.get("loadings_matrix")
-    axis = payload.get("spectral_axis")
     if matrix is None:
         draw_placeholder(ax, "No loadings yet.", colors)
         return
     matrix = np.asarray(matrix, dtype=float)
-    x = (np.asarray(axis, dtype=float) if axis is not None and np.size(axis) == matrix.shape[0]
-         else np.arange(matrix.shape[0], dtype=float))
-    gapped_x, gapped = _gapped(x, matrix)
+    axis = _axis_of(payload, matrix.shape[0])
+    gapped_x, gapped = _gapped(axis.values, matrix)
     for c in range(matrix.shape[1]):
         ax.plot(gapped_x, gapped[:, c], linewidth=1.1,
                 label=f"{_component_prefix(payload)}{c + 1}")
     ax.axhline(0.0, color=GUIDE_COLOR, linewidth=0.6, linestyle="--")
     _legend(ax, colors)
-    band_axis = axis is None or is_band_index_axis(x)
-    _label(ax, "Band" if band_axis else "Wavelength", "Loading", colors)
+    _label(ax, axis.label, "Loading", colors)
 
 
 def _table_loadings(payload: Any) -> PlotTable:
@@ -751,10 +756,7 @@ def _table_loadings(payload: Any) -> PlotTable:
     if matrix is None:
         return PlotTable()
     matrix = np.asarray(matrix, dtype=float)
-    axis = payload.get("spectral_axis")
-    x = (np.asarray(axis, dtype=float) if axis is not None and np.size(axis) == matrix.shape[0]
-         else np.arange(matrix.shape[0], dtype=float))
-    return PlotTable(columns=(PlotColumn("wavelength" if axis is not None else "band", x),
+    return PlotTable(columns=(_axis_column(_axis_of(payload, matrix.shape[0])),
                               *(PlotColumn(f"{_component_prefix(payload).lower()}{c + 1}_loading",
                                            matrix[:, c])
                                 for c in range(matrix.shape[1]))))
@@ -784,7 +786,8 @@ def _render_vip(fig: Figure, payload: Any, colors: Mapping[str, str]) -> None:
     if spectrum is None:
         draw_placeholder(ax, "VIP exists for PLS models.", colors)
         return
-    x, y, xlabel = spectrum
+    axis, y = spectrum
+    x = axis.values
     _mean_behind(ax, payload, x, colors)
     ax.plot(*_gapped(x, y), linewidth=1.2, color=colors["accent"])
     ax.axhline(1.0, color=colors["fg"], linewidth=0.8, alpha=0.7)
@@ -792,28 +795,30 @@ def _render_vip(fig: Figure, payload: Any, colors: Mapping[str, str]) -> None:
     above = float(np.mean(y > 1.0))
     ax.text(0.97, 0.97, f"VIP > 1: {above:.0%} of bands", transform=ax.transAxes, ha="right",
             va="top", fontsize=8, color=colors["fg"])
-    _label(ax, xlabel, "VIP", colors)
+    _label(ax, axis.label, "VIP", colors)
 
 
 def _table_vip(payload: Any) -> PlotTable:
     spectrum = _spectrum(payload, "vip")
     if spectrum is None:
         return PlotTable()
-    x, y, xlabel = spectrum
-    columns = [PlotColumn(xlabel.lower(), x), PlotColumn("vip", y)]
+    axis, y = spectrum
+    x = axis.values
+    columns = [_axis_column(axis), PlotColumn("vip", y)]
     mean = payload.get("mean_spectrum")
     if mean is not None and np.size(mean) == x.size:
         columns.append(PlotColumn("mean_spectrum", np.asarray(mean, dtype=float).reshape(-1)))
     return PlotTable(columns=tuple(columns))
 
 
-def _sorted_vip(payload: Mapping[str, Any]) -> tuple[np.ndarray, np.ndarray, str] | None:
+def _sorted_vip(payload: Mapping[str, Any]) -> tuple[SpectralAxis, np.ndarray] | None:
     spectrum = _spectrum(payload, "vip")
     if spectrum is None:
         return None
-    x, y, xlabel = spectrum
+    axis, y = spectrum
+    x = axis.values
     order = np.argsort(-y, kind="stable")
-    return x[order], y[order], xlabel
+    return SpectralAxis(x[order], axis.unit), y[order]
 
 
 def _render_vip_sorted(fig: Figure, payload: Any, colors: Mapping[str, str]) -> None:
@@ -822,15 +827,15 @@ def _render_vip_sorted(fig: Figure, payload: Any, colors: Mapping[str, str]) -> 
     if ranked is None:
         draw_placeholder(ax, "VIP exists for PLS models.", colors)
         return
-    x, y, xlabel = ranked
+    axis, y = ranked
     rank = np.arange(1, y.size + 1)
     width = max(0.6, min(4.0, 300.0 / y.size))
     ax.vlines(rank, 0.0, y, colors=np.where(y > 1.0, colors["accent"], GUIDE_COLOR).tolist(),
               linewidth=width)
     # The five largest, listed where the short bars leave room (labels on the bars overlap).
-    top = "\n".join(f"{band:.0f} nm  {value:.2f}" if xlabel == "Wavelength"
-                     else f"band {band:g}  {value:.2f}" for band, value in zip(x[:5], y[:5],
-                                                                              strict=True))
+    top = "\n".join(f"{band:.0f} {axis.symbol}  {value:.2f}" if axis.symbol
+                     else f"band {band:g}  {value:.2f}"
+                     for band, value in zip(axis.values[:5], y[:5], strict=True))
     ax.text(0.97, 0.97, f"Largest VIP\n{top}", transform=ax.transAxes, ha="right", va="top",
             fontsize=7, color=colors["fg"], family="monospace")
     ax.axhline(1.0, color=colors["fg"], linewidth=0.8, alpha=0.7)
@@ -843,11 +848,12 @@ def _table_vip_sorted(payload: Any) -> PlotTable:
     ranked = _sorted_vip(payload)
     if ranked is None:
         return PlotTable()
-    x, y, xlabel = ranked
+    axis, y = ranked
     # The bands of each rank as metadata: the plot draws ranks, not wavelengths.
     return PlotTable(columns=(PlotColumn("rank", np.arange(1, y.size + 1)),
                               PlotColumn("vip", y)),
-                     metadata={f"{xlabel.lower()}_by_rank": ", ".join(f"{v:g}" for v in x)})
+                     metadata={f"{axis_head(axis)[0]}_by_rank":
+                               ", ".join(f"{v:g}" for v in axis.values)})
 
 
 def _render_selectivity(fig: Figure, payload: Any, colors: Mapping[str, str]) -> None:
@@ -856,18 +862,19 @@ def _render_selectivity(fig: Figure, payload: Any, colors: Mapping[str, str]) ->
     if spectrum is None:
         draw_placeholder(ax, "No selectivity ratio available for this model.", colors)
         return
-    x, y, xlabel = spectrum
+    axis, y = spectrum
+    x = axis.values
     _mean_behind(ax, payload, x, colors)
     ax.plot(*_gapped(x, y), linewidth=1.2, color=colors["accent"])
-    _label(ax, xlabel, "Selectivity ratio", colors)
+    _label(ax, axis.label, "Selectivity ratio", colors)
 
 
 def _table_selectivity(payload: Any) -> PlotTable:
     spectrum = _spectrum(payload, "selectivity_ratio")
     if spectrum is None:
         return PlotTable()
-    x, y, xlabel = spectrum
-    return PlotTable(columns=(PlotColumn(xlabel.lower(), x), PlotColumn("selectivity_ratio", y)))
+    axis, y = spectrum
+    return PlotTable(columns=(_axis_column(axis), PlotColumn("selectivity_ratio", y)))
 
 
 #: Share of the pixels the distance histograms show bin by bin; the rest is one overflow bar.

@@ -416,14 +416,14 @@ class EDAView(QWidget):
         """Check the axis that is drawn: a file without wavelengths offers band numbers
         only; the next one with wavelengths is drawn as chosen again."""
         has = self.state.has_wavelengths
+        self._rb_nm.setText(self.state.axis.symbol or self.state.axis.name.lower() if has else "nm")
         self._rb_nm.setEnabled(has)
         self._rb_nm.setToolTip(wrap_tooltip("" if has else "This file has no wavelengths; bands are "
                                "numbered from 0."))
-        nm = has and self.state.x_spectral_unit == "nm"
-        (self._rb_nm if nm else self._rb_band).setChecked(True)
+        (self._rb_nm if self.state.draws_wavelengths else self._rb_band).setChecked(True)
 
     def _on_spectral_axis_changed(self, button) -> None:
-        unit = "nm" if button is self._rb_nm else "band"
+        unit = "wavelength" if button is self._rb_nm else "band"
         self.state.set_x_spectral_unit(unit)
 
     def _on_spatial_axis_changed(self, button) -> None:
@@ -554,7 +554,7 @@ class EDAView(QWidget):
                     int(self.state.cube.shape[1]),
                     int(self.state.cube.shape[2]),
                 ),
-                wavelengths=self.state.wavelengths,
+                axis=self.state.axis,
             ):
                 return
             self.project_state.open_project(path, store=store)

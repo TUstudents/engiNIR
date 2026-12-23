@@ -12,12 +12,14 @@ matrix products differ in the last bits).
 
 from __future__ import annotations
 
+import os
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
 
+from enginir._axis import project_axis, unit_in_file
 from enginir._checks import check_integer, log_and_raise
 from enginir._logging import get_logger
 
@@ -70,6 +72,7 @@ from ..project import (
     check_input_contract_compatibility,
     transform_spectra_to_input_contract,
 )
+from ..project._data_paths import file_stamp
 from ..project._ids import new_id, now_iso
 
 logger = get_logger(__name__)
@@ -145,7 +148,7 @@ class PredictionPreflight:
         fitted before engiNIR 1.3: no applicability diagnostics).
     wavelength_warning : str or None
         Why the scan's wavelength axis differs from the model's, or ``None``
-        (see :func:`wavelength_mismatch`; a warning, never a gate).
+        (:meth:`enginir.io.SpectralAxis.mismatch`; a warning, never a gate).
     """
 
     predictor: Any | None
@@ -385,8 +388,8 @@ def preflight_prediction(
         spatial_shape=(n_frames, height),
         n_rows=n_frames * height,
         projection=projection_of(model_blob),
-        wavelength_warning=wavelength_mismatch(dataset.wavelengths, input_contract.wavelengths,
-                                               input_contract.wavelength_tolerance_nm),
+        wavelength_warning=dataset.axis.mismatch(input_contract.axis,
+                                                 input_contract.wavelength_tolerance_nm),
     )
 
 
@@ -403,34 +406,6 @@ def _check_recipe_aware(predictor: Any, steps: list[tuple[str, Any]], model_id: 
     if missing:
         log_and_raise("In-memory pipeline of model '{}' lacks the recipe step(s) {}",
                       model_id, missing, depth=2)
-
-
-def _is_real_axis(wavelengths: np.ndarray) -> bool:
-    """``False`` for an empty axis or the band-index fallback 0, 1, …, n − 1 of loaders."""
-    axis = np.asarray(wavelengths, dtype=np.float64).reshape(-1)
-    return axis.size > 0 and not np.array_equal(axis, np.arange(axis.size, dtype=np.float64))
-
-
-def wavelength_mismatch(scan: np.ndarray, model: np.ndarray, tolerance_nm: float = 0.0
-                        ) -> str | None:
-    """Why a scan's wavelength axis differs from a model's, or ``None``.
-
-    Compared only when both are real axes of the same length (not empty, not
-    the band-index fallback); a difference above ``max(tolerance_nm, 1e-6)``
-    nm at any band is reported with the largest one. This is a warning,
-    never a prediction gate (prediction-runtime contract, G18).
-    """
-    scan_axis = np.asarray(scan, dtype=np.float64).reshape(-1)
-    model_axis = np.asarray(model, dtype=np.float64).reshape(-1)
-    if scan_axis.size != model_axis.size or not (_is_real_axis(scan_axis)
-                                                 and _is_real_axis(model_axis)):
-        return None
-    difference = np.abs(scan_axis - model_axis)
-    worst = int(np.argmax(difference))
-    if difference[worst] <= max(float(tolerance_nm), 1e-6):
-        return None
-    return (f"wavelengths differ from the model's by up to {difference[worst]:.4g} nm "
-            f"(band {worst}: {scan_axis[worst]:.6g} nm, model {model_axis[worst]:.6g} nm)")
 
 
 def _check_model_blob(blob: dict[str, Any], n_bands: int, model_id: str) -> None:
@@ -681,44 +656,6 @@ def predict_with_model(
     )
 
 
-#: Spectral axis units converted to nm for a project (the factor, or None for 1e7 / x).
-_AXIS_UNITS_TO_NM: dict[str, float | None] = {
-    "nm": 1.0, "nanometers": 1.0, "um": 1000.0, "micrometers": 1000.0, "µm": 1000.0,
-    "cm-1": None, "1/cm": None,
-}
-
-
-def spectral_axis_in_nm(wavelengths: Any, meta: Mapping[str, Any] | None,
-                        *, source: str = "") -> tuple[np.ndarray, dict[str, Any]]:
-    """The spectral axis of loaded data in nm, and its metadata saying so.
-
-    A project's wavelengths are in nm (``DatasetRecord.wavelengths``). An axis in
-    wavenumbers (``meta["x_units"] == "cm-1"``) becomes 10⁷ / ν, one in
-    micrometers is multiplied by 1000; the band order is kept, so a wavenumber
-    axis becomes a decreasing wavelength axis. Other units (``"unknown"``,
-    band indices) are kept as they are. The returned metadata says
-    ``x_units="nm"`` and keeps the file's unit as ``x_units_in_file``, so a
-    second call changes nothing.
-    """
-    values = np.asarray(wavelengths, dtype=np.float64)
-    meta = dict(meta or {})
-    units = str(meta.get("x_units") or "nm").strip().lower()
-    if units not in _AXIS_UNITS_TO_NM or units == "nm":
-        return values, meta
-    factor = _AXIS_UNITS_TO_NM[units]
-    if factor is None:
-        if values.size and not np.all(values > 0):
-            log_and_raise("{}: a wavenumber axis must be positive to convert it to nm",
-                          source or "spectral data")
-        values = 1e7 / values
-    else:
-        values = values * factor
-    logger.info("{}: spectral axis converted from {} to nm", source or "spectral data", units)
-    meta["x_units_in_file"] = meta.get("x_units")
-    meta["x_units"] = "nm"
-    return values, meta
-
-
 def build_dataset_ref_from_spectral_data(
     *,
     data_path: str,
@@ -732,19 +669,20 @@ def build_dataset_ref_from_spectral_data(
 
     The format defaults to the loader's ``meta["format"]`` (or the file
     extension), the modality to ``meta["source_modality"]`` or ``"NIR"``.
-    The wavelengths are converted to nm (:func:`spectral_axis_in_nm`);
+    The spectral axis keeps the unit of the file (:func:`enginir.io.project_axis`);
     wavelengths that do not match the band count are replaced by band
     indices (with a warning).
     """
     cube_shape = spectral_data.cube_shape
     n_bands = cube_shape[2]
-    axis, meta = spectral_axis_in_nm(spectral_data.wavelengths, spectral_data.meta,
-                                     source=str(data_path))
-    wavelengths = axis.astype(np.float32)
+    meta = spectral_data.meta or {}
+    axis = project_axis(spectral_data.wavelengths, meta)
+    wavelengths = axis.values.astype(np.float32)
     if wavelengths.shape != (n_bands,):
         logger.warning("{}: {} wavelengths for {} bands; using band indices", data_path,
                        wavelengths.size, n_bands)
         wavelengths = np.arange(n_bands, dtype=np.float32)
+    size, modified_at = file_stamp(data_path) if os.path.isfile(data_path) else (None, None)
     return DatasetRecord(
         dataset_id=dataset_id or new_id(),
         source_path=str(data_path),
@@ -755,8 +693,12 @@ def build_dataset_ref_from_spectral_data(
         cube_shape=cube_shape,
         n_bands=n_bands,
         wavelengths=wavelengths,
+        wavelength_unit=axis.unit,
+        wavelength_unit_in_file=unit_in_file(meta),
         loader_metadata=dict(meta),
         import_timestamp=import_timestamp or now_iso(),
+        source_size_bytes=size,
+        source_modified_at=modified_at,
     )
 
 
@@ -1082,8 +1024,6 @@ __all__ = [
     "PredictionProgressEvent",
     "PredictionResult",
     "build_dataset_ref_from_spectral_data",
-    "spectral_axis_in_nm",
     "predict_with_model",
     "preflight_prediction",
-    "wavelength_mismatch",
 ]

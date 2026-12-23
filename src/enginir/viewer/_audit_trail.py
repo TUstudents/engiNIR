@@ -33,7 +33,7 @@ from ._ui_helpers import ask_save_path, utc_time
 
 logger = get_logger(__name__)
 
-_COLUMNS = ("No.", "Time", "User", "Change", "What", "Name", "Field", "Old", "New", "Reason")
+_COLUMNS = ("No.", "Time", "User", "Computer", "Change", "What", "Name", "Field", "Old", "New", "Reason")
 #: The stored names of an ROI's set, as the ROI table shows them.
 _SETS = {"calibration": "Calibration", "prediction": "Prediction", "excluded": "Excluded"}
 
@@ -60,7 +60,8 @@ def entry_cells(entry: AuditEntry) -> tuple[str, ...]:
             return _SETS.get(str(value), str(value))
         return f"{value:g}" if isinstance(value, float) else str(value)
 
-    return (str(entry.number), utc_time(entry.at), entry.user, entry.action, entry.kind,
+    return (str(entry.number), utc_time(entry.at), entry.user, entry.computer, entry.action,
+            entry.kind,
             entry.name or entry.object_id, entry.field, shown(entry.old), shown(entry.new),
             entry.reason)
 

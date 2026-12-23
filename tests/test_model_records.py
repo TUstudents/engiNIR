@@ -48,6 +48,7 @@ def _create_model_project(path: str, *, seed_rois: bool = True) -> None:
             "cube_shape": (4, 4, 3),
             "n_bands": 3,
             "wavelengths": wavelengths,
+            "wavelength_unit": "nm",
             "loader_metadata": {"instrument": "alpha"},
             "import_timestamp": "2026-04-02T10:00:00+00:00",
         },
@@ -93,6 +94,7 @@ def _create_model_project(path: str, *, seed_rois: bool = True) -> None:
             "corrected_input_allowed": False,
             "n_bands": 3,
             "wavelengths": wavelengths,
+            "wavelength_unit": "nm",
             "wavelength_tolerance_nm": 0.0,
             "band_mapping_policy": "exact",
             "output_dtype": "float32",
@@ -123,6 +125,7 @@ def _create_model_project(path: str, *, seed_rois: bool = True) -> None:
                 "created_at": f"2026-04-02T10:0{4 + index}:00+00:00",
                 "spatial_bounds": (index, index, 0, 1),
                 "wavelengths": wavelengths,
+                "wavelength_unit": "nm",
                 "provenance": roi_provenance(
                     created_at=f"2026-04-02T10:0{4 + index}:00+00:00"
                 ),
@@ -180,6 +183,7 @@ def test_a_fit_converts_each_roi_with_its_own_stored_reference_snapshot(tmp_path
                 "created_at": f"2026-04-02T10:0{4 + index}:00+00:00",
                 "spatial_bounds": (index, index, 0, 1),
                 "wavelengths": wavelengths,
+                "wavelength_unit": "nm",
                 "provenance": roi_provenance(
                     reference_correction_id="cal_roi_refs",
                     created_at=f"2026-04-02T10:0{4 + index}:00+00:00"
@@ -347,6 +351,7 @@ def _create_two_roi_project(path: str, *, mismatch_second_roi: bool = False) -> 
             "cube_shape": (3, 3, 3),
             "n_bands": 3,
             "wavelengths": wavelengths,
+            "wavelength_unit": "nm",
             "loader_metadata": {"instrument": "alpha"},
             "import_timestamp": "2026-04-02T10:00:00+00:00",
         },
@@ -391,6 +396,7 @@ def _create_two_roi_project(path: str, *, mismatch_second_roi: bool = False) -> 
             "created_at": "2026-04-02T10:03:00+00:00",
             "spatial_bounds": (0, 0, 0, 1),
             "wavelengths": wavelengths,
+            "wavelength_unit": "nm",
             "provenance": roi_provenance(created_at="2026-04-02T10:05:00+00:00"),
         },
         np.array([[1, 2, 3], [4, 5, 6]], dtype=np.uint16),
@@ -408,6 +414,7 @@ def _create_two_roi_project(path: str, *, mismatch_second_roi: bool = False) -> 
             "created_at": "2026-04-02T10:04:00+00:00",
             "spatial_bounds": (1, 1, 0, 0),
             "wavelengths": second_wavelengths,
+            "wavelength_unit": "nm",
             "provenance": roi_provenance(created_at="2026-04-02T10:06:00+00:00"),
         },
         np.array([[7, 8, 9]], dtype=np.uint16),
@@ -425,6 +432,7 @@ def _create_two_roi_project(path: str, *, mismatch_second_roi: bool = False) -> 
             "created_at": "2026-04-02T10:05:00+00:00",
             "spatial_bounds": (2, 2, 0, 0),
             "wavelengths": wavelengths,
+            "wavelength_unit": "nm",
             "provenance": roi_provenance(created_at="2026-04-02T10:07:00+00:00"),
         },
         np.array([[10, 11, 12]], dtype=np.uint16),

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import platform
+
 import h5py
 import numpy as np
 import pytest
@@ -99,6 +101,21 @@ def test_a_changed_or_missing_entry_is_found(project, tamper, problem):
     assert problem in project.verify_audit_trail()
 
 
+def test_an_entry_with_a_field_of_a_later_version_still_holds(project, monkeypatch):
+    """engiNIR 2.0 called such an entry changed: it hashed only the fields it knew."""
+    from enginir.io import _audit
+
+    real = _audit.json.dumps
+    with monkeypatch.context() as patched:
+        patched.setattr(_audit.json, "dumps",
+                        lambda entry, **options: real({**entry, "signed_by": "QA"}, **options))
+        project.set_value("s0", "API", 5.5, reason="assay repeated")
+    project.set_value("s0", "API", 5.6, reason="assay repeated")
+    assert project.verify_audit_trail() == ""
+    last = project.audit_trail()[-1]
+    assert last.new == 5.6 and last.computer == platform.node()
+
+
 def test_an_excluded_roi_is_in_no_fit_and_in_no_error(project):
     everything = project.fit("API", n_components=1)
     project.set_role("s1", "excluded", reason="broken tablet")
@@ -142,8 +159,8 @@ def test_the_viewer_asks_why_and_shows_the_trail(qapp, project, monkeypatch, tmp
         table = shown[0].table
         rows = [[table.item(row, column).text() for column in range(table.columnCount())]
                 for row in range(2)]
-        assert rows[0][5:] == ["s1", "set", "Calibration", "Excluded", "broken tablet"]
-        assert rows[1][5:] == ["s0", "API", f"{before:g}", "7", "assay repeated"]
+        assert rows[0][6:] == ["s1", "set", "Calibration", "Excluded", "broken tablet"]
+        assert rows[1][6:] == ["s0", "API", f"{before:g}", "7", "assay repeated"]
         shown[0]._filter.setText("broken")
         assert [row for row in range(table.rowCount()) if not table.isRowHidden(row)] == [0]
         shown[0].export(str(tmp_path / "trail.xlsx"))

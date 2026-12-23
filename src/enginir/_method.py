@@ -293,7 +293,7 @@ class Method:
                 saturated.append(float(np.mean((np.asarray(roi[1]) >= level).any(axis=1))))
         project.save_rois(built)
         outputs = {"y_pred": np.asarray(result.y_pred), **(
-            {} if result.spatial_map is None else {"spatial_map": np.asarray(result.spatial_map)})}
+            {} if result.spatial_map is None else {"spatial_map_shape": result.spatial_map.shape})}
         run = PredictionRun(prediction_run_id=new_id(), dataset_id=dataset.dataset_id,
                             reference_correction_id=correction.reference_correction_id,
                             model_id=model.id, input_contract_id=model.record.input_contract_id,

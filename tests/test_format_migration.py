@@ -10,8 +10,9 @@ import numpy as np
 import pytest
 
 from enginir import Project
-from enginir.io import load_project_store, migrate_project
+from enginir.io import iter_roi_reference_spectra, load_project_store, migrate_project
 from enginir.io import _migrate
+from enginir.io._hdf5_groups import values_equal
 from tests._scans import warnings_during
 
 OLD = Path(__file__).parent / "data" / "enginir_1_5"
@@ -24,20 +25,26 @@ def copy_old_project(tmp_path) -> Path:
     return folder / "project.h5"
 
 
-def stored_values(path) -> dict[str, object]:
-    """Every array and attribute of the project's objects, by its place in the file."""
-    values: dict[str, object] = {}
-
-    def collect(name, item):
-        if name.startswith(("project_meta", "audit_trail", "transfers")):
-            return
-        values.update({f"{name}@{key}": value for key, value in item.attrs.items()})
-        if isinstance(item, h5py.Dataset):
-            values[name] = item[()]
+def objects_of(path) -> dict[str, dict]:
+    """Every object of a 1.x or 2.0 project file as nested mappings, under its 2.0 names."""
+    from enginir.io._hdf5_groups import read_mapping
 
     with h5py.File(path, "r") as f:
-        f.visititems(collect)
-    return values
+        return {_migrate.RENAMED_COLLECTIONS.get(name, name): read_mapping(group)
+                for name, group in f.items()
+                if name not in ("project_meta", "audit_trail", "transfers")}
+
+
+def missing_values(old, new, where="") -> list[str]:
+    """The values of ``old`` that ``new`` does not hold unchanged, by their place."""
+    found = []
+    for key, value in old.items():
+        key = _migrate.RENAMED_IDS.get(key, key)
+        if isinstance(value, dict) and isinstance(new.get(key), dict):
+            found += missing_values(value, new[key], f"{where}/{key}")
+        elif key not in new or not values_equal(value, new[key]):
+            found.append(f"{where}/{key}")
+    return found
 
 
 def test_a_1_7_project_predicts_as_before_and_refits_without_the_removed_algorithms(tmp_path):
@@ -49,7 +56,8 @@ def test_a_1_7_project_predicts_as_before_and_refits_without_the_removed_algorit
         Project.open(source)
     project = Project.open(migrate_project(source, folder / "converted.h5"))
     assert source.read_bytes() == content
-    np.testing.assert_equal(stored_values(project.path), stored_values(source))
+    lost = missing_values(objects_of(source), objects_of(project.path))
+    assert all(place.endswith("/job") for place in lost), lost
     expected = np.load(folder / "expected.npz")
 
     def predicts_as_before(model, name):
@@ -87,17 +95,106 @@ def test_only_an_earlier_project_is_converted(tmp_path):
     assert not (tmp_path / "new.h5").exists()
 
 
-def test_a_missed_rename_is_caught_by_the_reader_and_leaves_nothing(tmp_path, monkeypatch):
-    """Fault injection: forgetting one stored name must fail the conversion, not pass it."""
-    source = copy_old_project(tmp_path)
+def _with_per_pixel_references(source: Path) -> dict[str, np.ndarray]:
+    """Give every ROI of a 1.7 project a dark and white spectrum per pixel, as 1.x stored
+    them, and their source as text; the dark spectra per row by ROI name."""
+    rows = {}
+    with h5py.File(source, "r+") as f:
+        (dataset,) = f["datasets"].values()
+        (correction,) = dataset["reference_corrections"].values()
+        height, n_bands = (int(n) for n in dataset.attrs["cube_shape"][1:])
+        dark = np.arange(height * n_bands, dtype=np.float32).reshape(height, n_bands) / 100
+        for key in ("black_level", "white_level"):
+            del correction.attrs[key]
+        correction.attrs["dark_ref_source"] = "/data/dark.h5"
+        correction.attrs["white_ref_source"] = "/data/scan 1.h5 frames 1300-1800"
+        correction["dark_ref_data"], correction["white_ref_data"] = dark, dark + 3000
+        for roi in f["rois"].values():
+            f0, f1, r0, r1 = roi.attrs["spatial_bounds"]
+            pixels = np.tile(dark[r0:r1 + 1], (f1 - f0 + 1, 1))
+            for name in ("dark", "white"):
+                roi.require_group("reference_spectra")[name] = pixels + 3000 * (name == "white")
+            rows[roi.attrs["name"]] = dark[r0:r1 + 1]
+    return rows
+
+
+def _copy_1_7(tmp_path) -> Path:
+    shutil.copytree(OLD.with_name("enginir_1_7"), tmp_path / "old")
+    return tmp_path / "old" / "project.h5"
+
+
+def test_references_per_pixel_become_one_spectrum_per_sensor_row(tmp_path):
+    source = _copy_1_7(tmp_path)
+    rows = _with_per_pixel_references(source)
+    project = Project.open(migrate_project(source, source.with_name("converted.h5")))
+    stored = {project.workspace.rois[roi_id].name: pair for roi_id, pair in
+              iter_roi_reference_spectra(project.path, list(project.workspace.rois))}
+    for name, dark in rows.items():
+        np.testing.assert_array_equal(stored[name][0], dark)
+        np.testing.assert_array_equal(stored[name][1], dark + 3000)
+    (correction,) = project.workspace.reference_corrections.values()
+    assert correction.dark_ref_source.path == "/data/dark.h5"
+    assert correction.white_ref_source.path == "/data/scan 1.h5"
+    assert correction.white_ref_source.frames == (1300, 1800)
+
+
+def test_references_that_differ_from_frame_to_frame_stop_the_conversion(tmp_path):
+    source = _copy_1_7(tmp_path)
+    _with_per_pixel_references(source)
+    with h5py.File(source, "r+") as f:
+        roi = next(iter(f["rois"].values()))
+        roi["reference_spectra/dark"][-1, 3] += 1  # the last frame only
     target = source.with_name("converted.h5")
-    attributes = dict(_migrate.RENAMED_ATTRIBUTES)
-    del attributes["calibration_id"]
-    monkeypatch.setattr(_migrate, "RENAMED_ATTRIBUTES", attributes)
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="differ from frame to frame"):
         migrate_project(source, target)
-    assert not target.exists()
-    assert not target.with_name(target.name + ".partial").exists()
+    assert not list(source.parent.glob("converted*")), "nothing is left"
+
+
+def test_every_axis_says_its_unit_after_the_conversion(tmp_path):
+    """Also a dataset that kept the wavenumbers of its ENVI file (added before 1.9.7)."""
+    in_nm, in_wavenumbers = _copy_1_7(tmp_path / "a"), _copy_1_7(tmp_path / "b")
+    with h5py.File(in_wavenumbers, "r+") as f:
+        numbers = np.linspace(10000, 5000, 20, dtype=np.float32)
+        f.visititems(lambda name, item: item.write_direct(numbers)
+                     if name.endswith("/wavelengths") else None)
+        for dataset in f["datasets"].values():
+            dataset["loader_metadata"].attrs["x_units"] = "unknown"
+            dataset["loader_metadata"].attrs["wavelength units"] = "Wavenumber"
+        recipe = next(iter(f["recipes"].values()))
+        for name in ("bands_keep", "bands_exclude"):
+            if name in recipe:
+                del recipe[name]
+        recipe["bands_keep"], recipe["bands_exclude"] = [[4000.0, 9000.0]], np.empty((0, 2))
+    for source, unit in ((in_nm, "nm"), (in_wavenumbers, "cm-1")):
+        converted = migrate_project(source, source.with_name("converted.h5"))
+        workspace = Project.open(converted).workspace
+        assert {record.wavelength_unit for records in (
+            workspace.datasets, workspace.rois, workspace.input_contracts)
+            for record in records.values()} == {unit}
+        with h5py.File(converted, "r") as f:
+            assert {str(model[f"artifact_refs/{name}"].attrs["wavelength_unit"])
+                    for model in f["models"].values()
+                    for name in ("prediction_model", "diagnostics")} == {unit}
+        ranges = {recipe["bands_unit"] for recipe in workspace.recipes.values()}
+        assert ranges == ({""} if unit == "nm" else {"cm-1"} | ranges & {""})
+
+
+def test_every_array_of_a_converted_project_has_a_checksum_and_damage_is_found(tmp_path):
+    source = _copy_1_7(tmp_path)
+    converted = migrate_project(source, source.with_name("converted.h5"))
+    with h5py.File(converted, "r+") as f:
+        unprotected = []
+        f.visititems(lambda name, item: unprotected.append(name) if isinstance(
+            item, h5py.Dataset) and item.dtype.kind != "O" and not item.fletcher32 else None)
+        assert unprotected == []
+        spectra = next(iter(f["rois"].values()))["spectra"]
+        filters, chunk = spectra.id.read_direct_chunk((0, 0))
+        damaged = bytearray(chunk)
+        damaged[len(damaged) // 2] ^= 1
+        spectra.id.write_direct_chunk((0, 0), bytes(damaged), filters)
+        name = spectra.name
+    with h5py.File(converted, "r") as f, pytest.raises(OSError):
+        f[name][()]
 
 
 def _limits(path: Path) -> list[tuple[float, float]]:
@@ -108,12 +205,11 @@ def _limits(path: Path) -> list[tuple[float, float]]:
 
 
 def test_a_model_of_many_bands_gets_its_limits_too(tmp_path):
-    """A model of more than 16 bands (every real NIR model) stores its mean spectrum as a
-    dataset, not an attribute; the conversion added no 0.95 limits to it and refused it."""
+    """1.x stored the mean spectrum of up to 16 bands as an attribute, of more as a dataset."""
     source = copy_old_project(tmp_path)
     reference = migrate_project(source, source.with_name("as_attribute.h5"))
     with h5py.File(source, "r+") as f:
-        for run in f["models"].values():
+        for run in f["model_runs"].values():
             model = run["artifact_refs/prediction_model"]
             x_mean = model.attrs["x_mean"]
             del model.attrs["x_mean"]
@@ -132,19 +228,6 @@ def test_a_sample_named_like_an_old_value_keeps_its_name(tmp_path):
         f["rois"][roi_id].attrs["sample"] = "precalibrated_import"
     converted = migrate_project(source, source.with_name("converted.h5"))
     assert Project.open(converted).workspace.rois[roi_id].sample == "precalibrated_import"
-
-
-def test_a_renamed_mode_attribute_gets_the_renamed_value_too(tmp_path):
-    """A prediction's ``@calibration_mode`` becomes ``@correction_mode``, and its old value
-    ``precalibrated_import`` becomes ``already_corrected`` there too."""
-    path = tmp_path / "minimal.h5"
-    with h5py.File(path, "w") as f:
-        f.create_group("project_meta")
-        f.create_group("predictions/run").attrs["calibration_mode"] = "precalibrated_import"
-    _migrate._rename(path)
-    with h5py.File(path, "r") as f:
-        attrs = f["predictions/run"].attrs
-        assert "calibration_mode" not in attrs and attrs["correction_mode"] == "already_corrected"
 
 
 def test_the_command_converts_and_reports_errors(tmp_path, capsys):

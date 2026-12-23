@@ -41,6 +41,7 @@ def _save_project_roi(
             "cube_shape": (20, 15, len(wavelengths)),
             "n_bands": len(wavelengths),
             "wavelengths": wavelengths.astype(np.float32),
+            "wavelength_unit": "nm",
             "loader_metadata": {},
             "import_timestamp": "2026-03-28T10:00:00+00:00",
         },
@@ -69,6 +70,7 @@ def _save_project_roi(
             "reference_correction_id": "cal_1",
             "name": roi_id,
             "wavelengths": wavelengths.astype(np.float32),
+            "wavelength_unit": "nm",
             "source_file": source_file,
             "role": "calibration",
             "spatial_bounds": (0, 1, 0, 2),
@@ -316,16 +318,3 @@ def test_a_second_window_on_the_project_refreshes(qapp, trays):
 
 # -- Focused tests for small viewer helper modules -------------------------------------
 
-
-def test_wavelength_axes_match_rejects_malformed_axes():
-    from enginir.viewer._data_helpers import wavelength_axes_match
-
-    assert wavelength_axes_match(np.array([900.0, 901.0]), np.array([900.0, 901.0]))
-    assert not wavelength_axes_match(
-        np.array([[900.0, 901.0]]),
-        np.array([900.0, 901.0]),
-    )
-    assert not wavelength_axes_match(
-        np.array([900.0, np.nan]),
-        np.array([900.0, 901.0]),
-    )

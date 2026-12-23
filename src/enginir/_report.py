@@ -188,13 +188,14 @@ def add_model(page: ReportPage, model: Model, *, permutations: int = 0,
                 *((f"Fitted with {name}", version)
                   for name, version in (run.software or {}).items())])
     used = set(ws.calibration_sets[run.calibration_set_id].roi_ids) | {run.model_id}
-    rows = [(entry.number, entry.at, entry.user, f"{entry.action} {entry.kind}", entry.name,
+    rows = [(entry.number, entry.at, entry.user, entry.computer, f"{entry.action} {entry.kind}", entry.name,
              entry.field, "" if entry.old is None else entry.old,
              "" if entry.new is None else entry.new, entry.reason)
             for entry in entries if entry.object_id in used and entry.reason]
     if rows:
         page.heading("Changes with a reason, of this model and its ROIs")
-        page.table(["No.", "Time", "User", "Change", "Name", "Field", "Old", "New", "Reason"], rows)
+        page.table(["No.", "Time", "User", "Computer", "Change", "Name", "Field", "Old", "New",
+                    "Reason"], rows)
 
 
 def _data(page: ReportPage, model: Model) -> None:
@@ -375,7 +376,7 @@ def _evidence(page: ReportPage, model: Model, permutations: int, jack_knife: boo
         page.heading("Jack-knife")
         page.text(f"Scaled coefficients with their {100 * found.level:.0f} % interval over "
                   f"{found.n_folds} folds.")
-        figure, axes = _axes("Wavelength", "CoeffCS", wide=True)
+        figure, axes = _axes(model.input_contract.axis.label, "CoeffCS", wide=True)
         axes.fill_between(found.wavelengths, found.coef_cs - found.coef_half,
                           found.coef_cs + found.coef_half, color=_BLUE, alpha=.2, linewidth=0)
         axes.plot(found.wavelengths, found.coef_cs, color=_BLUE, linewidth=1)
@@ -391,7 +392,7 @@ def _spectral(page: ReportPage, model: Model) -> None:
     loadings = shown.get("x_loadings_", shown.get("loadings_"))
     coefficients = shown.get("coef_cs")
     if coefficients is not None:
-        figure, axes = _axes("Wavelength", "CoeffCS")
+        figure, axes = _axes(model.input_contract.axis.label, "CoeffCS")
         columns = np.asarray(coefficients, dtype=float).reshape(axis.size, -1)
         for index, name in enumerate(model.classes or [""]):
             axes.plot(axis, columns[:, index], linewidth=1, label=name or None)
@@ -400,7 +401,7 @@ def _spectral(page: ReportPage, model: Model) -> None:
         axes.axhline(0, color=_GRAY, linewidth=.7)
         figures.append(figure)
     if loadings is not None:
-        figure, axes = _axes("Wavelength", "Loading")
+        figure, axes = _axes(model.input_contract.axis.label, "Loading")
         prefix = "PC" if run.model_type in ("PCR", "PCA") else "LV"
         columns = np.asarray(loadings, dtype=float).reshape(axis.size, -1)
         for index in range(min(3, columns.shape[1])):

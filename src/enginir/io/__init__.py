@@ -47,7 +47,8 @@ from .spc_io import load_spc, SPCError
 from .jcamp_io import load_jcamp, JCAMPError
 from .envi_io import iter_envi_frame_chunks, load_envi, save_envi, ENVIError
 from .hdf5_io import iter_hdf5_frame_chunks, load_hdf5, save_hdf5
-from .wavelength_tables import (WavelengthTable, is_band_numbers, load_wavelength_table,
+from .._axis import AXIS_UNITS, SpectralAxis, is_band_numbers, project_axis
+from .wavelength_tables import (WavelengthTable, load_wavelength_table,
                                 user_table_folder, wavelength_table, wavelength_tables)
 from ._migrate import migrate_project
 from .project_store import (
@@ -203,7 +204,10 @@ __all__ = [
     "save_hdf5",
     # wavelength tables (files without wavelengths)
     "WavelengthTable",
+    "AXIS_UNITS",
+    "SpectralAxis",
     "is_band_numbers",
+    "project_axis",
     "load_wavelength_table",
     "user_table_folder",
     "wavelength_table",

@@ -11,7 +11,6 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import re
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import fields, replace
@@ -40,13 +39,14 @@ from ._tables import (
 from ._write_queue import WriteQueue, wait_for_queued_writes
 from .io import bin_rows, file_format, load_spectra, save_csv, save_xlsx
 from .io._binning import check_binning
-from .io.envi_io import WAVENUMBER_UNITS, reflectance_scale_factor
+from ._axis import SpectralAxis, project_axis, unit_in_file
+from .io.envi_io import reflectance_scale_factor
 from .io._no_data import check_calibration_pixels, ignore_value, pixels_without_data
 from .io import _audit
 from .io import project_store as store
 # Through the package, never a submodule first: a thread importing a submodule while
 # another runs the package's __init__ deadlocks Python's import locks.
-from .io import SpectralData, WavelengthTable, is_band_numbers, wavelength_table
+from .io import SpectralData, WavelengthTable, wavelength_table
 from .io import wavelength_table as _wavelength_table  # where a parameter has its name
 from .io import hdf5_io  # through the package (see above)
 from .io._audit import AuditEntry
@@ -74,7 +74,6 @@ from .modeling._service import _plan_calibration_set, fold_groups, roi_pixel_spe
 from .prediction import (
     PredictionResult,
     build_dataset_ref_from_spectral_data,
-    spectral_axis_in_nm,
     predict_with_model,
     preflight_prediction,
 )
@@ -82,6 +81,7 @@ from .preprocessing import PreprocessingRecipe
 from .project import (
     ReferenceCorrection,
     DatasetRecord,
+    FileLink,
     FitSpec,
     ModelRecord,
     PredictionRun,
@@ -100,6 +100,8 @@ from .project._data_paths import (
     STORED,
     DataFileCandidate,
     data_file_candidates,
+    file_change,
+    file_stamp,
     relative_data_path,
     stored_path,
 )
@@ -128,9 +130,9 @@ logger = get_logger(__name__)
 __all__ = ["DEFAULT_BLACK_LEVEL", "DEFAULT_WHITE_LEVEL", "Dataset", "GridCell", "Model",
            "Prediction", "Project", "StoredPrediction", "calibration_file_unit", "calibration_orientation",
            "check_data_file_location", "data_file_labels",
-           "file_wavelengths", "is_data_file_of", "keeps_wavenumbers",
+           "file_axis", "is_data_file_of",
            "make_reference_correction", "make_roi", "read_frames", "read_header",
-           "recipe_id_for", "resolve_reference_correction", "resolve_dataset",
+           "recipe_for_fit", "recipe_id_for", "resolve_reference_correction", "resolve_dataset",
            "reference_levels_warning", "resolve_prediction_reference_correction",
            "resolve_calibration_set", "resolve_input_contract", "roi_grid", "signal_unit_problem",
            "training_input_contract", "training_input_contract_problem"]
@@ -181,6 +183,7 @@ class Project:
         self.path = os.path.abspath(os.fspath(path))
         #: Where each dataset's data file was found this session (None: not found).
         self._found: dict[str, DataFileCandidate | None] = {}
+        self._changed_files: dict[str, str] = {}
         #: Per model: its ``cv_outputs`` (per-ROI vectors), read once for the checks.
         #: A stored model never changes (retiring it removes per-pixel diagnostics
         #: only), so nothing invalidates an entry.
@@ -636,7 +639,8 @@ class Project:
             log_and_raise("fit_spec folds/groups is written by the fit; leave it out and choose "
                           "folds/group_by instead")
         target_ref = self._target_of(target)
-        recipe_obj = _as_recipe(recipe)
+        recipe_obj = recipe_for_fit(recipe, ws.rois, ws.target_assignments,
+                                    None if target_ref is None else target_ref.target_id)
         recipe_id = _recipe_id(recipe_obj)
         recipes = {**ws.recipes, recipe_id: recipe_obj.to_dict()}
         if target_ref is None:
@@ -738,7 +742,8 @@ class Project:
                           "n_components='auto' or a number instead")
         target_ref = None if target is None else self._target_of(target)
         model_type = self._fit_model_type(model, target_ref)
-        recipe_obj = _as_recipe(recipe)
+        recipe_obj = recipe_for_fit(recipe, ws.rois, ws.target_assignments,
+                                    None if target_ref is None else target_ref.target_id)
         recipe_id, recipe_dict = _recipe_id(recipe_obj), recipe_obj.to_dict()
         if name is not None:
             self._require_new_name(ws.models.values(), name, "model", key=self._model_name)
@@ -841,7 +846,15 @@ class Project:
         self.workspace.datasets[dataset.dataset_id] = dataset
 
     def save_reference_correction(self, reference_correction: ReferenceCorrection) -> None:
-        """Store a reference correction of a stored dataset and make it the dataset's active one."""
+        """Store a reference correction of a stored dataset and make it the dataset's active one.
+
+        The links to the files of a new one get their paths from this project's folder.
+        """
+        if reference_correction.reference_correction_id not in self.workspace.reference_corrections:
+            reference_correction = replace(reference_correction, **{
+                name: replace(link, relative_path=relative_data_path(self.path, link.path))
+                for name in ("dark_ref_source", "white_ref_source")
+                if (link := getattr(reference_correction, name)) is not None})
         store.save_reference_correction(self.path, reference_correction.dataset_id,
                                     reference_correction.reference_correction_id, reference_correction.to_dict())
         self.workspace.reference_corrections[reference_correction.reference_correction_id] = reference_correction
@@ -1221,12 +1234,11 @@ class Project:
         rois = list(ws.rois.values())
         if not rois:
             log_and_raise("No ROIs defined yet.")
-        axis = np.asarray(rois[0].wavelengths, dtype=np.float32)
-        if not all(np.shape(roi.wavelengths) == axis.shape and np.allclose(
-                roi.wavelengths, axis, atol=1e-6, rtol=0.0) for roi in rois):
+        axis, axis_unit = np.asarray(rois[0].wavelengths, dtype=np.float32), rois[0].wavelength_unit
+        if not all(roi.axis.same_as(rois[0].axis) for roi in rois):
             log_and_raise("The ROIs have different wavelengths; an export needs the same "
                           "wavelength axis for all of them")
-        prepared, skipped = _as_recipe(recipe), dict[str, str]()
+        prepared, skipped = _as_recipe(recipe).in_unit(axis_unit), dict[str, str]()
         if unit is None:
             if prepared != PreprocessingRecipe():
                 log_and_raise("Preprocessing needs the signal to start from: give unit=")
@@ -1257,7 +1269,7 @@ class Project:
                  "rows": "mean spectrum of each ROI" if means else "pixels"}
         excel = os.fspath(path).lower().endswith(".xlsx")
         (partial(save_xlsx, notes=notes) if excel else save_csv)(
-            path, np.concatenate(list(spectra.values())), axis,
+            path, np.concatenate(list(spectra.values())), axis, x_units=axis_unit,
             sample_names=[roi.roi_id for roi in rows], columns=columns)
         return {ws.rois[roi_id].name: reason for roi_id, reason in skipped.items()}
 
@@ -1520,7 +1532,20 @@ class Project:
         if found is not None and ref.wavelength_table:
             hdf5_io.note_wavelength_table(found.path)  # read without a "no wavelengths" warning
         self._found[dataset_id] = found
+        self._changed_files.pop(dataset_id, None)
+        if found is not None and (change := file_change(found.path, ref.source_size_bytes,
+                                                        ref.source_modified_at)):
+            self._changed_files[dataset_id] = change
+            logger.warning("The file {} is not as it was when dataset '{}' was added: {}",
+                           found.path, dataset_id, change)
         return found
+
+    def data_file_change(self, dataset_id: str) -> str:
+        """How a dataset's data file differs from the one that was added, by size and
+        modification time; ``""`` when it does not, is not found or was not recorded.
+        Asked once per session."""
+        self.find_data_file(dataset_id)
+        return self._changed_files.get(dataset_id, "")
 
     def data_file(self, dataset_id: str) -> str | None:
         """The path of a dataset's data file this session (:meth:`find_data_file`), or ``None``."""
@@ -1574,6 +1599,7 @@ class Project:
         elif model_axis is not None and registered is None and _stores_band_numbers(data) \
                 and int(data.cube_shape[-1]) == model_axis.n_bands:
             table = model_axis
+        named_in_file = unit_in_file(data.meta)
         if table is not None:
             data = data._replace(wavelengths=table.wavelengths.astype(np.float64),
                                  meta={**data.meta, "x_units": "nm"})
@@ -1583,7 +1609,8 @@ class Project:
         if table is not None:
             if new_dataset:
                 dataset = replace(dataset, wavelength_table=table.name,
-                                  wavelength_table_id=table.table_id)
+                                  wavelength_table_id=table.table_id,
+                                  wavelength_unit_in_file=named_in_file)
                 hdf5_io.note_wavelength_table(abs_path)
                 logger.info("{} gets the wavelengths of table '{}' ({})", abs_path, table.name,
                             table.table_id)
@@ -1591,7 +1618,7 @@ class Project:
                 log_and_raise("{} is registered with {}; give a registered dataset a table with "
                               "Dataset.set_wavelengths", abs_path,
                               f"the table '{dataset.wavelength_table}'" if dataset.wavelength_table
-                              else "band numbers" if is_band_numbers(dataset.wavelengths)
+                              else "band numbers" if dataset.wavelength_unit == "band_index"
                               else "its own wavelengths")
         if new_dataset and np.dtype(data.X.dtype).kind == "f":
             factor = reflectance_scale_factor(data.meta)
@@ -1665,7 +1692,8 @@ class Project:
         first, last = _frame_range(frames, n_frames, label)
         raw = read_frames(path, first, last)
         return _ReadReference(_reference(raw, sensor, label, binning),
-                              f"{path} frames {first}-{last}", (row_means(raw), first))
+                              _file_link(path, first_frame=first, last_frame=last),
+                              (row_means(raw), first))
 
     def _references_of(self, path, sensor, binning=1):
         """The dark and white references of another registered data file, with their sources."""
@@ -1677,7 +1705,7 @@ class Project:
         if reference_correction.dark_ref_data is None or reference_correction.white_ref_data is None:
             log_and_raise("{} has no dark and white reference spectra to share",
                           source.source_path, depth=2)
-        origin = f"references of {source.source_path}"
+        origin = FileLink(source.source_path, note="references")
         return ((_reference(reference_correction.dark_ref_data, sensor, "dark"),
                  reference_correction.dark_ref_source or origin),
                 (_reference(reference_correction.white_ref_data, sensor, "white"),
@@ -1820,10 +1848,14 @@ class Dataset:
         rois = [roi for roi in ws.rois.values() if roi.dataset_id == self.record.dataset_id]
         check_data_file_location(project.path, self.record, rois, abs_path)
         relative = relative_data_path(project.path, abs_path)
-        store.relocate_dataset_ref(project.path, self.record.dataset_id, abs_path, relative)
-        self.record = replace(self.record, source_path=abs_path, relative_path=relative)
+        size, modified_at = file_stamp(abs_path)
+        store.relocate_dataset_ref(project.path, self.record.dataset_id, abs_path, relative,
+                                   size_bytes=size, modified_at=modified_at)
+        self.record = replace(self.record, source_path=abs_path, relative_path=relative,
+                              source_size_bytes=size, source_modified_at=modified_at)
         ws.datasets[self.record.dataset_id] = self.record
         project._found[self.record.dataset_id] = DataFileCandidate(abs_path, STORED)
+        project._changed_files.pop(self.record.dataset_id, None)
         return self
 
     def set_label(self, label: str) -> Dataset:
@@ -1905,7 +1937,7 @@ class Dataset:
         (``table``: a name, CSV path or :class:`~enginir.io.WavelengthTable`);
         the table's name and id are recorded. Pixels and values stay. Models
         keep the band-number axis they were fitted with and predict as before;
-        a model fitted after this uses nm (band ranges in nm then).
+        a model fitted after this uses nm (give band ranges in nm then).
 
         Refused unless the dataset and all its ROIs have band numbers and the
         table has the dataset's band count. Giving the same table again
@@ -1916,23 +1948,23 @@ class Dataset:
         table = wavelength_table(table)
         if ref.wavelength_table_id == table.table_id:
             return self
-        if not is_band_numbers(ref.wavelengths):
-            log_and_raise("Dataset '{}' already has wavelengths ({:g}-{:g} nm); a wavelength "
+        if ref.wavelength_unit != "band_index":
+            log_and_raise("Dataset '{}' already has wavelengths ({:g}-{:g} {}); a wavelength "
                           "table replaces band numbers only", ref.dataset_id,
-                          float(ref.wavelengths[0]), float(ref.wavelengths[-1]))
+                          float(ref.wavelengths[0]), float(ref.wavelengths[-1]), ref.axis.symbol)
         if table.n_bands != ref.n_bands:
             log_and_raise("Wavelength table '{}' has {} bands, dataset '{}' has {}", table.name,
                           table.n_bands, ref.dataset_id, ref.n_bands)
         rois = [roi for roi in ws.rois.values() if roi.dataset_id == ref.dataset_id]
-        other = [roi.name for roi in rois if not is_band_numbers(roi.wavelengths)]
+        other = [roi.name for roi in rois if roi.wavelength_unit != "band_index"]
         if other:
             log_and_raise("ROI(s) {} of dataset '{}' do not have band numbers; nothing is "
                           "changed", other, ref.dataset_id)
         # The new records first: what they refuse is never written.
         axis = np.array(table.wavelengths, dtype=np.float32)
-        record = replace(ref, wavelengths=axis.copy(), wavelength_table=table.name,
-                         wavelength_table_id=table.table_id)
-        new_rois = [replace(roi, wavelengths=axis.copy()) for roi in rois]
+        record = replace(ref, wavelengths=axis.copy(), wavelength_unit="nm",
+                         wavelength_table=table.name, wavelength_table_id=table.table_id)
+        new_rois = [replace(roi, wavelengths=axis.copy(), wavelength_unit="nm") for roi in rois]
         store.set_dataset_wavelengths(project.path, ref.dataset_id, table.wavelengths,
                                       table=table.name, table_id=table.table_id,
                                       roi_ids=[roi.roi_id for roi in rois])
@@ -1957,11 +1989,12 @@ class Dataset:
         Parameters
         ----------
         wavelength:
-            The signal at the band nearest this wavelength (nm; the band number for a
-            file without wavelengths), after ``recipe``.
+            The signal at the band nearest this value of the dataset's axis (nm, or cm⁻¹
+            for a file in wavenumbers; the band number for a file with neither), after
+            ``recipe``.
         area:
-            Instead, the area of the signal between two wavelengths above the straight
-            line that joins them, without preprocessing.
+            Instead, the area of the signal between two values of that axis above the
+            straight line that joins them, without preprocessing.
         similar_to:
             The correlation, -1 to 1, of each pixel's spectrum with the mean spectrum of
             an ROI of the project (also of another scan with the same wavelengths), both
@@ -2022,7 +2055,7 @@ class Dataset:
             asked.append(BandArea(*area))
         if similar_to is not None:
             asked.append(Similarity(roi_mean_spectrum(
-                self.project, self.project._roi_of(similar_to), unit, axis)))
+                self.project, self.project._roi_of(similar_to), unit, record.axis)))
         if component is not None:
             chosen = [self.project._roi_of(roi) for roi in rois]
             other = [roi.name for roi in chosen if roi.dataset_id != record.dataset_id]
@@ -2471,7 +2504,8 @@ class Model:
         self._require_numbers("The jack-knife")
         shown = self.diagnostics
         axis = np.asarray(shown["wavelengths"], dtype=np.float64)
-        return jack_knife(level=level, wavelengths=axis, coef_cs=np.asarray(shown["coef_cs"]),
+        return jack_knife(level=level, wavelengths=axis,
+                          wavelength_unit=self.input_contract.wavelength_unit, coef_cs=np.asarray(shown["coef_cs"]),
                           vip=shown.get("vip"), cancel=cancel, **self._evidence_inputs())
 
     def report(self, path: str | os.PathLike[str], *, permutations: int = 0,
@@ -2883,7 +2917,8 @@ class Model:
         axis = np.asarray(blob["wavelengths"], dtype=np.float64).reshape(-1)
         if axis.size != projection.x_mean.size:
             axis = self.recipe.output_wavelengths(axis)
-        return explain(blob, projection, axis, spectrum, compared,
+        return explain(blob, projection,
+                       SpectralAxis(axis, self.input_contract.wavelength_unit), spectrum, compared,
                        self._explained_share(projection) if dmodx else None)
 
     def _explained_share(self, projection: Any) -> np.ndarray | None:
@@ -2952,8 +2987,9 @@ class Model:
                               reference_correction.output_signal_unit.lower(), unit.lower())
         else:
             axis = np.asarray(domain.wavelengths, dtype=np.float32)
-            model_axis = None if registered is not None or is_band_numbers(axis) else \
-                WavelengthTable(name=f"axis of model '{self.name}'", wavelengths=axis)
+            model_axis = WavelengthTable(name=f"axis of model '{self.name}'", wavelengths=axis) \
+                if registered is None and domain.wavelength_unit == "nm" \
+                and bool(np.all(np.diff(axis) > 0)) else None
             dataset, reference_correction, _new_dataset, _new_reference_correction = project._resolve_dataset(
                 path, **references, unit=domain.required_signal_unit,
                 corrected_unit=unit if unit is not None else partial(
@@ -3322,45 +3358,21 @@ def check_data_file_location(
         log_and_raise("{}", mismatch)
 
 
-def file_wavelengths(dataset: DatasetRecord) -> np.ndarray:
-    """The wavelength axis the data file of ``dataset`` states itself, float32.
+def file_axis(dataset: DatasetRecord) -> SpectralAxis:
+    """The spectral axis the data file of ``dataset`` states itself.
 
     Band numbers 0 … n − 1 when a wavelength table gave the dataset its
-    wavelengths (the file stores none); nm for a dataset that keeps wavenumbers
-    (:func:`keeps_wavenumbers`); otherwise the dataset's wavelengths.
-    Compare a file with this, never with ``dataset.wavelengths`` directly.
+    wavelengths (the file stores none), otherwise the dataset's axis.
+    Compare a file with this, never with ``dataset.axis`` directly.
     """
     if dataset.wavelength_table:
-        return np.arange(dataset.n_bands, dtype=np.float32)
-    if keeps_wavenumbers(dataset):
-        # From the header's own numbers: the stored float32 axis would differ in the last digit.
-        text = str(dataset.loader_metadata.get("wavelength", ""))
-        try:
-            values = np.array([float(token) for token in re.split(r"[,\s]+", text) if token])
-        except ValueError:
-            values = np.empty(0)
-        if values.size != dataset.n_bands:
-            values = np.asarray(dataset.wavelengths, dtype=np.float64)
-        return (1e7 / values).astype(np.float32)
-    return np.asarray(dataset.wavelengths, dtype=np.float32)
-
-
-def keeps_wavenumbers(dataset: DatasetRecord) -> bool:
-    """Whether ``dataset`` is an ENVI file in cm⁻¹ registered before engiNIR 1.9.7.
-
-    ``wavelength units = Wavenumber`` was then an unknown unit, and the dataset stored the
-    numbers of the file. It keeps them; the reader now gives such an axis in cm⁻¹, and a
-    newly added file is stored in nm.
-    """
-    meta = dataset.loader_metadata
-    return (meta.get("x_units") == "unknown"
-            and str(meta.get("wavelength units", "")).strip().lower() in WAVENUMBER_UNITS
-            and bool(np.all(np.asarray(dataset.wavelengths) > 0)))
+        return SpectralAxis(np.arange(dataset.n_bands, dtype=np.float32), "band_index")
+    return dataset.axis
 
 
 def _stores_band_numbers(data: Any) -> bool:
     """Whether a file's header gives band numbers instead of wavelengths."""
-    return data.meta.get("x_units") == "band_index" or is_band_numbers(data.wavelengths)
+    return project_axis(data.wavelengths, data.meta).unit == "band_index"
 
 
 def _table_for_file(table: Any, data: Any, abs_path: str) -> WavelengthTable:
@@ -3397,10 +3409,7 @@ def _header_mismatch(dataset: DatasetRecord, abs_path: str) -> str | None:
         if now != then:
             return (f"{abs_path} is not this dataset: it has {label} {now!r}, the dataset "
                     f"has {then!r}")
-    wavelengths = spectral_axis_in_nm(header.wavelengths, header.meta)[0].astype(np.float32)
-    expected = file_wavelengths(dataset)
-    if wavelengths.shape != expected.shape or not np.allclose(
-            wavelengths, expected, atol=1e-6, rtol=0.0):
+    if not project_axis(header.wavelengths, header.meta).same_as(file_axis(dataset)):
         return f"{abs_path} is not this dataset: its wavelengths differ"
     return None
 
@@ -3440,6 +3449,18 @@ def _data_file_mismatch(project_path: str | os.PathLike[str], dataset: DatasetRe
 def recipe_id_for(recipe: PreprocessingRecipe | Mapping[str, Any] | None) -> str:
     """The content-derived id of a preprocessing recipe: the same steps give the same id."""
     return _recipe_id(_as_recipe(recipe))
+
+
+def recipe_for_fit(recipe: PreprocessingRecipe | Mapping[str, Any] | None,
+                   rois: Mapping[str, TrainingROI],
+                   target_assignments: Mapping[tuple[str, str], TargetAssignment],
+                   target_id: str | None) -> PreprocessingRecipe:
+    """The recipe a fit of ``target_id`` stores: its band ranges in the unit of the
+    calibration ROIs' axis (:meth:`PreprocessingRecipe.in_unit`). The viewer uses it too."""
+    recipe = _as_recipe(recipe)
+    first = next((roi for roi_id, roi in rois.items() if roi.role == "calibration"
+                  and (target_id is None or (roi_id, target_id) in target_assignments)), None)
+    return recipe if first is None else recipe.in_unit(first.wavelength_unit)
 
 
 def resolve_input_contract(candidate: InputContract,
@@ -3555,8 +3576,8 @@ def make_reference_correction(
     already_corrected: bool,
     dark: np.ndarray | None = None,
     white: np.ndarray | None = None,
-    dark_source: str | None = None,
-    white_source: str | None = None,
+    dark_source: FileLink | str | None = None,
+    white_source: FileLink | str | None = None,
     black_level: float | None = None,
     white_level: float | None = None,
     created_at: str | None = None,
@@ -3747,7 +3768,7 @@ def _training_domain(calibration_set, rois, datasets, reference_corrections, uni
             required_signal_unit=wanted)
         if first is None:
             first = (roi, domain)
-        elif not _same_input_contract(first[1], domain):
+        elif not _same_signal(first[1], domain):
             return None, (f"ROI '{roi.name}' was recorded with a different signal (format, "
                           f"unit, reference correction or wavelengths) than ROI "
                           f"'{first[0].name}'; one model needs one input contract")
@@ -3834,21 +3855,20 @@ def resolve_prediction_reference_correction(
 
 def _roi_references(reference_correction: ReferenceCorrection, bounds: tuple[int, int, int, int]
                     ) -> tuple[np.ndarray, np.ndarray] | None:
-    """The dark and white spectra of each pixel of an ROI (frames ``f0..f1``, rows
-    ``r0..r1``), or ``None`` for a correction without reference spectra."""
+    """The dark and white spectra of each sensor row of an ROI (rows ``r0..r1``),
+    ``(rows, n_bands)``, or ``None`` for a correction without reference spectra."""
     dark, white = reference_correction.dark_ref_data, reference_correction.white_ref_data
     if dark is None or white is None:
         return None
-    f0, f1, r0, r1 = bounds
+    _f0, _f1, r0, r1 = bounds
 
-    def pixels_of(reference: np.ndarray) -> np.ndarray:
+    def rows_of(reference: np.ndarray) -> np.ndarray:
         reference = np.asarray(reference, dtype=np.float32)
-        n_frames, n_rows = f1 - f0 + 1, r1 - r0 + 1
-        if reference.ndim == 1:  # one spectrum for every sensor pixel: a view, not copies
-            return np.broadcast_to(reference, (n_frames * n_rows, reference.size))
-        return np.tile(reference[r0:r1 + 1], (n_frames, 1))
+        if reference.ndim == 1:  # one spectrum for every row
+            return np.broadcast_to(reference, (r1 - r0 + 1, reference.size))
+        return reference[r0:r1 + 1]
 
-    return pixels_of(dark), pixels_of(white)
+    return rows_of(dark), rows_of(white)
 
 
 def make_roi(
@@ -3869,7 +3889,7 @@ def make_roi(
     ``frames`` and ``rows`` are inclusive ``(first, last)`` ranges; ``pixels``
     holds exactly the frames ``frames``. Returns the ROI, its spectra
     ``(n_pixels, n_bands)`` in the file's dtype and, for reference corrections with
-    reference spectra, the matching dark and white reference pixels.
+    reference spectra, the dark and white spectra of its sensor rows ``(rows, n_bands)``.
     ``preview_recipe`` records the preprocessing shown while the ROI was
     drawn; ``grid_cell`` records the grid position and layout of an ROI made
     by :func:`roi_grid`.
@@ -3887,7 +3907,8 @@ def make_roi(
     roi = TrainingROI(
         roi_id=new_id(), role=check_roi_role(role), dataset_id=dataset.dataset_id,
         reference_correction_id=reference_correction.reference_correction_id, name=name,
-        wavelengths=dataset.wavelengths, n_pixels=int(spectra.shape[0]),
+        wavelengths=dataset.wavelengths, wavelength_unit=dataset.wavelength_unit,
+        n_pixels=int(spectra.shape[0]),
         spatial_bounds=(f0, f1, r0, r1), source_file=dataset.source_path, created_at=created_at,
         provenance={"dataset_id": dataset.dataset_id,
                     "reference_correction_id": reference_correction.reference_correction_id,
@@ -3928,22 +3949,24 @@ def is_data_file_of(project_path: str | os.PathLike[str] | None, dataset: Datase
         project_path, dataset.source_path, dataset.relative_path))
 
 
-def _source(reference) -> str | None:
+def _source(reference) -> FileLink | None:
     return None if reference is None or isinstance(reference, np.ndarray) \
-        else os.path.abspath(os.fspath(reference))
+        else _file_link(os.path.abspath(os.fspath(reference)))
 
 
-#: Provenance of a reference taken from frames of a data file (``_one_reference``).
-_FRAMES_SOURCE = re.compile(r"^(?P<path>.+) frames (?P<first>\d+)-(?P<last>\d+)$")
+def _file_link(path: str, first_frame: int | None = None,
+               last_frame: int | None = None) -> FileLink:
+    """The link to a file read just now, with its size and time."""
+    size, modified_at = file_stamp(path)
+    return FileLink(path, first_frame=first_frame, last_frame=last_frame, size_bytes=size,
+                    modified_at=modified_at)
 
 
 def roi_mean_spectrum(project: Project, roi: TrainingROI, unit: str,
-                      wavelengths: np.ndarray) -> np.ndarray:
+                      axis: SpectralAxis) -> np.ndarray:
     """The mean spectrum of an ROI in ``unit``, corrected with its own references, to be
-    compared with spectra on ``wavelengths``; refused when it cannot give them."""
-    axis = np.asarray(roi.wavelengths, dtype=np.float64)
-    if axis.shape != np.shape(wavelengths) or not np.allclose(axis, wavelengths, atol=1e-6,
-                                                              rtol=0.0):
+    compared with spectra on ``axis``; refused when it cannot give them."""
+    if not roi.axis.same_as(axis):
         log_and_raise("ROI '{}' has other wavelengths than the image", roi.name)
     ws = project.workspace
     summaries, skipped = roi_spectrum_summaries(
@@ -3954,21 +3977,11 @@ def roi_mean_spectrum(project: Project, roi: TrainingROI, unit: str,
     return summaries[roi.roi_id].mean
 
 
-def reference_source(source: str | None) -> tuple[str | None, tuple[int, int] | None]:
-    """The file and the frame range of a stored reference source ("<file> frames <first>-<last>";
-    the range is ``None`` for a whole file)."""
-    match = _FRAMES_SOURCE.match(source or "")
-    if match is None:
-        return source, None
-    return match["path"], (int(match["first"]), int(match["last"]))
-
-
 def own_reference_frames(reference_correction: ReferenceCorrection | None,
                          path: str | os.PathLike[str] | None) -> tuple[tuple[int, int], ...]:
     """The frames of the data file ``path`` its dark and white references were taken from.
 
-    ``(first, last)`` per reference, both included, read from the references'
-    provenance ("<file> frames <first>-<last>"); empty when the references come
+    ``(first, last)`` per reference, both included; empty when the references come
     from other files or there are none. These frames show the references
     themselves, not the sample (e.g. not counted as above white).
     """
@@ -3977,9 +3990,9 @@ def own_reference_frames(reference_correction: ReferenceCorrection | None,
     own = os.path.normcase(os.path.abspath(os.fspath(path)))
     frames = []
     for source in (reference_correction.dark_ref_source, reference_correction.white_ref_source):
-        file, frame_range = reference_source(source)
-        if file and frame_range and os.path.normcase(os.path.abspath(file)) == own:
-            frames.append(frame_range)
+        if source is not None and source.frames is not None \
+                and os.path.normcase(os.path.abspath(source.path)) == own:
+            frames.append(source.frames)
     return tuple(frames)
 
 
@@ -4003,7 +4016,7 @@ class _ReadReference(NamedTuple):
     :func:`row_means` of the averaged frames with the number of the first one."""
 
     data: np.ndarray | None = None
-    source: str | None = None
+    source: FileLink | None = None
     rows: tuple[np.ndarray, int] | None = None
 
 
@@ -4097,7 +4110,9 @@ def _as_recipe(recipe: PreprocessingRecipe | Mapping[str, Any] | None) -> Prepro
 
 def _recipe_id(recipe: PreprocessingRecipe) -> str:
     """An id derived from the recipe's content, so identical recipes are stored once."""
-    text = json.dumps(recipe.to_dict(), sort_keys=True)
+    content = {key: value for key, value in recipe.to_dict().items()
+               if key != "bands_unit" or value}  # without ranges the ids of engiNIR 1.x
+    text = json.dumps(content, sort_keys=True)
     return "recipe_" + hashlib.sha256(text.encode()).hexdigest()[:12]
 
 
@@ -4129,13 +4144,17 @@ def _same_calibration_set(a: CalibrationSet, b: CalibrationSet) -> bool:
 
 
 def _same_input_contract(a: InputContract, b: InputContract) -> bool:
-    from .io._hdf5_groups import values_equal
+    """The same requirements, the axis in the same unit."""
+    return a.wavelength_unit == b.wavelength_unit and _same_signal(a, b)
 
+
+def _same_signal(a: InputContract, b: InputContract) -> bool:
+    """The same requirements; the same bands may be given in nm by one, in cm⁻¹ by the other."""
     def content(domain: InputContract) -> dict[str, Any]:
-        return {k: v for k, v in domain.to_dict().items()
-                if k not in ("input_contract_id", "created_at")}
+        return {k: v for k, v in domain.to_dict().items() if k not in (
+            "input_contract_id", "created_at", "wavelengths", "wavelength_unit")}
 
-    return values_equal(content(a), content(b))
+    return content(a) == content(b) and a.axis.same_as(b.axis)
 
 
 #: What :attr:`Model.target` gives for a PCA.

@@ -1,8 +1,10 @@
 """Conversion between nested Python mappings and HDF5 groups.
 
-Project objects are stored as one HDF5 group each: scalars and short numeric
-vectors as attributes, arrays and string lists as datasets, nested mappings as
-subgroups. ``None`` values of mapping keys are omitted; ``None`` inside a list
+Project objects are stored as one HDF5 group each: scalars and the vectors of fixed
+length (:data:`FIXED_VECTORS`) as attributes, every other array and string list as a
+dataset, nested mappings as subgroups. How a field is stored never depends on its
+length. Numeric datasets carry a Fletcher-32 checksum: HDF5 refuses to read a damaged
+one. ``None`` values of mapping keys are omitted; ``None`` inside a list
 of strings is written as :data:`NONE_SENTINEL`. Lists that mix numbers with
 ``None`` are rejected. Empty lists are read back as empty arrays.
 """
@@ -22,7 +24,9 @@ import numpy as np
 from enginir._checks import log_and_raise
 
 NONE_SENTINEL = "__enginir_none__"
-MAX_ATTRIBUTE_VECTOR = 16
+#: The numeric vectors stored as attributes: their length is given by what they are.
+FIXED_VECTORS = frozenset({"cube_shape", "source_shape", "spatial_bounds", "spatial_shape",
+                           "spatial_map_shape"})
 
 
 def decode(value: Any) -> Any:
@@ -71,6 +75,12 @@ def register_hdf5_filters() -> None:
 register_hdf5_filters()
 
 
+def array_options(compression: str | None) -> dict[str, Any]:
+    """Keyword arguments of ``create_dataset`` for an array of a project: ``compression``
+    (:func:`compression_options`) and a Fletcher-32 checksum per chunk."""
+    return {**compression_options(compression), "fletcher32": True}
+
+
 def compression_options(compression: str | None) -> dict[str, Any]:
     """Keyword arguments of ``create_dataset`` for ``compression``.
 
@@ -102,10 +112,10 @@ def write_mapping(group: h5py.Group, payload: dict[str, Any], compression: str) 
                 group.attrs[key] = NONE_SENTINEL if item is None else item
             elif array.dtype.kind in "UO":
                 write_strings(group, key, _string_items(array, key))
-            elif array.ndim == 1 and array.size <= MAX_ATTRIBUTE_VECTOR:
+            elif key in FIXED_VECTORS:
                 group.attrs[key] = array
             else:
-                group.create_dataset(key, data=array, **compression_options(compression))
+                group.create_dataset(key, data=array, **array_options(compression))
 
 
 def _string_items(array: np.ndarray, key: str) -> list[str]:
@@ -208,31 +218,6 @@ def replacement_group(parent: h5py.Group, name: str) -> Iterator[h5py.Group]:
     file.move(f"/{temporary_name}", f"{(parent.name or '').rstrip('/')}/{name}")
 
 
-def vector_member(group: h5py.Group, key: str) -> h5py.Dataset | np.ndarray | None:
-    """The vector ``key`` of ``group`` however :func:`write_mapping` stored it.
-
-    Up to :data:`MAX_ATTRIBUTE_VECTOR` values it is an attribute (returned as an
-    array), above a dataset (returned unread: its ``shape`` costs no data read).
-    ``None`` if neither is there.
-    """
-    member = group.get(key)
-    if isinstance(member, h5py.Dataset):
-        return member
-    if key in group.attrs:
-        return np.asarray(group.attrs[key])
-    return None
-
-
-def replace_vector(group: h5py.Group, key: str, values: np.ndarray) -> None:
-    """Overwrite the stored vector ``key`` in place, in its stored dtype, either way stored."""
-    member = group.get(key)
-    if isinstance(member, h5py.Dataset):
-        member[...] = np.asarray(values).astype(member.dtype, copy=False)
-    else:
-        stored = np.asarray(group.attrs[key])
-        group.attrs[key] = np.asarray(values).astype(stored.dtype, copy=False)
-
-
 def child_group(parent: h5py.Group, name: str, *, create: bool = False) -> h5py.Group:
     """Return ``parent[name]`` as a group, creating it if ``create`` is set."""
     item = parent.get(name)
@@ -245,16 +230,15 @@ def child_group(parent: h5py.Group, name: str, *, create: bool = False) -> h5py.
 
 
 __all__ = [
-    "MAX_ATTRIBUTE_VECTOR",
+    "FIXED_VECTORS",
     "NONE_SENTINEL",
+    "array_options",
     "child_group",
     "decode",
     "is_scalar_like",
     "read_mapping",
-    "replace_vector",
     "replacement_group",
     "values_equal",
-    "vector_member",
     "write_mapping",
     "write_strings",
 ]

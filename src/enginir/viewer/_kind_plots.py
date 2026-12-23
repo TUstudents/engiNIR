@@ -9,10 +9,11 @@ from typing import Any
 import numpy as np
 from matplotlib.figure import Figure
 
+from .._axis import SpectralAxis
 from ._plot_help import KIND_PLOT_HELP
 from ._plot_panel import ComponentPoints, PlotColumn, PlotTable, RoiPoints, draw_placeholder
 from ._theme import GUIDE_COLOR, series_colors
-from ._ui_helpers import is_band_index_axis, legend_above, style_axes
+from ._ui_helpers import axis_head, legend_above, style_axes
 
 #: Titles of the plots that show something else for these models.
 TITLES: dict[str, dict[str, str]] = {
@@ -259,8 +260,9 @@ def _render_class_q2(fig: Figure, payload: Mapping[str, Any], colors: Mapping[st
 
 def _render_class_coefficients(fig: Figure, payload: Mapping[str, Any],
                                colors: Mapping[str, str]) -> None:
-    axis = np.asarray(payload["spectral_axis"], dtype=float)
-    ax = _axes(fig, colors, "Band" if is_band_index_axis(axis) else "Wavelength", "CoeffCS")
+    shown = SpectralAxis(payload["spectral_axis"], payload["axis_unit"])
+    axis = np.asarray(shown.values, dtype=float)
+    ax = _axes(fig, colors, shown.label, "CoeffCS")
     values = np.asarray(payload["coef_cs_classes"], dtype=float)
     palette = series_colors()
     for index, name in enumerate(payload["class_report"].names):
@@ -272,7 +274,9 @@ def _render_class_coefficients(fig: Figure, payload: Mapping[str, Any],
 
 def _table_class_coefficients(payload: Mapping[str, Any]) -> PlotTable:
     values = np.asarray(payload["coef_cs_classes"], dtype=float)
-    return PlotTable(columns=(PlotColumn("wavelength", np.asarray(payload["spectral_axis"])), *(
+    axis = SpectralAxis(np.asarray(payload["spectral_axis"]), payload["axis_unit"])
+    name, unit = axis_head(axis)
+    return PlotTable(columns=(PlotColumn(name, axis.values, unit), *(
         PlotColumn(name, values[:, index])
         for index, name in enumerate(payload["class_report"].names))))
 

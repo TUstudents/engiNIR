@@ -22,6 +22,7 @@ from typing import Any
 
 import numpy as np
 
+from enginir._axis import AXIS_UNITS, SpectralAxis, is_band_numbers
 from enginir._checks import check_choice, check_integer, check_real, log_and_raise
 from enginir._levels import BINNING_FACTORS
 from enginir._logging import get_logger
@@ -160,6 +161,12 @@ def _wavelengths(value: Any, name: str, *, size: int | None = None) -> np.ndarra
     return axis
 
 
+def _axis_unit(value: Any, wavelengths: np.ndarray) -> str:
+    """The unit of a stored axis; the numbers 0, 1, ... are always band numbers."""
+    unit = check_choice(_text(value, "wavelength_unit"), "wavelength_unit", AXIS_UNITS)
+    return "band_index" if is_band_numbers(wavelengths) else unit
+
+
 def _float_array(value: Any, name: str) -> np.ndarray:
     array = np.asarray(value)
     if array.dtype.kind not in "iuf" or array.size == 0 or not np.all(np.isfinite(array)):
@@ -205,6 +212,68 @@ class SerializableModel:
 # ---------------------------------------------------------------------------
 
 
+@dataclass(frozen=True, slots=True)
+class FileLink:
+    """The file a reference was read from, and which part of it.
+
+    Attributes
+    ----------
+    path, relative_path : str
+        Its path, and its path from the project file's folder (``""``: not known).
+    first_frame, last_frame : int or None
+        The frames that were averaged, both included; ``None`` for the whole file.
+    note : str
+        What of the file, when it is neither, e.g. ``"references"`` of a data file whose
+        own references were given as arrays.
+    size_bytes, modified_at : int, str or None
+        Size and modification time (UTC, ISO 8601) when it was read; ``None`` when not known.
+    """
+
+    path: str
+    relative_path: str = ""
+    first_frame: int | None = None
+    last_frame: int | None = None
+    note: str = ""
+    size_bytes: int | None = None
+    modified_at: str | None = None
+
+    def __post_init__(self) -> None:
+        _text(self.path, "path")
+        if (self.first_frame is None) != (self.last_frame is None):
+            log_and_raise("The frames of {} need a first and a last one", self.path)
+        if self.first_frame is not None and self.last_frame is not None and not (
+                0 <= check_integer(self.first_frame, "first_frame")
+                <= check_integer(self.last_frame, "last_frame")):
+            log_and_raise("{} has no frames {}-{}", self.path, self.first_frame, self.last_frame)
+        if self.modified_at is not None:
+            _timestamp(self.modified_at, "modified_at")
+
+    @property
+    def frames(self) -> tuple[int, int] | None:
+        """``(first, last)``, or ``None`` for the whole file."""
+        return (None if self.first_frame is None or self.last_frame is None
+                else (int(self.first_frame), int(self.last_frame)))
+
+    def __str__(self) -> str:
+        part = f"{self.note} of {self.path}" if self.note else self.path
+        return part if self.frames is None else f"{part} frames {self.first_frame}-{self.last_frame}"
+
+    def to_dict(self) -> dict[str, Any]:
+        """The fields that are known."""
+        return {field.name: value for field in fields(self)
+                if (value := getattr(self, field.name)) not in (None, "")}
+
+
+def _file_link(value: Any, name: str) -> FileLink | None:
+    """A stored or given source: a :class:`FileLink`, its fields, or a path."""
+    if value is None or isinstance(value, FileLink):
+        return value
+    if isinstance(value, str):
+        return FileLink(value.strip()) if value.strip() else None
+    names = {field.name for field in fields(FileLink)}
+    return FileLink(**{key: item for key, item in _mapping(value, name).items() if key in names})
+
+
 @dataclass(slots=True, eq=False)
 class DatasetRecord(SerializableModel):
     """Reference to a hyperspectral data file used in the project.
@@ -227,7 +296,7 @@ class DatasetRecord(SerializableModel):
     n_bands : int
         Number of spectral bands, equal to ``cube_shape[2]``.
     wavelengths : numpy.ndarray of float32, shape (n_bands,)
-        Strictly monotonic wavelength axis in nm.
+        Strictly monotonic spectral axis, in ``wavelength_unit``.
     loader_metadata : dict
         Metadata reported by the loader.
     import_timestamp : str
@@ -262,6 +331,14 @@ class DatasetRecord(SerializableModel):
     sensor_name : str
         The camera the file is from, as the file or the user says; ``""`` when not known. A
         mutable label, stored only when set (engiNIR 2.0).
+    wavelength_unit : str
+        The unit of ``wavelengths`` (:data:`enginir.io.AXIS_UNITS`): ``"nm"``, ``"cm-1"``,
+        ``"raman_shift"``, ``"band_index"`` or ``"unknown"``.
+    wavelength_unit_in_file : str
+        What the file itself calls it, e.g. ``"um"`` or ``"eV"``; ``""`` when it does not say.
+    source_size_bytes, source_modified_at : int, str or None
+        Size and modification time (UTC, ISO 8601) of the data file when it was added or
+        located; ``None`` when not known. Opening a file that differs gives a warning.
     """
 
     dataset_id: str
@@ -271,6 +348,7 @@ class DatasetRecord(SerializableModel):
     cube_shape: tuple[int, int, int]
     n_bands: int
     wavelengths: np.ndarray
+    wavelength_unit: str
     loader_metadata: dict[str, Any]
     import_timestamp: str
     relative_path: str = ""
@@ -283,8 +361,16 @@ class DatasetRecord(SerializableModel):
     frame_size_mm: float = 0.0
     row_size_mm: float = 0.0
     sensor_name: str = ""
+    wavelength_unit_in_file: str = ""
+    source_size_bytes: int | None = None
+    source_modified_at: str | None = None
 
     def __post_init__(self) -> None:
+        if self.source_size_bytes is not None:
+            self.source_size_bytes = check_integer(self.source_size_bytes, "source_size_bytes",
+                                                   minimum=0)
+        if self.source_modified_at is not None:
+            self.source_modified_at = _timestamp(self.source_modified_at, "source_modified_at")
         self.dataset_id = _text(self.dataset_id, "dataset_id")
         self.binning = _binning(self.binning)
         # Display data: None (not stored) is "not flipped".
@@ -315,8 +401,16 @@ class DatasetRecord(SerializableModel):
             log_and_raise("cube_shape {} does not have n_bands={} bands", self.cube_shape,
                           self.n_bands)
         self.wavelengths = _wavelengths(self.wavelengths, "wavelengths", size=self.n_bands)
+        self.wavelength_unit = _axis_unit(self.wavelength_unit, self.wavelengths)
+        self.wavelength_unit_in_file = _text(self.wavelength_unit_in_file or "",
+                                             "wavelength_unit_in_file", required=False)
         self.loader_metadata = _mapping(self.loader_metadata, "loader_metadata")
         self.import_timestamp = _timestamp(self.import_timestamp, "import_timestamp")
+
+    @property
+    def axis(self) -> SpectralAxis:
+        """``wavelengths`` with their unit."""
+        return SpectralAxis(self.wavelengths, self.wavelength_unit)
 
     def to_dict(self) -> dict[str, Any]:
         """The fields; ``binning`` only when there is one, so unbinned datasets keep the
@@ -358,9 +452,9 @@ class ReferenceCorrection(SerializableModel):
         Dataset the reference correction belongs to (empty for an unbound template).
     mode : str
         One of the modes above.
-    dark_ref_source, white_ref_source : str or None
+    dark_ref_source, white_ref_source : FileLink or None
         Provenance: files the reference arrays were read from (both or
-        neither; only together with the arrays).
+        neither; only together with the arrays). A path is accepted too.
     dark_ref_data, white_ref_data : numpy.ndarray of float32 or None
         Dark and white reference spectra, ``(n_bands,)`` or one per sensor
         pixel ``(height, n_bands)``; same shape, both or neither.
@@ -375,8 +469,8 @@ class ReferenceCorrection(SerializableModel):
     reference_correction_id: str
     dataset_id: str
     mode: str
-    dark_ref_source: str | None
-    white_ref_source: str | None
+    dark_ref_source: FileLink | None
+    white_ref_source: FileLink | None
     dark_ref_data: np.ndarray | None
     white_ref_data: np.ndarray | None
     black_level: float | None
@@ -392,8 +486,8 @@ class ReferenceCorrection(SerializableModel):
         self.mode = _choice(self.mode, "mode", CORRECTION_MODES)
         self.output_signal_unit = _signal_unit(self.output_signal_unit, "output_signal_unit")
         self.created_at = _timestamp(self.created_at, "created_at")
-        self.dark_ref_source = _optional_text(self.dark_ref_source, "dark_ref_source")
-        self.white_ref_source = _optional_text(self.white_ref_source, "white_ref_source")
+        self.dark_ref_source = _file_link(self.dark_ref_source, "dark_ref_source")
+        self.white_ref_source = _file_link(self.white_ref_source, "white_ref_source")
         for name in ("dark_ref_data", "white_ref_data"):
             value = getattr(self, name)
             setattr(self, name, None if value is None else _float_array(value, name))
@@ -402,17 +496,26 @@ class ReferenceCorrection(SerializableModel):
             setattr(self, name, None if value is None else check_real(value, name))
         self._check_mode()
 
+    def to_dict(self) -> dict[str, Any]:
+        """The fields; the sources as mappings of what is known of them."""
+        payload = SerializableModel.to_dict(self)
+        for key in ("dark_ref_source", "white_ref_source"):
+            if isinstance(payload[key], FileLink):
+                payload[key] = payload[key].to_dict()
+        return payload
+
     def same_content_as(self, other: ReferenceCorrection) -> bool:
         """Whether ``other`` is the same executable reference correction of the same dataset.
 
-        Compares the dataset, mode, output unit, reference provenance, scalar
-        levels and reference arrays; ids and creation times are ignored. An
+        Compares the dataset, mode, output unit, the files and frames of the references,
+        scalar levels and reference arrays; ids and creation times are ignored. An
         explicit reference correction that matches an existing one must reuse it
         instead of creating a duplicate (dataset-reference-correction contract).
         """
-        scalars = ("dataset_id", "mode", "output_signal_unit", "dark_ref_source",
-                   "white_ref_source", "black_level", "white_level")
-        if any(getattr(self, name) != getattr(other, name) for name in scalars):
+        scalars = ("dataset_id", "mode", "output_signal_unit", "black_level", "white_level")
+        if any(getattr(self, name) != getattr(other, name) for name in scalars) or any(
+                str(getattr(self, name)) != str(getattr(other, name))
+                for name in ("dark_ref_source", "white_ref_source")):
             return False
         return all(
             (mine is None and theirs is None)
@@ -504,7 +607,9 @@ class TrainingROI(SerializableModel):
     name : str
         Display name (may be changed).
     wavelengths : numpy.ndarray of float32
-        Wavelength axis of the stored spectra.
+        Spectral axis of the stored spectra, in ``wavelength_unit``.
+    wavelength_unit : str
+        The unit of ``wavelengths``, as in :class:`DatasetRecord`.
     n_pixels : int
         Number of stored pixel spectra.
     spatial_bounds : tuple of int
@@ -536,6 +641,7 @@ class TrainingROI(SerializableModel):
     reference_correction_id: str
     name: str
     wavelengths: np.ndarray
+    wavelength_unit: str
     n_pixels: int
     spatial_bounds: tuple[int, int, int, int]
     source_file: str
@@ -559,6 +665,7 @@ class TrainingROI(SerializableModel):
         self.name = _text(self.name, "name")
         self.n_pixels = check_integer(self.n_pixels, "n_pixels", minimum=1)
         self.wavelengths = _wavelengths(self.wavelengths, "wavelengths")
+        self.wavelength_unit = _axis_unit(self.wavelength_unit, self.wavelengths)
         x0, x1, y0, y1 = _int_tuple(self.spatial_bounds, "spatial_bounds", 4, minimum=0)
         if x0 > x1 or y0 > y1:
             log_and_raise("ROI '{}': spatial_bounds must be (x0, x1, y0, y1) with x0 <= x1 "
@@ -588,6 +695,11 @@ class TrainingROI(SerializableModel):
         provenance["signal_unit"] = _signal_unit(provenance["signal_unit"],
                                                  "provenance signal_unit")
         return provenance
+
+    @property
+    def axis(self) -> SpectralAxis:
+        """``wavelengths`` with their unit."""
+        return SpectralAxis(self.wavelengths, self.wavelength_unit)
 
     @property
     def spectra_storage_key(self) -> str:
@@ -728,7 +840,7 @@ class InputContract(SerializableModel):
     n_bands : int
         Number of bands.
     wavelengths : numpy.ndarray of float32, shape (n_bands,)
-        Wavelength axis in nm.
+        Spectral axis, in ``wavelength_unit``.
     wavelength_tolerance_nm : float
         Allowed wavelength difference, ``>= 0``.
     band_mapping_policy : str
@@ -741,6 +853,8 @@ class InputContract(SerializableModel):
         The binning of the calibration datasets (:attr:`DatasetRecord.binning`);
         a scan is binned the same way to be predicted. Stored only when above 1
         (engiNIR 1.7.5).
+    wavelength_unit : str
+        The unit of ``wavelengths``, as in :class:`DatasetRecord`.
     """
 
     input_contract_id: str
@@ -753,6 +867,7 @@ class InputContract(SerializableModel):
     corrected_input_allowed: bool
     n_bands: int
     wavelengths: np.ndarray
+    wavelength_unit: str
     wavelength_tolerance_nm: float
     band_mapping_policy: str
     output_dtype: str
@@ -784,6 +899,7 @@ class InputContract(SerializableModel):
                           self.required_correction_mode)
         self.n_bands = check_integer(self.n_bands, "n_bands", minimum=1)
         self.wavelengths = _wavelengths(self.wavelengths, "wavelengths", size=self.n_bands)
+        self.wavelength_unit = _axis_unit(self.wavelength_unit, self.wavelengths)
         self.wavelength_tolerance_nm = check_real(self.wavelength_tolerance_nm,
                                                   "wavelength_tolerance_nm")
         if self.wavelength_tolerance_nm < 0:
@@ -794,6 +910,11 @@ class InputContract(SerializableModel):
         self.output_dtype = _choice(self.output_dtype, "output_dtype", ("float32",))
         self.created_at = _timestamp(self.created_at, "created_at")
         self.binning = _binning(self.binning)
+
+    @property
+    def axis(self) -> SpectralAxis:
+        """``wavelengths`` with their unit."""
+        return SpectralAxis(self.wavelengths, self.wavelength_unit)
 
     def to_dict(self) -> dict[str, Any]:
         """The fields; ``binning`` only when above 1, so existing contracts keep their content."""
@@ -841,6 +962,7 @@ class InputContract(SerializableModel):
             corrected_input_allowed=reference_correction.mode == "already_corrected",
             n_bands=dataset.n_bands,
             wavelengths=dataset.wavelengths,
+            wavelength_unit=dataset.wavelength_unit,
             wavelength_tolerance_nm=0.0,
             band_mapping_policy="exact",
             output_dtype="float32",
@@ -1083,6 +1205,7 @@ __all__ = [
     "MODEL_TYPES",
     "MODEL_TYPE_NAMES",
     "CALIBRATION_SET_SEMANTICS",
+    "FileLink",
     "SIGNAL_UNITS",
     "ReferenceCorrection",
     "DatasetRecord",

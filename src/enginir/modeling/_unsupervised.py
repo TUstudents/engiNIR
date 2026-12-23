@@ -43,7 +43,7 @@ def plan_pca_set(*, rois: Mapping[str, TrainingROI], preprocessing_recipe_id: st
     if not selected:
         log_and_raise("A PCA needs calibration ROIs")
     for roi in selected[1:]:
-        if not _service.same_axis(roi.wavelengths, selected[0].wavelengths):
+        if not roi.axis.same_as(selected[0].axis):
             log_and_raise("ROI '{}' has a different wavelength axis than ROI '{}'", roi.name,
                           selected[0].name)
     return CalibrationSet(
@@ -137,7 +137,8 @@ def fit_pca_run(
         predictor, X, data.y, kept, roi_index, y_divisor=1.0, with_scores=True, regression=False)
     space = projection_data(estimator)
     coef = space["loadings"] / space["x_std"][:, None]
-    axis = recipe.output_wavelengths(data.wavelengths).astype(np.float32)
+    axis, data_unit = recipe.output_wavelengths(data.wavelengths).astype(np.float32), \
+        domain.wavelength_unit
     spec = replace(spec.with_checksum(checksum), components_max=a_max,
                    components_selected=n_components, components_rule_choice=n_components)
     run = ModelRecord(
@@ -152,12 +153,14 @@ def fit_pca_run(
         artifact_refs={
             "prediction_model": {
                 "model_type": "PCA", "wavelengths": axis,
+                "wavelength_unit": data_unit,
                 "target_names": [f"PC{a + 1}" for a in range(n_components)],
                 "coef_": coef.astype(np.float32),
                 "intercept_": (-(space["x_mean"] @ coef)).astype(np.float32),
                 **_service._preprocessing_state_entry(predictor, recipe), **projection},
             "diagnostics": {"loadings_": np.asarray(estimator.loadings_, dtype=np.float32),
                             "scores_": np.asarray(scores, dtype=np.float32), "wavelengths": axis,
+                            "wavelength_unit": data_unit,
                             **training},
             "component_curve": {"n_components": np.arange(1, a_max + 1, dtype=np.int64),
                                 "r2x_cum": np.cumsum(r2x), "suggested_delta_r2x": suggested},

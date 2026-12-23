@@ -53,8 +53,8 @@ class BandSource:
     """
 
     load: Callable[[], tuple[np.ndarray, np.ndarray]]
+    axis_label: str
     guide: tuple[np.ndarray, np.ndarray, str] | None = None
-    axis_label: str = "Wavelength (nm)"
 
 
 class BandRangeDialog(QDialog):

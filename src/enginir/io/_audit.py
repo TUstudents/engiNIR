@@ -2,9 +2,10 @@
 
 Writers call :func:`note` for every change; the outermost write of the project file appends
 the notes as entries when it succeeded, so an entry and its change are stored together or
-not at all. An entry is one line of JSON that ends with the hash of the entry and its
-predecessor: changing or deleting an entry breaks the chain (:func:`verify`). Whoever can
-write the file can also write a new chain; protecting the file is the storage's job.
+not at all. An entry is one line of JSON; beside it stands the hash of the line and of the
+hash before it, so changing or deleting an entry breaks the chain. The hash is taken from
+the line as stored: a later engiNIR can add fields that this one does not know. Whoever
+can write the file can also write a new chain; protecting the file is the storage's job.
 """
 # pyright: reportIndexIssue=false, reportAttributeAccessIssue=false, reportArgumentType=false
 # h5py's stubs do not describe Group/Dataset item access.
@@ -15,10 +16,12 @@ import contextvars
 import getpass
 import hashlib
 import json
+import platform
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import asdict, dataclass, fields
+from dataclasses import dataclass, fields
+from itertools import zip_longest
 from typing import Any
 
 import h5py
@@ -30,8 +33,9 @@ from .._logging import get_logger
 logger = get_logger(__name__)
 
 GROUP = "audit_trail"
-_ENTRIES, _LAST_HASH = "entries", "last_hash"
+_ENTRIES, _HASHES, _LAST_HASH = "entries", "hashes", "last_hash"
 _FIRST = "0" * 64
+_HASH_TYPE = np.dtype("S64")
 
 _reason: contextvars.ContextVar[str] = contextvars.ContextVar("enginir_audit_reason", default="")
 _pending = threading.local()
@@ -45,8 +49,8 @@ class AuditEntry:
     ----------
     number:
         Position in the trail, from 1.
-    at, user, enginir:
-        When (UTC, ISO 8601), the account name of the computer, and the engiNIR version.
+    at, user, computer, enginir:
+        When (UTC, ISO 8601), the account name, the computer's name and the engiNIR version.
     action:
         ``"added"``, ``"changed"``, ``"removed"``, ``"retired"``, ``"created"`` or
         ``"converted"``.
@@ -57,12 +61,13 @@ class AuditEntry:
     reason:
         Why, where one was asked for or given.
     hash:
-        SHA-256 of this entry and the hash of the one before.
+        SHA-256 of the hash before and this entry's line as stored.
     """
 
     number: int
     at: str
     user: str
+    computer: str
     enginir: str
     action: str
     kind: str
@@ -72,7 +77,7 @@ class AuditEntry:
     old: Any
     new: Any
     reason: str
-    hash: str = ""
+    hash: str
 
 
 def current_reason() -> str:
@@ -143,10 +148,8 @@ def account_name() -> str:
         return "unknown"
 
 
-def _hash(entry: dict[str, Any], previous: str) -> str:
-    content = {key: value for key, value in entry.items() if key != "hash"}
-    text = json.dumps(content, sort_keys=True, ensure_ascii=False, allow_nan=True)
-    return hashlib.sha256((previous + text).encode()).hexdigest()
+def _hash(line: str, previous: str) -> str:
+    return hashlib.sha256((previous + line).encode()).hexdigest()
 
 
 def append(f: h5py.File, notes: list[dict[str, Any]], *, at: str, enginir: str) -> None:
@@ -154,51 +157,57 @@ def append(f: h5py.File, notes: list[dict[str, Any]], *, at: str, enginir: str) 
     if not notes:
         return
     group = f.require_group(GROUP)
-    entries = group.get(_ENTRIES)
-    if entries is None:
-        entries = group.create_dataset(_ENTRIES, shape=(0,), maxshape=(None,), chunks=(256,),
-                                       dtype=h5py.string_dtype())
-    first, previous = int(entries.shape[0]), str(group.attrs.get(_LAST_HASH, _FIRST))
-    user, lines = account_name(), []
+    if _ENTRIES not in group:
+        for name, dtype in ((_ENTRIES, h5py.string_dtype()), (_HASHES, _HASH_TYPE)):
+            group.create_dataset(name, shape=(0,), maxshape=(None,), chunks=(256,), dtype=dtype,
+                                 fletcher32=name == _HASHES)
+    first, previous = int(group[_ENTRIES].shape[0]), str(group.attrs.get(_LAST_HASH, _FIRST))
+    user, computer = account_name(), platform.node() or "unknown"
+    lines, hashes = [], []
     for number, content in enumerate(notes, first + 1):
-        entry = {"number": number, "at": at, "user": user, "enginir": enginir, **content}
-        entry["hash"] = previous = _hash(entry, previous)
-        lines.append(json.dumps(entry, ensure_ascii=False))
-    entries.resize((first + len(lines),))
-    getattr(entries, "__setitem__")(slice(first, None),
-                                    np.array(lines, dtype=h5py.string_dtype()))
+        lines.append(json.dumps({"number": number, "at": at, "user": user, "computer": computer,
+                                 "enginir": enginir, **content}, ensure_ascii=False))
+        previous = _hash(lines[-1], previous)
+        hashes.append(previous)
+    for name, values, dtype in ((_ENTRIES, lines, h5py.string_dtype()),
+                                (_HASHES, hashes, _HASH_TYPE)):
+        group[name].resize((first + len(values),))
+        group[name][first:] = np.array(values, dtype=dtype)
     group.attrs[_LAST_HASH] = previous
 
 
 def read(f: h5py.File) -> tuple[list[AuditEntry], str]:
-    """All entries and the stored hash of the last one."""
+    """All entries, and why the trail does not hold together (``""`` when it does)."""
     group = f.get(GROUP)
     if not isinstance(group, h5py.Group) or _ENTRIES not in group:
-        return [], _FIRST
-    names = {field.name for field in fields(AuditEntry)}
+        return [], ""
+    lines = [str(line) for line in getattr(group[_ENTRIES], "asstr")()[()]]
+    hashes = [value.decode() for value in np.asarray(group[_HASHES])] if _HASHES in group else []
+    names = [field.name for field in fields(AuditEntry) if field.name != "hash"]
     found = []
-    for line in getattr(group[_ENTRIES], "asstr")()[()]:
+    for line, stored in zip_longest(lines, hashes[:len(lines)], fillvalue=""):
         try:
             content = json.loads(line)
-            found.append(AuditEntry(**{key: content.get(key) for key in names}))
-        except (ValueError, TypeError, AttributeError):  # reported by verify
-            found.append(AuditEntry(0, "", "", "", "unreadable", "", "", "", "", None, None, ""))
-    return found, str(group.attrs.get(_LAST_HASH, _FIRST))
+            values = {name: content.get(name) for name in names}
+        except (ValueError, AttributeError):  # its hash does not fit
+            values = {**dict.fromkeys(names, ""), "number": 0, "action": "unreadable"}
+        found.append(AuditEntry(**values, hash=stored))
+    return found, _problem(lines, hashes, found, str(group.attrs.get(_LAST_HASH, _FIRST)))
 
 
-def verify(entries: list[AuditEntry], last_hash: str) -> str:
-    """Why the trail does not hold together, ``""`` when it does."""
+def _problem(lines: list[str], hashes: list[str], entries: list[AuditEntry],
+             last_hash: str) -> str:
     previous = _FIRST
-    for position, entry in enumerate(entries, 1):
-        if entry.number != position:
+    for position, (line, entry) in enumerate(zip(lines, entries), 1):
+        if entry.number not in (0, position):
             return f"Entry {position} has the number {entry.number}: entries were removed or moved"
-        if _hash(asdict(entry), previous) != entry.hash:
+        if _hash(line, previous) != entry.hash:
             return f"Entry {position} was changed after it was written"
         previous = entry.hash
-    if previous != last_hash:
-        return f"Entries after number {len(entries)} were removed"
+    if previous != last_hash or len(hashes) != len(lines):
+        return f"Entries after number {len(lines)} were removed"
     return ""
 
 
 __all__ = ["GROUP", "AuditEntry", "account_name", "append", "because", "current_reason",
-           "journal", "note", "read", "verify"]
+           "journal", "note", "read"]

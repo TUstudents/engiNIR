@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 import h5py
 from loguru import logger
@@ -12,6 +13,7 @@ from enginir.io.project_store import (
     load_roi_spectra_batch,
     create_project,
     discard_prediction_run_artifacts,
+    load_audit_trail,
     finalize_prediction_run_artifacts,
     initialize_prediction_run_artifacts,
     iter_roi_reference_spectra,
@@ -34,7 +36,7 @@ from enginir.project import FitSpec, hydrate_project_store
 from enginir.project._models import software_versions
 from tests._project_payloads import projection_payload, recipe_payload
 from tests._tables import check_all
-from tests._scans import every_stored_object_project, labelled_project
+from tests._scans import every_stored_object_project, labelled_project, tray_project
 
 
 # -- Contract tests for the v3 HDF5 project API and model artifact serializers ---------
@@ -83,6 +85,7 @@ def _seed_dataset_context(
             "cube_shape": (20, 15, len(wavelengths)),
             "n_bands": len(wavelengths),
             "wavelengths": wavelengths,
+            "wavelength_unit": "nm",
             "loader_metadata": {},
             "import_timestamp": "2026-03-28T10:00:00+00:00",
         },
@@ -117,6 +120,7 @@ def _roi_payload(
         "reference_correction_id": "cal_1",
         "name": name,
         "wavelengths": wavelengths,
+        "wavelength_unit": "nm",
         "source_file": source_file,
         "role": "calibration",
         "spatial_bounds": (0, n_pixels - 1, 0, 0),  # a rectangle of n_pixels
@@ -165,6 +169,7 @@ def test_v3_project_store_round_trip_and_skip_flags(project_path, rng, wavelengt
             "corrected_input_allowed": False,
             "n_bands": len(wavelengths),
             "wavelengths": wavelengths,
+            "wavelength_unit": "nm",
             "wavelength_tolerance_nm": 0.0,
             "band_mapping_policy": "exact",
             "output_dtype": "float32",
@@ -173,8 +178,8 @@ def test_v3_project_store_round_trip_and_skip_flags(project_path, rng, wavelengt
     )
 
     spectra = rng.randint(0, 4095, (12, len(wavelengths))).astype(np.uint16)
-    dark_refs = np.zeros_like(spectra, dtype=np.float32)
-    white_refs = np.full_like(spectra, 4095.0, dtype=np.float32)
+    dark_refs = np.zeros((1, spectra.shape[1]), dtype=np.float32)
+    white_refs = np.full((1, spectra.shape[1]), 4095.0, dtype=np.float32)
     save_training_roi(
         project_path,
         "roi_1",
@@ -230,6 +235,7 @@ def test_v3_project_store_round_trip_and_skip_flags(project_path, rng, wavelengt
                     "y_mean_": np.zeros(1, dtype=np.float32),
                     "y_std_": np.ones(1, dtype=np.float32),
                     "wavelengths": wavelengths,
+                    "wavelength_unit": "nm",
                     "target_names": ["moisture"],
                     **projection_payload(50),
                 },
@@ -438,6 +444,7 @@ def test_hydration_rejects_calibration_id_collision_across_datasets(project_path
             "cube_shape": (10, 8, len(wavelengths)),
             "n_bands": len(wavelengths),
             "wavelengths": wavelengths,
+            "wavelength_unit": "nm",
             "loader_metadata": {},
             "import_timestamp": "2026-03-28T11:00:00+00:00",
         },
@@ -1206,3 +1213,44 @@ def test_a_model_another_handle_retired_does_not_predict(tmp_path):
     assert refusal is not None and "retired" in refusal and "another window" in refusal
     with pytest.raises(ValueError, match="was retired"):
         stale.predict(dataset.record.source_path)
+
+
+# -- What the format promises for the years to come --------------------------------------
+
+
+def test_a_project_that_needs_a_later_version_is_refused_with_its_name(tmp_path):
+    path = Project.create(tmp_path / "p.h5").path
+    with h5py.File(path, "r+") as f:
+        f["project_meta/required_features"].attrs["calibration_transfer"] = "2.1"
+        f["project_meta/required_features"].attrs["opus"] = "2.10.1"
+    for access in (Project.open, load_audit_trail):
+        with pytest.raises(ValueError, match="needs engiNIR 2.10.1 or later.*calibration_transfer"):
+            access(path)
+
+
+def test_a_dataset_file_that_changed_since_it_was_added_is_named(tmp_path):
+
+
+    project, scan, _path = tray_project(tmp_path)
+    reopened = Project.open(project.path)
+    dataset_id = scan.record.dataset_id
+    assert reopened.data_file_change(dataset_id) == ""
+    stamp = os.stat(scan.path)
+    os.utime(scan.path, (stamp.st_atime, stamp.st_mtime + 3600))
+    changed = Project.open(project.path)
+    assert "modified at" in changed.data_file_change(dataset_id)
+    (check,) = [c for c in changed.checks() if c.check_id == "data.files_changed"]
+    assert check.severity == "attention" and check.dataset_ids == (dataset_id,)
+    changed.dataset(scan.path).locate(scan.path)  # it is this file: its time is taken
+    assert Project.open(project.path).data_file_change(dataset_id) == ""
+
+
+def test_a_field_is_stored_the_same_way_whatever_its_length(tmp_path):
+    from enginir.io._hdf5_groups import read_mapping, write_mapping
+
+    with h5py.File(tmp_path / "x.h5", "w") as f:
+        for n in (0, 1, 16, 17):
+            group = f.create_group(str(n))
+            write_mapping(group, {"values": np.arange(n), "cube_shape": np.arange(3)}, "blosc")
+            assert list(group) == ["values"] and list(group.attrs) == ["cube_shape"]
+            np.testing.assert_array_equal(read_mapping(group)["values"], np.arange(n))

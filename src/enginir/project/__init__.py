@@ -15,6 +15,7 @@ from ._fit_spec import FitSpec
 from ._models import (
     ReferenceCorrection,
     DatasetRecord,
+    FileLink,
     ModelRecord,
     PredictionRun,
     CalibrationSet,
@@ -35,6 +36,7 @@ from ._validation import ProjectRelationshipError, validate_project_relationship
 from ._hydration import ProjectWorkspace, hydrate_project_store
 
 __all__ = [
+    "FileLink",
     "ReferenceCorrection",
     "FitSpec",
     "ReferenceCorrectionStats",

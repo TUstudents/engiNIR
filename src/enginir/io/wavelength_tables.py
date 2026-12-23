@@ -134,12 +134,6 @@ def load_wavelength_table(path: str | os.PathLike[str]) -> WavelengthTable:
                            path=str(path))
 
 
-def is_band_numbers(wavelengths: object) -> bool:
-    """Whether an axis is the band numbers 0, 1, ..., n - 1 of a file without wavelengths."""
-    axis = np.asarray(wavelengths, dtype=np.float64).reshape(-1)
-    return axis.size > 1 and bool(np.allclose(axis, np.arange(axis.size), atol=1e-6, rtol=0.0))
-
-
 def user_table_folder() -> Path:
     """The folder of the user's own tables: ``~/.enginir/wavelength_tables/``."""
     return Path.home() / ".enginir" / "wavelength_tables"
@@ -185,5 +179,5 @@ def wavelength_table(table: str | os.PathLike[str] | WavelengthTable) -> Wavelen
                   ", ".join(repr(t.name) for t in wavelength_tables()) or "none", error=KeyError)
 
 
-__all__ = ["WavelengthTable", "is_band_numbers", "load_wavelength_table", "user_table_folder",
+__all__ = ["WavelengthTable", "load_wavelength_table", "user_table_folder",
            "wavelength_table", "wavelength_tables"]

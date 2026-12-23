@@ -148,8 +148,7 @@ def test_a_model_without_calibration_shares_has_no_rule(tmp_path):
     model = project.fit("API", n_components=2, cv=3)
     with h5py.File(project.path, "r+") as f:
         diagnostics = f[f"models/{model.record.model_id}/artifact_refs/diagnostics"]
-        diagnostics.attrs["roi_share_above_dcrit_099"] = diagnostics.attrs["roi_share_above_dcrit"]
-        del diagnostics.attrs["roi_share_above_dcrit"]
+        diagnostics.move("roi_share_above_dcrit", "roi_share_above_dcrit_099")
     model = Project.open(project.path).model(model_id=model.record.model_id)
     assert unusual_rois(model.roi_prediction([project.roi("t09")])) == ()
 

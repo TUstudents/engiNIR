@@ -92,7 +92,7 @@ def test_open_data_adds_the_file_with_frame_references_in_the_same_window(
         assert state.datasets[dataset_id].source_path == str(path_c.resolve())
         reference_correction = state.active_reference_correction(dataset_id)
         assert reference_correction is not None
-        assert reference_correction.white_ref_source == f"{path_c.resolve()} frames 14-15"
+        assert str(reference_correction.white_ref_source) == f"{path_c.resolve()} frames 14-15"
         np.testing.assert_allclose(reference_correction.white_ref_data, cube_c[14:].mean(axis=0))
         np.testing.assert_array_equal(window.state.white_ref, reference_correction.white_ref_data)
         assert window.state.y_unit == "Absorbance"  # the working signal, no choice made yet

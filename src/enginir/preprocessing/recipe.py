@@ -10,11 +10,12 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
-from dataclasses import asdict, dataclass, fields
+from dataclasses import asdict, dataclass, fields, replace
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
+from enginir._axis import AXIS_UNITS, SpectralAxis, convert_range
 from enginir._checks import check_choice, check_integer, check_real, log_and_raise
 from enginir._logging import get_logger
 
@@ -40,7 +41,7 @@ _BAND_FIELDS = ("bands_keep", "bands_exclude")
 #: The fields of every stored recipe, all required (project-schema contract,
 #: Object identity rules §4; format enginir-1.7).
 _REQUIRED = ("filter", "sg_window", "sg_polyorder", "snv", "msc", "emsc", "detrend",
-             "detrend_order", "sg_edges", "asls", *_ASLS_FIELDS, *_BAND_FIELDS)
+             "detrend_order", "sg_edges", "asls", *_ASLS_FIELDS, *_BAND_FIELDS, "bands_unit")
 #: A band lies in a range when low - tau <= wavelength <= high + tau, with tau
 #: this share of the smallest band spacing (contract §4: typed bounds match
 #: float32 wavelengths), or _SINGLE_BAND_TOL for a one-band axis.
@@ -98,13 +99,18 @@ class PreprocessingRecipe:
         ``asls``.
     bands_keep, bands_exclude:
         Inclusive ``(low, high)`` ranges on the axis after the Savitzky-Golay
-        step (wavelengths in nm; band numbers 0 … K − 1 for data without
-        wavelengths). A band is kept when it lies in a keep range (or no keep
+        step, in its unit: nm, cm⁻¹, or band numbers 0 … K − 1 for data without
+        either. A band is kept when it lies in a keep range (or no keep
         range is given) and in no exclude range, e.g. ``bands_exclude=[(1400,
         1500)]`` leaves out a water band. The selection is the last step: SNV,
         MSC, EMSC and Detrend see every band, the model only the selected
         ones (:meth:`output_wavelengths`). Normalized: each pair ordered, the
         ranges sorted, overlapping or touching ranges merged.
+    bands_unit:
+        The unit of the ranges, one of :data:`enginir.io.AXIS_UNITS`. ``""`` takes them in
+        the unit of the spectra; a fit stores that unit, and converts ranges given in nm
+        for spectra in cm⁻¹ or the other way round (:meth:`in_unit`). No effect without
+        ranges.
 
     Raises
     ------
@@ -127,10 +133,14 @@ class PreprocessingRecipe:
     asls_iterations: int = 10
     bands_keep: tuple[tuple[float, float], ...] = ()
     bands_exclude: tuple[tuple[float, float], ...] = ()
+    bands_unit: str = ""
 
     def __post_init__(self) -> None:
         for name in _BAND_FIELDS:
             object.__setattr__(self, name, _normalize_ranges(getattr(self, name), name))
+        check_choice(self.bands_unit, "bands_unit", ("", *AXIS_UNITS))
+        if not self.has_band_selection:
+            object.__setattr__(self, "bands_unit", "")  # no effect: one normal form
         check_choice(self.filter, "filter", _FILTERS)
         for name in _BOOLEAN_FIELDS:
             value = getattr(self, name)
@@ -182,6 +192,23 @@ class PreprocessingRecipe:
     def has_band_selection(self) -> bool:
         """``True`` if ``bands_keep`` or ``bands_exclude`` holds a range."""
         return bool(self.bands_keep or self.bands_exclude)
+
+    def in_unit(self, unit: str) -> PreprocessingRecipe:
+        """The recipe with its band ranges in ``unit``, the unit of the spectra it is for.
+
+        Refused when the ranges are in a unit that does not convert, e.g. band numbers for
+        spectra in nm.
+        """
+        if not self.has_band_selection or self.bands_unit == unit:
+            return self
+        if not self.bands_unit:
+            return replace(self, bands_unit=unit)
+        converted = {name: [convert_range(limits, self.bands_unit, unit)
+                            for limits in getattr(self, name)] for name in _BAND_FIELDS}
+        if any(limits is None for ranges in converted.values() for limits in ranges):
+            log_and_raise("The band ranges are in {!r}, the spectra in {!r}; give the ranges in "
+                          "the unit of the spectra", self.bands_unit, unit)
+        return replace(self, bands_unit=unit, **converted)
 
     def _trimmed(self, wavelengths: np.ndarray) -> np.ndarray:
         """The axis after the Savitzky-Golay step (shorter with ``sg_edges="drop"``)."""
@@ -359,7 +386,8 @@ class PreprocessingRecipe:
         """The band selection as text, e.g. ``"keep 1100-1350, 1500-2300; exclude 1400-1500"``."""
         parts = [f"{name} {format_ranges(ranges)}" for name, ranges in
                  (("keep", self.bands_keep), ("exclude", self.bands_exclude)) if ranges]
-        return "; ".join(parts) or "all"
+        symbol = SpectralAxis(np.empty(0), self.bands_unit or "unknown").symbol
+        return ("; ".join(parts) + (f" {symbol}" if symbol else "")) if parts else "all"
 
     def to_dict(self) -> dict[str, Any]:
         """Return every field of the recipe as a plain dict (the persisted form).

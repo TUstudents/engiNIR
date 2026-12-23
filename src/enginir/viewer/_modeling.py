@@ -34,6 +34,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from .._axis import SpectralAxis, convert_range
 from .._checks import log_and_raise
 from .._logging import get_logger
 from ..io.project_store import load_model_artifact_refs
@@ -68,7 +69,7 @@ from ._jobs import BusyStatusWidget, BackgroundWorker, start_background_job
 from ._state import ProjectState, signal_label, ViewerState
 from ._theme import secondary_text_style
 from ._ui_helpers import (CollapsibleSection, FlowLayout, IntegerSpin, NumberSpin,
-                          recipe_text, spectral_axis_label, with_unit, wrap_tooltip)
+                          recipe_text, with_unit, wrap_tooltip)
 from ..project._ids import now_iso
 from ..project._models import MODEL_TYPE_NAMES
 from ..validation.outliers import LIMIT_LEVEL
@@ -475,6 +476,7 @@ class FitModelDialog(QDialog):
         default_signal_unit: str,
         readiness: Callable[[str], tuple[str, bool]],
         smallest_roi: Callable[[str], int | None] = lambda _target_id: None,
+        axis_unit: Callable[[], str] = lambda: "nm",
         band_source: Callable[[str, str, PreprocessingRecipe], BandSource | None] | None = None,
         band_proposer: Callable[..., ProposalRun | None] | None = None,
         fold_warner: Callable[[str, Any, Any], list[str]] | None = None,
@@ -490,6 +492,8 @@ class FitModelDialog(QDialog):
         self._fold_warner = fold_warner
         self._fold_counter = fold_counter
         self._smallest_roi = smallest_roi
+        #: The unit of the band ranges: that of the calibration ROIs' axis now.
+        self._axis_unit = axis_unit
         self._band_source = band_source
         self._band_proposer = band_proposer
         self._is_class = is_class
@@ -727,12 +731,14 @@ class FitModelDialog(QDialog):
         sections["fitting"].set_summary(", ".join(fitting))
 
     def _bands_rows(self, form: QFormLayout, recipe: PreprocessingRecipe) -> None:
-        """Keep and exclude ranges (project-schema contract §4; viewer contract)."""
-        unit = "nm"
+        """Keep and exclude ranges (project-schema contract §4; viewer contract), in the unit
+        of the calibration ROIs' axis."""
+        recipe = self._in_axis_unit(recipe)
         self._keep_edit = QLineEdit(format_ranges(recipe.bands_keep))
         self._keep_edit.setPlaceholderText("all bands")
-        self._keep_edit.setToolTip(wrap_tooltip(f"Ranges to keep, e.g. 1100-1350, 1500-2300 ({unit}; band "
-                                   "numbers for data without wavelengths). Empty: every band."))
+        self._keep_edit.setToolTip(wrap_tooltip(
+            "Ranges to keep, e.g. 1100-1350, 1500-2300, in the unit of the spectra: nm or cm⁻¹, "
+            "or band numbers for data with neither. Empty: every band."))
         self._exclude_edit = QLineEdit(format_ranges(recipe.bands_exclude))
         self._exclude_edit.setPlaceholderText("none")
         self._exclude_edit.setToolTip(wrap_tooltip("Ranges to leave out, e.g. 1400-1500. Applied after "
@@ -741,11 +747,8 @@ class FitModelDialog(QDialog):
         water.setText("Water bands")
         water.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         menu = QMenu(water)
-        for low, high in WATER_BANDS:
-            action = menu.addAction(f"Exclude {low:.0f}-{high:.0f} nm")
-            if action is not None:
-                action.triggered.connect(
-                    lambda _checked=False, r=(low, high): self._add_exclude(r))
+        menu.aboutToShow.connect(lambda: self._fill_water_bands(menu))
+        self._fill_water_bands(menu)
         water.setMenu(menu)
         water.setToolTip(wrap_tooltip("Common NIR water bands; added to Exclude only when chosen."))
         self._select_bands = QPushButton("Select on Plot...")
@@ -760,6 +763,18 @@ class FitModelDialog(QDialog):
         form.addRow("Keep:", self._keep_edit)
         form.addRow("Exclude:", self._exclude_edit)
         form.addRow(_flow(water, self._select_bands, self._propose_bands))
+
+    def _fill_water_bands(self, menu: QMenu) -> None:
+        """The water bands in the unit of the spectra."""
+        menu.clear()
+        unit = self._axis_unit()
+        for band in WATER_BANDS:
+            low, high = convert_range(band, "nm", unit) or band
+            symbol = SpectralAxis(np.empty(0), unit).symbol or "nm"
+            action = menu.addAction(f"Exclude {low:.0f}-{high:.0f} {symbol}")
+            if action is not None:
+                action.triggered.connect(
+                    lambda _checked=False, r=(low, high): self._add_exclude(r))
 
     def _propose_bands_clicked(self) -> None:
         if self._band_proposer is None:
@@ -1003,6 +1018,7 @@ class FitModelDialog(QDialog):
 
     def apply_recipe(self, recipe: PreprocessingRecipe, signal_unit: str | None = None) -> None:
         """Show ``recipe`` (and ``signal_unit``) in the preprocessing fields (Explore preview)."""
+        recipe = self._in_axis_unit(recipe)
         self._filter_combo.setCurrentIndex(max(0, self._filter_combo.findData(recipe.filter)))
         self._window_spin.setValue(recipe.sg_window)
         self._poly_spin.setValue(recipe.sg_polyorder)
@@ -1122,7 +1138,15 @@ class FitModelDialog(QDialog):
             sg_edges=kept.sg_edges, asls=kept.asls, asls_lambda=kept.asls_lambda,
             asls_p=kept.asls_p, asls_iterations=kept.asls_iterations,
             bands_keep=parse_ranges(self._keep_edit.text(), "Keep"),
-            bands_exclude=parse_ranges(self._exclude_edit.text(), "Exclude"))
+            bands_exclude=parse_ranges(self._exclude_edit.text(), "Exclude"),
+            bands_unit=self._axis_unit())
+
+    def _in_axis_unit(self, recipe: PreprocessingRecipe) -> PreprocessingRecipe:
+        """``recipe`` for the calibration ROIs: without its ranges when they do not convert."""
+        try:
+            return recipe.in_unit(self._axis_unit())
+        except ValueError:
+            return replace(recipe, bands_keep=(), bands_exclude=())
 
     def _show_kept_recipe(self) -> None:
         kept = self._kept_recipe
@@ -1567,6 +1591,7 @@ class ModelingView(QWidget):
             default_signal_unit=self.state.y_unit,
             readiness=self.fit_readiness,
             smallest_roi=self._smallest_labelled_roi,
+            axis_unit=self._calibration_axis_unit,
             band_source=self._band_source,
             band_proposer=self._band_proposer,
             fold_warner=self._dialog_fold_warnings,
@@ -1814,9 +1839,10 @@ class ModelingView(QWidget):
     def _show_bands_in_explore(self, recipe: PreprocessingRecipe) -> None:
         """The Explore preview shows the fit's band selection (unselected bands blank)."""
         state = self.state
-        if (state.bands_keep, state.bands_exclude) == (recipe.bands_keep, recipe.bands_exclude):
+        before = (state.bands_keep, state.bands_exclude)
+        state.show_bands_of(recipe)
+        if (state.bands_keep, state.bands_exclude) == before:
             return
-        state.bands_keep, state.bands_exclude = recipe.bands_keep, recipe.bands_exclude
         state._image_cache = None
         # The form holds these bands already; only the user's edits of the preview
         # change the form (a fit must not take Explore's other preprocessing).
@@ -1851,11 +1877,11 @@ class ModelingView(QWidget):
             return None
         datasets, reference_corrections = dict(state.datasets), dict(state.reference_corrections)
         from ..modeling import roi_spectrum_summaries
-        from ..modeling._service import same_axis
 
         # A model has one axis: only the ROIs that share the first one's.
-        roi_axis = np.asarray(rois[0].wavelengths)
-        rois = [roi for roi in rois if same_axis(roi.wavelengths, roi_axis)]
+        shared = rois[0].axis
+        roi_axis = np.asarray(shared.values)
+        rois = [roi for roi in rois if roi.axis.same_as(shared)]
 
         def load() -> tuple[np.ndarray, np.ndarray]:
             summaries, skipped = roi_spectrum_summaries(
@@ -1870,14 +1896,20 @@ class ModelingView(QWidget):
 
         guide = None
         payload = self.workspace_diagnostics_payload() or {}
-        axis = payload.get("spectral_axis")
+        axis = payload.get("spectral_axis") if payload.get("axis_unit") == shared.unit else None
         for key, label in (("vip", "VIP"), ("coefficients", "Coefficient")):
             values = payload.get(key)
             if values is not None and axis is not None and np.size(values) == np.size(axis):
                 guide = (np.asarray(axis, dtype=float), np.asarray(values, dtype=float), label)
                 break
         return BandSource(load=load, guide=guide,
-                          axis_label=spectral_axis_label(roi_axis)[0])
+                          axis_label=shared.label)
+
+    def _calibration_axis_unit(self) -> str:
+        """The unit of the calibration ROIs' axis, in which a fit takes its band ranges."""
+        rois = self.project_state.rois.values()
+        first = next((roi for roi in rois if roi.role == "calibration"), None)
+        return self.state.wavelength_unit if first is None else first.wavelength_unit
 
     def fit_model_btn_clicked(self, preset: ModelRecord | None = None) -> None:
         if self._job_thread is not None:
@@ -2463,6 +2495,7 @@ class ModelingView(QWidget):
                 spectral_axis = np.asarray(wavelengths, dtype=np.float32).squeeze()
                 if spectral_axis.ndim == 1:
                     payload["spectral_axis"] = spectral_axis
+                    payload["axis_unit"] = artifact.get("wavelength_unit", "nm")
             payload.update(_component_payload(model_record, artifact))
             if model_record.model_type in ("PCA", "PLS-DA"):
                 payload.pop("coefficients", None)  # one vector per component or class

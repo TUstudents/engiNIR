@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import itertools
 import json
+import os
 from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -22,7 +23,6 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from ._logging import get_logger
-from .io import is_band_numbers  # through the package (see _workflow)
 from .validation.outliers import LIMIT_LEVEL
 
 if TYPE_CHECKING:
@@ -252,8 +252,19 @@ def _data_checks(project: Project, *, files: bool) -> list[Check]:
             checks.append(Check("data.files_found", "data", "ok",
                                 f"The files of all {len(datasets)} datasets were found.",
                                 dataset_ids=tuple(datasets)))
+        changed = {dataset_id: change for dataset_id in datasets
+                   if (change := project.data_file_change(dataset_id))}
+        if changed:
+            first = next(iter(changed))
+            name = datasets[first].label or os.path.basename(datasets[first].source_path)
+            checks.append(Check(
+                "data.files_changed", "data", "attention",
+                f"The files of {len(changed)} dataset(s) are not as they were when they were "
+                f"added, e.g. {name}: {changed[first]}. The stored ROIs and models keep their "
+                "spectra; images and prediction maps show the file as it is now.",
+                dataset_ids=tuple(changed)))
     unnumbered = sorted(dataset_id for dataset_id, ref in datasets.items()
-                        if is_band_numbers(ref.wavelengths))
+                        if ref.wavelength_unit == "band_index")
     if unnumbered:
         checks.append(_no_wavelengths_check(datasets, unnumbered))
     return checks

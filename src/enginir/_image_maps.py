@@ -40,7 +40,7 @@ class ImageCancelledError(RuntimeError):
 
 def area_weights(wavelengths: np.ndarray, first: float, last: float
                  ) -> tuple[np.ndarray, np.ndarray]:
-    """The bands from ``first`` to ``last`` (nm) and the weights whose sum is their area.
+    """The bands from ``first`` to ``last`` of the axis and the weights whose sum is their area.
 
     The area between the spectrum and the straight line from its first to its last band,
     by the trapezoidal rule: positive for a band that rises above the line.
@@ -49,7 +49,7 @@ def area_weights(wavelengths: np.ndarray, first: float, last: float
     low, high = sorted((float(first), float(last)))
     bands = np.flatnonzero((axis >= low) & (axis <= high))
     if bands.size < 3:
-        log_and_raise("A band area needs at least 3 bands; {:g} to {:g} nm holds {}", low, high,
+        log_and_raise("A band area needs at least 3 bands; {:g} to {:g} holds {}", low, high,
                       bands.size)
     bands = bands[np.argsort(axis[bands])]
     steps = np.diff(axis[bands])

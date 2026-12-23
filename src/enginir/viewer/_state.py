@@ -38,7 +38,8 @@ from ..project import (
 )
 from ..preprocessing import PreprocessingRecipe
 from ..preprocessing.recipe import SG_FILTERS
-from ..prediction import (PredictionResult, RoiPredictionSummary, spectral_axis_in_nm)
+from .._axis import SpectralAxis, project_axis
+from ..prediction import PredictionResult, RoiPredictionSummary
 from .._checks import log_and_raise
 from .._logging import get_logger
 from .._tables import ValueImport
@@ -1142,7 +1143,7 @@ class ViewerState(QObject):
         integer raw counts (kept as uint16) or a floating already corrected
         signal (kept as float32, see :attr:`calibrated`).
     wavelengths:
-        Wavelength axis in nm, shape ``(n_bands,)``.
+        Spectral axis in the unit ``meta["x_units"]`` (nm without it), shape ``(n_bands,)``.
     meta:
         Loader metadata dictionary (optional).
     black_level:
@@ -1176,7 +1177,7 @@ class ViewerState(QObject):
         self.x_spatial_unit = "pixel"
         #: Size of a pixel in mm: from frame to frame, and from row to row.
         self.pixel_size_mm = (1.0, 1.0)
-        self.x_spectral_unit = "nm"
+        self.x_spectral_unit = "wavelength"
         self.preprocess_filter = "none"
         self.sg_window = 11
         self.sg_polyorder = 2
@@ -1253,10 +1254,7 @@ class ViewerState(QObject):
         cube_arr = np.asarray(cube)
         if cube_arr.ndim != 3:
             log_and_raise("cube must be 3-D, got shape {}", cube_arr.shape)
-        # A project's axis is in nm: a wavenumber or micrometer axis is converted here,
-        # as at registration, so plots, ROIs and the attachment check agree with it.
-        wavelengths, meta = spectral_axis_in_nm(wavelengths, meta)
-        wavelengths_arr = np.asarray(wavelengths, dtype=_WORKING_DTYPE)
+        wavelengths_arr = np.asarray(wavelengths)
         if wavelengths_arr.ndim != 1:
             log_and_raise("wavelengths must be 1-D, got shape {}", wavelengths_arr.shape)
         if wavelengths_arr.shape[0] != cube_arr.shape[2]:
@@ -1264,6 +1262,9 @@ class ViewerState(QObject):
                 "wavelengths length {} does not match cube band count {}",
                 wavelengths_arr.shape[0], cube_arr.shape[2],
             )
+        # The axis as a project stores it, so plots, ROIs and the attachment check agree.
+        axis = project_axis(wavelengths_arr, meta)
+        wavelengths_arr = axis.values.astype(_WORKING_DTYPE)
         if not np.all(np.isfinite(wavelengths_arr)):
             log_and_raise("wavelengths must contain only finite values")
 
@@ -1277,6 +1278,8 @@ class ViewerState(QObject):
         # (uint16). Floats are never truncated to integers.
         self.cube = as_roi_storage_array(cube_arr)
         self.wavelengths = wavelengths_arr
+        #: The unit of ``wavelengths`` (:data:`enginir.io.AXIS_UNITS`).
+        self.wavelength_unit = axis.unit
         self.meta = meta or {}
 
         _, height, n_bands = self.cube.shape
@@ -1295,18 +1298,23 @@ class ViewerState(QObject):
         self.corrected_unit = "Reflectance"
         self._image_cache = None
 
-    def use_axis(self, wavelengths: np.ndarray, meta: dict | None = None) -> None:
+    @property
+    def axis(self) -> SpectralAxis:
+        """The spectral axis of the shown file with its unit."""
+        return SpectralAxis(self.wavelengths, self.wavelength_unit)
+
+    def use_axis(self, axis: SpectralAxis, meta: dict | None = None) -> None:
         """Show the loaded cube with another axis of the same band count, e.g. the
         wavelengths a wavelength table gave a registered file without wavelengths.
 
         The preview's band ranges are dropped (they were in the old axis's units).
         """
-        axis = np.asarray(wavelengths, dtype=_WORKING_DTYPE).reshape(-1)
-        if self.cube is None or axis.shape[0] != self.cube.shape[2] \
-                or not np.all(np.isfinite(axis)):
+        values = np.asarray(axis.values, dtype=_WORKING_DTYPE).reshape(-1)
+        if self.cube is None or values.shape[0] != self.cube.shape[2] \
+                or not np.all(np.isfinite(values)):
             log_and_raise("A new axis needs {} finite values, got shape {}",
-                          None if self.cube is None else self.cube.shape[2], axis.shape)
-        self.wavelengths = axis
+                          None if self.cube is None else self.cube.shape[2], values.shape)
+        self.wavelengths, self.wavelength_unit = values, axis.unit
         if meta is not None:
             self.meta = dict(meta)
         self.bands_keep = ()
@@ -1401,7 +1409,8 @@ class ViewerState(QObject):
             self.units_changed.emit()
 
     def set_x_spectral_unit(self, unit: str) -> None:
-        """Choose the spectral axis: ``"nm"`` or ``"band"``."""
+        """Choose the spectral axis: ``"wavelength"`` (the file's axis, in its unit) or
+        ``"band"``."""
         if unit != self.x_spectral_unit:
             self.x_spectral_unit = unit
             self.units_changed.emit()
@@ -1567,7 +1576,17 @@ class ViewerState(QObject):
             detrend_order=self.detrend_order,
             bands_keep=self.bands_keep,
             bands_exclude=self.bands_exclude,
+            bands_unit=self.wavelength_unit,
         )
+
+    def show_bands_of(self, recipe: PreprocessingRecipe) -> None:
+        """Take the band ranges of ``recipe`` in the unit of the shown file; none when they
+        are in a unit that does not convert."""
+        try:
+            recipe = recipe.in_unit(self.wavelength_unit)
+        except ValueError:
+            recipe = PreprocessingRecipe()
+        self.bands_keep, self.bands_exclude = recipe.bands_keep, recipe.bands_exclude
 
     def apply_recipe(self, recipe: PreprocessingRecipe) -> None:
         """Apply all settings from *recipe* atomically.
@@ -1584,8 +1603,7 @@ class ViewerState(QObject):
         self.preprocess_emsc = recipe.emsc
         self.preprocess_detrend = recipe.detrend
         self.detrend_order = recipe.detrend_order
-        self.bands_keep = recipe.bands_keep
-        self.bands_exclude = recipe.bands_exclude
+        self.show_bands_of(recipe)
         self._image_cache = None
         self.units_changed.emit()
 
@@ -1707,9 +1725,7 @@ class ViewerState(QObject):
         from .._false_color import stretch_rgb
 
         band_indices = [
-            int(np.argmin(np.abs(self.wavelengths - red_nm))),
-            int(np.argmin(np.abs(self.wavelengths - green_nm))),
-            int(np.argmin(np.abs(self.wavelengths - blue_nm))),
+            self.axis.nearest(nm) for nm in (red_nm, green_nm, blue_nm)
         ]
         return stretch_rgb(np.take(self.cube, band_indices, axis=2).transpose(1, 0, 2),
                            ignore_value(self.meta))
@@ -1755,19 +1771,22 @@ class ViewerState(QObject):
     @property
     def has_wavelengths(self) -> bool:
         """Whether the shown file has a wavelength axis (not band indices 0 … n − 1)."""
-        values = np.asarray(self.wavelengths, dtype=float).ravel()
-        return not (values.size > 1 and np.array_equal(values, np.arange(values.size)))
+        return self.wavelength_unit != "band_index"
+
+    @property
+    def draws_wavelengths(self) -> bool:
+        """Whether spectra are drawn on the file's axis, not on band numbers."""
+        return self.x_spectral_unit != "band" and self.has_wavelengths
 
     def spectral_axis_label(self) -> str:
-        """``Wavelength (nm)`` or ``Band``: never "nm" for a file without wavelengths."""
-        return ("Wavelength (nm)" if self.x_spectral_unit == "nm" and self.has_wavelengths
-                else "Band")
+        """``Wavelength (nm)``, ``Wavenumber (cm⁻¹)``, ... or ``Band``."""
+        return self.axis.label if self.draws_wavelengths else "Band"
 
     def spectral_x_axis(self) -> np.ndarray:
         """The spectral axis in the chosen unit, one value per band."""
         if not self.has_dataset:
             return np.zeros((0,), dtype=_WORKING_DTYPE)
-        if self.x_spectral_unit == "nm":
+        if self.draws_wavelengths:
             return self.wavelengths.copy()
         return np.arange(self.n_bands, dtype=_WORKING_DTYPE)
 

@@ -208,13 +208,15 @@ def fit_class_run(
                  "n_rois": len(value_of), "n_pixels": int(X.shape[0]), "n_excluded_pixels": 0},
         artifact_refs={
             "prediction_model": {
-                "model_type": "PLS-DA", "wavelengths": wavelengths, "target_names": names,
+                "model_type": "PLS-DA", "wavelengths": wavelengths,
+                "wavelength_unit": input_contract.wavelength_unit, "target_names": names,
                 "coef_": coef.astype(np.float32),
                 "intercept_": np.asarray(estimator.intercept_, dtype=np.float32),
                 "class_positions": present.astype(np.int64),
                 **_service._preprocessing_state_entry(predictor, recipe), **projection},
             "diagnostics": {
-                **_service._diagnostics_artifact(_with_scores(estimator, scores), axis),
+                **_service._diagnostics_artifact(
+                    _with_scores(estimator, scores), axis, input_contract.wavelength_unit),
                 "coef_cs": (coef * np.asarray(estimator.x_std_)[:, None]
                             / np.asarray(estimator.y_std_)).astype(np.float32),
                 "vip": np.asarray(estimator.vip_scores(), dtype=np.float32), **training},

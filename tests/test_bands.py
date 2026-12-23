@@ -156,7 +156,7 @@ def test_a_model_on_selected_bands_predicts_like_it_was_trained(tmp_path, msc):
     prediction = predicts_its_training_scan(model, scan)
     assert np.isfinite(prediction.map).all()
     reopened = type(project).open(project.path).model(model_id=model.record.model_id)
-    assert reopened.recipe == recipe if hasattr(reopened, "recipe") else True
+    assert reopened.recipe == recipe.in_unit("nm"), "the unit of the ranges is stored"
 
 
 def test_the_explore_preview_shows_unselected_bands_as_missing():
@@ -189,7 +189,7 @@ def test_the_fit_dialog_reads_keeps_and_suggests_band_ranges(boxes):
     preset = PreprocessingRecipe(snv=True, bands_keep=[(1100, 1350)],
                                  bands_exclude=[(1200, 1250)])
     dialog = _dialog(preset)
-    assert dialog.recipe == preset, "Fit again keeps the stored ranges"
+    assert dialog.recipe == preset.in_unit("nm"), "Fit again keeps the stored ranges"
     assert dialog._keep_edit.text() == "1100-1350"
     dialog._exclude_edit.setText("")
     dialog._add_exclude((1400.0, 1500.0))  # the water-band suggestion, only when chosen
@@ -211,6 +211,7 @@ def test_the_range_dialog_turns_regions_into_ranges(qapp):
 
     axis = np.linspace(1000, 2000, 50)
     dialog = BandRangeDialog(BandSource(load=lambda: (axis, np.sin(axis / 100)),
+                                        axis_label="Wavelength (nm)",
                                         guide=(axis, np.abs(np.cos(axis / 100)) + 0.5, "VIP")),
                              keep=((1100.0, 1300.0),), exclude=((1200.0, 1210.0),))
     # The spectrum loads on a worker thread. Closing the dialog while that thread was

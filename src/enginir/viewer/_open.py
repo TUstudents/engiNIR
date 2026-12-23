@@ -394,7 +394,7 @@ def _load_project_store_into_viewer(
             int(viewer.state.cube.shape[1]),
             int(viewer.state.cube.shape[2]),
         ),
-        wavelengths=viewer.state.wavelengths,
+        axis=viewer.state.axis,
     ):
         log_and_raise("Project attachment canceled due to source mismatch")
     viewer.project_state.open_project(project_path, store=store)

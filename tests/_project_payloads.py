@@ -48,6 +48,7 @@ def recipe_payload(**overrides: object) -> dict[str, object]:
         "asls_iterations": 10,
         "bands_keep": [],
         "bands_exclude": [],
+        "bands_unit": "",
     }
     payload.update(overrides)
     return payload
@@ -67,12 +68,19 @@ def prediction_model_payload(wavelengths: Any, target: str = "moisture") -> dict
     """A complete executable ``prediction_model`` artifact of one-component PLS."""
     wavelengths = np.asarray(wavelengths, dtype=np.float32)
     return {"model_type": "PLSRegression", "n_components": 1, "wavelengths": wavelengths,
+            "wavelength_unit": "nm",
             "target_names": [target], "coef_": np.ones(wavelengths.size, dtype=np.float32),
             "intercept_": np.zeros(1, dtype=np.float32),
             **projection_payload(wavelengths.size)}
 
 
 # -- typed objects ---------------------------------------------------------------
+
+
+def unit_of(wavelengths: Any) -> str:
+    from enginir.io import project_axis
+
+    return project_axis(wavelengths).unit
 
 
 def dataset(wavelengths: Any, dataset_id: str = "dataset_1", **fields: Any):
@@ -82,7 +90,8 @@ def dataset(wavelengths: Any, dataset_id: str = "dataset_1", **fields: Any):
     values: dict[str, Any] = dict(
         dataset_id=dataset_id, source_path=f"/tmp/{dataset_id}.eiff", source_format="eiff",
         source_modality="nir_hsi", cube_shape=(20, 15, wavelengths.size),
-        n_bands=wavelengths.size, wavelengths=wavelengths, loader_metadata={},
+        n_bands=wavelengths.size, wavelengths=wavelengths,
+        wavelength_unit=unit_of(wavelengths), loader_metadata={},
         import_timestamp=T0)
     values.update(fields)
     return DatasetRecord(**values)
@@ -125,7 +134,8 @@ def input_contract(wavelengths: Any, input_contract_id: str = "signal_1", **fiel
         input_contract_id=input_contract_id, input_format="eiff", source_modality="nir_hsi",
         required_signal_unit="DN", required_correction_mode="raw_dn",
         requires_dark_ref=False, requires_white_ref=False, corrected_input_allowed=True,
-        n_bands=wavelengths.size, wavelengths=wavelengths, wavelength_tolerance_nm=0.0,
+        n_bands=wavelengths.size, wavelengths=wavelengths,
+        wavelength_unit=unit_of(wavelengths), wavelength_tolerance_nm=0.0,
         band_mapping_policy="exact", output_dtype="float32", created_at=T0)
     values.update(fields)
     return InputContract(**values)
@@ -138,7 +148,7 @@ def roi(wavelengths: Any, roi_id: str = "roi_1", dataset_id: str = "dataset_1",
 
     values: dict[str, Any] = dict(
         roi_id=roi_id, dataset_id=dataset_id, reference_correction_id=reference_correction_id, name=roi_id,
-        wavelengths=np.asarray(wavelengths, dtype=np.float32), n_pixels=n_pixels,
+        wavelengths=np.asarray(wavelengths, dtype=np.float32), wavelength_unit=unit_of(wavelengths), n_pixels=n_pixels,
         spatial_bounds=spatial_bounds, source_file=f"/tmp/{dataset_id}.eiff", created_at=T0,
         provenance=roi_provenance(dataset_id=dataset_id, reference_correction_id=reference_correction_id))
     values.update(fields)
@@ -208,6 +218,7 @@ def write_model_project(path: str) -> None:
             "cube_shape": (4, 4, 3),
             "n_bands": 3,
             "wavelengths": wavelengths,
+            "wavelength_unit": "nm",
             "loader_metadata": {"instrument": "alpha"},
             "import_timestamp": "2026-04-02T10:00:00+00:00",
         },
@@ -258,6 +269,7 @@ def write_model_project(path: str) -> None:
             "corrected_input_allowed": False,
             "n_bands": 3,
             "wavelengths": wavelengths,
+            "wavelength_unit": "nm",
             "wavelength_tolerance_nm": 0.0,
             "band_mapping_policy": "exact",
             "output_dtype": "float32",
@@ -285,6 +297,7 @@ def write_model_project(path: str) -> None:
                 "created_at": f"2026-04-02T10:0{4 + index}:00+00:00",
                 "spatial_bounds": (index, index, 0, 1),
                 "wavelengths": wavelengths,
+                "wavelength_unit": "nm",
                 "provenance": roi_provenance(
                     dataset_id="dataset_train",
                     reference_correction_id="cal_train",

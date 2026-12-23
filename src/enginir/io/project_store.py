@@ -39,6 +39,7 @@ from __future__ import annotations
 
 import datetime as dt
 import os
+import re
 import uuid
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
@@ -59,17 +60,15 @@ from . import _audit, _backups, _block_cache, _file_access, _roi_cache
 from ._blocks import read_rows
 
 from ._hdf5_groups import (
-    MAX_ATTRIBUTE_VECTOR,
+    FIXED_VECTORS,
     PROJECT_COMPRESSION,
-    compression_options,
+    array_options,
     child_group,
     decode,
     is_scalar_like,
     read_mapping,
-    replace_vector,
     replacement_group,
     values_equal,
-    vector_member,
     write_mapping,
     write_strings,
 )
@@ -100,6 +99,13 @@ PROJECT_TOP_LEVEL_GROUPS = (
     "transfers",
     _audit.GROUP,
 )
+#: Group of ``/project_meta`` naming what a reader must know to read the project: one
+#: attribute per feature, its value the engiNIR version that brought it (project-schema
+#: contract, Compatibility policy). A later 2.x adds a name here when an earlier one
+#: would misread its files.
+REQUIRED_FEATURES = "required_features"
+#: The features this engiNIR reads.
+KNOWN_FEATURES: frozenset[str] = frozenset()
 #: Optional top-level group of a file written by a method run (method contract).
 RESULT_GROUP = "result"
 _PREDICTION_RUN_FIELDS = frozenset({
@@ -149,6 +155,10 @@ def _version() -> str:
     from enginir import __version__
 
     return __version__
+
+
+def _version_key(version: str) -> tuple[int, ...]:
+    return tuple(int(part) for part in re.findall(r"\d+", version)[:3])
 
 
 def file_writer_label() -> str:
@@ -204,6 +214,7 @@ def _create_project_file(path: PathLike, project_id: str | None, now: str, write
             created_at=now,
             updated_at=now,
         )
+        project_meta.create_group(REQUIRED_FEATURES)
         for name in PROJECT_TOP_LEVEL_GROUPS[1:]:
             f.create_group(name)
         with _audit.journal() as notes:
@@ -555,8 +566,8 @@ def save_training_roi(
         ROI pixel spectra, shape ``(n_pixels, n_bands)``. Floating spectra
         are stored as float32, everything else as uint16 (raw counts).
     dark_ref_spectra, white_ref_spectra:
-        Optional per-pixel dark and white references (both or neither), same
-        shape as ``spectra``, stored under ``reference_spectra``.
+        Optional dark and white references (both or neither), one spectrum per sensor row
+        of the ROI, ``(rows, n_bands)``, stored under ``reference_spectra``.
     compression:
         HDF5 compression (default :data:`PROJECT_COMPRESSION`, Blosc-Zstandard).
     """
@@ -585,7 +596,7 @@ def save_batch(
         New target definitions.
     rois:
         New ROIs, ``(roi_dict, spectra, references)`` each as in :func:`save_training_roi`;
-        ``references`` are its ``(dark, white)`` pixels or ``None``.
+        ``references`` are its ``(dark, white)`` spectra per sensor row or ``None``.
     assignments:
         ``(target_id, roi_id, assignment_dict)`` per target value; a stored value is replaced.
     samples:
@@ -689,11 +700,17 @@ def _roi_payload(roi_dict: dict[str, Any], spectra: np.ndarray,
     if dark_ref_spectra is not None and white_ref_spectra is not None:
         dark = np.asarray(dark_ref_spectra, dtype=np.float32)
         white = np.asarray(white_ref_spectra, dtype=np.float32)
-        if dark.shape != spectra.shape or white.shape != spectra.shape:
-            log_and_raise("ROI references must have shape {}, got dark={} white={}",
-                          spectra.shape, dark.shape, white.shape)
+        expected = (_n_rows(roi_dict["spatial_bounds"]), n_bands)
+        if dark.shape != expected or white.shape != expected:
+            log_and_raise("ROI references must have shape {} (one spectrum per sensor row), got "
+                          "dark={} white={}", expected, dark.shape, white.shape)
         payload["reference_spectra"] = {"dark": dark, "white": white}
     return payload
+
+
+def _n_rows(spatial_bounds: Any) -> int:
+    """The sensor rows of an ROI with the bounds ``(f0, f1, r0, r1)``."""
+    return int(spatial_bounds[3]) - int(spatial_bounds[2]) + 1
 
 
 def save_roi_sample(path: PathLike, roi_id: str, sample: str | None) -> None:
@@ -807,11 +824,12 @@ def save_prediction_run(
 
 
 def relocate_dataset_ref(path: PathLike, dataset_id: str, source_path: str,
-                         relative_path: str = "") -> None:
+                         relative_path: str = "", *, size_bytes: int | None = None,
+                         modified_at: str | None = None) -> None:
     """Point a stored dataset at the new location of its data file.
 
-    Only ``source_path`` and ``relative_path`` (to the project file's folder,
-    ``""`` when not computable) change: the path is a location, not identity
+    Only ``source_path``, ``relative_path`` (to the project file's folder,
+    ``""`` when not computable) and the size and time of the file change: the path is a location, not identity
     (``project-schema-contract_v3.md`` §5). The caller verifies the file first
     (:func:`enginir._workflow.check_data_file_location`).
     """
@@ -826,6 +844,11 @@ def relocate_dataset_ref(path: PathLike, dataset_id: str, source_path: str,
                     field="data file", old=previous, new=str(source_path))
         group.attrs["source_path"] = str(source_path)
         group.attrs["relative_path"] = str(relative_path)
+        for key, value in (("source_size_bytes", size_bytes), ("source_modified_at", modified_at)):
+            if value is not None:
+                group.attrs[key] = value
+            elif key in group.attrs:
+                del group.attrs[key]
     logger.info("Dataset '{}' moved from {} to {} in {}", dataset_id, previous, source_path, path)
 
 
@@ -857,15 +880,15 @@ def set_dataset_wavelengths(path: PathLike, dataset_id: str, wavelengths: np.nda
                               path, error=KeyError)
             targets.append(roi)
         for target in targets:
-            # Up to MAX_ATTRIBUTE_VECTOR bands the axis is an attribute, above a dataset.
-            stored = vector_member(target, "wavelengths")
-            if stored is None or stored.shape != axis.shape:
+            stored = target.get("wavelengths")
+            if not isinstance(stored, h5py.Dataset) or stored.shape != axis.shape:
                 log_and_raise("{} has no wavelength axis of {} bands", target.name, axis.size)
         _audit.note("changed", "dataset", dataset_id, name=_dataset_name(group),
                     field="wavelength table", old=group.attrs.get("wavelength_table", ""),
                     new=str(table))
         for target in targets:
-            replace_vector(target, "wavelengths", axis)
+            target["wavelengths"][...] = axis
+            target.attrs["wavelength_unit"] = "nm"
         group.attrs["wavelength_table"] = str(table)
         group.attrs["wavelength_table_id"] = str(table_id)
     logger.info("Dataset '{}' and {} ROI(s) have the wavelengths of table '{}' ({}) in {}",
@@ -1018,10 +1041,12 @@ _COPY_ORDER = ("targets", "recipes", "input_contracts", "datasets", "rois", "cal
 #: Set Wavelengths identity exception, a model's retirement): not compared by a copy.
 _COPY_MUTABLE = {
     "datasets": frozenset({"label", *_DATASET_DISPLAY, "relative_path", "source_path",
+                           "source_size_bytes", "source_modified_at",
                            "wavelength_table", "wavelength_table_id",
-                           "wavelengths",
+                           "wavelengths", "wavelength_unit",
                            "active_reference_correction_id", "reference_corrections"}),
-    "rois": frozenset({"name", "sample", "role", "excluded_reason", "wavelengths"}),
+    "rois": frozenset({"name", "sample", "role", "excluded_reason", "wavelengths",
+                       "wavelength_unit"}),
     "models": frozenset({"name", "retired_at", "retired_reason", "retired_enginir"}),
 }
 
@@ -1104,12 +1129,28 @@ def copy_project_objects(source: PathLike, target: PathLike, objects: Mapping[st
         for dataset_id, relative in relative_paths.items():
             if any(group.name == f"/datasets/{dataset_id}" for group, _p, _n in plan):
                 dst["datasets"][dataset_id].attrs["relative_path"] = str(relative)
+        for _group, parent, name in plan:
+            if parent.name == "/datasets":
+                _relink_references(parent[name].get("reference_corrections"), target)
+            elif str(parent.name).endswith("/reference_corrections"):
+                _relink_references({name: parent[name]}, target)
         for target_id, roi_id in new_values:
             src.copy(src[f"target_assignments/{target_id}/{roi_id}"],
                      dst["target_assignments"].require_group(target_id), name=roi_id)
         copied["target_assignments"] = len(new_values)
     logger.info("Copied {} from {} into {}", copied, source, target)
     return copied
+
+
+def _relink_references(corrections: Mapping[str, h5py.Group] | None, project: PathLike) -> None:
+    """Give the links of copied reference corrections their paths from ``project``'s folder."""
+    from enginir.project._data_paths import relative_data_path  # enginir.project imports this
+
+    for correction in (corrections or {}).values():
+        for name in ("dark_ref_source", "white_ref_source"):
+            if isinstance(source := correction.get(name), h5py.Group):
+                link = source.attrs
+                link["relative_path"] = relative_data_path(project, decode(link["path"]))
 
 
 def _object_difference(source: h5py.Group, target: h5py.Group,
@@ -1126,7 +1167,7 @@ def _object_difference(source: h5py.Group, target: h5py.Group,
     for name in sorted(members):
         one, other = source.get(name), target.get(name)
         if isinstance(one, h5py.Group) and isinstance(other, h5py.Group):
-            if inner := _object_difference(one, other, frozenset()):
+            if inner := _object_difference(one, other, frozenset({"relative_path"})):
                 return f"{name}/{inner}"
         elif isinstance(one, h5py.Dataset) and isinstance(other, h5py.Dataset):
             if one.shape != other.shape or one.dtype != other.dtype:
@@ -1207,7 +1248,7 @@ def replace_dataset_reference_correction(
 
     ``rois`` maps the id of every stored ROI of the dataset to the new id and the
     metadata of the ROI that takes its place; ``reference_spectra(old_id)`` gives its
-    per-pixel dark and white references, or ``None``. The raw spectra and the target
+    dark and white references per sensor row, or ``None``. The raw spectra and the target
     values pass to the new ROIs unchanged. All in one write, refused while a calibration
     set or a stored prediction refers to the dataset; a failure leaves the project as it was.
     """
@@ -1320,7 +1361,7 @@ def initialize_prediction_run_artifacts(
             shape = tuple(int(dim) for dim in y_pred_shape)
             artifact_group.create_dataset("y_pred", shape=shape, dtype=np.float32,
                                           chunks=_chunk_shape(shape),
-                                          **compression_options(compression))
+                                          **array_options(compression))
     logger.info("Staged prediction artifacts '{}' in {}", prediction_run_id, path)
 
 
@@ -1376,8 +1417,8 @@ def finalize_prediction_run_artifacts(
 ) -> None:
     """Store the summary metadata of a staged run and move it to ``/predictions``.
 
-    Scalars and short numeric vectors of ``artifact_metadata`` become
-    attributes of ``artifact_refs``; arrays and ``None`` values are skipped.
+    Scalars and shapes of ``artifact_metadata`` become attributes of
+    ``artifact_refs``; arrays and ``None`` values are skipped.
     The move is a rename inside the file (project-schema contract §7).
     """
     with _open_project(path, writable=True) as f:
@@ -1403,8 +1444,7 @@ def finalize_prediction_run_artifacts(
             array = np.asarray(value)
             if array.ndim == 0:
                 artifact_group.attrs[key] = array.item()
-            elif (array.ndim == 1 and array.size <= MAX_ATTRIBUTE_VECTOR
-                  and array.dtype.kind not in "UO"):
+            elif key in FIXED_VECTORS:
                 artifact_group.attrs[key] = array
         f.move(group.name, f"/predictions/{prediction_run_id}")
         if len(f[STAGING_GROUP]) == 0:
@@ -1511,8 +1551,7 @@ def load_result(path: PathLike) -> dict[str, Any] | None:
 def load_audit_trail(path: PathLike) -> tuple[list[_audit.AuditEntry], str]:
     """The audit trail, oldest entry first, and why it does not hold together (``""``: it does)."""
     with _open_project(path) as f:
-        entries, last_hash = _audit.read(f)
-    return entries, _audit.verify(entries, last_hash)
+        return _audit.read(f)
 
 
 def load_roi_spectra(path: PathLike, hdf5_key: str) -> np.ndarray:
@@ -1674,6 +1713,9 @@ def iter_roi_reference_spectra(
 ) -> Iterator[tuple[str, tuple[np.ndarray, np.ndarray] | None]]:
     """Yield ``(roi_id, (dark, white))`` per ROI, or ``(roi_id, None)`` without references.
 
+    ``dark`` and ``white`` hold one spectrum per sensor row of the ROI, ``(rows, n_bands)``:
+    pixel ``i`` of its spectra, stored frame by frame, belongs to row ``i % rows``.
+
     The file is read in batches of up to :data:`_REFERENCE_BATCH_BYTES` (one open for a
     usual project) and closed before a batch is yielded: the caller's loop holds no read,
     so a queued edit and a read of the caller's thread cannot wait for each other.
@@ -1701,7 +1743,7 @@ def iter_roi_reference_spectra(
         yield from batch
 
 
-#: Reference pixels read per open of the project by :func:`iter_roi_reference_spectra`.
+#: Bytes of references read per open of the project by :func:`iter_roi_reference_spectra`.
 _REFERENCE_BATCH_BYTES = 64 * 1024 * 1024
 
 
@@ -1807,7 +1849,7 @@ def load_prediction_run_artifact_refs(
         if isinstance(artifact_group, h5py.Group):
             refs.update(read_mapping(artifact_group, keys=wanted))
             wants_map = wanted is None or "spatial_map" in wanted
-            y_dataset = vector_member(artifact_group, "y_pred")  # 16 pixels or fewer: an attribute
+            y_dataset = artifact_group.get("y_pred")
             shape = _spatial_map_shape(artifact_group)
             if (wants_map and "spatial_map" not in refs and shape is not None
                     and y_dataset is not None
@@ -1836,9 +1878,9 @@ def load_prediction_spatial_map_preview(
             step = _preview_step(shape, max_pixels)
             return np.asarray(spatial[::step, ::step, ...], dtype=np.float32)
 
-        y_dataset = vector_member(artifact_group, "y_pred")
+        y_dataset = artifact_group.get("y_pred")
         shape = _spatial_map_shape(artifact_group)
-        if y_dataset is None or shape is None:
+        if not isinstance(y_dataset, h5py.Dataset) or shape is None:
             log_and_raise("PredictionRun '{}' has no spatial prediction artifact",
                           prediction_run_id, error=KeyError)
         if int(np.prod(shape)) != int(np.prod(y_dataset.shape)):
@@ -2047,6 +2089,13 @@ def _check_project_file(f: h5py.File, path: PathLike) -> None:
     missing = [name for name in PROJECT_TOP_LEVEL_GROUPS if name not in f]
     if missing:
         log_and_raise("Project {} is missing top-level group(s) {}", path, missing, depth=3)
+    features = child_group(f["project_meta"], REQUIRED_FEATURES).attrs
+    unknown = {name: str(decode(features[name])) for name in features
+               if name not in KNOWN_FEATURES}
+    if unknown:
+        log_and_raise("Project {} needs engiNIR {} or later; this is engiNIR {} (not known "
+                      "here: {})", path, max(unknown.values(), key=_version_key), _version(),
+                      ", ".join(sorted(unknown)), depth=3)
     extra = tuple(sorted(set(f) - set(PROJECT_TOP_LEVEL_GROUPS) - {STAGING_GROUP, RESULT_GROUP}))
     if extra:
         _warn_extra_groups(str(Path(path).resolve()), extra)
@@ -2139,16 +2188,13 @@ def _save_object(
 #: Members of ``artifact_refs/prediction_model`` without which a model cannot predict:
 #: coefficients, intercept, wavelengths, target names and the projection data of the
 #: applicability diagnostics (project-schema contract, Core and display data).
-_EXECUTABLE_MODEL_MEMBERS = ("wavelengths", "target_names", "coef_", "intercept_", "x_mean",
+_EXECUTABLE_MODEL_MEMBERS = ("wavelengths", "wavelength_unit", "target_names", "coef_", "intercept_", "x_mean",
                              "x_std", "rotations", "loadings", "score_variances", "s0",
                              "n_train", "t2_crit_095", "dcrit_095")
 
 
 def _check_executable_model(group: h5py.Group) -> None:
-    """Refuse a model whose executable model lacks a core member, without reading arrays.
-
-    Short vectors are stored as attributes, longer ones as datasets: both count.
-    """
+    """Refuse a model whose executable model lacks a core member, without reading arrays."""
     if not isinstance(group, h5py.Group):
         return  # reported by hydration
     model = group.get("artifact_refs/prediction_model")
@@ -2164,7 +2210,7 @@ def _check_executable_model(group: h5py.Group) -> None:
     # more, a recipe's band ranges select from them).
     shapes = {name: tuple(member.shape) for name in ("coef_", "x_mean", "x_std", "rotations",
                                                      "loadings", "score_variances")
-              if (member := vector_member(model, name)) is not None}
+              if isinstance(member := model.get(name), h5py.Dataset)}
     bands = {name: shape[0] for name, shape in shapes.items()
              if name != "score_variances" and shape}
     components = {name: shape[1] for name, shape in shapes.items()
@@ -2192,14 +2238,16 @@ def _check_roi_arrays(group: h5py.Group) -> None:
         log_and_raise("ROI group '{}' wavelengths shape {} does not match {} bands", group.name,
                       wavelengths.shape, spectra.shape[1])
     refs = group.get("reference_spectra")
-    if isinstance(refs, h5py.Group):
+    bounds = [int(value) for value in np.ravel(group.attrs.get("spatial_bounds", ()))]
+    if (isinstance(refs, h5py.Group) and len(bounds) == 4  # else reported by hydration
+            and _n_rows(bounds) * (bounds[1] - bounds[0] + 1) == spectra.shape[0]):
+        expected = (_n_rows(bounds), spectra.shape[1])
         for key in ("dark", "white"):
             ref = refs.get(key)
-            if not isinstance(ref, h5py.Dataset) or ref.shape != spectra.shape:
-                log_and_raise(
-                    "ROI group '{}' reference_spectra/{} shape {} does not match spectra shape {}",
-                    group.name, key, getattr(ref, "shape", None), spectra.shape,
-                )
+            if not isinstance(ref, h5py.Dataset) or ref.shape != expected:
+                log_and_raise("ROI group '{}' reference_spectra/{} shape {} is not one spectrum "
+                              "per sensor row, {}", group.name, key, getattr(ref, "shape", None),
+                              expected)
 
 
 def _check_roi_references(f: h5py.File, group: h5py.Group) -> None:
@@ -2213,7 +2261,7 @@ def _check_roi_references(f: h5py.File, group: h5py.Group) -> None:
         if isinstance(dataset_id, str) and isinstance(correction_id, str) else None
     if not isinstance(correction, h5py.Group):
         return  # reported by the relationship check, which names it
-    if vector_member(correction, "dark_ref_data") is not None:
+    if "dark_ref_data" in correction:
         log_and_raise("ROI group '{}' has no reference_spectra, which its reference correction "
                       "'{}' needs: its pixels cannot be converted", group.name, correction_id)
 
@@ -2221,7 +2269,7 @@ def _check_roi_references(f: h5py.File, group: h5py.Group) -> None:
 def _check_prediction_values(group: h5py.Group) -> None:
     """Refuse a stored prediction without its values, from names alone."""
     artifacts = group.get("artifact_refs")
-    if not isinstance(artifacts, h5py.Group) or vector_member(artifacts, "y_pred") is None:
+    if not isinstance(artifacts, h5py.Group) or "y_pred" not in artifacts:
         log_and_raise("Prediction group '{}' has no artifact_refs/y_pred: its values are missing",
                       group.name)
 

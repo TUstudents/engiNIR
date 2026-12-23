@@ -19,6 +19,7 @@ import numpy as np
 
 from sklearn.model_selection import GroupKFold, LeaveOneGroupOut
 
+from enginir._axis import SpectralAxis
 from enginir._checks import check_integer, log_and_raise
 from enginir._logging import get_logger
 
@@ -270,9 +271,8 @@ def _plan_calibration_set(
     if not labelled:
         return no_value or "No selected ROI has a value for target '{}'".format(target_label)
     switched = [roi.name for roi in labelled if roi.role != "calibration"] if explicit else []
-    wavelengths = labelled[0].wavelengths
     for roi in labelled[1:]:
-        if not same_axis(roi.wavelengths, wavelengths):
+        if not roi.axis.same_as(labelled[0].axis):
             return "ROI '{}' has a different wavelength axis than ROI '{}'".format(
                 roi.name, labelled[0].name)
     calibration_set = CalibrationSet(
@@ -419,17 +419,15 @@ def _plan_training(
     if len(values) == 1:
         log_and_raise("All {} calibration ROIs have the same target value ({:g}); a model needs "
                       "ROIs with different values", len(planned.roi_ids), values.pop())
-    wavelengths = rois[planned.roi_ids[0]].wavelengths
-    if input_contract.wavelengths.shape != wavelengths.shape or not np.allclose(
-        input_contract.wavelengths, wavelengths, atol=1e-6, rtol=0.0
-    ):
-        if not _relabelled_by_a_table(input_contract, wavelengths, calibration_set, datasets):
+    axis = rois[planned.roi_ids[0]].axis
+    if not input_contract.axis.same_as(axis):
+        if not _relabelled_by_a_table(input_contract, axis, calibration_set, datasets):
             log_and_raise("Input contract '{}' has a different wavelength axis than calibration "
                           "set '{}'", input_contract_id, calibration_set.calibration_set_id)
         logger.warning("The datasets of calibration set '{}' got wavelengths from a table after "
                        "input contract '{}' was made; fitting on its band numbers",
                        calibration_set.calibration_set_id, input_contract_id)
-        wavelengths = input_contract.wavelengths
+    wavelengths = input_contract.wavelengths
 
     # Build the row layout from metadata. The splitter sees fold groups in
     # calibration-set order, independent of the random ROI ids (contract §4.1).
@@ -451,14 +449,12 @@ def _plan_training(
                          _splitter(spec, n_fold_groups))
 
 
-def _relabelled_by_a_table(input_contract: InputContract, wavelengths: np.ndarray,
+def _relabelled_by_a_table(input_contract: InputContract, axis: SpectralAxis,
                            calibration_set: CalibrationSet, datasets: Mapping[str, DatasetRecord]) -> bool:
-    """Whether ``wavelengths`` differ from the contract's axis only by Set Wavelengths: the
+    """Whether ``axis`` differs from the contract's axis only by Set Wavelengths: the
     contract has band numbers of the same count and every dataset of the set has a table."""
-    from ..io.wavelength_tables import is_band_numbers
-
-    return (input_contract.wavelengths.shape == wavelengths.shape
-            and is_band_numbers(input_contract.wavelengths)
+    return (input_contract.wavelengths.shape == axis.values.shape
+            and input_contract.wavelength_unit == "band_index"
             and all(dataset_id in datasets and bool(datasets[dataset_id].wavelength_table)
                     for dataset_id in calibration_set.dataset_ids))
 
@@ -752,13 +748,15 @@ def fit_model(
             "prediction_model": {
                 "model_type": type(estimator).__name__,
                 "wavelengths": model_wavelengths.astype(_WORKING_DTYPE),
+                "wavelength_unit": input_contract.wavelength_unit,
                 "target_names": [target_name or calibration_set.target_id],
                 "coef_": np.asarray(estimator.coef_, dtype=_WORKING_DTYPE),
                 "intercept_": np.atleast_1d(np.asarray(estimator.intercept_, _WORKING_DTYPE)),
                 **_preprocessing_state_entry(predictor, recipe),
                 **projection,
             },
-            "diagnostics": {**_diagnostics_artifact(estimator, model_wavelengths), **training},
+            "diagnostics": {**_diagnostics_artifact(
+                estimator, model_wavelengths, input_contract.wavelength_unit), **training},
             "component_curve": curve,
             "cv_outputs": {"roi_ids": roi_ids, "y_true_roi": roi_y_true,
                            "y_pred_roi": roi_y_pred},
@@ -1251,7 +1249,7 @@ def _preprocessing_state_entry(predictor: Any, recipe: PreprocessingRecipe) -> d
     return {"preprocessing_state": state} if state else {}
 
 
-def _diagnostics_artifact(model: Any, wavelengths: np.ndarray) -> dict[str, Any]:
+def _diagnostics_artifact(model: Any, wavelengths: np.ndarray, unit: str) -> dict[str, Any]:
     """Arrays for the diagnostics of a saved run (model-workspace diagnostics contract).
 
     Coefficients, loadings and calibration scores for every model; PLS adds the X
@@ -1260,8 +1258,8 @@ def _diagnostics_artifact(model: Any, wavelengths: np.ndarray) -> dict[str, Any]
     names = (("coef_", "x_loadings_", "x_weights_", "y_loadings_", "x_scores_")
              if isinstance(model, PLSRegression) else ("coef_", "loadings_", "scores_"))
     artifact = {name: np.asarray(getattr(model, name), dtype=_WORKING_DTYPE) for name in names}
-    artifact["wavelengths"] = np.asarray(wavelengths, dtype=_WORKING_DTYPE)
-    return artifact
+    return {**artifact, "wavelengths": np.asarray(wavelengths, dtype=_WORKING_DTYPE),
+            "wavelength_unit": unit}
 
 
 def roi_to_input_contract(
@@ -1273,12 +1271,14 @@ def roi_to_input_contract(
     snapshot: tuple[np.ndarray, np.ndarray] | None,
     input_contract: InputContract,
     stats: ReferenceCorrectionStats | None = None,
+    pixels: np.ndarray | None = None,
 ) -> np.ndarray:
     """Convert one ROI's stored spectra to ``input_contract``, exactly as model fitting does.
 
     The dataset and correction ids must match the ROI's recorded ids.
-    Reference corrections with per-pixel references use ``snapshot``, the ROI's stored
-    ``(dark, white)`` reference spectra (one per ROI pixel). The fit and the
+    Reference corrections with reference spectra use ``snapshot``, the ROI's stored
+    ``(dark, white)`` spectra per sensor row. ``pixels`` are the positions of
+    ``raw_spectra`` among the ROI's pixels when they are not all of them. The fit and the
     viewer's ROI spectra both call this function.
     """
     if roi.dataset_id != dataset.dataset_id:
@@ -1290,19 +1290,28 @@ def roi_to_input_contract(
                       reference_correction.reference_correction_id)
     check_input_contract_compatibility(dataset=dataset, reference_correction=reference_correction,
                                       input_contract=input_contract)
+    layout: tuple[int, int] | None = None
     if reference_correction.dark_ref_data is not None:
         if snapshot is None:
             log_and_raise("ROI '{}' has no reference snapshot for reference correction '{}'", roi.roi_id,
                           reference_correction.reference_correction_id)
         dark, white = snapshot
-        if dark.shape != raw_spectra.shape or white.shape != raw_spectra.shape:
-            log_and_raise("ROI '{}' reference snapshot shape {} does not match its spectra {}",
-                          roi.roi_id, dark.shape, raw_spectra.shape)
+        f0, f1, r0, r1 = roi.spatial_bounds
+        n_frames, n_rows = f1 - f0 + 1, r1 - r0 + 1
+        if dark.shape != (n_rows, raw_spectra.shape[1]) or white.shape != dark.shape:
+            log_and_raise("ROI '{}' has references of shape {}, not one per sensor row, {}",
+                          roi.roi_id, dark.shape, (n_rows, raw_spectra.shape[1]))
+        if pixels is None:
+            layout = (n_frames, n_rows)
+        else:
+            layout, rows = None, np.asarray(pixels) % n_rows
+            dark, white = dark[rows], white[rows]
         reference_correction = replace(reference_correction, dark_ref_data=dark, white_ref_data=white)
     return transform_spectra_to_input_contract(
         raw_spectra, dataset=dataset, reference_correction=reference_correction, input_contract=input_contract,
-        stats=stats, check_compatibility=False,
-        per_spectrum_references=reference_correction.dark_ref_data is not None)
+        stats=stats, check_compatibility=False, spatial_shape=layout,
+        per_spectrum_references=pixels is not None
+        and reference_correction.dark_ref_data is not None)
 
 
 @dataclass(frozen=True)
@@ -1417,15 +1426,15 @@ def roi_pixel_spectra(
                 domain = domains[roi_id]
                 values = raw.pop(roi.spectra_storage_key)
                 snapshot = snapshots.pop(roi_id, None)
+                kept = None
                 empty = pixels_without_data(
                     values, ignore_value(datasets[roi.dataset_id].loader_metadata))
                 if empty is not None:  # left out, as a prediction leaves them out
                     if empty.all():
                         skipped[roi_id] = "no pixel of the ROI has data"
                         continue
-                    values = values[~empty]
-                    if snapshot is not None:
-                        snapshot = (snapshot[0][~empty], snapshot[1][~empty])
+                    kept = np.flatnonzero(~empty)
+                    values = values[kept]
                 if domain is None:
                     yield roi_id, np.asarray(values, dtype=_WORKING_DTYPE)
                     continue
@@ -1433,7 +1442,7 @@ def roi_pixel_spectra(
                     yield roi_id, roi_to_input_contract(
                         values, roi=roi, dataset=datasets[roi.dataset_id],
                         reference_correction=reference_corrections[roi.reference_correction_id],
-                        snapshot=snapshot, input_contract=domain)
+                        snapshot=snapshot, input_contract=domain, pixels=kept)
                 except ValueError as exc:
                     skipped[roi_id] = str(exc)
 
@@ -1445,7 +1454,8 @@ def roi_pixel_spectra(
         if axis in steps or axis in problems:
             continue
         try:
-            steps[axis] = recipe.build_steps(by_id[roi_id].wavelengths, signal_unit=signal_unit)
+            steps[axis] = recipe.in_unit(by_id[roi_id].wavelength_unit).build_steps(
+                by_id[roi_id].wavelengths, signal_unit=signal_unit)
         except ValueError as exc:
             problems[axis] = str(exc)
     if not steps:
@@ -1480,22 +1490,16 @@ def roi_pixel_spectra(
 def _axis_groups(rois: Sequence[TrainingROI]) -> dict[str, int]:
     """``{roi_id: number}``: equal numbers for ROIs that one calibration set can hold together,
     by the rule of its wavelength axis."""
-    axes: list[np.ndarray] = []
+    axes: list[SpectralAxis] = []
     groups: dict[str, int] = {}
     for roi in rois:
-        axis = np.asarray(roi.wavelengths)
-        group = next((number for number, known in enumerate(axes) if same_axis(axis, known)), None)
+        axis = roi.axis
+        group = next((number for number, known in enumerate(axes) if axis.same_as(known)), None)
         if group is None:
             group = len(axes)
             axes.append(axis)
         groups[roi.roi_id] = group
     return groups
-
-
-def same_axis(first: Any, second: Any) -> bool:
-    """Whether two wavelength axes are the same for a calibration set."""
-    first, second = np.asarray(first), np.asarray(second)
-    return first.shape == second.shape and np.allclose(first, second, atol=1e-6, rtol=0.0)
 
 
 #: Converted spectra retained while MSC and EMSC learn from the ROI means.
@@ -1522,8 +1526,8 @@ def _input_contract_matrix(
 ) -> tuple[CalibrationSetData, np.ndarray, str]:
     """Draw and convert each ROI directly into its rows of the calibration matrix.
 
-    The SHA-256 draw needs every stored pixel, but only the chosen ones and
-    their matching reference rows need converting. The low-level stateful
+    The SHA-256 draw needs every stored pixel, but only the chosen ones need
+    converting. The low-level stateful
     fit also returns those raw rows in its CalibrationSetData.
     """
     spec, selected, wavelengths = plan.spec, plan.selected, plan.wavelengths
@@ -1560,14 +1564,13 @@ def _input_contract_matrix(
                 log_and_raise("ROI '{}' spectra have shape {}, expected ({}, {})", roi_id,
                               raw.shape, roi.n_pixels, wavelengths.size)
             floating |= raw.dtype.kind == "f"
+            picked = None
             if spec.pixels_per_roi is not None:
                 digest = roi_digest(raw)
                 picked = draw_pixels(raw, spec.pixels_per_roi, spec.seed, digest=digest)
                 drawn.append((digest, picked))
                 pixel_indices[roi_id] = picked
                 raw = raw[picked]
-                if snapshot is not None:
-                    snapshot = (snapshot[0][picked], snapshot[1][picked])
             check_calibration_pixels(roi.name or roi_id, raw,
                                      ignore_value(datasets[roi.dataset_id].loader_metadata))
             if retained is not None:
@@ -1575,7 +1578,7 @@ def _input_contract_matrix(
             converted = roi_to_input_contract(
                 raw, roi=roi, dataset=datasets[roi.dataset_id],
                 reference_correction=reference_corrections[roi.reference_correction_id],
-                snapshot=snapshot, input_contract=input_contract, stats=stats)
+                snapshot=snapshot, input_contract=input_contract, stats=stats, pixels=picked)
             X_signal[rows] = (converted if preprocess is None else apply_preprocessing_recipe(
                 converted, recipe=preprocess, wavelengths=wavelengths,
                 signal_unit=input_contract.required_signal_unit))

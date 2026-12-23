@@ -98,6 +98,7 @@ class JackKnife:
     vip_half: np.ndarray | None
     n_folds: int
     level: float
+    wavelength_unit: str = "nm"
 
 
 def cv_anova(y_true: np.ndarray, y_pred: np.ndarray, groups: np.ndarray, n_components: int
@@ -256,7 +257,7 @@ def _intercept(x: np.ndarray, y: np.ndarray, at_one: float) -> float:
     return at_one if denominator <= 0 else at_one - float((dx * (y - at_one)).sum()) / denominator
 
 
-def jack_knife(*, level: float = 0.95, wavelengths: np.ndarray, coef_cs: np.ndarray,
+def jack_knife(*, level: float = 0.95, wavelengths: np.ndarray, wavelength_unit: str, coef_cs: np.ndarray,
                vip: np.ndarray | None, cancel: Callable[[], bool] | None = None,
                **project: Any) -> JackKnife:
     """See :meth:`enginir._workflow.Model.jack_knife`."""
@@ -289,7 +290,8 @@ def jack_knife(*, level: float = 0.95, wavelengths: np.ndarray, coef_cs: np.ndar
     vip_se = error(vips) if vips else None
     return JackKnife(np.asarray(wavelengths), np.asarray(coef_cs, dtype=np.float64), coef_se,
                      factor * coef_se, None if vip is None else np.asarray(vip, dtype=np.float64),
-                     vip_se, None if vip_se is None else factor * vip_se, count, level)
+                     vip_se, None if vip_se is None else factor * vip_se, count, level,
+                     wavelength_unit)
 
 
 def project_inputs(project_path: str, run: ModelRecord, workspace: Any) -> Mapping[str, Any]:

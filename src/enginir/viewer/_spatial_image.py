@@ -66,7 +66,7 @@ class SpatialImage(QObject):
         self._canvas = canvas
         self._shown_dataset_id = shown_dataset_id
         self.kind = FALSE_COLOR
-        #: The limits of the band area in nm (band numbers without wavelengths).
+        #: The limits of the band area on the axis of the shown file.
         self.area = (0.0, 0.0)
         #: The ROI whose mean spectrum the pixels are compared with.
         self.roi_id: str | None = None
@@ -135,21 +135,21 @@ class SpatialImage(QObject):
     def _plan(self) -> tuple[Callable[[], Band | BandArea | Similarity | PcaScore], str, str]:
         """What to calculate (called in the job), its label and that of its curve."""
         state, project = self.state, self.project_state.project
-        signal, unit = signal_label(state.y_unit), " nm" if state.has_wavelengths else ""
+        signal, unit = signal_label(state.y_unit), state.axis.symbol and f" {state.axis.symbol}"
         recipe = "" if state.recipe == PreprocessingRecipe() else f", {_recipe_label(state.recipe)}"
         if self.kind == BAND_AREA:
             area = BandArea(*self.area)
             return lambda: area, f"{signal}, area {area.first:g}–{area.last:g}{unit}", ""
         if self.kind == BAND:
             band = Band(state.band)
-            where = (f"at {float(state.wavelengths[state.band]):.0f} nm" if unit
+            where = (f"at {float(state.wavelengths[state.band]):.0f}{unit}" if unit
                      else f"in band {state.band}")
             return lambda: band, f"{signal} {where}{recipe}", ""
         if self.kind == SIMILARITY:
             roi = self.project_state.rois.get(self.roi_id or "")
             if roi is None or project is None:
                 raise ValueError("Choose the ROI to compare the pixels with.")
-            signal_unit, axis = state.y_unit, state.wavelengths
+            signal_unit, axis = state.y_unit, state.axis
             return (lambda: Similarity(roi_mean_spectrum(project, roi, signal_unit, axis)),
                     f"Similarity to {roi.name} ({signal}{recipe})", f"Mean spectrum of {roi.name}")
         shown = self._shown_dataset_id()
@@ -276,7 +276,8 @@ class ImageSettings(QGroupBox):
         for spin, value in zip((self.first, self.last), values):
             spin.blockSignals(True)
             spin.setRange(np.floor(low), np.ceil(high))
-            spin.setSuffix(" nm" if self._image.state.has_wavelengths else "")
+            symbol = self._image.state.axis.symbol
+            spin.setSuffix(f" {symbol}" if symbol else "")
             spin.setValue(value)
             spin.blockSignals(False)
         self._image.area = (self.first.value(), self.last.value())

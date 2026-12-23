@@ -10,12 +10,13 @@ from typing import Any
 import numpy as np
 from matplotlib.figure import Figure
 
+from .._axis import SpectralAxis
 from .._comparison import ComparedModel, ModelComparison
 from ._plot_grid import PlotPage, PlotSlot
 from ._plot_help import MODEL_PLOT_HELP
 from ._plot_panel import PlotColumn, PlotSpec, PlotTable, RoiPoints
 from ._theme import GUIDE_COLOR
-from ._ui_helpers import is_band_index_axis, legend_above, style_axes, with_unit
+from ._ui_helpers import legend_above, style_axes, with_unit
 
 _EMPTY = ("Select two to five models of one target in the Models panel (Ctrl or Shift and "
           "click), then press Compare.")
@@ -68,10 +69,14 @@ def _render_coefficients(fig: Figure, comparison: ModelComparison, colors: Mappi
                          ) -> None:
     from ._model_diagnostics import _gapped
 
-    bands = all(is_band_index_axis(model.wavelengths) for model in comparison.models)
-    ax = _axes(fig, colors, "Band" if bands else "Wavelength", "CoeffCS")
-    for model, color in _models(comparison, colors):
-        ax.plot(*_gapped(model.wavelengths, model.coef_cs), linewidth=1.1, color=color,
+    # Models in nm and in cm⁻¹ are drawn in nm; one with band numbers keeps its own.
+    axes = [SpectralAxis(model.wavelengths, model.wavelength_unit) for model in comparison.models]
+    units = {axis.unit for axis in axes}
+    if len(units) > 1:
+        axes = [axis if (nm := axis.in_nm()) is None else SpectralAxis(nm) for axis in axes]
+    ax = _axes(fig, colors, " / ".join(dict.fromkeys(axis.label for axis in axes)), "CoeffCS")
+    for axis, (model, color) in zip(axes, _models(comparison, colors), strict=True):
+        ax.plot(*_gapped(axis.values, model.coef_cs), linewidth=1.1, color=color,
                 label=model.name)
     ax.axhline(0.0, color=GUIDE_COLOR, linewidth=0.6, linestyle="--")
     legend_above(ax, colors)
@@ -134,6 +139,8 @@ COMPARE_SPECS = (
     PlotSpec("compare.coef_cs", "Scaled coefficients (CoeffCS)", _render_coefficients,
              lambda comparison: _long_table(comparison, {
                  "wavelength": lambda model: model.wavelengths,
+                 "wavelength_unit": lambda model: np.full(model.wavelengths.size,
+                                                          model.wavelength_unit, dtype=object),
                  "coef_cs": lambda model: model.coef_cs}), empty_text=_EMPTY),
     PlotSpec("compare.pred_vs_ref", "Predicted vs target value, per ROI", _render_predicted,
              lambda comparison: _long_table(comparison, {

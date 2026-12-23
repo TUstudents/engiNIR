@@ -11,12 +11,13 @@ from matplotlib.figure import Figure
 from PyQt6.QtCore import pyqtSignal
 from PyQt6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QSpinBox, QWidget
 
+from .._axis import SpectralAxis
 from ..modeling import CvAnova, JackKnife, PermutationTest
 from ._plot_grid import PlotPage, PlotSlot
 from ._plot_help import MODEL_PLOT_HELP
 from ._plot_panel import PlotColumn, PlotSpec, PlotTable, draw_placeholder
 from ._theme import GUIDE_COLOR
-from ._ui_helpers import is_band_index_axis, legend_above, style_axes, wrap_tooltip
+from ._ui_helpers import axis_head, legend_above, style_axes, wrap_tooltip
 
 _EMPTY = "Press Test above: the model is fitted again with exchanged values and without each fold."
 
@@ -93,13 +94,14 @@ def _table_anova(evidence: Evidence) -> PlotTable:
 
 
 def _interval_plot(what: str, ylabel: str):
-    def values(evidence: Evidence) -> tuple[np.ndarray, np.ndarray, np.ndarray] | None:
+    def values(evidence: Evidence) -> tuple[SpectralAxis, np.ndarray, np.ndarray] | None:
         found = evidence.jack_knife
         if found is None:
             return None
         center, half = ((found.coef_cs, found.coef_half) if what == "coef"
                         else (found.vip, found.vip_half))
-        return None if center is None or half is None else (found.wavelengths, center, half)
+        return None if center is None or half is None else (
+            SpectralAxis(found.wavelengths, found.wavelength_unit), center, half)
 
     def render(fig: Figure, evidence: Evidence, colors: Mapping[str, str]) -> None:
         ax = _axes(fig, colors, "Wavelength", ylabel)
@@ -109,9 +111,9 @@ def _interval_plot(what: str, ylabel: str):
                              + (", and PCR" if what == "coef" else "") + " of a target with "
                                                                          "numbers.", colors)
             return
-        axis, center, half = found
-        if is_band_index_axis(axis):
-            ax.set_xlabel("Band", color=colors["fg"])
+        shown, center, half = found
+        ax.set_xlabel(shown.label, color=colors["fg"])
+        axis = shown.values
         ax.plot(axis, center - half, linewidth=0.6, color=colors["accent"], alpha=0.6)
         ax.plot(axis, center + half, linewidth=0.6, color=colors["accent"], alpha=0.6)
         ax.fill_between(axis, center - half, center + half, color=colors["accent"], alpha=0.22,
@@ -126,7 +128,8 @@ def _interval_plot(what: str, ylabel: str):
             return PlotTable()
         axis, center, half = found
         name = "coef_cs" if what == "coef" else "vip"
-        return PlotTable(columns=(PlotColumn("wavelength", axis), PlotColumn(name, center),
+        head, unit = axis_head(axis)
+        return PlotTable(columns=(PlotColumn(head, axis.values, unit), PlotColumn(name, center),
                                   PlotColumn(f"{name}_low", center - half),
                                   PlotColumn(f"{name}_high", center + half)),
                          metadata={"level": "0.95", "method": "jack-knife over the folds"})

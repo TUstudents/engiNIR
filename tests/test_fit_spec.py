@@ -48,8 +48,8 @@ def test_every_key_is_stored_and_reopens_unchanged(tmp_path):
     model = project.fit("API", n_components=1, fit_spec={"pixels": {"per_roi": 4, "seed": 9}})
     with h5py.File(project.path, "r") as f:
         group = f[f"/models/{model.record.model_id}/fit_spec"]
-        stored = {part: dict(group[part].attrs) for part in group}
-    assert {part: set(keys) for part, keys in stored.items()} == {
+        stored = {part: {*group[part].attrs, *group[part]} for part in group}
+    assert stored == {
         part: set(keys) for part, keys in FitSpec().to_dict().items()}
     reopened = Project.open(project.path).model(model_id=model.record.model_id)
     assert reopened.record.fit_specification == model.record.fit_specification
@@ -391,8 +391,9 @@ def test_a_project_with_malformed_stored_groups_is_refused(tmp_path, groups):
     project, _names = _blend_project(tmp_path)
     model = project.fit("API", n_components=1, fit_spec={"folds": {"group_by": "target"}})
     with h5py.File(project.path, "r+") as f:
-        f[f"models/{model.record.model_id}/fit_spec/folds"].attrs["groups"] = np.asarray(
-            groups, dtype=np.int64)
+        folds = f[f"models/{model.record.model_id}/fit_spec/folds"]
+        del folds["groups"]
+        folds["groups"] = np.asarray(groups, dtype=np.int64)
     with pytest.raises(ValueError, match="folds/groups is not well-formed"):
         Project.open(project.path)
 

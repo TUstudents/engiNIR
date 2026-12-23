@@ -196,9 +196,8 @@ def test_reopened_prediction_run_lazily_loads_spatial_map_and_preserves_model_li
 
 
 @pytest.mark.parametrize("n_pixels", [8, 72])
-def test_a_saved_prediction_has_its_map_whether_y_pred_is_an_attribute_or_a_dataset(
-        tmp_path, n_pixels):
-    """Up to 16 pixels ``y_pred`` is stored as an attribute; the map is still reshaped from it."""
+def test_a_saved_prediction_has_its_map_from_y_pred(tmp_path, n_pixels):
+    """Stored once, the same way for a map of any size; the map is reshaped from it."""
     from enginir import Project
     from enginir.io.project_store import load_prediction_spatial_map_preview
 
@@ -216,6 +215,9 @@ def test_a_saved_prediction_has_its_map_whether_y_pred_is_an_attribute_or_a_data
     del payload["prediction_run_id"]
     save_prediction_run(project_path, "prediction_run_1", payload)
 
+    with h5py.File(project_path, "r") as f:
+        artifacts = f["predictions/prediction_run_1/artifact_refs"]
+        assert list(artifacts) == ["y_pred"] and artifacts["y_pred"].fletcher32
     prediction = Project.open(project_path).predictions["prediction_run_1"]
     np.testing.assert_array_equal(prediction.map, y_pred.reshape(-1, 4))
     np.testing.assert_array_equal(
@@ -380,8 +382,8 @@ def test_reopened_stateful_preprocessing_rejects_malformed_training_state(
             del handle[state_path]
         else:  # a reference spectrum for a different band count
             msc_state = handle[f"{state_path}/msc"]
-            del msc_state.attrs["reference"]
-            msc_state.attrs["reference"] = np.array([1.0, 2.0, 3.0, 4.0])
+            del msc_state["reference"]
+            msc_state["reference"] = np.array([1.0, 2.0, 3.0, 4.0])
 
     pred_path = str(tmp_path / "prediction_missing_msc_state.h5")
     write_prediction_cube(

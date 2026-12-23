@@ -52,11 +52,10 @@ from .._workflow import (
     Dataset,
     calibration_file_unit,
     calibration_orientation,
-    keeps_wavenumbers,
     own_reference_frames,
     read_header,
 )
-from ..project import ReferenceCorrection, viewable_signal_units
+from ..project import DatasetRecord, ReferenceCorrection, viewable_signal_units
 from ..project._models import MODEL_TYPE_NAMES
 from .._logging import add_log_sink, get_logger, log_file_path, remove_log_sink
 from ..io import load_spectra
@@ -65,8 +64,7 @@ from ._eda import EDAView
 from ._attachment import confirm_project_dataset_binding
 from ._browser import ProjectBrowser
 from ..io import file_format
-from ..io import is_band_numbers
-from ..prediction import spectral_axis_in_nm
+from .._axis import project_axis
 from ._inspector import ProjectInspector, binning_text
 from ._data_files import AddDataFileDialog, DatasetOrientationDialog, SetWavelengthsDialog
 from ._project_rois import ProjectRoisView
@@ -211,19 +209,16 @@ def about_text(version: str) -> str:
             "Licensed under CC BY 4.0.")
 
 
-def _shown_axis(dataset: Any, data: Any) -> tuple[np.ndarray, dict[str, Any]]:
+def _shown_axis(dataset: DatasetRecord, data: Any) -> tuple[np.ndarray, dict[str, Any]]:
     """The axis and metadata a registered file is shown with: the dataset's stored axis.
 
-    The same as the file's, except for a file without wavelengths that a
-    wavelength table gave them (``dataset.wavelength_table``) and an older dataset
-    that keeps the wavenumbers of its ENVI file (:func:`keeps_wavenumbers`).
+    The file's own, except for one without wavelengths that a wavelength table gave them,
+    and a dataset registered by engiNIR 1.x, which holds a file in cm⁻¹ in nm.
     """
-    if keeps_wavenumbers(dataset):
-        return np.asarray(dataset.wavelengths), {**data.meta, "x_units": "unknown"}
-    if not getattr(dataset, "wavelength_table", ""):
-        return data.wavelengths, data.meta
-    return (np.asarray(dataset.wavelengths), {**data.meta, "x_units": "nm",
-                                               "wavelength_table": dataset.wavelength_table})
+    meta = {**data.meta, "x_units": dataset.wavelength_unit}
+    if dataset.wavelength_table:
+        meta["wavelength_table"] = dataset.wavelength_table
+    return np.asarray(dataset.wavelengths), meta
 
 
 def _button_of(button: QAbstractButton | Callable[[], QAbstractButton]) -> QAbstractButton:
@@ -352,7 +347,7 @@ class HSIViewer(QMainWindow):
     cube:
         Hyperspectral image cube (n_frames, height, n_bands), uint16.
     wavelengths:
-        Wavelength axis in nm, shape (n_bands,).
+        Spectral axis in the unit ``meta["x_units"]`` (nm without it), shape (n_bands,).
     meta:
         Metadata dict from the file loader (optional).
     dark:
@@ -3082,7 +3077,7 @@ class HSIViewer(QMainWindow):
             source_format=file_format(path),
             source_modality=str(data.meta.get("source_modality") or DEFAULT_SOURCE_MODALITY),
             cube_shape=(int(X.shape[0]), int(X.shape[1]), int(X.shape[2])),
-            wavelengths=spectral_axis_in_nm(data.wavelengths, data.meta)[0],
+            axis=project_axis(data.wavelengths, data.meta),
         ):
             return
         self.state.load_dataset(X, *_shown_axis(self.project_state.datasets[dataset_id], data))
@@ -3157,11 +3152,11 @@ class HSIViewer(QMainWindow):
         dataset = None if dataset_id is None else self.project_state.datasets.get(dataset_id)
         if dataset is None or not dataset.wavelength_table:
             return
-        if np.allclose(self.state.wavelengths, dataset.wavelengths, atol=1e-6, rtol=0.0):
+        if self.state.axis.same_as(dataset.axis):
             return
         logger.info("Showing {} with the wavelengths of table '{}'", self._cube_path,
                     dataset.wavelength_table)
-        self.state.use_axis(dataset.wavelengths, {**self.state.meta, "x_units": "nm",
+        self.state.use_axis(dataset.axis, {**self.state.meta, "x_units": "nm",
                                                   "wavelength_table": dataset.wavelength_table})
         self._refresh_canvas_image()
         self._update_status_strip()
@@ -3239,7 +3234,7 @@ class HSIViewer(QMainWindow):
         state = self.project_state
         if state.project is None:
             return False
-        if not any(is_band_numbers(ref.wavelengths) for ref in state.datasets.values()):
+        if not any(ref.wavelength_unit == "band_index" for ref in state.datasets.values()):
             QMessageBox.information(self, "Set wavelengths",
                                     "Every dataset of the project has wavelengths.")
             return False
@@ -3464,7 +3459,8 @@ class HSIViewer(QMainWindow):
                 found.path, read_header(found.path), others,
                 {other: correction for other in others
                  if (correction := state.active_reference_correction(other)) is not None},
-                parent=self, replacing=state.active_reference_correction(dataset_id))
+                parent=self, replacing=state.active_reference_correction(dataset_id),
+                project_path=state.project_path or "")
         except (OSError, ValueError, KeyError) as exc:
             logger.error("Cannot read dataset {}: {}", found.path, exc)
             QMessageBox.critical(self, "Cannot open file", str(exc))
