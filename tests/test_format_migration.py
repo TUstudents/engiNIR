@@ -24,6 +24,22 @@ def copy_old_project(tmp_path) -> Path:
     return folder / "project.h5"
 
 
+def stored_values(path) -> dict[str, object]:
+    """Every array and attribute of the project's objects, by its place in the file."""
+    values: dict[str, object] = {}
+
+    def collect(name, item):
+        if name.startswith(("project_meta", "audit_trail", "transfers")):
+            return
+        values.update({f"{name}@{key}": value for key, value in item.attrs.items()})
+        if isinstance(item, h5py.Dataset):
+            values[name] = item[()]
+
+    with h5py.File(path, "r") as f:
+        f.visititems(collect)
+    return values
+
+
 def test_a_1_7_project_predicts_as_before_and_refits_without_the_removed_algorithms(tmp_path):
     """Written by engiNIR 1.10 (tests/data/enginir_1_7), with models by NIPALS and full SVD."""
     folder = tmp_path / "old"
@@ -33,18 +49,23 @@ def test_a_1_7_project_predicts_as_before_and_refits_without_the_removed_algorit
         Project.open(source)
     project = Project.open(migrate_project(source, folder / "converted.h5"))
     assert source.read_bytes() == content
+    np.testing.assert_equal(stored_values(project.path), stored_values(source))
     expected = np.load(folder / "expected.npz")
+
+    def predicts_as_before(model, name):
+        # float32 with coefficients up to 17: processors differ by up to 6e-5 (values 1 to 6)
+        np.testing.assert_allclose(model.predict(folder / "scan.h5").map, expected[name],
+                                   rtol=0, atol=2e-4)
+
     for name, model in project.models.items():
-        np.testing.assert_array_equal(model.predict(folder / "scan.h5").map, expected[name])
+        predicts_as_before(model, name)
     old = project.model("nipals")
     assert old.record.hyperparameters["algorithm"] == "nipals", "a model is a record"
     refitted, warnings = warnings_during(old.refit)
     assert any("no longer has" in text for text in warnings)
     assert refitted.record.hyperparameters["algorithm"] == "kernel"
-    np.testing.assert_allclose(refitted.predict(folder / "scan.h5").map, expected["nipals"],
-                               rtol=1e-5)
-    pcr = project.model("svd").refit()
-    np.testing.assert_allclose(pcr.predict(folder / "scan.h5").map, expected["svd"], rtol=1e-5)
+    predicts_as_before(refitted, "nipals")
+    predicts_as_before(project.model("svd").refit(), "svd")
     (converted, *rest) = project.audit_trail()
     assert (converted.action, converted.old, converted.new) == ("converted", "enginir-1.7",
                                                                 "enginir-2.0")
