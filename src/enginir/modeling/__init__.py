@@ -8,6 +8,7 @@ nested validation.
 """
 
 from ._classes import ClassReport, class_report
+from ._evidence import CvAnova, JackKnife, PermutationTest
 from ._bands import BandProposal, BandProposalCancelledError, BandStep, propose_bands
 from ._service import (
     FitCancelledError,
@@ -28,6 +29,9 @@ from ._service import (
 
 __all__ = [
     "ClassReport",
+    "CvAnova",
+    "JackKnife",
+    "PermutationTest",
     "class_report",
     "BandProposal",
     "BandProposalCancelledError",

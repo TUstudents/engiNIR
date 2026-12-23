@@ -175,3 +175,85 @@ def test_a_model_type_must_fit_its_target(project):
         project.set_value("T0", "Supplier", "D")
     with pytest.raises(ValueError, match="are numbers"):
         project.set_value("T0", "API", "A")
+
+
+# -- Evidence: permutation test, CV-ANOVA, jack-knife (contract §10) ------------------------
+
+
+@pytest.mark.parametrize("recipe", [PreprocessingRecipe(snv=True), PreprocessingRecipe(msc=True)],
+                         ids=["snv", "msc"])
+def test_a_permutation_refits_every_fold_as_a_fit_of_the_exchanged_values_would(project, recipe):
+    from enginir.modeling import _evidence
+
+    model = project.fit("API", recipe=recipe, n_components=2)
+    inputs = _evidence._inputs(**model._evidence_inputs())
+    r2, q2 = _evidence._r2_q2(inputs, inputs.values)
+    assert q2 == pytest.approx(model.metrics["r2"], abs=1e-5), "the real values: the model's Q²"
+    rng = np.random.default_rng(3)
+    exchanged = inputs.values[rng.permutation(len(inputs.values))]
+    ids = project.workspace.sample_sets[model.record.sample_set_id].roi_ids
+    target = project.add_target(f"exchanged {recipe.msc}", unit="%")
+    for roi_id, value in zip(ids, exchanged[:, 0], strict=True):
+        project.set_value(project.roi(roi_id=roi_id), target, float(value))
+    refitted = project.fit(target, recipe=recipe, n_components=2)
+    found = _evidence._r2_q2(inputs, exchanged)
+    assert found[1] == pytest.approx(refitted.metrics["r2"], abs=1e-5)
+    assert found[0] == pytest.approx(refitted.component_curve["r2y_cum_roi"][1], abs=1e-5)
+    assert r2 > 0.8
+
+
+def test_chance_is_told_from_a_real_relation(project):
+    real = project.fit("API", recipe=PreprocessingRecipe(snv=True), n_components=3)
+    found = real.permutation_test(40, seed=1)
+    assert found.p == pytest.approx(1 / 41) and found.q2 > found.permuted_q2.max()
+    assert found.q2_intercept < 0.05
+    again = real.permutation_test(40, seed=1)
+    np.testing.assert_array_equal(found.permuted_q2, again.permuted_q2)
+    assert real.cv_anova().p < 0.01
+    noise = project.fit("exchanged False", recipe=PreprocessingRecipe(snv=True), n_components=2)
+    assert noise.permutation_test(40).p > 0.05
+    assert not noise.cv_anova().p < 0.05
+    supplier = project.fit("Supplier").permutation_test(20)
+    assert supplier.p == pytest.approx(1 / 21)
+
+
+def test_cv_anova_counts_samples_with_two_degrees_of_freedom_per_component():
+    from scipy.stats import f
+
+    from enginir.modeling._evidence import cv_anova
+
+    y = np.repeat(np.arange(1.0, 11.0), 2)
+    predicted = y + np.tile([0.3, -0.1], 10) + np.repeat(np.tile([0.2, -0.2], 5), 2)
+    found = cv_anova(y, predicted, np.repeat(np.arange(10), 2), 2)
+    residual = np.tile([0.3, -0.1], 5)  # the means of the pairs
+    press, total = float((residual ** 2).sum()), 82.5
+    assert (found.n_samples, found.df_regression, found.df_residual) == (10, 4, 5)
+    assert found.ss_residual == pytest.approx(press) and found.ss_total == pytest.approx(total)
+    expected = (total - press) / 4 / (press / 5)
+    assert found.f == pytest.approx(expected) and found.p == pytest.approx(f.sf(expected, 4, 5))
+
+
+@pytest.mark.parametrize("kind", ["PLS", "O-PLS", "PCR"])
+def test_the_jack_knife_is_that_of_the_models_without_each_fold(project, kind):
+    model = project.fit("API", model=kind, recipe=PreprocessingRecipe(snv=True), n_components=2,
+                        cv="logo")
+    found = model.jack_knife()
+    ws = project.workspace
+    ids = ws.sample_sets[model.record.sample_set_id].roi_ids
+    rows = [pixels.X for pixels in model._model_pixels([ws.rois[i] for i in ids], {})]
+    y = model._stored_cv_outputs()["y_true_roi"]
+    coefs = []
+    for left_out in range(len(rows)):
+        kept = [i for i in range(len(rows)) if i != left_out]
+        X = np.concatenate([rows[i] for i in kept]).astype(float)
+        Y = np.repeat(np.asarray(y, float)[kept], len(rows[0]))
+        from enginir.models import PCR
+        fold = (PCR if kind == "PCR" else PLSRegression)(n_components=2).fit(X, Y)
+        coefs.append(fold.coef_ / Y.std(ddof=1))
+    coefs = np.stack(coefs)
+    expected = np.sqrt(17 / 18 * ((coefs - coefs.mean(axis=0)) ** 2).sum(axis=0))
+    np.testing.assert_allclose(found.coef_se, expected, rtol=1e-3)
+    assert found.n_folds == 18 and (found.vip is None) == (kind == "PCR")
+    peak = np.abs(found.coef_cs).argmax()
+    if kind != "PCR":  # two principal components follow the suppliers, not the API
+        assert found.coef_half[peak] < abs(found.coef_cs[peak]), "the API band is proven"

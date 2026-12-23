@@ -58,6 +58,15 @@ from .modeling import (
     stored_hyperparameters,
 )
 from .modeling._classes import ClassReport, class_report, fit_class_run
+from .modeling._evidence import (
+    CvAnova,
+    JackKnife,
+    PermutationTest,
+    cv_anova,
+    jack_knife,
+    permutation_test,
+    project_inputs,
+)
 from .modeling._unsupervised import fit_pca_run, plan_pca_set
 from .modeling._service import _plan_sample_set, fold_groups, roi_pixel_spectra
 from .prediction import (
@@ -2377,6 +2386,53 @@ class Model:
         (model-workspace-diagnostics contract, Verdict).
         """
         return model_verdict(self)
+
+    def cv_anova(self) -> CvAnova:
+        """CV-ANOVA: whether the cross-validated error is smaller than the spread of the target
+        values by more than chance (as SIMCA; Eriksson, Trygg and Wold 2008).
+
+        From the stored cross-validation. Samples count, never pixels: with folds by
+        sample, the ROIs of a sample are one. SIMCA counts observations, so its *p* is
+        smaller for the same data.
+        """
+        self._require_numbers("CV-ANOVA")
+        stored = self._stored_cv_outputs()
+        return cv_anova(np.asarray(stored["y_true_roi"]), np.asarray(stored["y_pred_roi"]),
+                        np.asarray(self.record.fit_specification.groups),
+                        int(self.record.hyperparameters["n_components"]))
+
+    def permutation_test(self, n_permutations: int = 100, *, seed: int = 0,
+                         progress: Callable[[int, int], None] | None = None,
+                         cancel: Callable[[], bool] | None = None) -> PermutationTest:
+        """Fit and cross-validate again with the target values exchanged between the samples.
+
+        A model that has learnt something loses its Q² then. The calibration spectra are read
+        once; every permutation refits every fold with the model's preprocessing, folds and
+        number of components. The same ``seed`` gives the same permutations. Uses the
+        current target values; nothing is stored.
+        """
+        return permutation_test(n_permutations=n_permutations, seed=seed, progress=progress,
+                                cancel=cancel, **self._evidence_inputs())
+
+    def jack_knife(self, level: float = 0.95, *,
+                   cancel: Callable[[], bool] | None = None) -> JackKnife:
+        """Standard errors and intervals of the scaled coefficients and VIP, from the models of
+        the cross-validation folds. The calibration spectra are read once; nothing is stored."""
+        self._require_numbers("The jack-knife")
+        shown = self.diagnostics
+        axis = np.asarray(shown["wavelengths"], dtype=np.float64)
+        return jack_knife(level=level, wavelengths=axis, coef_cs=np.asarray(shown["coef_cs"]),
+                          vip=shown.get("vip"), cancel=cancel, **self._evidence_inputs())
+
+    def _require_numbers(self, what: str) -> None:
+        if self.record.model_type in ("PCA", "PLS-DA"):
+            log_and_raise("{} exists for models that predict a number; '{}' is a {}", what,
+                          self.name, MODEL_TYPE_NAMES[self.record.model_type], depth=2)
+
+    def _evidence_inputs(self) -> Mapping[str, Any]:
+        self.project.require_current_sample_set(self.record.sample_set_id,
+                                                action="test the model")
+        return project_inputs(self.project.path, self.record, self.project.workspace)
 
     def refit(self, *, name: str | None = None) -> Model:
         """Fit this model again on exactly what it was fitted on, and store the new run.
