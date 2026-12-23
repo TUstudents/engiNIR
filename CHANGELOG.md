@@ -1,6 +1,10 @@
 # Changelog
 
-## 2.0.0 (unreleased)
+## 2.0.0rc1 (2026-12-23)
+
+The first release candidate of 2.0.0, for testing. **Use it only with copies of your projects:** the
+file format can still change before 2.0.0, and a project made with a release candidate may not
+open in it.
 
 Records and routine work: every project has an audit trail, targets can be classes, PCA, O-PLS
 and PLS-DA are project models, three tests show whether a model is more than chance, and a method
