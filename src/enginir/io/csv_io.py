@@ -99,7 +99,7 @@ def load_csv(
     csv_format: dict[str, str] = {}
     mark = "."
     if path.suffix.lower() == ".xlsx":
-        rows = _read_xlsx(path, sheet_name)
+        rows = read_sheet(path, sheet_name)
     else:
         rows, separator, mark = _read_csv(path, wavelength_row, sample_col, delimiter, decimal)
         csv_format = {"delimiter": separator, "decimal": mark}
@@ -280,13 +280,7 @@ def _read_csv(path: Path, wavelength_row: int, sample_col: str | int | None,
 
     Blank lines are skipped, a BOM is dropped.
     """
-    content = path.read_bytes()
-    try:
-        text = content.decode("utf-8-sig")
-    except UnicodeDecodeError:
-        logger.warning("{} is not UTF-8 text; it is read as Windows-1252", path)
-        text = content.decode("cp1252", errors="replace")
-    del content
+    text = csv_text(path)
 
     def rows_with(separator: str) -> Iterator[list[str]]:
         return (row for row in csv.reader(io.StringIO(text, newline=""), delimiter=separator)
@@ -311,6 +305,16 @@ def _read_csv(path: Path, wavelength_row: int, sample_col: str | int | None,
                         mark)
         delimiter, decimal = separator, mark
     return list(rows_with(delimiter)), delimiter, decimal
+
+
+def csv_text(path: Path) -> str:
+    """The text of a CSV file: UTF-8, or Windows-1252 as Excel writes it in many countries."""
+    content = path.read_bytes()
+    try:
+        return content.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        logger.warning("{} is not UTF-8 text; it is read as Windows-1252", path)
+        return content.decode("cp1252", errors="replace")
 
 
 def _other_separator(rows: list[list[str]], wavelength_row: int) -> str:
@@ -362,7 +366,7 @@ def _plain(cell: Any, mark: str) -> Any:
     return cell.replace(".", "?").replace(",", ".")
 
 
-def _read_xlsx(path: Path, sheet_name: str | int) -> list[list[Any]]:
+def read_sheet(path: Path, sheet_name: str | int) -> list[list[Any]]:
     """The rows of one worksheet as cell values (``None`` for empty cells)."""
     import openpyxl
 
@@ -383,24 +387,25 @@ def _read_xlsx(path: Path, sheet_name: str | int) -> list[list[Any]]:
     return rows
 
 
-def _is_missing(cell: Any) -> bool:
+def is_missing(cell: Any) -> bool:
+    """Whether a cell is empty or says so (``NA``, ``n/a``, ``nan``)."""
     return cell is None or (isinstance(cell, str) and cell.strip() in _MISSING)
 
 
 def _number(cell: Any, mark: str = ".") -> float:
-    return np.nan if _is_missing(cell) else float(_plain(cell, mark))
+    return np.nan if is_missing(cell) else float(_plain(cell, mark))
 
 
 def _text_column(cells: list[Any]) -> list[str]:
     """Cells of a text column as pandas gave them: a column of numbers is read
     as numbers (``"001"`` gives ``"1"``; ``"1.0"`` once a cell is missing or
     not whole), a missing cell is ``"nan"``."""
-    present = [cell for cell in cells if not _is_missing(cell)]
+    present = [cell for cell in cells if not is_missing(cell)]
     if present and all(_is_int(cell) for cell in present) and len(present) == len(cells):
         return [str(int(cell)) for cell in cells]
     if present and all(_is_number(cell) for cell in present):
         return [str(_number(cell)) for cell in cells]
-    return ["nan" if _is_missing(cell) else str(cell) for cell in cells]
+    return ["nan" if is_missing(cell) else str(cell) for cell in cells]
 
 
 def _is_int(cell: Any) -> bool:
@@ -422,6 +427,11 @@ def _cell_text(value: Any) -> str:
     if isinstance(value, np.floating) and np.isnan(value):
         return ""
     return str(value)
+
+
+def is_spectral_header(cell: Any, mark: str) -> bool:
+    """Whether a header cell is a wavelength, with the decimal mark ``mark``."""
+    return _is_number(_plain(cell, mark))
 
 
 def _is_number(value: object) -> bool:

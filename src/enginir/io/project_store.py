@@ -43,7 +43,7 @@ import uuid
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
-from functools import lru_cache
+from functools import lru_cache, partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -520,59 +520,101 @@ def save_training_roi(
                  mutable_fields=frozenset({"name"}))  # sample, job: only their writers
 
 
-def save_training_rois(
+def save_batch(
     path: PathLike,
-    rois: Sequence[tuple[dict[str, Any], np.ndarray, tuple[np.ndarray, np.ndarray] | None]],
+    *,
+    targets: Iterable[dict[str, Any]] = (),
+    rois: Sequence[tuple[dict[str, Any], np.ndarray, tuple[np.ndarray, np.ndarray] | None]] = (),
     assignments: Iterable[tuple[str, str, dict[str, Any]]] = (),
+    samples: Iterable[tuple[str, str]] = (),
     compression: str = PROJECT_COMPRESSION,
 ) -> None:
-    """Save several new ROIs and target values, opening the file once: all of them or none.
+    """Save new targets and ROIs, target values and sample labels, opening the file once:
+    all of them or none.
 
     Parameters
     ----------
     path:
         Project file.
+    targets:
+        New target definitions.
     rois:
-        ``(roi_dict, spectra, references)`` per ROI as in :func:`save_training_roi`;
-        ``references`` are its ``(dark, white)`` pixels or ``None``. The ids must be new.
+        New ROIs, ``(roi_dict, spectra, references)`` each as in :func:`save_training_roi`;
+        ``references`` are its ``(dark, white)`` pixels or ``None``.
     assignments:
-        ``(target_id, roi_id, assignment_dict)`` per target value.
+        ``(target_id, roi_id, assignment_dict)`` per target value; a stored value is replaced.
+    samples:
+        ``(roi_id, label)`` for ROIs the project has; an empty label removes it.
     compression:
         HDF5 compression of the arrays.
+
+    Everything is validated before the file is opened. If a write fails, what was
+    written is taken back, in reverse order.
     """
-    payloads = {str(roi_dict["roi_id"]): _roi_payload(roi_dict, spectra, *(refs or (None, None)))
-                for roi_dict, spectra, refs in rois}
-    if len(payloads) != len(rois):
+    new: dict[str, dict[str, dict[str, Any]]] = {
+        "targets": {str(target["target_id"]): target for target in targets},
+        "rois": {str(roi_dict["roi_id"]): _roi_payload(roi_dict, spectra, *(refs or (None, None)))
+                 for roi_dict, spectra, refs in rois}}
+    if len(new["rois"]) != len(rois):
         log_and_raise("ROI ids repeat within the batch")
-    for roi_id, payload in payloads.items():
-        _validate_payload("TrainingROI", f"/rois/{roi_id}", payload, {"roi_id": roi_id})
-    values = _checked_assignments(assignments)
-    if not payloads and not values:
+    for collection, label in (("targets", "TargetDefinition"), ("rois", "TrainingROI")):
+        for object_id, payload in new[collection].items():
+            _validate_payload(label, f"/{collection}/{object_id}", payload,
+                              {_ID_FIELDS[collection]: object_id})
+    values, labels = _checked_assignments(assignments), list(samples)
+    if not (new["targets"] or new["rois"] or values or labels):
         return
-    made: list[str] = []
     with _open_project(path, writable=True) as f:
-        stored = f["rois"]
-        existing = sorted(set(payloads) & set(stored))
-        if existing:
-            log_and_raise("Not saved: {} already has ROI(s) {}; reload the project", path, existing)
+        for collection, payloads in new.items():
+            existing = sorted(set(payloads) & set(f[collection]))
+            if existing:
+                log_and_raise("Not saved: {} already has {} {}; reload the project", path,
+                              collection, existing)
+        gone = sorted(roi_id for roi_id, _label in labels if roi_id not in f["rois"])
+        if gone:
+            log_and_raise("Not saved: {} no longer has ROI(s) {}; reload the project", path, gone,
+                          error=KeyError)
+        undo: list[Callable[[], None]] = []
         try:
-            for roi_id, payload in payloads.items():
-                _require_stored_references(f, "rois", roi_id, payload)
-                made.append(roi_id)
-                with replacement_group(stored, roi_id) as group:
-                    write_mapping(group, {key: value for key, value in payload.items()
-                                          if value is not None}, compression)
+            for collection, payloads in new.items():
+                for object_id, payload in payloads.items():
+                    _require_unique_stored_name(f, collection, object_id, payload)
+                    _require_stored_references(f, collection, object_id, payload)
+                    with replacement_group(f[collection], object_id) as group:
+                        write_mapping(group, payload, compression)
+                    undo.append(partial(f[collection].__delitem__, object_id))
+            for target_id, roi_id, _payload in values:
+                undo.append(partial(_restore_assignment, f, target_id, roi_id, _stored_assignment(
+                    f, target_id, roi_id), compression))
             _write_assignments(f, path, values, compression)
+            for roi_id, label in labels:
+                attributes = f["rois"][roi_id].attrs
+                undo.append(partial(attributes.__setitem__, "sample",
+                                    attributes.get("sample", "")))
+                attributes["sample"] = label
         except BaseException:
-            for target in f["target_assignments"].values():
-                for roi_id in made:
-                    if roi_id in target:
-                        del target[roi_id]
-            for roi_id in made:
-                if roi_id in stored:
-                    del stored[roi_id]
+            for take_back in reversed(undo):
+                take_back()
             raise
-    logger.info("Saved {} ROI(s) with {} target value(s) to {}", len(payloads), len(values), path)
+    logger.info("Saved {} target(s), {} ROI(s), {} target value(s) and {} sample label(s) to {}",
+                len(new["targets"]), len(new["rois"]), len(values), len(labels), path)
+
+
+def _stored_assignment(f: h5py.File, target_id: str, roi_id: str) -> dict[str, Any] | None:
+    group = f.get(f"target_assignments/{target_id}/{roi_id}")
+    return read_mapping(group) if isinstance(group, h5py.Group) else None
+
+
+def _restore_assignment(f: h5py.File, target_id: str, roi_id: str,
+                        payload: dict[str, Any] | None, compression: str) -> None:
+    """Put a target value back as it was before a failed batch (``None``: there was none)."""
+    group = f["target_assignments"].get(target_id)
+    if payload is not None:
+        with replacement_group(child_group(f["target_assignments"], target_id, create=True),
+                               roi_id) as stored:
+            write_mapping(stored, payload, compression)
+    elif isinstance(group, h5py.Group) and roi_id in group:
+        del group[roi_id]
 
 
 def _roi_payload(roi_dict: dict[str, Any], spectra: np.ndarray,
@@ -2137,6 +2179,7 @@ __all__ = [
     "save_target_definition",
     "save_training_roi",
     "replace_dataset_reference_correction",
+    "save_batch",
     "save_dataset_pixel_size",
     "set_dataset_wavelengths",
 ]

@@ -25,6 +25,14 @@ from ._grid import GridCell, roi_grid
 from ._guidance import Check, Verdict, model_checks, model_verdict, project_checks
 from ._image_maps import Band, BandArea, PcaScore, Similarity, scan_image
 from ._logging import get_logger
+from ._tables import (
+    RowROI,
+    ValueChange,
+    ValueImport,
+    match_values,
+    row_columns,
+    rows_as_rois,
+)
 from ._write_queue import WriteQueue, wait_for_queued_writes
 from .io import bin_rows, file_format, load_spectra, save_csv, save_xlsx
 from .io._binning import check_binning
@@ -734,8 +742,10 @@ class Project:
 
     def save_rois(self, rois: Sequence[tuple[TrainingROI, np.ndarray, tuple[np.ndarray,
                                                                         np.ndarray] | None]],
-                  assignments: Sequence[TargetAssignment] = ()) -> None:
-        """Store several ROIs (with spectra and reference snapshots) completely or not at all.
+                  assignments: Sequence[TargetAssignment] = (), *,
+                  targets: Sequence[TargetDefinition] = ()) -> None:
+        """Store several ROIs (with spectra and reference snapshots), their target values and
+        new ``targets`` completely or not at all.
 
         Every ROI and assignment is validated before anything is written; ROI
         ids must be new and differ from each other. Names are labels and are
@@ -748,13 +758,18 @@ class Project:
         repeated = sorted({roi_id for roi_id in ids if ids.count(roi_id) > 1 or roi_id in ws.rois})
         if repeated:
             log_and_raise("ROI ids already exist or repeat within the batch: {}", repeated)
+        for target in targets:
+            self._require_new_name(ws.targets.values(), target.name, "target")
         self._validate(rois={roi.roi_id: roi for roi, _spectra, _refs in rois},
+                       targets={target.target_id: target for target in targets},
                        target_assignments=list(assignments))
         for roi, spectra, _refs in rois:  # all of them, before the first is written
             self._check_pixels(roi, spectra)
-        store.save_training_rois(
-            self.path, [(roi.to_dict(), spectra, refs) for roi, spectra, refs in rois],
-            [(a.target_id, a.roi_id, a.to_dict()) for a in assignments])
+        store.save_batch(
+            self.path, targets=[target.to_dict() for target in targets],
+            rois=[(roi.to_dict(), spectra, refs) for roi, spectra, refs in rois],
+            assignments=[(a.target_id, a.roi_id, a.to_dict()) for a in assignments])
+        ws.targets.update({target.target_id: target for target in targets})
         ws.rois.update({roi.roi_id: roi for roi, _spectra, _refs in rois})
         ws.target_assignments.update({(a.roi_id, a.target_id): a for a in assignments})
 
@@ -1006,6 +1021,85 @@ class Project:
             path, np.concatenate(list(spectra.values())), axis,
             sample_names=[roi.roi_id for roi in rows], columns=columns)
         return {ws.rois[roi_id].name: reason for roi_id, reason in skipped.items()}
+
+    def import_values(self, path: str | os.PathLike[str], *, by: str | None = None,
+                      match: str | None = None, dataset: str | None = None,
+                      values: Mapping[str, str | tuple[str, str]] | None = None,
+                      sample: str | bool | None = None, sheet: str | int = 0) -> ValueImport:
+        """Match a table of target values (``.csv``, ``.xlsx``) with the ROIs; writes nothing.
+
+        The result says what would change; its :meth:`~enginir._tables.ValueImport.apply`
+        writes that. An empty cell changes nothing. The ROI table exported by the viewer can
+        be filled in and read back: only what was changed in it changes in the project.
+
+        Parameters
+        ----------
+        path:
+            The table: a header, then one row per ROI or sample. A title above it is
+            passed over. Decimal commas are read.
+        by:
+            What a row names: ``"roi_id"``, ``"name"`` (of an ROI) or ``"sample"``
+            (a sample label: all its ROIs get the value). By default ``"roi_id"`` when
+            the table has such a column, else ``"name"``.
+        match:
+            Header of the column with these names. By default ``roi_id``, else ``ROI`` or
+            ``Name``, else the first column.
+        dataset:
+            Header of a column with the dataset (its name, file name or path), which
+            tells ROIs of the same name apart; by default ``Dataset`` when there is one.
+        values:
+            ``{header: target}`` of the columns to read: a target's name or id, or
+            ``(name, unit)`` for a new target. By default every column named like a
+            target, ``API`` or ``API (%)``.
+        sample:
+            Header of a column with sample labels to set, by default ``Sample``;
+            ``False`` leaves the labels alone.
+        sheet:
+            Worksheet of an Excel file, by name or number.
+
+        Returns
+        -------
+        ValueImport
+
+        Examples
+        --------
+        >>> found = project.import_values("lab.xlsx", match="Tablet",         # doctest: +SKIP
+        ...                               values={"Assay": "API content"})
+        >>> found.changes, found.several, found.unmatched
+        >>> found.apply(several=True)   # replicates: every ROI of a name gets the value
+        """
+        return match_values(self, path, by=by, match=match, dataset=dataset, values=values,
+                            sample=sample, sheet=sheet, write=self._write_import)
+
+    def _write_import(self, found: ValueImport, changes: Sequence[ValueChange]) -> int:
+        """Store the chosen changes of a value import, with its new targets, in one write."""
+        ws, now = self.workspace, now_iso()
+        used = {change.header for change in changes}
+        made: dict[str, TargetDefinition] = {}
+        for header, target in found.targets.items():
+            if isinstance(target, tuple) and header in used:
+                self._require_new_name(ws.targets.values(), target[0], "target")
+                made[header] = TargetDefinition(
+                    target_id=new_id(), name=target[0], unit=target[1], value_type="float",
+                    missing_value_policy="allowed", created_at=now)
+        ids = {header: target if isinstance(target, str) else made[header].target_id
+               for header, target in found.targets.items() if header in used}
+        assignments = [TargetAssignment(roi_id=change.roi_id, target_id=ids[change.header],
+                                        value=float(change.new), assigned_at=now)
+                       for change in changes if change.header is not None]
+        labelled = {change.roi_id: replace(_with_id(ws.rois, change.roi_id, "ROI"),
+                                           sample=sample_label(change.new))
+                    for change in changes if change.header is None}
+        targets = {target.target_id: target for target in made.values()}
+        self._validate(targets=targets, target_assignments=assignments)
+        store.save_batch(
+            self.path, targets=[target.to_dict() for target in targets.values()],
+            assignments=[(a.target_id, a.roi_id, a.to_dict()) for a in assignments],
+            samples=[(roi_id, roi.sample or "") for roi_id, roi in labelled.items()])
+        ws.targets.update(targets)
+        ws.target_assignments.update({(a.roi_id, a.target_id): a for a in assignments})
+        ws.rois.update(labelled)
+        return len(assignments) + len(labelled)
 
     def checks(self, *, files: bool = True, predict: bool = True) -> list[Check]:
         """What is done and what needs attention, per step of the workflow.
@@ -1742,6 +1836,80 @@ class Dataset:
                 (key, replace(value, roi_id=new[key[0]].roi_id) if key[0] in new else value)
                 for key, value in ws.target_assignments.items())}
         return self
+
+    def add_rois_from_rows(self, *, name: str | None = None, sample: str | bool = True,
+                           values: Mapping[str, str | tuple[str, str]] | None = None,
+                           job: str = "calibration") -> list[TrainingROI]:
+        """Make the rows of this table of spectra (``.csv``, ``.xlsx``) ROIs, all or none.
+
+        Neighboring rows with the same name, label and values are the pixels of one ROI;
+        the same name elsewhere in the table is a further ROI with that name (a replicate).
+        Values are never averaged. Names may repeat, also with ROIs the project has.
+
+        Parameters
+        ----------
+        name:
+            Header of the column with the ROI names; ``None`` is the first column.
+        sample:
+            Header of the column with the sample labels; ``True`` (default) takes the
+            name, so replicates belong to one sample and can be held out together;
+            ``False`` gives no labels.
+        values:
+            ``{target: header}`` of the columns with target values. A target the project
+            does not have is given as ``{name: (header, unit)}``. An empty cell is no value.
+        job:
+            ``"calibration"`` (default) or ``"prediction"``.
+
+        Returns
+        -------
+        list of TrainingROI
+            In the order of the rows.
+
+        Examples
+        --------
+        >>> table = project.add_dataset("tablets.xlsx")                       # doctest: +SKIP
+        >>> table.add_rois_from_rows(name="Tablet", values={"API": ("Assay", "% w/w")})
+        """
+        new = {target: spec[1] for target, spec in (values or {}).items()
+               if isinstance(spec, tuple)}
+        columns = {target: spec[0] if isinstance(spec, tuple) else spec
+                   for target, spec in (values or {}).items()}
+        rows = rows_as_rois(row_columns(self.path), name=name, sample=sample, values=columns)
+        return self._save_row_rois(rows, new, job)
+
+    def _save_row_rois(self, rows: Sequence[RowROI], units: Mapping[str, str],
+                       job: str = "calibration") -> list[TrainingROI]:
+        """Store the ROIs of table rows, their values and new targets (name to unit)."""
+        project, now = self.project, now_iso()
+        n_rows, height, _n_bands = self.record.cube_shape
+        if rows[-1].last >= n_rows or height != 1:
+            log_and_raise("{} no longer has the rows it was added with ({}); it was changed",
+                          self.path, n_rows)
+        taken = {roi.spatial_bounds[:2] for roi in project.workspace.rois.values()
+                 if roi.dataset_id == self.record.dataset_id}
+        known = sorted({row.name for row in rows if (row.first, row.last) in taken})
+        if known:
+            log_and_raise("The rows of {} are ROIs already: {}{}", self.path,
+                          ", ".join(known[:5]), " ..." if len(known) > 5 else "")
+        targets = {name: TargetDefinition(target_id=new_id(), name=name, unit=unit,
+                                          value_type="float", missing_value_policy="allowed",
+                                          created_at=now) for name, unit in units.items()}
+        ids = {name: targets[name].target_id if name in targets
+               else project.target(name).target_id
+               for name in {target for row in rows for target in row.values}}
+        pixels = read_frames(self.path, 0, n_rows - 1, self.record.binning)
+        built, assignments = [], []
+        for row in rows:
+            roi, spectra, refs = make_roi(
+                self.record, self.reference_correction, name=row.name,
+                frames=(row.first, row.last), rows=(0, 0),
+                pixels=pixels[row.first:row.last + 1], job=job, created_at=now)
+            built.append((replace(roi, sample=row.sample), spectra, refs))
+            assignments += [TargetAssignment(roi_id=roi.roi_id, target_id=ids[target],
+                                             value=value, assigned_at=now)
+                            for target, value in row.values.items()]
+        project.save_rois(built, assignments, targets=list(targets.values()))
+        return [roi for roi, _spectra, _refs in built]
 
     def add_rois(self, cells: Sequence[GridCell]) -> list[TrainingROI]:
         """Store the cells of an ROI grid (see :func:`roi_grid`), all or none.
