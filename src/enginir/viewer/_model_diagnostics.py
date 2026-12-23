@@ -1016,7 +1016,15 @@ def _render_roi_distance(fig: Figure, payload: Any, colors: Mapping[str, str]
     low, high = float(np.min(reference)), float(np.max(reference))
     norm = Normalize(low - 1, high + 1) if low == high else Normalize(low, high)
     width = max(2.0, min(14.0, 320.0 / dmodx.size))
-    ax.vlines(x, 0.0, dmodx * 100.0, colors=[value_colormap(colors)(norm(v)) for v in reference],
+    kind, meaning = payload.get("kind"), " (bar color: target value)"
+    shades = [value_colormap(colors)(norm(v)) for v in reference]
+    if kind == "PLS-DA":
+        palette, meaning = series_colors(), " (bar color: class)"
+        shades = [palette[i % len(palette)]
+                  for i in np.unique(reference, return_inverse=True)[1].reshape(-1)]
+    elif kind == "PCA":
+        shades, meaning = [colors["accent"]] * dmodx.size, ""
+    ax.vlines(x, 0.0, dmodx * 100.0, colors=shades,
               linewidth=width, label="DModX > limit")
     if t2 is not None:
         ax.scatter(x, t2 * 100.0, marker="D", s=22, color=colors["fg"], zorder=3,
@@ -1028,7 +1036,7 @@ def _render_roi_distance(fig: Figure, payload: Any, colors: Mapping[str, str]
     ax.set_xticklabels(_roi_labels(payload, ids), rotation=60, ha="right", fontsize=7)
     ax.set_xlim(0.3, dmodx.size + 0.7)
     _legend(ax, colors, loc="upper right")
-    _label(ax, "ROI, from the largest DModX share (bar color: target value)",
+    _label(ax, f"ROI, from the largest DModX share{meaning}",
            "Pixels above the 0.95 limit (%)", colors)
     return [RoiPoints(ax, x, dmodx * 100.0, ids)]
 
@@ -1124,7 +1132,8 @@ def _with_kinds(spec: PlotSpec) -> PlotSpec:
                 else spec.table(payload))
 
     return replace(spec, help=MODEL_PLOT_HELP.get(plot_id, ""), render=render, table=table,
-                   title_for=lambda payload: _kind_plots.title_of(plot_id, payload))
+                   title_for=lambda payload: _kind_plots.title_of(plot_id, payload),
+                   help_for=lambda payload: _kind_plots.help_of(plot_id, payload))
 
 
 _SPECS = tuple(_with_kinds(spec) for spec in _SPECS)

@@ -9,6 +9,7 @@ from typing import Any
 import numpy as np
 from matplotlib.figure import Figure
 
+from ._plot_help import KIND_PLOT_HELP
 from ._plot_panel import ComponentPoints, PlotColumn, PlotTable, RoiPoints, draw_placeholder
 from ._theme import GUIDE_COLOR, series_colors
 from ._ui_helpers import is_band_index_axis, legend_above, style_axes
@@ -27,6 +28,14 @@ TITLES: dict[str, dict[str, str]] = {
                "model.coef_cs": "Scaled coefficients (CoeffCS) per class"}}
 
 
+#: Plots that do not exist for these models.
+ABSENT = {"PCA": ("model.coefficients", "model.coef_cs", "model.vip", "model.vip_sorted",
+                  "model.selectivity_ratio", "model.r2_q2", "model.per_component",
+                  "model.r2_pixels"),
+          "PLS-DA": ("model.coefficients", "model.selectivity_ratio", "model.per_component",
+                     "model.r2_pixels")}
+
+
 def kind_of(payload: Any) -> str:
     """``"PCA"`` or ``"PLS-DA"`` for their payloads, else ``""``."""
     kind = payload.get("kind", "") if isinstance(payload, Mapping) else ""
@@ -38,9 +47,14 @@ def title_of(plot_id: str, payload: Any) -> str | None:
     return TITLES.get(kind_of(payload), {}).get(plot_id)
 
 
+def help_of(plot_id: str, payload: Any) -> str | None:
+    """The help text of a plot for this payload, ``None`` for its own."""
+    return KIND_PLOT_HELP.get(kind_of(payload), {}).get(plot_id)
+
+
 def draws(plot_id: str, payload: Any) -> bool:
     """Whether this module draws the plot for this payload."""
-    return title_of(plot_id, payload) is not None
+    return title_of(plot_id, payload) is not None or plot_id in ABSENT.get(kind_of(payload), ())
 
 
 def _axes(fig: Figure, colors: Mapping[str, str], xlabel: str, ylabel: str) -> Any:
@@ -53,12 +67,18 @@ def _axes(fig: Figure, colors: Mapping[str, str], xlabel: str, ylabel: str) -> A
 
 def render(plot_id: str, fig: Figure, payload: Mapping[str, Any], colors: Mapping[str, str]
            ) -> Sequence[RoiPoints | ComponentPoints] | None:
-    """Draw a plot of :data:`TITLES`."""
+    """Draw a plot of :data:`TITLES`, or say that a plot of :data:`ABSENT` does not exist."""
+    kind = kind_of(payload)
+    if plot_id in ABSENT[kind]:
+        draw_placeholder(fig.add_subplot(111), f"This plot does not exist for a {kind}.", colors)
+        return None
     return _RENDERERS[kind_of(payload), plot_id](fig, payload, colors)
 
 
 def table(plot_id: str, payload: Mapping[str, Any]) -> PlotTable:
     """The drawn values."""
+    if plot_id in ABSENT[kind_of(payload)]:
+        return PlotTable()
     return _TABLES[kind_of(payload), plot_id](payload)
 
 
@@ -296,4 +316,4 @@ _TABLES: dict[tuple[str, str], Any] = {
     ("PLS-DA", "model.coef_cs"): _table_class_coefficients,
 }
 
-__all__ = ["TITLES", "draws", "kind_of", "render", "table", "title_of"]
+__all__ = ["ABSENT", "TITLES", "draws", "help_of", "kind_of", "render", "table", "title_of"]

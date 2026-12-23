@@ -296,7 +296,20 @@ def _compare_payload():
                                             "2026-01-01T00:00:00+00:00"), models, ("Note.",))
 
 
-_PAYLOADS = {"model": _model_payload, "predict": _predict_payload, "explore": _explore_payload,
+def _evidence_payload():
+    from enginir.modeling import CvAnova, JackKnife, PermutationTest
+    from enginir.viewer._evidence_plots import Evidence
+
+    rng = np.random.default_rng(12)
+    curve = rng.uniform(0.1, 2, (6, 15))
+    return Evidence(
+        PermutationTest(0.9, 0.8, rng.uniform(0, 0.5, 30), rng.uniform(-0.5, 0.2, 30),
+                        rng.uniform(0, 0.6, 30), 1 / 31, 0.2, -0.3),
+        CvAnova(18, 3, 20.0, 4.0, 6, 11, 7.3, 0.002),
+        JackKnife(np.linspace(1000, 1700, 15), *curve, 7, 0.95))
+
+
+_PAYLOADS = {"evidence": _evidence_payload, "model": _model_payload, "predict": _predict_payload, "explore": _explore_payload,
              "contributions": _contributions_payload, "compare": _compare_payload}
 
 
@@ -340,7 +353,7 @@ def _csv_numbers(path: Path) -> np.ndarray:
     header, *rows = list(csv.reader(lines))
     numbers = []
     for index, name in enumerate(header):
-        if name in ("model", "roi_name", "roi_id"):
+        if name in ("model", "roi_name", "roi_id", "part"):
             continue
         numbers += [float(row[index]) for row in rows]
     return np.array(numbers)
@@ -420,8 +433,8 @@ def test_export_plots_writes_every_model_plot_including_unopened_pages(fitted_vi
              "model.dmodx", "model.t2",
              "model.roi_distance")
     assert sorted(written) == sorted(f"{p}{s}" for p in plots for s in (".png", ".csv"))
-    assert skipped and all(plot_id.startswith(("contributions.", "compare."))
-                           for plot_id in skipped), "nothing was asked to be explained yet"
+    assert skipped and all(plot_id.startswith(("contributions.", "compare.", "evidence."))
+                           for plot_id in skipped), "nothing was asked to be explained or tested"
     assert grid.current_page == "Fit", "exporting does not switch the page"
     csv_text = (out / "model.loadings.csv").read_text(encoding="utf-8")
     assert "# model_run_id: model_1" in csv_text

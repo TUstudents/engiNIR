@@ -717,7 +717,9 @@ def test_every_model_plot_has_help_that_the_user_guide_repeats(qapp):
     import re
     from pathlib import Path
 
+    from enginir.viewer._kind_plots import TITLES
     from enginir.viewer._model_diagnostics import ModelDiagnosticsWidget
+    from enginir.viewer._plot_help import KIND_PLOT_HELP
     from enginir.viewer._plot_registry import PLOT_SPECS, WORKSPACE_PAGES
 
     guide = re.sub(r"\s+", " ", (Path(__file__).parents[1] / "docs" / "user_guide"
@@ -727,6 +729,10 @@ def test_every_model_plot_has_help_that_the_user_guide_repeats(qapp):
         text = PLOT_SPECS[plot_id].help
         assert text, f"{plot_id} has no help text"
         assert re.sub(r"\s+", " ", text) in guide, f"the user guide lacks the help of {plot_id}"
+    for kind, titles in TITLES.items():
+        assert KIND_PLOT_HELP[kind].keys() == titles.keys()
+        for plot_id, text in KIND_PLOT_HELP[kind].items():
+            assert re.sub(r"\s+", " ", text) in guide, f"the user guide lacks {kind}, {plot_id}"
     widget = ModelDiagnosticsWidget()
     try:
         panel = widget.grid.panel(model_ids[0])

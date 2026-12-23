@@ -29,8 +29,8 @@ MODEL_PLOT_HELP: dict[str, str] = {
         "components the data can support."),
     "model.scores": (
         "Each point is one ROI: the mean of its pixels' scores on the first two components "
-        "(LV for PLS, PC for PCR), colored by target value. The gray ellipses are Hotelling's T² limits for "
-        "single calibration pixels; ROI means sit well inside them. The colored ellipses are "
+        "(LV for PLS, PC for PCR and PCA), colored by target value or class. The gray "
+        "ellipses are Hotelling's T² limits for single calibration pixels; ROI means sit well inside them. The colored ellipses are "
         "computed from the ROI means: an ROI outside them is unusual among the ROIs. A smooth "
         "color gradient means the first two components follow the target."),
     "model.coefficients": (
@@ -95,7 +95,7 @@ MODEL_PLOT_HELP: dict[str, str] = {
         "rest."),
     "model.roi_distance": (
         "Per ROI: the share of its calibration pixels above the DModX limit (bars, colored by "
-        "target value) and above the T² limit (markers), sorted from the largest. The dashed "
+        "target value or class) and above the T² limit (markers), sorted from the largest. The dashed "
         "line is the 5 % a 0.95 limit expects. ROIs far above it have spectra the model does "
         "not describe: another substrate, saturation, drift along a scan. Click a bar to "
         "select the ROI."),
@@ -153,4 +153,50 @@ MODEL_PLOT_HELP: dict[str, str] = {
         "the sample; one that is wrong in a single model points to that model."),
 }
 
-__all__ = ["MODEL_PLOT_HELP"]
+#: Model type → plot id → help text, where the plot shows something else for that type.
+KIND_PLOT_HELP: dict[str, dict[str, str]] = {
+    "PCA": {
+        "model.pred_vs_ref": (
+            "Per pixel: the share of the spectra each component of the PCA explains. Use the "
+            "components before the bars become small and even; later ones mostly describe noise."),
+        "model.residuals": (
+            "Each point is one ROI: the mean of its pixels' scores on the first and the third "
+            "component, next to the plot of the first two. A group or a single ROI apart here "
+            "but not there differs only in the third component."),
+        "model.target_distribution": (
+            "Each point is one ROI: the share of its pixels above the T² limit against the share "
+            "above the DModX limit (0.95 each, so about 5 % is expected). Far right: an extreme "
+            "of what the PCA describes. Far up: spectra the PCA does not describe. Click a point "
+            "to select the ROI."),
+        "model.components": (
+            "Per pixel, against the number of components: R²X(cum), the share of the spectra "
+            "explained. The vertical line is the model's number. A PCA has no target, so "
+            "nothing is cross-validated: choose the number at the knee of the curve."),
+    },
+    "PLS-DA": {
+        "model.pred_vs_ref": (
+            "Per ROI, cross-validated: how many ROIs of each class (rows) were given which class "
+            "(columns). The diagonal is right; a number beside it names the two classes the "
+            "model confuses."),
+        "model.residuals": (
+            "Per ROI, cross-validated, for each class: the sensitivity is the share of its ROIs "
+            "that were given it, the specificity the share of the other ROIs that were not. A "
+            "low sensitivity means the class is missed, a low specificity that others are taken "
+            "for it."),
+        "model.target_distribution": (
+            "How many calibration ROIs each class has. A class with far fewer ROIs than the "
+            "others is learned badly, and its sensitivity changes in large steps."),
+        "model.components": (
+            "Per ROI, against the number of components: how many ROIs were given a wrong class "
+            "in cross-validation. The vertical line is the model's number. Use the smallest "
+            "number that reaches the low end of the curve."),
+        "model.r2_q2": (
+            "Per ROI, against the number of components: Q²(cum) over all classes, how well the "
+            "class membership (1 or 0) is predicted in cross-validation. It can still rise when "
+            "the number of wrong ROIs no longer falls: the classes move further apart."),
+        "model.coef_cs": (
+            "The scaled coefficients of each class: bands above zero speak for the class, bands "
+            "below against it. Compare the curves to see which absorption separates the classes."),
+    }}
+
+__all__ = ["KIND_PLOT_HELP", "MODEL_PLOT_HELP"]
