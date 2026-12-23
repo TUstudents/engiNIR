@@ -89,3 +89,80 @@ def test_a_pixel_of_the_map_is_explained_with_the_figures_the_map_shows(fitted):
             float(layer[33, 2]), rel=1e-3), of
     with pytest.raises(ValueError, match="frames 0..35"):
         predicted.contributions(36, 0)
+
+
+def test_the_window_explains_rois_and_pixels_and_compares_models(qapp, fitted):
+    from types import SimpleNamespace
+
+    from enginir.viewer import open_project
+    from tests._qt import wait_for_jobs
+
+    model, path = fitted
+    project = model.project
+    other = project.fit("API", n_components=1, cv="logo")
+    window = open_project(project.path)
+    try:
+        window.show()
+        window.select_model(model.id)
+        window._refresh_model_workspace_content()
+        widget = window._model_diagnostics_widget
+        odd = project.roi("T8").roi_id
+        window._on_canvas_roi_selected(odd)
+        assert widget._contributions is None, "nothing is read before the page is shown"
+        widget.grid.set_current_page("Contributions")
+        wait_for_jobs(qapp)
+        assert widget._contributions.name == "T8"
+        widget.contribution_bar._component.setValue(2)
+        score = widget.grid.panel("contributions.score").table()
+        np.testing.assert_allclose(score.columns[1].values,
+                                   model.contributions("T8", component=2).values)
+
+        panel = window._models_panel
+        panel.table.selectRow(0)
+        assert not panel._compare.isEnabled()
+        panel.table.selectAll()
+        assert panel._compare.isEnabled()
+        panel._compare.click()
+        wait_for_jobs(qapp)
+        assert widget.grid.current_page == "Compare"
+        assert "different folds" in widget._comparison_notes.text()
+        errors = widget.grid.panel("compare.errors").table()
+        assert set(errors.columns[0].values) == {model.name, other.name}
+
+        result = model.predict(path).result
+        window._ensure_predict_content_page()
+        shown = window._predict_map_widget
+        shown.show_maps(result.spatial_map)
+        shown._on_click(SimpleNamespace(button=1, inaxes=shown._ax, xdata=33.2, ydata=2.1))
+        assert shown.marked_pixel == (33, 2)
+        window._prediction_view.shown_prediction = lambda: result
+        shown._why_button.click()
+        wait_for_jobs(qapp)
+        view = window._why_window.grid.panel("contributions.prediction").payload
+        assert view.explanation.contribution("prediction").amount == pytest.approx(
+            float(result.spatial_map[33, 2]), rel=1e-3)
+    finally:
+        window.close()
+
+
+def test_a_comparison_says_what_the_models_do_not_share(fitted):
+    model, _path = fitted
+    project = model.project
+    logo = project.fit("API", n_components=1, cv="logo")
+    project.set_job("T0", "prediction")
+    fewer = project.fit("API", n_components=1)
+    project.set_job("T0", "calibration")
+    try:
+        comparison = project.compare_models([model, logo, fewer])
+        assert [len(m.roi_ids) for m in comparison.models] == [8, 8, 7]
+        assert "different ROIs" in comparison.notes[0] and "7 are in all" in comparison.notes[0]
+        assert "different folds" in comparison.notes[1]
+        first = comparison.models[0]
+        assert first.rmsecv[first.n_components - 1] == pytest.approx(model.metrics["rmsecv"])
+        np.testing.assert_allclose(first.wavelengths, np.delete(AXIS, 5), atol=1e-3)
+        assert first.coef_cs.shape == (29,)
+        with pytest.raises(ValueError, match="2 to 5 different"):
+            project.compare_models([model, model])
+    finally:
+        for extra in (logo, fewer):
+            extra.retire()

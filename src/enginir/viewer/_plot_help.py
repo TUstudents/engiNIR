@@ -99,6 +99,40 @@ MODEL_PLOT_HELP: dict[str, str] = {
         "line is the 5 % a 0.95 limit expects. ROIs far above it have spectra the model does "
         "not describe: another substrate, saturation, drift along a scan. Click a bar to "
         "select the ROI."),
+    "contributions.score": (
+        "The chosen ROI's mean spectrum minus the calibration average (or another ROI), band by "
+        "band in the model's scaled units, times how much the band counts for the score of the "
+        "component (the length-normalized |w*|, for PCR the loading), as SIMCA's contribution "
+        "plot. Tall bars are the bands that make the ROI different; a bar's sign says whether "
+        "its spectrum lies above or below there, not whether the score rises or falls."),
+    "contributions.t2": (
+        "As the contributions to the score, for all components together: each counts as much as "
+        "it adds to the difference in T². An ROI with a high T² is an extreme of what the model "
+        "knows; the bars show in which bands."),
+    "contributions.dmodx": (
+        "What the model does not describe of the ROI's mean spectrum: the residual of each band "
+        "times the square root of the share of the band the model explains (R²VX). Tall bars are "
+        "bands that behave unlike the calibration, e.g. a substance or a defect it never saw. "
+        "The residual is that of the ROI itself, whatever it is compared with."),
+    "contributions.prediction": (
+        "The difference of each band times its scaled coefficient, divided by the length of all "
+        "coefficients. Here the sign counts: bars above zero raise the predicted value, bars "
+        "below lower it, and together they give its whole difference."),
+    "compare.rmsecv": (
+        "The cross-validated error of each model with 1, 2, ... components, per ROI; the circle "
+        "marks the number the model uses. Curves of models with different ROIs or folds cannot "
+        "be compared directly: the line above the plots says so."),
+    "compare.coef_cs": (
+        "The coefficients of each model in its own scaled units (CoeffCS). Models with "
+        "different preprocessing or signal have different scales: compare where the peaks "
+        "lie, not how high they are."),
+    "compare.pred_vs_ref": (
+        "Per ROI: the target value against the cross-validated prediction of each model. "
+        "Points of all models should lie along the dashed line."),
+    "compare.errors": (
+        "Per ROI, ordered by target value: the cross-validated prediction minus the target "
+        "value of each model. An ROI that is wrong in every model points to its target value or "
+        "the sample; one that is wrong in a single model points to that model."),
 }
 
 __all__ = ["MODEL_PLOT_HELP"]

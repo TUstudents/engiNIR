@@ -1548,6 +1548,10 @@ class ModelingView(QWidget):
         self._fitted_run_id = model_run.model_run_id
         self._update_fit_changed_mark()
 
+    def shown_model_run(self) -> ModelRun | None:
+        """The model the workspace shows."""
+        return self._resolved_workspace_model_run()
+
     def choose_components(self, n_components: int) -> None:
         """Put ``n_components`` into the Fit settings of the shown model, without fitting.
 

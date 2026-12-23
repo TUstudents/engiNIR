@@ -133,7 +133,7 @@ def test_header_controls_select_the_output_and_pan_zoom_and_reset_the_view(qapp)
     histogram.show()
     payload = _subsampled_map_payload()
     widget.update_data(payload)
-    _layer, combo, pan, zoom, reset = widget.header_widgets()
+    _layer, combo, _why, pan, zoom, reset = widget.header_widgets()
 
     def histogram_total():
         table = histogram.table()

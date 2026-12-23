@@ -22,6 +22,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from .._comparison import MAX_MODELS, MIN_MODELS
 from .._guidance import Check, Fix, Verdict
 from .._logging import get_logger
 from ._icons import icon
@@ -222,6 +223,8 @@ class ModelsPanel(QWidget):
 
     #: The model run id of a double-clicked row.
     model_selected = pyqtSignal(str)
+    #: The ids of the selected models, in the table's order.
+    compare_requested = pyqtSignal(list)
 
     COLUMNS = ["Model", "Type", "Components", "RMSECV (per ROI)", "Q²", "RPD", "Validation",
                "Verdict", "Fitted"]
@@ -233,17 +236,36 @@ class ModelsPanel(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         self.table = _table(self.COLUMNS)
         self.table.setSortingEnabled(True)
+        self.table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         header = self.table.horizontalHeader()
         if header is not None:
             header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
             header.setStretchLastSection(True)
         self.table.cellDoubleClicked.connect(self._activated)
+        self._compare = QPushButton("Compare")
+        self._compare.setToolTip(wrap_tooltip(
+            f"Show {MIN_MODELS} to {MAX_MODELS} models of one target side by side: select "
+            "them here (Ctrl or Shift and click)"))
+        self._compare.clicked.connect(
+            lambda: self.compare_requested.emit(self.selected_ids()))
+        self.table.itemSelectionChanged.connect(self._update_compare)
+        self._update_compare()
         self._empty = QLabel("No model yet. Fit one in the Model step "
                              "(Model > Fit Model...).")
         self._empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._empty.setObjectName("EmptyState")
         layout.addWidget(self._empty)
-        layout.addWidget(self.table)
+        layout.addWidget(self.table, 1)
+        layout.addWidget(self._compare, 0, Qt.AlignmentFlag.AlignLeft)
+
+    def selected_ids(self) -> list[str]:
+        """The ids of the selected models, from top to bottom."""
+        rows = sorted({index.row() for index in self.table.selectedIndexes()})
+        items = [self.table.item(row, 0) for row in rows]
+        return [str(item.data(Qt.ItemDataRole.UserRole)) for item in items if item is not None]
+
+    def _update_compare(self) -> None:
+        self._compare.setEnabled(MIN_MODELS <= len(self.selected_ids()) <= MAX_MODELS)
 
     def set_models(self, rows: list[dict[str, Any]]) -> None:
         """Show one row per model: ``id``, ``name``, ``type``, ``components``, ``metrics``,
@@ -275,6 +297,7 @@ class ModelsPanel(QWidget):
         self.table.setSortingEnabled(True)
         self._empty.setVisible(not rows)
         self.table.setVisible(bool(rows))
+        self._compare.setVisible(len(rows) >= MIN_MODELS)
 
     def model_ids(self) -> list[str]:
         """The ids of the models shown, in the order given."""

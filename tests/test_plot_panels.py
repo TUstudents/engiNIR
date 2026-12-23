@@ -267,7 +267,37 @@ def _explore_payload() -> dict:
             "value_label": "API (%)", "selected": summaries["roi-1"], "selected_name": "T1"}
 
 
-_PAYLOADS = {"model": _model_payload, "predict": _predict_payload, "explore": _explore_payload}
+def _contributions_payload():
+    from enginir._contributions import Explanation
+    from enginir.prediction._diagnostics import Projection
+    from enginir.viewer._contribution_plots import ContributionView
+
+    rng = np.random.default_rng(9)
+    axes, _r = np.linalg.qr(rng.normal(size=(20, 3)))
+    projection = Projection(np.ones(20), np.ones(20), axes, axes, np.array([3.0, 2.0, 1.0]), 0.1,
+                            9.0, 1.5)
+    return ContributionView(Explanation(projection, rng.normal(size=20), 5.0,
+                                        np.linspace(1000, 1700, 20), rng.normal(size=20),
+                                        np.zeros(20), rng.uniform(size=20)),
+                            2, "T7", "the calibration average", unit="%")
+
+
+def _compare_payload():
+    from enginir._comparison import ComparedModel, ModelComparison
+    from enginir.project import TargetDefinition
+
+    rng = np.random.default_rng(11)
+    truth = rng.uniform(1, 9, 8)
+    models = tuple(ComparedModel(name, name, 2, rng.uniform(0.2, 1, 5),
+                                 np.linspace(1000, 1700, 12), rng.normal(size=12),
+                                 tuple(f"id-{i}" for i in range(8)), truth,
+                                 truth + rng.normal(0, 0.3, 8)) for name in ("a", "b", "c"))
+    return ModelComparison(TargetDefinition("t", "API", "%", "float", "allowed",
+                                            "2026-01-01T00:00:00+00:00"), models, ("Note.",))
+
+
+_PAYLOADS = {"model": _model_payload, "predict": _predict_payload, "explore": _explore_payload,
+             "contributions": _contributions_payload, "compare": _compare_payload}
 
 
 def _registry():
@@ -310,7 +340,7 @@ def _csv_numbers(path: Path) -> np.ndarray:
     header, *rows = list(csv.reader(lines))
     numbers = []
     for index, name in enumerate(header):
-        if name in ("roi_name", "roi_id"):
+        if name in ("model", "roi_name", "roi_id"):
             continue
         numbers += [float(row[index]) for row in rows]
     return np.array(numbers)
@@ -390,7 +420,8 @@ def test_export_plots_writes_every_model_plot_including_unopened_pages(fitted_vi
              "model.dmodx", "model.t2",
              "model.roi_distance")
     assert sorted(written) == sorted(f"{p}{s}" for p in plots for s in (".png", ".csv"))
-    assert skipped == []
+    assert skipped and all(plot_id.startswith(("contributions.", "compare."))
+                           for plot_id in skipped), "nothing was asked to be explained yet"
     assert grid.current_page == "Fit", "exporting does not switch the page"
     csv_text = (out / "model.loadings.csv").read_text(encoding="utf-8")
     assert "# model_run_id: model_1" in csv_text

@@ -275,6 +275,8 @@ class PredictionMapWidget(QWidget):
     displayed_map_changed = pyqtSignal(object)
     #: The pixel under the cursor, as one status-line text (``""``: the cursor left the map).
     hovered = pyqtSignal(str)
+    #: "Why?" was pressed for the marked pixel (frame, row).
+    why_requested = pyqtSignal(int, int)
     plot_title = "Prediction map"
 
     def __init__(self, parent: QWidget | None = None) -> None:
@@ -331,6 +333,18 @@ class PredictionMapWidget(QWidget):
         self._reset_button.setAutoRaise(True)
         self._reset_button.setToolTip(wrap_tooltip("Show the whole map"))
         self._reset_button.clicked.connect(self.reset_view)
+        self._why_button = QToolButton()
+        self._why_button.setText("Why?")
+        self._why_button.setAutoRaise(True)
+        self._why_button.setEnabled(False)
+        self._why_button.setToolTip(wrap_tooltip(
+            "Click a pixel of the map, then press Why? to see which bands make it "
+            "different from the calibration"))
+        self._why_button.clicked.connect(self._ask_why)
+        #: The marked pixel (frame, row) and its mark.
+        self.marked_pixel: tuple[int, int] | None = None
+        self._mark: Any = None
+        self._canvas.mpl_connect("button_press_event", self._on_click)
         self._canvas.mpl_connect("motion_notify_event", self._on_motion)
         self._canvas.mpl_connect("resize_event", self._on_canvas_resize)
 
@@ -347,8 +361,41 @@ class PredictionMapWidget(QWidget):
 
     def header_widgets(self) -> list[QWidget]:
         """Controls for the plot header: layer and output selectors, pan, zoom, reset view."""
-        return [self._layer_combo, self._output_combo, self._pan_button, self._zoom_button,
-                self._reset_button]
+        return [self._layer_combo, self._output_combo, self._why_button, self._pan_button,
+                self._zoom_button, self._reset_button]
+
+    def _on_click(self, event: Any) -> None:
+        """Mark the clicked pixel, unless the click pans or zooms."""
+        if event.button != 1 or event.inaxes is not self._ax or event.xdata is None \
+                or event.ydata is None or str(self._toolbar.mode):
+            return
+        pixel = self._pixel_at(float(event.xdata), float(event.ydata))
+        if pixel is not None:
+            self.mark_pixel((pixel[1] * self._step, pixel[0] * self._step))
+
+    def mark_pixel(self, pixel: tuple[int, int] | None) -> None:
+        """Mark a pixel (true frame and row) for "Why?"; ``None`` removes the mark."""
+        self.marked_pixel = pixel
+        self._why_button.setEnabled(pixel is not None)
+        self._draw_mark()
+        self._canvas.draw_idle()
+
+    def _draw_mark(self) -> None:
+        if self._mark is not None and self._mark.axes is not None:
+            self._mark.remove()
+        self._mark = None
+        if self.marked_pixel is not None:
+            limits = self._ax.get_xlim(), self._ax.get_ylim()
+            frame, row = self.marked_pixel
+            self._mark = self._ax.plot([frame], [row], marker="+", markersize=14,
+                                       markeredgewidth=2.0, color=panel_colors()["highlight"],
+                                       zorder=6)[0]
+            self._ax.set_xlim(limits[0])
+            self._ax.set_ylim(limits[1])
+
+    def _ask_why(self) -> None:
+        if self.marked_pixel is not None:
+            self.why_requested.emit(*self.marked_pixel)
 
     @property
     def layer(self) -> str:
@@ -515,6 +562,11 @@ class PredictionMapWidget(QWidget):
         self._set_hover("")
         self._image = image
         self._view = view
+        if self._last_payload is None or payload.get("spatial_map") is not \
+                self._last_payload.get("spatial_map"):
+            self.marked_pixel = None  # another prediction
+            self._why_button.setEnabled(False)
+        self._draw_mark()
         self._fit_layout(payload, output_index)
         self._canvas.draw_idle()
         self._toolbar.update()
@@ -871,6 +923,8 @@ class PredictionMapWidget(QWidget):
         self._ax.set_ylabel("Row", color=colors["fg"])
         draw_placeholder(self._ax, empty_reason or "No prediction in this session yet.", colors)
         self._stats_label.setText("")
+        self.marked_pixel = self._mark = None
+        self._why_button.setEnabled(False)
         self._hover = {}
         self._set_hover("")
         self._last_layout_size = maybe_tight_layout(
@@ -2246,6 +2300,10 @@ class PredictionView(QWidget):
         self._btn_predict.setEnabled(True)
         self._btn_predict_rois.setEnabled(True)
         self._btn_cancel.setEnabled(False)
+
+    def shown_prediction(self) -> PredictionResult | None:
+        """The prediction the map shows."""
+        return self._resolved_workspace_prediction()
 
     def _resolved_workspace_prediction(self) -> PredictionResult | None:
         """The selected prediction of this session, or the latest one."""

@@ -1,5 +1,5 @@
 """Model workspace diagnostics: the plots of one model run on the `Fit`, `Spectral`,
-`Components` and `Distance` pages.
+`Components` and `Distance` pages, with the `Contributions` and `Compare` pages.
 
 Every diagnostic is a :class:`~enginir.viewer._plot_panel.PlotSpec`
 registered for the ``"Model"`` workspace
@@ -19,11 +19,19 @@ import numpy as np
 from matplotlib.figure import Figure
 from scipy.stats import f as f_distribution
 from PyQt6.QtCore import pyqtSignal
-from PyQt6.QtWidgets import QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
+from .._comparison import ModelComparison
 from .._guidance import figure_text
 from ..validation import bias, r2_score, rmsecv
 from ..validation.outliers import LIMIT_LEVEL
+from ._compare_plots import COMPARE_PAGE, COMPARE_SPECS
+from ._contribution_plots import (
+    CONTRIBUTION_PAGE,
+    CONTRIBUTION_SPECS,
+    ContributionBar,
+    ContributionView,
+)
 from ._plot_grid import PlotGrid, PlotPage, PlotSlot
 from ._plot_help import MODEL_PLOT_HELP
 from ._plot_panel import (
@@ -1082,17 +1090,19 @@ _PAGES = (
 )
 
 _SPECS = tuple(replace(spec, help=MODEL_PLOT_HELP.get(spec.plot_id, "")) for spec in _SPECS)
-for _spec in _SPECS:
+for _spec in (*_SPECS, *CONTRIBUTION_SPECS, *COMPARE_SPECS):
     register_plot(_spec)
-register_pages(_WORKSPACE, _PAGES)
+register_pages(_WORKSPACE, (*_PAGES, CONTRIBUTION_PAGE, COMPARE_PAGE))
 
 
 class ModelDiagnosticsWidget(QWidget):
-    """Primary diagnostics surface for the Model workspace: the `Fit` and `Spectral` pages."""
+    """The plot pages of the Model step: the shown model, contributions and a comparison."""
 
     roi_selected = pyqtSignal(str)
     #: A number of components was clicked in a component curve.
     components_chosen = pyqtSignal(int)
+    #: The contributions of an ROI are wanted, compared with another one (``""``: average).
+    contributions_asked = pyqtSignal(str, str)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -1100,10 +1110,66 @@ class ModelDiagnosticsWidget(QWidget):
         self.grid.roi_selected.connect(self.roi_selected.emit)
         self.grid.components_chosen.connect(self.components_chosen.emit)
         self._payload: Any = None
+        self._empty_reason = ""
+        self._provenance: Mapping[str, Any] | None = None
+        self._contributions: ContributionView | None = None
+        self._comparison: ModelComparison | None = None
+        #: Above the Contributions page: which ROI is explained.
+        self.contribution_bar = ContributionBar()
+        self.contribution_bar.asked.connect(self._ask_contributions)
+        self.contribution_bar.component_changed.connect(self._show_component)
+        #: Above the Compare page: why the models cannot be compared directly.
+        self._comparison_notes = QLabel("")
+        self._comparison_notes.setObjectName("ChangedMark")
+        self._comparison_notes.setWordWrap(True)
+        self._comparison_notes.setContentsMargins(6, 4, 6, 0)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.addWidget(self.grid)
+        layout.addWidget(self.contribution_bar)
+        layout.addWidget(self._comparison_notes)
+        layout.addWidget(self.grid, 1)
+        self.grid.page_changed.connect(self._on_page_changed)
+        self._on_page_changed()
         self.clear()
+
+    def _on_page_changed(self, *_args: Any) -> None:
+        page = self.grid.current_page
+        self.contribution_bar.setVisible(page == CONTRIBUTION_PAGE.name)
+        self._comparison_notes.setVisible(page == COMPARE_PAGE.name
+                                          and bool(self._comparison_notes.text()))
+        if self._contributions is None:
+            self._ask_contributions(*self.contribution_bar.chosen())
+
+    def _ask_contributions(self, roi_id: str, compared_id: str) -> None:
+        """Ask for the spectra once the page is shown: they are read from the project."""
+        self.show_contributions(None)
+        if roi_id and self._payload is not None \
+                and self.grid.current_page == CONTRIBUTION_PAGE.name:
+            self.contributions_asked.emit(roi_id, compared_id)
+
+    def show_contributions(self, view: ContributionView | None) -> None:
+        """Show ``view`` on the Contributions page; ``None`` empties it."""
+        self._contributions = None if view is None else replace(
+            view, component=self.contribution_bar.component)
+        self._feed()
+
+    def show_problem(self, message: str) -> None:
+        """Say on the Contributions page why it shows nothing (yet)."""
+        self._contributions = None
+        self._feed(contributions_reason=message)
+
+    def _show_component(self, _component: int) -> None:
+        if self._contributions is not None:
+            self.show_contributions(self._contributions)
+
+    def show_comparison(self, comparison: ModelComparison | None) -> None:
+        """Show ``comparison`` on the Compare page and open it; ``None`` empties it."""
+        self._comparison = comparison
+        self._comparison_notes.setText("" if comparison is None else " ".join(comparison.notes))
+        self._feed()
+        if comparison is not None:
+            self.grid.set_current_page(COMPARE_PAGE.name)
+            self._on_page_changed()
 
     def update_data(
         self,
@@ -1116,12 +1182,28 @@ class ModelDiagnosticsWidget(QWidget):
 
         A new run opens the `Fit` page. The same payload object is a no-op.
         """
-        if payload is not None and payload is not self._payload:
-            self.grid.set_current_page(self.grid.page_names[0])
-        self._payload = payload
-        payloads = {} if payload is None else {spec.plot_id: payload for spec in _SPECS}
-        self.grid.update_data(payloads, empty_reason=empty_reason or _EMPTY,
-                              provenance=provenance)
+        if payload is not self._payload:
+            self._contributions = None  # of the model shown before
+            if payload is not None:
+                self.contribution_bar.set_model(int(payload.get("n_components") or 1))
+                self.grid.set_current_page(self.grid.page_names[0])
+        self._payload, self._empty_reason = payload, empty_reason
+        self._provenance = provenance if provenance is not None else self._provenance
+        self._feed()
+
+    def _feed(self, contributions_reason: str = "") -> None:
+        payloads: dict[str, Any] = {}
+        for specs, content in ((_SPECS, self._payload), (CONTRIBUTION_SPECS, self._contributions),
+                               (COMPARE_SPECS, self._comparison)):
+            if content is not None:
+                payloads |= {spec.plot_id: content for spec in specs}
+        # Without a model the reason is the same everywhere; with one, each empty plot says
+        # what it needs.
+        reason = "" if self._payload is not None else self._empty_reason or _EMPTY
+        self.grid.update_data(
+            payloads, empty_reason=reason, provenance=self._provenance,
+            reasons={spec.plot_id: contributions_reason for spec in CONTRIBUTION_SPECS}
+            if contributions_reason else None)
 
     def clear(self, *, empty_reason: str = "") -> None:
         """Show the empty state on every plot."""

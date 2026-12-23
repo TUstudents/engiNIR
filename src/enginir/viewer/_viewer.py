@@ -79,6 +79,8 @@ from ._preferences import Preferences, PreferencesDialog
 from .._guidance import Check, Fix, prediction_roi_checks
 from ._jobs import start_background_job, start_background_job_soon
 from ._loading import LoadingProgressRelay, ViewerBusyContext
+from ._contribution_plots import PixelContributions
+from ._explain import Explanations
 from ._model_diagnostics import ModelDiagnosticsWidget
 from . import _layout_settings as layout_settings
 from ._project_settings import load_last_data_file, save_last_data_file
@@ -544,6 +546,8 @@ class HSIViewer(QMainWindow):
             self._page_plot_actions[name] = action
 
         self._model_diagnostics_widget = None
+        self._explanations = Explanations(self.project_state, self)
+        self._why_window: PixelContributions | None = None
         self._predict_map_widget = None
         self._model_content_page = self._build_deferred_workspace_page("Model diagnostics")
         self._predict_content_page = self._build_deferred_workspace_page("Prediction results")
@@ -609,6 +613,10 @@ class HSIViewer(QMainWindow):
         if self._model_diagnostics_widget is not None:
             self._model_diagnostics_widget.roi_selected.connect(self._on_canvas_roi_selected)
             self._model_diagnostics_widget.components_chosen.connect(self._choose_components)
+            self._model_diagnostics_widget.contributions_asked.connect(self._explain_roi)
+            self.project_state.project_loaded.connect(
+                lambda *_args: self._model_diagnostics_widget.show_comparison(None)
+                if self._model_diagnostics_widget is not None else None)
             grid = self._model_diagnostics_widget.grid
             saved = layout_settings.load_maximized().get("Model")
             if saved in grid.plot_ids:
@@ -748,6 +756,7 @@ class HSIViewer(QMainWindow):
         self._predict_shown_map: dict[str, Any] | None = None
         # Hovering a map pixel or a tablet's dot fills the window's status line.
         self._predict_map_widget.hovered.connect(self._show_hover_status)
+        self._predict_map_widget.why_requested.connect(self._explain_pixel)
         self._predict_roi_results.roi_hovered.connect(
             lambda roi_id: self._show_hover_status(self._prediction_view.roi_hover_text(roi_id)))
         self._predict_map_widget.displayed_map_changed.connect(self._on_predict_map_shown)
@@ -1265,6 +1274,7 @@ class HSIViewer(QMainWindow):
         self._checks_panel.fix_requested.connect(self.run_fix)
         self._checks_panel.check_activated.connect(self._show_check)
         self._models_panel.model_selected.connect(self.select_model)
+        self._models_panel.compare_requested.connect(self.compare_models)
         self._restore_bottom_dock_sizes()
         self._attach_log_sink(preferences_store.load().log_level)
 
@@ -1596,6 +1606,8 @@ class HSIViewer(QMainWindow):
         if payload is not None and payload.get("kind") == "roi":
             self._canvas.select_roi(payload.get("id"))
             self._roi_table.select_roi(str(payload.get("id")))
+            if self._model_diagnostics_widget is not None:
+                self._model_diagnostics_widget.contribution_bar.choose(str(payload.get("id")))
             if self._project_rois is not None:
                 self._project_rois.select_roi(str(payload.get("id")))
         else:
@@ -1707,6 +1719,43 @@ class HSIViewer(QMainWindow):
             front = self._roi_table_dock
         self.resizeDocks([front], [height], Qt.Orientation.Vertical)
 
+    def _explain_roi(self, roi_id: str, compared_id: str) -> None:
+        """The Contributions page asks for an ROI (compared with another one, or ``""``)."""
+        widget, run = self._model_diagnostics_widget, self._modeling_view.shown_model_run()
+        if widget is None or run is None or roi_id not in self.project_state.rois:
+            return
+        widget.show_problem("Reading the spectra…")
+        self._explanations.explain_roi(
+            run.model_run_id, roi_id, compared_id, widget.contribution_bar.names(),
+            widget.show_contributions, widget.show_problem)
+
+    def _explain_pixel(self, frame: int, row: int) -> None:
+        """"Why?" on the prediction map: the contributions of its marked pixel."""
+        result = self._prediction_view.shown_prediction()
+        if result is None:
+            return
+        if self._why_window is None:
+            self._why_window = PixelContributions(self)
+        window = self._why_window
+        window.show_waiting(f"The pixel at frame {frame}, row {row}")
+        window.show()
+        window.raise_()
+        self._explanations.explain_pixel(result, frame, row, window.show_view,
+                                         window.show_problem)
+
+    def compare_models(self, model_run_ids: list[str]) -> None:
+        """Models panel > Compare: the selected models on the Compare page."""
+        def shown(comparison: Any) -> None:
+            self.show_step("model")
+            self._refresh_model_workspace_content()
+            if self._model_diagnostics_widget is not None:
+                self._model_diagnostics_widget.show_comparison(comparison)
+
+        def failed(message: str) -> None:
+            QMessageBox.information(self, "Compare models", message)
+
+        self._explanations.compare(model_run_ids, shown, failed)
+
     def _choose_components(self, n_components: int) -> None:
         """A click in a component curve: that number in the Fit settings of the shown model."""
         self._ensure_fit_settings()
@@ -1720,6 +1769,11 @@ class HSIViewer(QMainWindow):
         model_diagnostics_widget = self._model_diagnostics_widget
         if model_diagnostics_widget is None:
             return
+        rois = self.project_state.rois
+        labels = unique_labels([roi.name for roi in rois.values()], [
+            self.project_state.data_file_label(roi.dataset_id) for roi in rois.values()])
+        model_diagnostics_widget.contribution_bar.set_rois(sorted(
+            zip(rois, labels, strict=True), key=lambda item: natural_key(item[1])))
         model_summary = self._modeling_view.workspace_summary()
         self._model_content_title.setText(model_summary["title"])
         self._model_card_target_value.setText(model_summary["target"])

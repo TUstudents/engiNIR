@@ -158,6 +158,8 @@ class PlotGrid(QWidget):
     roi_selected = pyqtSignal(str)
     #: A number of components was clicked in a component curve.
     components_chosen = pyqtSignal(int)
+    #: Another page is shown (its name).
+    page_changed = pyqtSignal(str)
     #: A plot was maximized (its id) or restored (``None``).
     maximized_changed = pyqtSignal(object)
 
@@ -178,6 +180,7 @@ class PlotGrid(QWidget):
         self._built: dict[str, PlotPageWidget] = {}
         self._payloads: dict[str, Any] = {}
         self._empty_reason = ""
+        self._reasons: dict[str, str] = {}
         self._provenance: dict[str, Any] = {}
 
         self._tabs = QTabWidget()
@@ -189,6 +192,8 @@ class PlotGrid(QWidget):
         for page in self._pages:
             self._tabs.addTab(QWidget(), page.name)
         self._tabs.currentChanged.connect(self._ensure_page)
+        self._tabs.currentChanged.connect(lambda _index: self.page_changed.emit(
+            self.current_page))
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self._tabs)
@@ -258,14 +263,17 @@ class PlotGrid(QWidget):
         payloads: Mapping[str, Any],
         *,
         empty_reason: str = "",
+        reasons: Mapping[str, str] | None = None,
         provenance: Mapping[str, Any] | None = None,
     ) -> None:
-        """Give each plot its payload (missing ids show the empty state).
+        """Give each plot its payload (missing ids show the empty state, with their own entry
+        of ``reasons`` or ``empty_reason``).
 
         Panels that are hidden draw when shown; an unchanged payload is a no-op.
         """
         self._payloads = dict(payloads)
         self._empty_reason = empty_reason
+        self._reasons = dict(reasons or {})
         if provenance is not None:
             self._provenance = dict(provenance)
         for page in self._built.values():
@@ -281,8 +289,10 @@ class PlotGrid(QWidget):
         for plot_id, panel in page.panels.items():
             if not isinstance(panel, PlotPanel):
                 continue
-            panel.update_data(self._payloads.get(plot_id), empty_reason=self._empty_reason,
-                              provenance=self._provenance)
+            panel.update_data(
+                self._payloads.get(plot_id),
+                empty_reason=self._reasons.get(plot_id, self._empty_reason),
+                provenance=self._provenance)
 
     def _page_index(self, name: str) -> int:
         for index, page in enumerate(self._pages):

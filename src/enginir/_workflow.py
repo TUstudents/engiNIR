@@ -21,6 +21,7 @@ from typing import Any, NamedTuple
 import numpy as np
 
 from ._checks import log_and_raise
+from ._comparison import ModelComparison, compare_models
 from ._contributions import Contribution, Explanation, explain, explained_share
 from ._grid import GridCell, roi_grid
 from ._guidance import Check, Verdict, model_checks, model_verdict, project_checks
@@ -1129,6 +1130,25 @@ class Project:
         predicts, later ones use a cache) (headless-workflow contract, Guidance).
         """
         return project_checks(self, files=files, predict=predict)
+
+    def compare_models(self, models: Sequence[str | Model]) -> ModelComparison:
+        """Two to five models of one target side by side, from what they store.
+
+        For each its RMSECV by components, scaled coefficients and the target values with
+        their cross-validated predictions per ROI. ``notes`` say when the models have
+        different ROIs, values or folds. Nothing is ranked, no spectra are read.
+
+        Parameters
+        ----------
+        models:
+            Names or objects. Models of different targets are refused.
+
+        Returns
+        -------
+        ModelComparison
+        """
+        return compare_models([model if isinstance(model, Model) else self.model(model)
+                               for model in models])
 
     def missing_rois(self, sample_set_id: str) -> list[str]:
         """Ids of deleted ROIs a sample set still lists."""
