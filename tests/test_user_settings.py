@@ -289,3 +289,36 @@ def test_add_dataset_starts_from_the_preferences_levels(qapp, tmp_path):
     (prefs.config_dir() / "preferences.json").write_text(
         json.dumps({"black_level": 3000.0, "white_level": 100.0}), encoding="utf-8")
     assert (prefs.load().black_level, prefs.load().white_level) == (128.0, 3100.0)
+
+
+def test_a_theme_change_meets_no_window_waiting_for_the_garbage_collector(qapp):
+    """Qt crashed when the collector deleted a closed window while the theme was applied."""
+    import gc
+    import weakref
+
+    from PyQt6.QtWidgets import QWidget
+
+    from enginir.viewer import _theme
+
+    closed = QWidget()
+    closed.itself = closed  # a cycle, as every window with its signals has
+    gone = weakref.ref(closed)
+    seen = []
+
+    class Watcher(QWidget):
+        def changeEvent(self, a0):  # noqa: N802 (Qt API)
+            seen.append((gone() is None, gc.isenabled()))
+            super().changeEvent(a0)
+
+    watcher = Watcher()
+    watcher.show()
+    dark = _theme.is_dark()
+    del closed
+    seen.clear()
+    try:
+        _theme.apply_qt_theme(qapp, dark=not dark, remember=False)
+        assert seen and set(seen) == {(True, False)}
+        assert gc.isenabled()
+    finally:
+        _theme.apply_qt_theme(qapp, dark=dark, remember=False)
+        watcher.close()

@@ -7,6 +7,7 @@ control instead of fighting large upstream defaults with overrides.
 
 from __future__ import annotations
 
+import gc
 import importlib.resources
 import json
 import os
@@ -182,12 +183,22 @@ def apply_qt_theme(app: QApplication, *, dark: bool = True,
     ``remember`` saves ``dark`` as the user's preference (the viewer's theme toggle).
     """
     global _current_dark
-    app.setStyle("Fusion")
-    # Before the palette: widgets that redraw their icons and colours on the palette
-    # change (plot headers, project tree, Properties) must read the new theme.
-    _current_dark = dark
-    app.setPalette(_build_palette(dark))
-    app.setStyleSheet(_app_stylesheet(dark))
+    # Qt walks a list of all widgets here and calls their event handlers. If one of those
+    # let the garbage collector run, it would delete closed windows still on that list, and
+    # Qt would crash: they are deleted before, and none during the walk.
+    gc.collect()
+    collecting = gc.isenabled()
+    gc.disable()
+    try:
+        app.setStyle("Fusion")
+        # Before the palette: widgets that redraw their icons and colours on the palette
+        # change (plot headers, project tree, Properties) must read the new theme.
+        _current_dark = dark
+        app.setPalette(_build_palette(dark))
+        app.setStyleSheet(_app_stylesheet(dark))
+    finally:
+        if collecting:
+            gc.enable()
     app.setProperty(_THEME_PROPERTY, True)
     app.setProperty(_THEME_MODE_PROPERTY, dark)
     if remember:

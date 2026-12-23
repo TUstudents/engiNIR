@@ -87,6 +87,10 @@ models predict as before.
 - **Several ROIs are stored in one write**, also those of an ROI grid. On a network drive
   each write takes most of a second. If it fails, the project stays as it was.
 
+### Fixed
+
+- Changing the theme could crash the viewer after a window had been closed.
+
 ## 1.10.1 (2026-12-23)
 
 The Spatial Image shows more than one band, images have true proportions, and exports
