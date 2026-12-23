@@ -95,7 +95,7 @@ def test_project_store_round_trip_keeps_v3_workspace_objects(tmp_path):
     store = load_project_store(str(path))
     loaded_spectra = load_roi_spectra(str(path), "/rois/roi_a/spectra")
 
-    assert store["project_meta"]["FileSchemaVersion"] == "enginir-1.7"
+    assert store["project_meta"]["FileSchemaVersion"] == "enginir-2.0"
     assert set(store["datasets"]) == {"dataset_1"}
     assert set(store["rois"]) == {"roi_a"}
     assert "spectra" not in store["rois"]["roi_a"]

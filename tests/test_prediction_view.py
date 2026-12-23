@@ -674,6 +674,7 @@ def test_the_map_colours_keep_the_range_the_model_was_fitted_on(qapp, fitted_tra
     calibration_roi = next(roi for roi in project.workspace.rois.values()
                            if roi.job == "calibration")
     target_id = project.workspace.sample_sets[model.record.sample_set_id].target_id
+    state.ask_reason = lambda change: "assay repeated"
     state.set_roi_values([(calibration_roi.roi_id, target_id, 75.0)])
     state.wait_for_writes()
     view = PredictionView(state)

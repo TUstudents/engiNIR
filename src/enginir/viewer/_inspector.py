@@ -16,7 +16,6 @@ import numpy as np
 
 from .._logging import get_logger
 from ..io.project_store import load_model_run_artifact_refs
-from ..modeling import stored_hyperparameters
 from ..project import ModelRun
 from ._browser import correction_text
 from ._state import ProjectState
@@ -60,7 +59,7 @@ def fit_summary(model_run: ModelRun, roi_names: dict[str, str],
     if "y_scaling" in hyper:
         scaling += f", Y {_SCALINGS.get(str(hyper['y_scaling']), hyper['y_scaling'])}"
     lines.append(f"Scaling: {scaling}")
-    algorithm = stored_hyperparameters(model_run.model_type, hyper).get("algorithm")
+    algorithm = model_run.hyperparameters.get("algorithm")
     lines.append(f"Algorithm: {_ALGORITHMS.get(str(algorithm), algorithm or '–')}")
     software = model_run.software or {}
     lines.append("Software: " + (", ".join(f"{package} {version}" for package, version
@@ -326,6 +325,7 @@ class ProjectInspector(QWidget):
             f"Pixels: {roi.n_pixels}",
             f"Bounds: {roi.spatial_bounds}",
             f"Target values: {'; '.join(values) or 'none'}",
+            *([f"Excluded: {roi.excluded_reason}"] if roi.excluded_reason else []),
         ], ("ID", roi.roi_id), ("Dataset ID", roi.dataset_id),
             ("Reference correction ID", roi.reference_correction_id))
 

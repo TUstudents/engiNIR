@@ -158,7 +158,7 @@ def test_a_model_reports_what_changed_in_its_calibration_set(tmp_path):
     assert not [check for check in model.checks() if check.check_id in (
         "model.values_changed", "model.rois_deleted", "model.rois_added")]
 
-    project.set_value("s2", "API", 9.0)
+    project.set_value("s2", "API", 9.0, reason="assay repeated")
     (changed,) = _by_id(model.checks())["model.values_changed"]
     assert changed.roi_ids == (project.roi("s2").roi_id,)
     assert changed.fix is not None and changed.fix.action == "refit"
@@ -168,7 +168,7 @@ def test_a_model_reports_what_changed_in_its_calibration_set(tmp_path):
     assert added.severity == "info" and added.roi_ids == (project.roi("new").roi_id,)
 
     deleted_id = project.roi("s5").roi_id
-    project.remove_roi(deleted_id)
+    project.remove_roi(deleted_id, reason="wrong tablet")
     found = _by_id(project.model(model.name).checks())
     assert found["model.rois_deleted"][0].roi_ids == (deleted_id,)
     assert found["model.values_changed"][0].fix is None, "a refit is refused after a deletion"
@@ -202,7 +202,7 @@ def test_the_checks_read_each_models_values_once_and_never_its_pixel_diagnostics
     assert all(keys and "diagnostics" not in keys for _run, keys in reads), reads
     assert {(run, keys) for run, keys in reads if keys == ("cv_outputs",)} == {
         (first.record.model_run_id, ("cv_outputs",)), (second.record.model_run_id, ("cv_outputs",))}
-    project.set_value("s2", "API", 9.0)
+    project.set_value("s2", "API", 9.0, reason="assay repeated")
     assert "model.values_changed" in _by_id(first.checks()), "the cache keeps the used values"
 
 
@@ -230,7 +230,7 @@ def test_the_verdict_follows_its_thresholds_and_the_open_checks(tmp_path):
     assert good.reasons == () and good.evidence == tuple(model.checks())
 
     # An open check takes a model with good figures down one level, never to "not usable".
-    project.set_value("s2", "API", 9.0)
+    project.set_value("s2", "API", 9.0, reason="assay repeated")
     care = _with_metrics(model, rpd=4.0, r2=0.94).verdict()
     assert care.level == "usable_with_care"
     assert care.summary.endswith(f"1 value(s) changed after '{model.name}' was fitted.")

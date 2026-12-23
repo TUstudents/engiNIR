@@ -31,7 +31,7 @@ from ..io.project_store import (
 )
 from ..io._no_data import check_calibration_pixels, ignore_value, pixels_without_data
 from ..models import PCR, PLSRegression
-from ..models._gram import GRAM_CONDITION_LIMIT, GramStats, Moments, gram_condition
+from ..models._gram import GramStats, Moments, supported_components
 from ..prediction._uncertainty import interval_coverage, interval_inputs
 from ..preprocessing import PreprocessingRecipe
 from ..preprocessing._pipeline import (
@@ -211,7 +211,7 @@ def plan_sample_set(
         log_and_raise("{}", planned)
     sample_set, unlabelled, switched = planned
     if switched:  # a stored sample set keeps its ROIs (sample-set contract §1)
-        logger.warning("ROI(s) of the stored selection are now prediction ROIs and are used "
+        logger.warning("ROI(s) of the stored selection are no calibration ROIs now and are used "
                        "as stored: {}", switched)
     if unlabelled:
         logger.warning("Skipping {} ROI(s) without a value for target '{}': {}",
@@ -239,18 +239,18 @@ def _plan_sample_set(
     """
     target_label = target_name or target_id
     explicit = roi_ids is not None
-    selected = ([roi_id for roi_id, roi in rois.items() if roi.job != "prediction"]
+    selected = ([roi_id for roi_id, roi in rois.items() if roi.job == "calibration"]
                 if roi_ids is None else [str(roi_id) for roi_id in roi_ids])
     left_out = 0 if explicit else sum(
         1 for roi_id, roi in rois.items()
-        if roi.job == "prediction" and (roi_id, target_id) in target_assignments)
-    no_value = ("No calibration ROI has a value for target '{}' ({} prediction ROI(s) with a "
+        if roi.job != "calibration" and (roi_id, target_id) in target_assignments)
+    no_value = ("No calibration ROI has a value for target '{}' ({} other ROI(s) with a "
                 "value left out)".format(target_label, left_out) if left_out else None)
     if not selected:
         if no_value:
             return no_value
         if not explicit and rois:
-            return "Every ROI is a prediction ROI; a model needs calibration ROIs"
+            return "No ROI is a calibration ROI; a model needs some"
         return "No ROIs selected for the calibration set"
     repeated = sorted(roi_id for roi_id, count in Counter(selected).items() if count > 1)
     if repeated:
@@ -266,7 +266,7 @@ def _plan_sample_set(
             unlabelled.append(roi_id)
     if not labelled:
         return no_value or "No selected ROI has a value for target '{}'".format(target_label)
-    switched = [roi.name for roi in labelled if roi.job == "prediction"] if explicit else []
+    switched = [roi.name for roi in labelled if roi.job != "calibration"] if explicit else []
     wavelengths = labelled[0].wavelengths
     for roi in labelled[1:]:
         if not same_axis(roi.wavelengths, wavelengths):
@@ -572,8 +572,8 @@ def fit_model_run(
     # The component curve (contract §7.4): A_max components per fold, once.
     lay = _gram_fit.layout(roi_index, cv_groups)
     stats: GramStats | None = None
-    if model_type == "PCR" and hyperparameters.get("algorithm") == "auto":
-        # The guard is decided once for the run, on the whole calibration set (contract §7).
+    if model_type == "PCR":
+        # Decided once for the run, on the whole calibration set (contract §7).
         if recipe.requires_fitting:
             whole = apply_preprocessing_recipe(X_cv, recipe=recipe, wavelengths=data.wavelengths,
                                                signal_unit=signal_unit)
@@ -582,13 +582,9 @@ def fit_model_run(
         else:
             stats = _gram_fit.build_stats(X_cv, data.y, lay)
             moments = stats.moments()
-        hyperparameters["algorithm"] = _pcr_algorithm(moments, a_max,
-                                                      str(hyperparameters["x_scaling"]))
+        spec, hyperparameters, a_max = _pcr_supported(spec, hyperparameters, moments, a_max)
         del moments
-    # Fits on statistics: a recipe fitted per pixel and a kernel or gram model;
-    # MSC/EMSC and NIPALS/SVD take the pipeline path.
-    on_statistics = (not recipe.requires_fitting
-                     and hyperparameters.get("algorithm") in ("kernel", "gram"))
+    on_statistics = _gram_fit.fits_on_statistics(recipe)
     lowest = int(hyperparameters["n_components"]) if spec.components_rule == "fixed" else 1
     base_params: dict[str, Any] = dict(hyperparameters)
     curve_result: _gram_fit.CurveResult | None = None
@@ -603,7 +599,6 @@ def fit_model_run(
             fold_list, a_max=a_max, n_samples=n_fold_groups)
         curve, reached = curve_result.curve, a_max
     else:
-        stats = None  # PCR auto may have chosen the SVD after computing the sums
         curve, curve_predictions, curve_scheme, reached = _curve_up_to(
             lambda n: model_with({**base_params, "n_components": n}), X_cv, data.y,
             a_max=a_max, lowest=lowest, splitter=splitter, cv_groups=cv_groups,
@@ -787,14 +782,22 @@ def fit_model_run(
     )
 
 
-def _pcr_algorithm(moments: Moments, a_max: int, x_scaling: str) -> str:
-    """PCR's ``auto``: ``gram`` when σ_Amax / σ₁ ≥ 10⁻⁶ on the whole calibration set (§7)."""
-    condition = gram_condition(moments, a_max, x_scaling)
-    if condition >= GRAM_CONDITION_LIMIT:
-        return "gram"
-    logger.info("PCR uses the full SVD: σ_{}/σ₁ = {:.2g} is below {:g}", a_max, condition,
-                GRAM_CONDITION_LIMIT)
-    return "svd"
+def _pcr_supported(spec: FitSpec, hyperparameters: dict[str, Any], moments: Moments, a_max: int
+                   ) -> tuple[FitSpec, dict[str, Any], int]:
+    """The component curve of PCR ends where XᵀX gives no exact components any more (§7);
+    a given number beyond that is refused."""
+    supported = supported_components(moments, a_max, str(hyperparameters["x_scaling"]))
+    if supported >= a_max:
+        return spec, hyperparameters, a_max
+    given = int(hyperparameters["n_components"]) if spec.components_rule == "fixed" else 1
+    if supported < given:
+        log_and_raise("The spectra support {} principal component(s), not {}: fit PCR with at "
+                      "most {}", supported, given, supported)
+    logger.info("PCR: the spectra support {} principal components; the component curve ends "
+                "there instead of at {}", supported, a_max)
+    params = {**hyperparameters,
+              "n_components": min(int(hyperparameters["n_components"]), supported)}
+    return replace(spec, components_max=supported), params, supported
 
 
 def resolve_fit_spec(cv: int | str | None,
@@ -1028,7 +1031,7 @@ def predicted_fold_warnings(*, roi_ids: Sequence[str], target_id: str,
     spec, _requested = resolve_fit_spec(cv, fit_spec)
     roi_ids = [roi_id for roi_id in roi_ids
                if (roi_id, target_id) in target_assignments and roi_id in rois
-               and rois[roi_id].job != "prediction"]
+               and rois[roi_id].job == "calibration"]
     if len(roi_ids) < 2:
         return []
     subset: Any = SimpleNamespace(roi_ids=roi_ids, target_id=target_id,
@@ -1113,29 +1116,31 @@ def _with_default_scaling(model_type: str, hyperparameters: dict[str, Any]) -> d
     """Every run stores its scaling and algorithm (contract §7): defaults fill what is not given.
 
     Centered X, and for PLS unit-variance Y, the usual setting for spectra;
-    kernel PLS, and for PCR ``auto`` (resolved to ``gram`` or ``svd`` by the fit).
+    kernel PLS, and for PCR the eigendecomposition of XᵀX.
     """
     if "scale" in hyperparameters:
         log_and_raise("The scale switch was removed; give x_scaling (and y_scaling for PLS)")
     defaults = ({"x_scaling": "center", "y_scaling": "uv", "algorithm": "kernel"}
-                if model_type == "PLS" else {"x_scaling": "center", "algorithm": "auto"})
+                if model_type == "PLS" else {"x_scaling": "center", "algorithm": "gram"})
     return {**defaults, **hyperparameters}
 
 
-#: What a stored model without ``algorithm`` (a 1.5 model) was fitted with (contract §7).
-STORED_ALGORITHM_DEFAULTS = {"PLS": "nipals", "PCR": "svd"}
+#: The algorithms of engiNIR 1 that 2.0 no longer has, and what fits instead (contract §7).
+REMOVED_ALGORITHMS = {"nipals": "kernel", "svd": "gram"}
 
 
 def stored_hyperparameters(model_type: str, hyperparameters: Mapping[str, Any]) -> dict[str, Any]:
-    """A stored model's hyperparameters with its algorithm (missing reads nipals or svd).
+    """A stored model's hyperparameters as a refit uses them.
 
-    A refit and "Fit Again" use them, so they run the algorithm the model was
-    fitted with (sample-set-model-run contract §7).
+    An algorithm that engiNIR 2.0 no longer has (or none, a 1.5 model) becomes the current one,
+    which gives the same model to floating-point precision (contract §7); options of
+    NIPALS are left out.
     """
-    values = dict(hyperparameters)
-    default = STORED_ALGORITHM_DEFAULTS.get(_model_type(model_type))
-    if default is not None:
-        values.setdefault("algorithm", default)
+    values = {key: value for key, value in hyperparameters.items()
+              if key not in ("max_iter", "tol")}
+    algorithm = str(values.get("algorithm", ""))
+    values["algorithm"] = REMOVED_ALGORITHMS.get(
+        algorithm, algorithm or ("gram" if _model_type(model_type) == "PCR" else "kernel"))
     return values
 
 

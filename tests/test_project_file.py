@@ -268,7 +268,7 @@ def test_v3_project_store_round_trip_and_skip_flags(project_path, rng, wavelengt
     trimmed_store = load_project_store(project_path)
 
     meta = full_store["project_meta"]
-    assert meta["FileSchemaVersion"] == "enginir-1.7"
+    assert meta["FileSchemaVersion"] == "enginir-2.0"
     assert meta["FileCreator"].startswith("engiNIR ") and meta["FileWriter"].startswith("engiNIR ")
     assert "schema_version" not in meta
     assert full_store["datasets"]["dataset_1"]["active_reference_correction_id"] == "cal_1"
@@ -731,7 +731,7 @@ def test_child_object_writers_validate_too(project_path, wavelengths):
     assert "roi_1" not in store["target_assignments"].get("target_1", {})
 
 
-# -- The project file format ``enginir-1.7``: a strict core and tolerant display data ----
+# -- The project file format ``enginir-2.0``: a strict core and tolerant display data ----
 
 
 #: Core fields of the format, as HDF5 paths: ``group@attribute`` or a
@@ -787,7 +787,7 @@ CORE_FIELDS = (
     "model_runs/{model}/artifact_refs/prediction_model",
     "model_runs/{model}/artifact_refs/prediction_model@model_type",
     "model_runs/{model}/artifact_refs/prediction_model@n_components",
-    # the limits in use, SIMCA's 0.95 level (format enginir-1.7)
+    # the limits in use, SIMCA's 0.95 level (since format enginir-1.7)
     "model_runs/{model}/artifact_refs/prediction_model@dcrit_095",
     "model_runs/{model}/artifact_refs/prediction_model@t2_crit_095",
 )

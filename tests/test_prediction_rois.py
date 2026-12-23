@@ -30,12 +30,12 @@ def test_prediction_rois_never_enter_a_fit(tray):
     # A stored sample set keeps its ROIs: switching one later only warns on refit.
     project.set_job("t03", "prediction")
     refitted, messages = warnings_during(model.refit)
-    assert any("now prediction ROIs" in message for message in messages)
+    assert any("no calibration ROIs now" in message for message in messages)
     assert refitted.record.sample_set_id == model.record.sample_set_id
 
     for name in [f"t{i:02d}" for i in range(1, 8)]:
         project.set_job(name, "prediction")
-    with pytest.raises(ValueError, match=r"No calibration ROI has a value .*10 prediction ROI"):
+    with pytest.raises(ValueError, match=r"No calibration ROI has a value .*10 other ROI"):
         project.fit("API", n_components=2, cv=3)
 
 

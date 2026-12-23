@@ -523,6 +523,12 @@ class EDAView(QWidget):
     def open_project_btn_clicked_with_path(self, path: str) -> None:
         if not self.before_project_change():
             return
+        from ._convert import current_project
+
+        converted = current_project(self, path)
+        if converted is None:
+            return
+        path = converted
         cube_path = self._cube_path_provider() if self._dataset_attached_provider() else None
         busy = ViewerBusyContext(f"Opening project: {path}")
         busy.begin()

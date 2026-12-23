@@ -373,9 +373,8 @@ def test_nested_proposal_replays_fitted_steps_when_fold_cache_is_full(tmp_path, 
     assert project.propose_bands("API", **options) == cached
 
 
-@pytest.mark.parametrize(("algorithm", "msc"), [("kernel", False), ("nipals", False),
-                                                  ("kernel", True)])
-def test_band_proposal_limits_memory_across_folds(tmp_path, algorithm, msc, monkeypatch):
+@pytest.mark.parametrize("msc", [False, True])
+def test_band_proposal_limits_memory_across_folds(tmp_path, msc, monkeypatch):
     """With 36 leave-one-out folds, storing all training indices alone costs 6 MB."""
     import tracemalloc
     from enginir.modeling import _bands
@@ -394,7 +393,7 @@ def test_band_proposal_limits_memory_across_folds(tmp_path, algorithm, msc, monk
     try:
         with pytest.raises(BandProposalCancelledError):
             project.propose_bands("API", recipe=PreprocessingRecipe(msc=msc),
-                                  n_intervals=2, algorithm=algorithm, cancel=cancel,
+                                  n_intervals=2, cancel=cancel,
                                   fit_spec={"folds": {"rule": "leave_one_group_out"}})
     finally:
         tracemalloc.stop()
@@ -402,14 +401,16 @@ def test_band_proposal_limits_memory_across_folds(tmp_path, algorithm, msc, monk
 
 
 @pytest.mark.parametrize("rule", ["group_kfold", "leave_one_group_out"])
-def test_nested_proposal_keeps_uneven_roi_folds(tmp_path, rule):
+def test_nested_proposal_keeps_uneven_roi_folds(tmp_path, monkeypatch, rule):
+    from enginir.modeling import _gram_fit
     from tests._scans import uneven_project
 
     project = uneven_project(tmp_path)
     options = dict(n_intervals=3, max_steps=1, n_components=2,
                    fit_spec={"folds": {"rule": rule, "n_folds": 4}})
     proposal = project.propose_bands("API", **options)
-    reference = project.propose_bands("API", algorithm="nipals", **options)
+    monkeypatch.setattr(_gram_fit, "fits_on_statistics", lambda _recipe: False)
+    reference = project.propose_bands("API", **options)
     assert proposal.ranges == reference.ranges
     assert proposal.nested_rmsecv == pytest.approx(reference.nested_rmsecv, rel=1e-4)
     assert proposal.all_bands_rmsecv == pytest.approx(reference.all_bands_rmsecv, rel=1e-4)
@@ -495,25 +496,21 @@ def test_the_viewer_proposes_through_the_project_and_fills_the_fit_dialog(tmp_pa
 def test_the_proposal_on_statistics_equals_the_pipeline(tmp_path, monkeypatch, model, recipe,
                                                         kwargs):
     """Same ranges, steps and component counts; RMSECVs to 1e-5
-    (the pipeline predicts held-out pixels in float32, the statistics path ROI means). The
-    SVD reference gets float64 spectra: scikit-learn's PCA computes float32 in float32."""
+    (the pipeline predicts held-out pixels in float32, the statistics path ROI means)."""
     import time
 
-    import enginir.models.pcr as pcr
+    from enginir.modeling import _gram_fit
 
     tol = 1e-5
 
     project = _project(tmp_path, informative=True, seed=3)
-    reference_algorithm = "nipals" if model == "PLS" else "svd"
     start = time.perf_counter()
     ours = project.propose_bands("API", model=model, recipe=recipe, n_intervals=8, **kwargs)
     fast = time.perf_counter() - start
-    real_fit = pcr.PCA.fit
-    monkeypatch.setattr(pcr.PCA, "fit",
-                        lambda self, X, y=None: real_fit(self, np.asarray(X, dtype=np.float64)))
+    monkeypatch.setattr(_gram_fit, "fits_on_statistics", lambda _recipe: False)
     start = time.perf_counter()
     reference = project.propose_bands("API", model=model, recipe=recipe, n_intervals=8,
-                                      algorithm=reference_algorithm, **kwargs)
+                                      **kwargs)
     slow = time.perf_counter() - start
     assert ours.ranges == reference.ranges
     assert [(s.intervals, s.n_components) for s in ours.steps] == \

@@ -108,7 +108,8 @@ def test_the_exclusion_sees_only_the_training_pixels_of_each_fold(tmp_path, monk
 
     monkeypatch.setattr(_service, "cross_validate", recording_cv)
     monkeypatch.setattr(_exclusion.DModXExclusion, "fit", recording_fit)
-    project.fit("API", n_components=2, fit_spec=EXCLUSION, algorithm="nipals")  # pipeline path
+    monkeypatch.setattr("enginir.modeling._gram_fit.fits_on_statistics", lambda _recipe: False)
+    project.fit("API", n_components=2, fit_spec=EXCLUSION)
     assert len(seen) == len(folds) + 1  # every fold, then the final model on all pixels
     for (train, test), rows in zip(folds, seen):
         assert np.array_equal(np.sort(rows), np.sort(train))

@@ -184,10 +184,12 @@ class ValueImport:
     contradicting: tuple[str, ...]
     unchanged: int
     targets: Mapping[str, str | tuple[str, str]]
-    _write: Callable[[ValueImport, Sequence[ValueChange]], int] = field(repr=False)
+    _write: Callable[[ValueImport, Sequence[ValueChange], str | None], int] = field(repr=False)
 
-    def apply(self, *, several: Sequence[str] | bool = False) -> int:
+    def apply(self, *, several: Sequence[str] | bool = False, reason: str | None = None) -> int:
         """Write the changes, all in one write, and return how many there were.
+
+        ``reason`` is needed when a value changes that a model was fitted with.
 
         ``several`` names those of :attr:`several` whose ROIs all get the value of their
         row (replicates of one sample); ``True`` is all of them.
@@ -197,7 +199,7 @@ class ValueImport:
         if unknown:
             log_and_raise("Not a name of several ROIs in {}: {}", self.path, unknown)
         return self._write(self, [*self.changes, *(
-            change for name in names for change in self.several[name])])
+            change for name in names for change in self.several[name])], reason)
 
 
 def match_values(project: Project, path: str | os.PathLike[str], *, by: str | None = None,
@@ -205,7 +207,7 @@ def match_values(project: Project, path: str | os.PathLike[str], *, by: str | No
                  values: Mapping[str, str | tuple[str, str]] | None = None,
                  sample: str | bool | None = None, sheet: str | int = 0,
                  table: ValueTable | None = None,
-                 write: Callable[[ValueImport, Sequence[ValueChange]], int]) -> ValueImport:
+                 write: Callable[[ValueImport, Sequence[ValueChange], str | None], int]) -> ValueImport:
     """See :meth:`enginir.Project.import_values`."""
     ws = project.workspace
     table = table if table is not None else read_value_table(path, sheet=sheet)

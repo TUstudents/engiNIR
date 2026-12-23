@@ -328,7 +328,7 @@ def test_refit_reproduces_a_model_from_its_stored_sample_set(tmp_path):
 def test_refit_reports_changed_values_and_refuses_deleted_rois(tmp_path):
     project, scan = labelled_project(tmp_path)
     model = project.fit("API", n_components=1, cv="logo")
-    project.set_value("s2", "API", 7.5)
+    project.set_value("s2", "API", 7.5, reason="assay repeated")
     refitted, warnings = warnings_during(model.refit)
     assert any("1 target value(s) changed" in w for w in warnings)
     assert any("differs in" in w and "rmsecv" in w for w in warnings)
@@ -336,7 +336,7 @@ def test_refit_reports_changed_values_and_refuses_deleted_rois(tmp_path):
     with pytest.raises(ValueError, match="model called 'PLS 1 LV, raw' already exists"):
         model.refit(name="PLS 1 LV, raw")
 
-    project.remove_roi(project.roi("s0").roi_id)
+    project.remove_roi(project.roi("s0").roi_id, reason="wrong tablet")
     with pytest.raises(ValueError, match="Cannot refit the model: calibration set .* lists deleted"):
         model.refit()
 

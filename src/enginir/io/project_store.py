@@ -1,4 +1,4 @@
-"""Reading and writing engiNIR project files (format ``enginir-1.7``).
+"""Reading and writing engiNIR project files (format ``enginir-2.0``).
 
 A project file is an HDF5 file holding the scientific workspace: datasets and
 their reference corrections, ROIs with their spectra, targets and target assignments,
@@ -55,7 +55,7 @@ from enginir._logging import get_logger
 from enginir._write_queue import wait_for_queued_writes
 from enginir.preprocessing import PreprocessingRecipe
 
-from . import _backups, _block_cache, _file_access, _roi_cache
+from . import _audit, _backups, _block_cache, _file_access, _roi_cache
 from ._blocks import read_rows
 
 from ._hdf5_groups import (
@@ -81,9 +81,10 @@ logger = get_logger(__name__)
 #: The project file format (``/project_meta/@FileSchemaVersion``). engiNIR
 #: reads and writes only this format; it changes only when a field becomes
 #: required, is removed or changes meaning (project-schema contract).
-FILE_SCHEMA_VERSION = "enginir-1.7"
-#: The format converted by :func:`enginir.io.migrate_project` (engiNIR 1.5.1 to 1.6.1).
-PREVIOUS_FILE_SCHEMA_VERSION = "enginir-1.5"
+FILE_SCHEMA_VERSION = "enginir-2.0"
+#: The formats converted by :func:`enginir.io.migrate_project` (engiNIR 1.7 to 1.10, and
+#: 1.5.1 to 1.6.1).
+EARLIER_FILE_SCHEMA_VERSIONS = ("enginir-1.7", "enginir-1.5")
 PROJECT_TOP_LEVEL_GROUPS = (
     "project_meta",
     "datasets",
@@ -95,7 +96,11 @@ PROJECT_TOP_LEVEL_GROUPS = (
     "sample_sets",
     "model_runs",
     "predictions",
+    "transfers",
+    _audit.GROUP,
 )
+#: Optional top-level group of a file written by a method run (method contract).
+RESULT_GROUP = "result"
 _PREDICTION_RUN_FIELDS = frozenset({
     "dataset_id",
     "reference_correction_id",
@@ -138,12 +143,16 @@ def is_project_file(handle: h5py.File) -> bool:
     )
 
 
-def file_writer_label() -> str:
-    """``"engiNIR <version>"`` of the running package, for ``FileCreator`` and ``FileWriter``."""
+def _version() -> str:
     # Imported here: the package metadata is read once per call, never typed in.
     from enginir import __version__
 
-    return f"engiNIR {__version__}"
+    return __version__
+
+
+def file_writer_label() -> str:
+    """``"engiNIR <version>"`` of the running package, for ``FileCreator`` and ``FileWriter``."""
+    return f"engiNIR {_version()}"
 
 
 def create_project(path: PathLike, *, project_id: str | None = None,
@@ -196,6 +205,9 @@ def _create_project_file(path: PathLike, project_id: str | None, now: str, write
         )
         for name in PROJECT_TOP_LEVEL_GROUPS[1:]:
             f.create_group(name)
+        with _audit.journal() as notes:
+            _audit.note("created", "project", project_meta.attrs["project_id"])
+            _audit.append(f, notes, at=now, enginir=_version())
 
 
 def load_project_store(
@@ -334,6 +346,10 @@ def save_reference_correction(
                               "a reference correction belongs to one dataset, use a new id",
                               reference_correction_id, other_id)
         dataset_group = datasets[dataset_id]
+        _audit.note("changed", "dataset", dataset_id, name=_dataset_name(dataset_group),
+                    field="reference correction",
+                    old=dataset_group.attrs.get("active_reference_correction_id"),
+                    new=reference_correction_id)
         reference_corrections = child_group(dataset_group, "reference_corrections", create=True)
         existing = reference_corrections.get(reference_correction_id)
         if existing is None:
@@ -408,6 +424,9 @@ def save_target_assignments(
         for target_id, roi_id in gone:
             stored = f["target_assignments"].get(target_id)
             if isinstance(stored, h5py.Group) and roi_id in stored:
+                _audit.note("removed", "target value", roi_id, name=_name(f, "rois", roi_id),
+                            field=_name(f, "targets", target_id),
+                            old=stored[roi_id].attrs.get("value"))
                 del stored[roi_id]
                 removed_now.append((target_id, roi_id))
     for target_id, roi_id, _payload in items:
@@ -443,6 +462,10 @@ def _write_assignments(f: h5py.File, path: PathLike,
                           depth=2)
     for target_id, roi_id, payload in items:
         target_group = child_group(f["target_assignments"], target_id, create=True)
+        old = target_group[roi_id].attrs.get("value") if roi_id in target_group else None
+        _audit.note("added" if old is None else "changed", "target value", roi_id,
+                    name=_name(f, "rois", roi_id), field=_name(f, "targets", target_id), old=old,
+                    new=payload["value"])
         with replacement_group(target_group, roi_id) as group:
             write_mapping(group, payload, compression)
 
@@ -582,6 +605,8 @@ def save_batch(
                     _require_stored_references(f, collection, object_id, payload)
                     with replacement_group(f[collection], object_id) as group:
                         write_mapping(group, payload, compression)
+                    _audit.note("added", _KIND_NAMES[collection], object_id,
+                                name=payload.get("name"))
                     undo.append(partial(f[collection].__delitem__, object_id))
             for target_id, roi_id, _payload in values:
                 undo.append(partial(_restore_assignment, f, target_id, roi_id, _stored_assignment(
@@ -591,6 +616,8 @@ def save_batch(
                 attributes = f["rois"][roi_id].attrs
                 undo.append(partial(attributes.__setitem__, "sample",
                                     attributes.get("sample", "")))
+                _audit.note("changed", "ROI", roi_id, name=attributes.get("name"),
+                            field="sample label", old=attributes.get("sample", ""), new=label)
                 attributes["sample"] = label
         except BaseException:
             for take_back in reversed(undo):
@@ -684,20 +711,25 @@ def save_roi_job(path: PathLike, roi_id: str, job: str) -> None:
     save_roi_jobs(path, [(roi_id, job)])
 
 
-def save_roi_jobs(path: PathLike, changes: Iterable[tuple[str, str]]) -> None:
+def save_roi_jobs(path: PathLike, changes: Iterable[tuple[str, str]],
+                  excluded_reason: str = "") -> None:
     """Set the jobs of several stored ROIs (``(roi_id, job)``), opening the file once.
 
     Every job and ROI is checked before anything is written (see :func:`save_roi_job`).
+    ``excluded_reason`` is stored with the ROIs that become ``"excluded"`` and needed for them.
     """
     from enginir.project._models import check_roi_job  # enginir.project imports this module
 
     items = [(str(roi_id), check_roi_job(job)) for roi_id, job in changes]
-    _set_roi_attributes(path, "job", items)
+    if any(job == "excluded" for _roi_id, job in items) and not excluded_reason:
+        log_and_raise("Excluding an ROI needs a reason")
+    _set_roi_attributes(path, "job", items, excluded_reason)
     for roi_id, job in items:
         logger.info("Set the job of ROI '{}' to {!r} in {}", roi_id, job, path)
 
 
-def _set_roi_attributes(path: PathLike, name: str, values: list[tuple[str, str]]) -> None:
+def _set_roi_attributes(path: PathLike, name: str, values: list[tuple[str, str]],
+                        excluded_reason: str = "") -> None:
     """Write attribute ``name`` of several ROIs in one open; every ROI must exist first."""
     if not values:
         return
@@ -708,8 +740,15 @@ def _set_roi_attributes(path: PathLike, name: str, values: list[tuple[str, str]]
             if not isinstance(group, h5py.Group):
                 log_and_raise("No ROI '{}' in {}", roi_id, path, error=KeyError, depth=2)
             groups.append(group)
-        for group, (_roi_id, value) in zip(groups, values):
+        for group, (roi_id, value) in zip(groups, values):
+            _audit.note("changed", "ROI", roi_id, name=group.attrs.get("name"),
+                        field=_ROI_FIELD_NAMES[name], old=group.attrs.get(name, ""), new=value)
             group.attrs[name] = value
+            if name == "job":
+                if value == "excluded":
+                    group.attrs["excluded_reason"] = excluded_reason
+                elif "excluded_reason" in group.attrs:
+                    del group.attrs["excluded_reason"]
 
 
 def save_sample_set(
@@ -763,6 +802,8 @@ def relocate_dataset_ref(path: PathLike, dataset_id: str, source_path: str,
         if not isinstance(group, h5py.Group):
             log_and_raise("Unknown dataset '{}' in {}", dataset_id, path, error=KeyError)
         previous = group.attrs.get("source_path")
+        _audit.note("changed", "dataset", dataset_id, name=_dataset_name(group),
+                    field="data file", old=previous, new=str(source_path))
         group.attrs["source_path"] = str(source_path)
         group.attrs["relative_path"] = str(relative_path)
     logger.info("Dataset '{}' moved from {} to {} in {}", dataset_id, previous, source_path, path)
@@ -800,6 +841,9 @@ def set_dataset_wavelengths(path: PathLike, dataset_id: str, wavelengths: np.nda
             stored = vector_member(target, "wavelengths")
             if stored is None or stored.shape != axis.shape:
                 log_and_raise("{} has no wavelength axis of {} bands", target.name, axis.size)
+        _audit.note("changed", "dataset", dataset_id, name=_dataset_name(group),
+                    field="wavelength table", old=group.attrs.get("wavelength_table", ""),
+                    new=str(table))
         for target in targets:
             replace_vector(target, "wavelengths", axis)
         group.attrs["wavelength_table"] = str(table)
@@ -867,6 +911,8 @@ def save_model_run_name(path: PathLike, model_run_id: str, name: str) -> None:
         group = f["model_runs"].get(model_run_id)
         if not isinstance(group, h5py.Group):
             log_and_raise("Unknown model '{}' in {}", model_run_id, path, error=KeyError)
+        _audit.note("changed", "model", model_run_id, name=name, field="name",
+                    old=group.attrs.get("name", ""), new=str(name))
         group.attrs["name"] = str(name)
     logger.info("Model '{}' renamed to '{}' in {}", model_run_id, name, path)
 
@@ -903,6 +949,8 @@ def retire_model_run(path: PathLike, model_run_id: str, *, retired_at: str, reas
                 elif name in diagnostics.attrs:
                     freed += int(np.asarray(diagnostics.attrs[name]).nbytes)
                     del diagnostics.attrs[name]
+        with _audit.because(reason):
+            _audit.note("retired", "model", model_run_id, name=group.attrs.get("name"))
         group.attrs["retired_at"] = retired_at
         group.attrs["retired_reason"] = str(reason)
         group.attrs["retired_enginir"] = str(enginir_version)
@@ -953,7 +1001,7 @@ _COPY_MUTABLE = {
                            "wavelength_table", "wavelength_table_id",
                            "wavelengths",
                            "active_reference_correction_id", "reference_corrections"}),
-    "rois": frozenset({"name", "sample", "job", "wavelengths"}),
+    "rois": frozenset({"name", "sample", "job", "excluded_reason", "wavelengths"}),
     "model_runs": frozenset({"name", "retired_at", "retired_reason", "retired_enginir"}),
 }
 
@@ -1028,6 +1076,10 @@ def copy_project_objects(source: PathLike, target: PathLike, objects: Mapping[st
         for group, parent, name in plan:  # checked: now written
             src.copy(group, parent, name=name)
             collection = (parent.name or "").strip("/").split("/")[0]
+            if collection in _KIND_NAMES and parent.name == f"/{collection}":
+                _audit.note("added", _KIND_NAMES[collection], name, name=group.attrs.get("name"),
+                            field="copied from project",
+                            new=src["project_meta"].attrs.get("project_id"))
             copied[collection] = copied.get(collection, 0) + 1
         for dataset_id, relative in relative_paths.items():
             if any(group.name == f"/datasets/{dataset_id}" for group, _p, _n in plan):
@@ -1084,6 +1136,7 @@ def remove_dataset(path: PathLike, dataset_id: str) -> None:
             log_and_raise("Dataset '{}' not found in project {}", dataset_id, path,
                           error=KeyError)
         _refuse_used_dataset(f, path, dataset_id, "removed", ("rois", "predictions"))
+        _audit.note("removed", "dataset", dataset_id, name=_dataset_name(datasets[dataset_id]))
         del datasets[dataset_id]
     logger.info("Removed dataset '{}' and its reference corrections from {}", dataset_id, path)
 
@@ -1170,6 +1223,9 @@ def replace_dataset_reference_correction(
                 if old_id in values:
                     values.move(old_id, roi_id)
                     values[roi_id].attrs["roi_id"] = roi_id
+            _audit.note("changed", "ROI", roi_id, name=stored[old_id].attrs.get("name"),
+                        field="id, made again with another reference correction", old=old_id,
+                        new=roi_id)
             del stored[old_id]
     logger.info("Dataset '{}' has reference correction '{}'; its {} ROI(s) were made again in {}",
                 dataset_id, reference_correction_id, len(rois), path)
@@ -1181,10 +1237,15 @@ def remove_roi_from_project(path: PathLike, roi_id: str) -> None:
         rois = f["rois"]
         if roi_id not in rois:
             log_and_raise("ROI '{}' not found in project {}", roi_id, path, error=KeyError)
-        del rois[roi_id]
-        for assignments in f["target_assignments"].values():
+        name = rois[roi_id].attrs.get("name")
+        for target_id, assignments in f["target_assignments"].items():
             if roi_id in assignments:
+                _audit.note("removed", "target value", roi_id, name=name,
+                            field=_name(f, "targets", target_id),
+                            old=assignments[roi_id].attrs.get("value"))
                 del assignments[roi_id]
+        _audit.note("removed", "ROI", roi_id, name=name)
+        del rois[roi_id]
     logger.info("Removed ROI '{}' from {}", roi_id, path)
 
 
@@ -1303,6 +1364,7 @@ def finalize_prediction_run_artifacts(
         group = _staged_group(f, prediction_run_id)
         _require_prediction_dataset(f, prediction_run_id,
                                     decode(group.attrs.get("dataset_id", "")), path)
+        _audit.note("added", "prediction", prediction_run_id)
         artifact_group = child_group(group, "artifact_refs")
         y_dataset = artifact_group.get("y_pred")
         if isinstance(y_dataset, h5py.Dataset):
@@ -1390,6 +1452,13 @@ def has_prediction_run(path: PathLike, prediction_run_id: str) -> bool:
 # ---------------------------------------------------------------------------
 # On-demand loading
 # ---------------------------------------------------------------------------
+
+
+def load_audit_trail(path: PathLike) -> tuple[list[_audit.AuditEntry], str]:
+    """The audit trail, oldest entry first, and why it does not hold together (``""``: it does)."""
+    with _open_project(path) as f:
+        entries, last_hash = _audit.read(f)
+    return entries, _audit.verify(entries, last_hash)
 
 
 def load_roi_spectra(path: PathLike, hdf5_key: str) -> np.ndarray:
@@ -1783,6 +1852,24 @@ _REFERENCES: dict[str, tuple[tuple[str, str], ...]] = {
                     ("signal_domain_id", "signal_domains"),
                     ("preprocessing_recipe_id", "recipes")),
 }
+#: What the audit trail calls the objects it records; recipes, input contracts and
+#: calibration sets are parts of a model.
+_KIND_NAMES = {"datasets": "dataset", "targets": "target", "rois": "ROI", "model_runs": "model",
+               "predictions": "prediction"}
+_ROI_FIELD_NAMES = {"sample": "sample label", "job": "set"}
+
+
+def _name(f: h5py.File, collection: str, object_id: str) -> str:
+    group = f[collection].get(object_id)
+    return str(decode(group.attrs.get("name", ""))) if isinstance(group, h5py.Group) else ""
+
+
+def _dataset_name(group: h5py.Group) -> str:
+    """A dataset's label, else its file name."""
+    path = str(decode(group.attrs.get("source_path", "")))
+    return str(decode(group.attrs.get("label", ""))) or path.replace("\\", "/").rsplit("/", 1)[-1]
+
+
 #: Kinds whose names are unique in the file, checked under the write lock (two handles
 #: can each pass the workflow's check against what they read).
 _UNIQUE_NAMES = frozenset({"targets"})
@@ -1847,9 +1934,10 @@ def _read_file(path: PathLike) -> Iterator[h5py.File]:
 
 @contextmanager
 def _open_project(path: PathLike, *, writable: bool = False) -> Iterator[h5py.File]:
-    """Open and validate a project; after a successful write, set ``FileWriter`` and ``updated_at``.
+    """Open and validate a project; after a successful write, set ``FileWriter`` and
+    ``updated_at`` and append the write's changes to the audit trail.
 
-    Both change together and only after the write succeeded; reading changes nothing.
+    All of it only after the write succeeded; reading changes nothing.
     A write waits for the reads other threads of this process have open, and reads
     wait for a write (:mod:`enginir.io._file_access`): HDF5 refuses to open a file for
     writing while the process reads it.
@@ -1858,12 +1946,18 @@ def _open_project(path: PathLike, *, writable: bool = False) -> Iterator[h5py.Fi
         wait_for_queued_writes(path)  # nothing overtakes a queued small edit
         _backups.back_up_before_write(path)  # a session's first write to a network project
     access = _file_access.writing(path) if writable else _file_access.reading(path)
-    with access, h5py.File(path, "r+" if writable else "r") as f:
+    if not writable:
+        with access, h5py.File(path, "r") as f:
+            _check_project_file(f, path)
+            yield f
+        return
+    with access, h5py.File(path, "r+") as f, _audit.journal() as notes:
         _check_project_file(f, path)
         yield f
-        if writable:
-            f["project_meta"].attrs["FileWriter"] = file_writer_label()
-            f["project_meta"].attrs["updated_at"] = _now_iso()
+        now = _now_iso()
+        f["project_meta"].attrs["FileWriter"] = file_writer_label()
+        f["project_meta"].attrs["updated_at"] = now
+        _audit.append(f, notes, at=now, enginir=_version())
 
 
 @contextmanager
@@ -1899,7 +1993,7 @@ def _check_project_file(f: h5py.File, path: PathLike) -> None:
     missing = [name for name in PROJECT_TOP_LEVEL_GROUPS if name not in f]
     if missing:
         log_and_raise("Project {} is missing top-level group(s) {}", path, missing, depth=3)
-    extra = tuple(sorted(set(f) - set(PROJECT_TOP_LEVEL_GROUPS) - {STAGING_GROUP}))
+    extra = tuple(sorted(set(f) - set(PROJECT_TOP_LEVEL_GROUPS) - {STAGING_GROUP, RESULT_GROUP}))
     if extra:
         _warn_extra_groups(str(Path(path).resolve()), extra)
     staging = f.get(STAGING_GROUP)
@@ -1961,6 +2055,9 @@ def _save_object(
             _require_stored_references(f, collection, object_id, payload)
             with replacement_group(parent, object_id) as group:
                 write_mapping(group, payload, compression)
+                name = _dataset_name(group) if collection == "datasets" else payload.get("name")
+            if collection in _KIND_NAMES:
+                _audit.note("added", _KIND_NAMES[collection], object_id, name=name)
         else:
             if not isinstance(existing, h5py.Group):
                 log_and_raise("{} '{}' in {} is not a group", label, object_id, path)
@@ -1977,6 +2074,10 @@ def _save_object(
                     object_id,
                 )
             for key in mutable_fields & set(payload):
+                if key == "name":
+                    _audit.note("changed", _KIND_NAMES[collection], object_id,
+                                name=payload[key], field="name", old=existing.attrs.get("name"),
+                                new=payload[key])
                 existing.attrs[key] = payload[key]
     logger.info("Saved {} '{}' to {}", label, object_id, path)
 
@@ -2092,11 +2193,11 @@ def _chunk_shape(shape: tuple[int, ...]) -> tuple[int, ...] | None:
 
 
 def format_refusal(f: h5py.File, path: PathLike) -> str:
-    """The one message for a file that is not an ``enginir-1.7`` project.
+    """The one message for a file that is not an ``enginir-2.0`` project.
 
     It names the file's format (and its writer, when it records one); earlier
     files stored ``schema_version``, which is read here for the message only.
-    A project of the previous format ``enginir-1.5`` is told how to convert it
+    A project of an earlier format is told how to convert it
     (project-schema contract, Compatibility policy).
     """
     meta = f.get("project_meta")
@@ -2106,16 +2207,16 @@ def format_refusal(f: h5py.File, path: PathLike) -> str:
     found = decode(attrs.get("FileSchemaVersion", attrs.get("schema_version", ""))) or "unknown"
     writer = decode(attrs.get("FileWriter", ""))
     by = f", written by {writer}" if writer else ""
-    if found == PREVIOUS_FILE_SCHEMA_VERSION:
+    if found in EARLIER_FILE_SCHEMA_VERSIONS:
         return (f"{path} is an engiNIR project in format {found!r}{by}; this engiNIR reads only "
                 f"{FILE_SCHEMA_VERSION!r} projects. Convert it into a new file with: "
-                f'enginir-migrate "{path}" "{_migrated_name(path)}"')
+                f'enginir-migrate "{path}" "{migrated_name(path)}"')
     return (f"{path} is an engiNIR project in format {found!r}{by}; this engiNIR reads only "
             f"{FILE_SCHEMA_VERSION!r} projects, so the project must be created again")
 
 
-def _migrated_name(path: PathLike) -> str:
-    """The suggested target of a conversion: ``<name> (enginir-1.7).h5`` next to the source."""
+def migrated_name(path: PathLike) -> str:
+    """The suggested target of a conversion: ``<name> (enginir-2.0).h5`` next to the source."""
     source = Path(path)
     return str(source.with_name(f"{source.stem} ({FILE_SCHEMA_VERSION}){source.suffix}"))
 
@@ -2143,6 +2244,7 @@ __all__ = [
     "initialize_prediction_run_artifacts",
     "is_project_file",
     "iter_roi_reference_spectra",
+    "load_audit_trail",
     "load_model_run_artifact_refs",
     "load_model_run_diagnostics",
     "load_model_run_prediction_artifact",
@@ -2154,6 +2256,7 @@ __all__ = [
     "load_roi_spectra_batch",
     "load_roi_spectra_dtypes",
     "load_roi_spectra_matrix",
+    "migrated_name",
     "open_prediction_run_artifact_writer",
     "relocate_dataset_ref",
     "remove_dataset",

@@ -412,13 +412,13 @@ def scaled_eigenvalues(moments: Moments, x_scaling: str) -> tuple[np.ndarray, np
     return values[order], vectors[:, order], gram, x_std
 
 
-def gram_condition(moments: Moments, n_components: int, x_scaling: str) -> float:
-    """σ_A / σ₁ of the centered, scaled X (the PCR guard, contract §7)."""
-    values = scaled_eigenvalues(moments, x_scaling)[0]
-    a = min(int(n_components), values.size) - 1
-    if values[0] <= 0:
-        return 0.0
-    return float(np.sqrt(max(values[a], 0.0) / values[0]))
+def supported_components(moments: Moments, at_most: int, x_scaling: str) -> int:
+    """How many principal components XᵀX gives with full precision, at most ``at_most``:
+    σ_a / σ₁ ≥ :data:`GRAM_CONDITION_LIMIT` of the centered, scaled X (contract §7)."""
+    values = np.clip(scaled_eigenvalues(moments, x_scaling)[0][:int(at_most)], 0.0, None)
+    if values.size == 0 or values[0] <= 0:
+        return 0
+    return int(np.count_nonzero(np.sqrt(values / values[0]) >= GRAM_CONDITION_LIMIT))
 
 
 def gram_pca(moments: Moments, n_components: int, *, x_scaling: str) -> PCAFactors:
@@ -442,4 +442,4 @@ def chunks(start: int, stop: int, size: int = CHUNK_ROWS) -> Iterator[slice]:
 
 __all__ = ["BLAS_THREADS_ENV", "CHUNK_ROWS", "GRAM_CONDITION_LIMIT", "GramStats", "Moments",
            "PCAFactors", "PLSFactors", "blas_thread_count", "blas_threads", "chunks",
-           "gram_condition", "gram_pca", "kernel_pls", "scaled_eigenvalues"]
+           "gram_pca", "kernel_pls", "scaled_eigenvalues", "supported_components"]

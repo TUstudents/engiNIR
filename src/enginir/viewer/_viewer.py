@@ -90,6 +90,7 @@ from ._modeling import ModelingView, NewROIDialog, TargetSelectionDialog
 from ._predict_dialogs import ROI_RESULTS
 from ._prediction import PREDICTION_HISTOGRAM, PredictionMapWidget, PredictionView
 from ._windows import keep_open
+from ._audit_trail import AuditTrailDialog, ask_reason
 from ._table_import import ImportValuesDialog
 from ._state import (
     DEFAULT_SOURCE_MODALITY,
@@ -406,6 +407,7 @@ class HSIViewer(QMainWindow):
         _mark_init_step("state")
 
         self.project_state = ProjectState()
+        self.project_state.ask_reason = lambda change: ask_reason(self, change)
         # Deleted by Qt when it closes; the registry keeps it until then and drops its
         # data afterwards (viewer-workspace-ui contract, Window lifetime).
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
@@ -1538,6 +1540,35 @@ class HSIViewer(QMainWindow):
         self._roi_table_dock.show()
         self._roi_table_dock.raise_()
 
+    def exclude_selected_roi(self) -> None:
+        """ROI > Exclude ROI...: the selected ROI, e.g. one clicked in a score plot."""
+        payload = self._selected_project_browser_payload() or {}
+        roi = self.project_state.rois.get(str(payload.get("id"))) \
+            if payload.get("kind") == "roi" else None
+        if roi is None:
+            QMessageBox.information(self, "Exclude ROI", "Select an ROI first, in a plot, the "
+                                                         "image or the ROI table.")
+        elif roi.job == "excluded":
+            QMessageBox.information(self, "Exclude ROI",
+                                    f"ROI '{roi.name}' is excluded already: {roi.excluded_reason}")
+        else:
+            self.project_state.set_roi_jobs([(roi.roi_id, "excluded")])
+
+    def show_audit_trail(self) -> None:
+        """Project > Audit Trail...: read from the file when it is opened."""
+        project = self.project_state.project
+        if project is None:
+            QMessageBox.information(self, "Audit trail", "No project is open.")
+            return
+        try:
+            entries, problem = project.audit_trail(), project.verify_audit_trail()
+        except (OSError, ValueError) as exc:
+            logger.error("The audit trail cannot be read: {}", exc)
+            QMessageBox.critical(self, "Audit trail", str(exc))
+            return
+        AuditTrailDialog(entries, problem, str(self.project_state.project_meta.get(
+            "project_id", "")), self).exec()
+
     def new_target(self) -> str | None:
         """Define a new target and open the ROI table on its column; its id, or ``None``.
 
@@ -2100,6 +2131,10 @@ class HSIViewer(QMainWindow):
         act.setIcon(icon("table"))
         act.setToolTip(wrap_tooltip("The ROI table, where target values are typed"))
         act.triggered.connect(lambda: model._btn_assign_target.click())
+        m.addSeparator()
+        act = _add_required_action(m, "Audit Trail...")
+        act.setToolTip(wrap_tooltip("Who changed what in this project, when and why"))
+        act.triggered.connect(self.show_audit_trail)
 
         m = self._menu_roi
         self._menu_button_action(m, "Add ROI", eda._btn_roi_training, icon_name="square-plus",
@@ -2116,6 +2151,11 @@ class HSIViewer(QMainWindow):
         delete.setShortcutContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
         self._canvas.addAction(delete)
         self._delete_roi_action = delete  # the mosaic gets it when it is built
+        act = _add_required_action(m, "Exclude ROI...")
+        act.setToolTip(wrap_tooltip("Leave the selected ROI out of models and of the prediction "
+                                    "error, with a reason. It stays in the project; the Set "
+                                    "column of the ROI table brings it back"))
+        act.triggered.connect(self.exclude_selected_roi)
         act = _add_required_action(m, "Find ROI...")
         act.setShortcut("Ctrl+F")
         act.triggered.connect(self._find_roi)
@@ -2799,13 +2839,16 @@ class HSIViewer(QMainWindow):
         if dialog.exec() != QDialog.DialogCode.Accepted or dialog.found is None:
             return
         found, several = dialog.found, dialog.several()
+        go_on, reason = state.reason_for_import(found, several)
+        if not go_on:
+            return
 
         def failed(message: str) -> None:
             QMessageBox.critical(self, "No value was imported", message)
 
         state.write_in_background(
             window=self, text="Saving the values…",
-            write=lambda: state.apply_values(found, several),
+            write=lambda: state.apply_values(found, several, reason),
             on_done=lambda _count: self._hold_out_samples(),
             on_error=failed)
 
@@ -3265,8 +3308,11 @@ class HSIViewer(QMainWindow):
             "core, under Retired models, but predicts no more. Its per-pixel diagnostics "
             "(scores, T², DModX of every calibration pixel) are deleted. This cannot be "
             "undone; refitting gives the same model again as a new model.\n\n"
-            "Reason (optional):")
+            "Reason:")
         if not ok:
+            return False
+        if not reason.strip():
+            QMessageBox.information(self, "Retire model", "Enter why the model is retired.")
             return False
         try:
             self.project_state.retire_model(model_run_id, reason)

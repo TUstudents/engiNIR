@@ -66,16 +66,17 @@ def test_a_failed_write_removes_the_rois_already_written(tray, monkeypatch):
     from enginir.io import project_store
 
     project, dataset, _cube = tray
-    original = project_store.save_training_roi
+    original = project_store.write_mapping
     calls: list[str] = []
 
-    def fail_on_third(*args, **kwargs):
-        calls.append(args[1])
-        if len(calls) == 3:
-            raise OSError("disk full")
-        return original(*args, **kwargs)
+    def fail_on_third(group, payload, compression):
+        if "spatial_bounds" in payload:
+            calls.append(payload["roi_id"])
+            if len(calls) == 3:
+                raise OSError("disk full")
+        original(group, payload, compression)
 
-    monkeypatch.setattr(project_store, "save_training_roi", fail_on_third)
+    monkeypatch.setattr(project_store, "write_mapping", fail_on_third)
     with pytest.raises(OSError, match="disk full"):
         dataset.add_rois(roi_grid(n_rows=1, n_columns=4, size=(10, 10)))
     assert len(calls) == 3

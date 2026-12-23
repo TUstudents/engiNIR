@@ -422,9 +422,7 @@ def propose_bands(
         log_and_raise("Proposing bands needs at least 3 fold groups (nested validation), got {}",
                       plan.n_fold_groups)
     recipe = replace(plan.recipe, bands_keep=(), bands_exclude=())
-    # PCR's "auto" fits gram here (the proposal stores nothing).
-    on_statistics = (not recipe.requires_fitting
-                     and params.get("algorithm") in ("kernel", "gram", "auto"))
+    on_statistics = _gram_fit.fits_on_statistics(recipe)
     wavelengths = np.asarray(plan.wavelengths, dtype=np.float64)
     axis = recipe.output_wavelengths(wavelengths)
     n_intervals = check_integer(n_intervals, "n_intervals", minimum=2)

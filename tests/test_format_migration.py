@@ -6,11 +6,13 @@ import shutil
 from pathlib import Path
 
 import h5py
+import numpy as np
 import pytest
 
 from enginir import Project
 from enginir.io import load_project_store, migrate_project
 from enginir.io import _migrate
+from tests._scans import warnings_during
 
 OLD = Path(__file__).parent / "data" / "enginir_1_5"
 
@@ -22,9 +24,37 @@ def copy_old_project(tmp_path) -> Path:
     return folder / "project.h5"
 
 
-def test_only_an_enginir_1_5_project_is_converted(tmp_path):
+def test_a_1_7_project_predicts_as_before_and_refits_without_the_removed_algorithms(tmp_path):
+    """Written by engiNIR 1.10 (tests/data/enginir_1_7), with models by NIPALS and full SVD."""
+    folder = tmp_path / "old"
+    shutil.copytree(OLD.with_name("enginir_1_7"), folder)
+    source, content = folder / "project.h5", (folder / "project.h5").read_bytes()
+    with pytest.raises(ValueError, match="enginir-migrate"):
+        Project.open(source)
+    project = Project.open(migrate_project(source, folder / "converted.h5"))
+    assert source.read_bytes() == content
+    expected = np.load(folder / "expected.npz")
+    for name, model in project.models.items():
+        np.testing.assert_array_equal(model.predict(folder / "scan.h5").map, expected[name])
+    old = project.model("nipals")
+    assert old.record.hyperparameters["algorithm"] == "nipals", "a model is a record"
+    refitted, warnings = warnings_during(old.refit)
+    assert any("no longer has" in text for text in warnings)
+    assert refitted.record.hyperparameters["algorithm"] == "kernel"
+    np.testing.assert_allclose(refitted.predict(folder / "scan.h5").map, expected["nipals"],
+                               rtol=1e-5)
+    pcr = project.model("svd").refit()
+    np.testing.assert_allclose(pcr.predict(folder / "scan.h5").map, expected["svd"], rtol=1e-5)
+    (converted, *rest) = project.audit_trail()
+    assert (converted.action, converted.old, converted.new) == ("converted", "enginir-1.7",
+                                                                "enginir-2.0")
+    assert [entry.kind for entry in rest] == ["model", "model"]
+    assert project.verify_audit_trail() == ""
+
+
+def test_only_an_earlier_project_is_converted(tmp_path):
     current = Project.create(tmp_path / "current.h5").path
-    with pytest.raises(ValueError, match="format 'enginir-1.7'; only 'enginir-1.5'"):
+    with pytest.raises(ValueError, match="format 'enginir-2.0'; only projects of the formats"):
         migrate_project(current, tmp_path / "new.h5")
     older = tmp_path / "older.h5"
     with h5py.File(older, "w") as f:

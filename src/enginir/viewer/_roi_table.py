@@ -61,11 +61,11 @@ logger = get_logger(__name__)
 
 _FIXED = ("Dataset", "ROI", "Pixels", "Set", "Sample")
 _SAMPLE_COLUMN = _FIXED.index("Sample")
-#: The ROI's set, Calibration or Prediction, chosen from a drop-down (roi-target contract,
-#: ``job``; terminology contract, Calibration and Prediction).
+#: The ROI's set, chosen from a drop-down (roi-target contract, ``job``; terminology
+#: contract, Calibration, Prediction and Excluded).
 _SET_COLUMN = _FIXED.index("Set")
 #: Stored ``job`` -> the label of the Set column, in the drop-down's order.
-SET_LABELS = {"calibration": "Calibration", "prediction": "Prediction"}
+SET_LABELS = {"calibration": "Calibration", "prediction": "Prediction", "excluded": "Excluded"}
 _ALL_FILES = "__all__"
 #: The source of the columns with the ROI's values in the shown Spatial Image.
 _IMAGE = "image"
@@ -398,8 +398,8 @@ class RoiTableModel(QAbstractTableModel):
             by_label = {label.lower(): job for job, label in SET_LABELS.items()}
             job = by_label.get(str(value).strip().lower(), str(value))
             if job not in SET_LABELS:
-                self.edit_failed.emit(f"{value!r} is not a set: choose Calibration or "
-                                      "Prediction.")
+                self.edit_failed.emit(f"{value!r} is not a set: choose "
+                                      f"{', '.join(SET_LABELS.values())}.")
                 return False
             if job != self.project_state.rois[roi_id].job:
                 try:
@@ -450,7 +450,7 @@ class RoiTableModel(QAbstractTableModel):
 
 
 class _SetDelegate(QStyledItemDelegate):
-    """The Set column's editor: a drop-down with Calibration and Prediction."""
+    """The Set column's editor: a drop-down with Calibration, Prediction and Excluded."""
 
     def createEditor(self, parent: QWidget | None, option: Any,  # noqa: N802 (Qt API)
                      index: QModelIndex) -> QWidget:

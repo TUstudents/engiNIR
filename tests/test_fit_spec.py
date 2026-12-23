@@ -234,8 +234,8 @@ def test_a_refit_reports_a_different_pixel_sample(tmp_path):
 
 
 def test_runs_store_their_scaling_with_the_defaults_filled_in(tmp_path):
-    """§7: defaults x_scaling center, y_scaling uv (PCR: x only), algorithm kernel (PCR: the
-    one the guard chose, never "auto"); an explicit choice is kept."""
+    """§7: defaults x_scaling center, y_scaling uv (PCR: x only), algorithm kernel (PCR:
+    gram); an explicit choice is kept."""
     project = uneven_project(tmp_path)
     assert project.fit("API", n_components=2).record.hyperparameters == {
         "n_components": 2, "x_scaling": "center", "y_scaling": "uv", "algorithm": "kernel"}
@@ -243,8 +243,6 @@ def test_runs_store_their_scaling_with_the_defaults_filled_in(tmp_path):
         "n_components": 2, "x_scaling": "center", "algorithm": "gram"}
     assert project.fit("API", n_components=2, x_scaling="pareto").record.hyperparameters == {
         "n_components": 2, "x_scaling": "pareto", "y_scaling": "uv", "algorithm": "kernel"}
-    assert project.fit("API", n_components=2, algorithm="nipals").record.hyperparameters[
-        "algorithm"] == "nipals"
     with pytest.raises(ValueError, match="scale switch was removed"):
         project.fit("API", n_components=2, scale=True)
 

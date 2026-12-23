@@ -1,7 +1,6 @@
 """The fit of a model run on sufficient statistics.
 
-For a recipe without MSC or EMSC and a ``kernel`` (PLS) or ``gram`` (PCR)
-model, :func:`enginir.modeling.fit_model_run` builds one
+For a recipe without MSC or EMSC, :func:`enginir.modeling.fit_model_run` builds one
 :class:`~enginir.models._gram.GramStats` with a block per fold group (folds
 never split one) and works on it:
 
@@ -14,8 +13,8 @@ never split one) and works on it:
   instead of refitting on a copy of the kept rows.
 
 What is per pixel (the held-out prediction of every pixel, T², DModX) takes
-one chunked pass. Results equal the pipeline path (NIPALS or SVD, or these
-engines on the rows) within floating-point precision.
+one chunked pass. Results equal the pipeline path (these engines on the rows of each
+fold) within floating-point precision.
 """
 
 from __future__ import annotations
@@ -31,6 +30,7 @@ from .._checks import log_and_raise
 from .._logging import get_logger
 from ..models import PCR, PLSRegression
 from ..models._gram import CHUNK_ROWS, GramStats, blas_threads
+from ..preprocessing import PreprocessingRecipe
 from ..validation.outliers import dmodx_limit
 from ._cancel import stop_if_cancelled
 from ._components import _model_space, component_predictions, curve_from, projection_data
@@ -38,6 +38,12 @@ from ._components import _model_space, component_predictions, curve_from, projec
 logger = get_logger(__name__)
 
 _EPS = 1e-10
+
+
+def fits_on_statistics(recipe: PreprocessingRecipe) -> bool:
+    """Whether a fit works on sums per ROI and fold group; MSC and EMSC are fitted inside
+    every fold and take the pipeline over the pixels."""
+    return not recipe.requires_fitting
 
 
 @dataclass
@@ -307,5 +313,5 @@ def model_coefficients(model: Any, n_components: int | None = None) -> tuple[np.
 
 
 __all__ = ["CurveResult", "Fold", "GramExclusion", "Layout", "build_stats",
-           "coefficients_by_count", "component_curve", "exclude", "folds",
+           "coefficients_by_count", "component_curve", "exclude", "fits_on_statistics", "folds",
            "held_out_predictions", "layout", "model_coefficients", "x_residual_sums"]

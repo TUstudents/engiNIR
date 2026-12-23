@@ -452,13 +452,13 @@ class ReferenceCorrection(SerializableModel):
 # ---------------------------------------------------------------------------
 
 
-#: What an ROI is for (roi-target contract, ``job``; terminology contract, Calibration and
-#: Prediction).
-ROI_JOBS = ("calibration", "prediction")
+#: What an ROI is for (roi-target contract, ``job``; terminology contract, Calibration,
+#: Prediction and Excluded).
+ROI_JOBS = ("calibration", "prediction", "excluded")
 
 
 def check_roi_job(value: Any) -> str:
-    """An ROI's ``job``: ``"calibration"`` or ``"prediction"``; anything else is refused."""
+    """An ROI's ``job``: one of :data:`ROI_JOBS`; anything else is refused."""
     if isinstance(value, bytes):
         value = value.decode()
     if value not in ROI_JOBS:
@@ -514,9 +514,12 @@ class TrainingROI(SerializableModel):
         ROIs with equal labels are held out together when folds are grouped
         by sample. ``None`` (default): the ROI is its own sample.
     job : str
-        ``"calibration"`` (default) or ``"prediction"`` (may be changed): a
-        prediction ROI marks a sample to predict and never enters a
-        calibration set (roi-target contract, ``job``).
+        ``"calibration"`` (default), ``"prediction"`` or ``"excluded"`` (may be
+        changed): a prediction ROI marks a sample to predict, an excluded one is left
+        out of everything; neither enters a calibration set (roi-target contract,
+        ``job``).
+    excluded_reason : str or None
+        Why the ROI is excluded; ``None``, and then not stored, for the other jobs.
     """
 
     roi_id: str
@@ -531,11 +534,18 @@ class TrainingROI(SerializableModel):
     provenance: dict[str, Any]
     sample: str | None = None
     job: str = "calibration"
+    excluded_reason: str | None = None
 
     def __post_init__(self) -> None:
         self.roi_id = _text(self.roi_id, "roi_id")
         self.sample = sample_label(self.sample)
         self.job = check_roi_job(self.job)
+        self.excluded_reason = _text(self.excluded_reason or "", "excluded_reason",
+                                     required=False) or None
+        if (self.job == "excluded") != bool(self.excluded_reason):
+            log_and_raise("ROI '{}': an excluded ROI needs excluded_reason, and only an excluded "
+                          "one has it (job {!r}, reason {!r})", self.roi_id, self.job,
+                          self.excluded_reason)
         self.dataset_id = _text(self.dataset_id, "dataset_id")
         self.reference_correction_id = _text(self.reference_correction_id, "reference_correction_id")
         self.name = _text(self.name, "name")

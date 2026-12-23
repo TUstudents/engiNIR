@@ -81,7 +81,7 @@ def test_a_dataset_something_refers_to_is_not_removed_and_nothing_is_written(tmp
     with pytest.raises(ValueError, match="its ROIs s0, s1"):
         project.remove_dataset(scan.record.dataset_id)
     for name in [f"s{i}" for i in range(6)]:
-        project.remove_roi(project.roi(name).roi_id)
+        project.remove_roi(project.roi(name).roi_id, reason="not needed")
     stored = _digest(project.path)
     with pytest.raises(ValueError, match=r"calibration set\(s\) .*stored prediction\(s\) "
                                          r"stored-prediction"):
@@ -106,7 +106,8 @@ def test_retiring_removes_only_the_per_pixel_diagnostics_and_stops_predicting(tr
                  for name in ("x_scores_", "t2", "dmodx") for suffix in ("", "@attrs")}
     assert per_pixel <= set(before) and not per_pixel & set(after)
     changed = {key for key in set(before) | set(after) if before.get(key) != after.get(key)}
-    assert changed == per_pixel | {f"model_runs/{rid}@attrs", "project_meta@attrs"}, changed
+    assert changed == per_pixel | {f"model_runs/{rid}@attrs", "project_meta@attrs",
+                                   "audit_trail@attrs", "audit_trail/entries"}, changed
     assert not any(key.startswith(f"model_runs/{aid}") and before[key] != after.get(key)
                    for key in before), "the other model is unchanged"
 
@@ -120,7 +121,7 @@ def test_retiring_removes_only_the_per_pixel_diagnostics_and_stops_predicting(tr
         with pytest.raises(ValueError, match="is retired"):
             action()
     with pytest.raises(ValueError, match="already retired"):
-        model.retire()
+        model.retire("again")
     refit = model.refit()
     assert not refit.retired and "t2" in refit.diagnostics
     assert refit.metrics["rmsecv"] == pytest.approx(runs[rid].metrics["rmsecv"], rel=1e-9)
@@ -132,7 +133,7 @@ def test_retiring_removes_only_the_per_pixel_diagnostics_and_stops_predicting(tr
 def test_compacting_shrinks_the_file_and_keeps_every_stored_value(tmp_path):
     path = every_stored_object_project(tmp_path)
     project = Project.open(path)
-    next(iter(project.models.values())).retire()
+    next(iter(project.models.values())).retire("old")
     kept = _contents(path)
     before, after = project.compact()
     assert after < before

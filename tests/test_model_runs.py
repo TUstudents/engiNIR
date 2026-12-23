@@ -608,6 +608,7 @@ def test_fit_model_run_uses_roi_aggregated_primary_metrics(tmp_path, monkeypatch
         }
 
     monkeypatch.setattr("enginir.modeling._components.cross_validate", _fake_cross_validate)
+    monkeypatch.setattr("enginir.modeling._gram_fit.fits_on_statistics", lambda _recipe: False)
 
     result = fit_model_run(
         project_path=project_path,
@@ -620,8 +621,7 @@ def test_fit_model_run_uses_roi_aggregated_primary_metrics(tmp_path, monkeypatch
         signal_domains=state.signal_domains,
         signal_domain_id="signal_domain_1",
         model_type="PLS",
-        # the pipeline path (its cross_validate is replaced); kernel fits run on sums
-        hyperparameters={"n_components": 1, "algorithm": "nipals"},
+        hyperparameters={"n_components": 1},
         model_run_id="model_run_agg",
     )
 
@@ -681,7 +681,7 @@ def test_fit_model_run_rejects_a_signal_domain_the_training_data_cannot_produce(
                                     signal_domain_id="signal_domain_swir"))
 
 
-def _fit_again(project, model, cancel, **hyperparameters):
+def _fit_again(project, model, cancel):
     from enginir.modeling import fit_model_run as fit
 
     ws, record = project.workspace, model.record
@@ -689,7 +689,7 @@ def _fit_again(project, model, cancel, **hyperparameters):
                datasets=ws.datasets, reference_corrections=ws.reference_corrections,
                rois=ws.rois, target_assignments=ws.target_assignments, recipes=ws.recipes,
                signal_domains=ws.signal_domains, signal_domain_id=record.signal_domain_id,
-               model_type="PLS", hyperparameters={"n_components": 2, **hyperparameters},
+               model_type="PLS", hyperparameters={"n_components": 2},
                cancel=cancel)
 
 
@@ -741,13 +741,13 @@ def test_a_fit_stops_between_its_steps_when_cancelled(tmp_path, monkeypatch, end
         _fit_again(project, model, lambda: cancelled[0])
 
 
-@pytest.mark.parametrize(("hyperparameters", "fit_spec_exclusion"), [
-    ({}, False), ({"algorithm": "nipals"}, False), ({}, True)])
+@pytest.mark.parametrize(("on_statistics", "fit_spec_exclusion"), [
+    (True, False), (False, False), (True, True)])
 def test_a_fit_stops_within_its_cross_validation_when_cancelled(
-        tmp_path, monkeypatch, hyperparameters, fit_spec_exclusion):
+        tmp_path, monkeypatch, on_statistics, fit_spec_exclusion):
     """Review of 1.9.1: a fit was cancelled only between its steps, and its
-    cross-validation can take minutes; the folds poll ``cancel`` too (kernel PLS on
-    statistics, NIPALS on the pixels, and with DModX exclusion)."""
+    cross-validation can take minutes; the folds poll ``cancel`` too (on
+    statistics, on the pixels, and with DModX exclusion)."""
     from enginir.modeling import FitCancelledError
     from enginir.modeling import _service
     from tests._scans import EXCLUSION, labelled_project
@@ -755,6 +755,8 @@ def test_a_fit_stops_within_its_cross_validation_when_cancelled(
     project, _dataset = labelled_project(tmp_path)
     model = project.fit("API", n_components=2,
                         **({"fit_spec": EXCLUSION} if fit_spec_exclusion else {}))
+    monkeypatch.setattr("enginir.modeling._gram_fit.fits_on_statistics",
+                        lambda _recipe: on_statistics)
     curve_ended = []
     real = _service._chosen_components
     monkeypatch.setattr(_service, "_chosen_components",
@@ -766,5 +768,5 @@ def test_a_fit_stops_within_its_cross_validation_when_cancelled(
         return len(polls) >= 2
 
     with pytest.raises(FitCancelledError, match="during the (component curve|DModX)"):
-        _fit_again(project, model, cancel, **hyperparameters)
+        _fit_again(project, model, cancel)
     assert curve_ended == [], "stopped within the component curve"

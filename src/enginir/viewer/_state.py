@@ -145,6 +145,9 @@ class ProjectState(QObject):
     def __init__(self) -> None:
         super().__init__()
         self.project: Project | None = None
+        #: Asks the user why a change is made (its words in, the reason or ``None`` for
+        #: canceled out); set by the window.
+        self.ask_reason: Callable[[str], str | None] | None = None
         #: The process's write queue of the open project file (shared by its windows).
         self._queue: WriteQueue | None = None
         self._queue_failed.connect(self._on_queued_write_failed)
@@ -539,21 +542,34 @@ class ProjectState(QObject):
             f"{assignment.value:g}{unit} saved for ROI "
             f"'{roi.name if roi is not None else assignment.roi_id}'")
 
+    def _reason(self, change: str | None) -> tuple[bool, str | None]:
+        """Whether to go on with a change, and its reason: ``change`` in words is asked for one
+        (:attr:`ask_reason`), ``None`` needs none."""
+        if change is None:
+            return True, None
+        reason = None if self.ask_reason is None else self.ask_reason(change)
+        if reason is None:
+            logger.info("Not changed, no reason was given: {}", change)
+        return reason is not None, reason
+
     def set_roi_values(self, changes: list[tuple[str, str, float | None]]) -> None:
         """Set or remove target values: ``(roi_id, target_id, value)``, ``None`` removes.
 
         Every value is checked before any is written, so an invalid one leaves
-        the project unchanged.
+        the project unchanged. A value a model was fitted with changes only with a reason.
         """
         project = self._require_project("set_roi_values", behind=True)
+        go_on, reason = self._reason(project.value_change_needing_reason(changes))
+        if not go_on:
+            return
         now = now_iso()
         assignments = [TargetAssignment(roi_id=roi_id, target_id=target_id, value=value,
                                         assigned_at=now)
                        for roi_id, target_id, value in changes if value is not None]
         with self._behind(project):
-            project.save_assignments(assignments, remove=[(roi_id, target_id) for roi_id,
-                                                          target_id, value in changes
-                                                          if value is None])
+            project.save_assignments(assignments, reason=reason,
+                                     remove=[(roi_id, target_id) for roi_id, target_id, value
+                                             in changes if value is None])
         self._written()
         self.target_assignments_changed.emit()
         if len(changes) == 1:
@@ -589,17 +605,25 @@ class ProjectState(QObject):
             self.saved.emit(f"{len(changes)} sample labels saved to project")
 
     def set_roi_jobs(self, changes: list[tuple[str, str]]) -> None:
-        """Mark ROIs for ``"calibration"`` or ``"prediction"`` (``job``, roi-target contract)."""
+        """Put ROIs into a set: ``"calibration"``, ``"prediction"`` or, with a reason,
+        ``"excluded"`` (``job``, roi-target contract)."""
         project = self._require_project("set_roi_jobs", behind=True)
+        names = [self.rois[roi_id].name for roi_id, job in changes
+                 if job == "excluded" and roi_id in self.rois]
+        go_on, reason = self._reason(None if not names else f"Excluding ROI '{names[0]}'"
+                                     + (f" and {len(names) - 1} more" if len(names) > 1 else ""))
+        if not go_on:
+            return
         with self._behind(project):
-            project.save_roi_jobs(changes)
+            project.save_roi_jobs(changes, reason=reason)
         self._written()
         self.rois_changed.emit()
         if len(changes) == 1:
             roi_id, job = changes[0]
             roi = self.rois.get(roi_id)
             name = roi.name if roi is not None else roi_id
-            self.saved.emit(f"ROI '{name}' is now a {job} ROI")
+            self.saved.emit(f"ROI '{name}' is excluded" if job == "excluded" else
+                            f"ROI '{name}' is now a {job} ROI")
         elif changes:
             self.saved.emit(f"{len(changes)} ROI sets saved to project")
 
@@ -637,10 +661,21 @@ class ProjectState(QObject):
         self._emit(self.saved, f"{len(rois)} ROIs saved to project")
         return len(rois)
 
-    def apply_values(self, found: ValueImport, several: Sequence[str]) -> int:
+    def reason_for_import(self, found: ValueImport, several: Sequence[str]
+                          ) -> tuple[bool, str | None]:
+        """Whether to go on with a value import, and the reason it needs (asked for first:
+        the import itself runs in a job)."""
+        changes = [*found.changes, *(c for name in several for c in found.several[name])]
+        return self._reason(self._require_project("reason_for_import").value_change_needing_reason(
+            [(change.roi_id, target, float(change.new)) for change in changes
+             if change.header is not None
+             and isinstance(target := found.targets[change.header], str)]))
+
+    def apply_values(self, found: ValueImport, several: Sequence[str],
+                     reason: str | None = None) -> int:
         """Write the matches of a table of values (:meth:`enginir.Project.import_values`)."""
         self._require_project("apply_values")
-        count = found.apply(several=several)
+        count = found.apply(several=several, reason=reason)
         self._written()
         for signal in (self.targets_changed, self.rois_changed, self.target_assignments_changed):
             self._emit(signal)
@@ -794,7 +829,11 @@ class ProjectState(QObject):
     def remove_roi(self, roi_id: str) -> None:
         """Delete an ROI and its assignments."""
         removed = self.rois.get(roi_id)
-        affected_sample_set_ids = self._require_project("remove_roi").remove_roi(roi_id)
+        project = self._require_project("remove_roi")
+        go_on, reason = self._reason(project.removal_needing_reason(roi_id))
+        if not go_on:
+            return
+        affected_sample_set_ids = project.remove_roi(roi_id, reason=reason)
         self._written()
         logger.info("Removed ROI '{}'", roi_id)
         self.rois_changed.emit()

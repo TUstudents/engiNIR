@@ -349,9 +349,9 @@ def test_the_inspector_summarises_how_a_run_was_fitted(tmp_path):
     assert any(line.startswith("Flagged ROIs") for line in lines)
     assert fit_summary(project.fit("API", n_components=2).record, names)[5] \
         == "Pixel exclusion: none"
-    # A 1.5 model (no stored algorithm) was fitted by NIPALS (contract §7).
-    old = replace(model.record, hyperparameters={
-        k: v for k, v in model.record.hyperparameters.items() if k != "algorithm"})
+    # A model of engiNIR 1 keeps the algorithm it was fitted with in its record.
+    old = replace(model.record, hyperparameters={**model.record.hyperparameters,
+                                                 "algorithm": "nipals"})
     assert fit_summary(old, names, exclusion)[3] == "Algorithm: NIPALS"
 
 
@@ -479,13 +479,14 @@ def test_fit_again_presets_the_dialog_from_the_selected_model(tmp_path):
     dialog.apply_model_run(model.record)
     assert dialog.n_components == 3 and dialog.model_type == "PLS"
     assert dialog.hyperparameters == {"n_components": 3, "x_scaling": "pareto",
-                                      "y_scaling": "uv", "algorithm": "kernel"}
+                                      "y_scaling": "uv"}
     assert dialog.cv == "logo"
-    # A 1.5 model has no stored algorithm: it was fitted, and is fitted again, by NIPALS.
-    old = replace(model.record, hyperparameters={
-        k: v for k, v in model.record.hyperparameters.items() if k != "algorithm"})
+    # A model of engiNIR 1 fitted by NIPALS is fitted again by the current algorithm.
+    old = replace(model.record, hyperparameters={**model.record.hyperparameters,
+                                                 "algorithm": "nipals"})
     dialog.apply_model_run(old)
-    assert dialog.hyperparameters["algorithm"] == "nipals"
+    assert "algorithm" not in dialog.hyperparameters or \
+        dialog.hyperparameters["algorithm"] == "kernel"
 
     excluded = project.fit("API", n_components=2, fit_spec={
         "pixels": {"per_roi": 6, "seed": 4}, "exclusion": {"method": "dmodx", "rounds": 2}})

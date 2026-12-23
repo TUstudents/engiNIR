@@ -1,4 +1,9 @@
-"""Converting a project of the previous format ``enginir-1.5`` into ``enginir-1.7``.
+"""Converting a project of an earlier format, ``enginir-1.7`` or ``enginir-1.5``, into
+``enginir-2.0``.
+
+``enginir-2.0`` adds the audit trail and room for calibration transfers: the conversion of an
+``enginir-1.7`` project adds both groups, with one entry that says what was converted, and
+changes nothing else. A project of format ``enginir-1.5`` is brought to 1.7 first.
 
 In ``enginir-1.5`` the stored names of the reference correction said
 "calibration" (``calibrations/``, ``calibration_id``, ``calibration_refs``,
@@ -35,12 +40,13 @@ import h5py
 import numpy as np
 
 from .._checks import log_and_raise
-from . import _file_access
+from . import _audit, _file_access
 from .._logging import get_logger
 from ._hdf5_groups import decode, vector_member
 from .project_store import (
+    EARLIER_FILE_SCHEMA_VERSIONS,
     FILE_SCHEMA_VERSION,
-    PREVIOUS_FILE_SCHEMA_VERSION,
+    PROJECT_TOP_LEVEL_GROUPS,
     _now_iso,
     file_writer_label,
 )
@@ -74,13 +80,13 @@ RENAMED_SHARES = {
 
 
 def migrate_project(source: str | os.PathLike[str], target: str | os.PathLike[str]) -> Path:
-    """Convert an ``enginir-1.5`` project into a new ``enginir-1.7`` file.
+    """Convert a project of an earlier format into a new ``enginir-2.0`` file.
 
     Parameters
     ----------
     source : str or path-like
-        A project written by engiNIR 1.5.1 to 1.6.1 (format ``enginir-1.5``).
-        It is only read.
+        A project written by engiNIR 1.7 to 1.10 (format ``enginir-1.7``) or 1.5.1 to
+        1.6.1 (``enginir-1.5``). It is only read.
     target : str or path-like
         The new project file; it must not exist. Keep it in the source's
         folder (or move the data files with it): data files are found next
@@ -98,7 +104,7 @@ def migrate_project(source: str | os.PathLike[str], target: str | os.PathLike[st
     FileExistsError
         If ``target`` exists (or is ``source``).
     ValueError
-        If ``source`` is not an ``enginir-1.5`` project, or the converted
+        If ``source`` has none of these formats, or the converted
         file does not pass the reader; nothing is left at ``target`` then.
     """
     source, target = Path(source), Path(target)
@@ -108,14 +114,16 @@ def migrate_project(source: str | os.PathLike[str], target: str | os.PathLike[st
         log_and_raise("Not converted: {} exists; choose a new file name", target,
                       error=FileExistsError)
     found = _file_format(source)
-    if found != PREVIOUS_FILE_SCHEMA_VERSION:
-        log_and_raise("Not converted: {} is in format {!r}; only {!r} projects are converted to {!r}",
-                      source, found, PREVIOUS_FILE_SCHEMA_VERSION, FILE_SCHEMA_VERSION)
+    if found not in EARLIER_FILE_SCHEMA_VERSIONS:
+        log_and_raise("Not converted: {} is in format {!r}; only projects of the formats {} are "
+                      "converted to {!r}", source, found, ", ".join(EARLIER_FILE_SCHEMA_VERSIONS),
+                      FILE_SCHEMA_VERSION)
     partial = target.with_name(target.name + ".partial")
     partial.unlink(missing_ok=True)
     try:
         shutil.copyfile(source, partial)
-        counts = _rename(partial)
+        counts = _rename(partial) if found == "enginir-1.5" else Counter[str]()
+        _add_audit_trail(partial, found)
         _check(partial)
         partial.replace(target)
     except BaseException:
@@ -123,7 +131,7 @@ def migrate_project(source: str | os.PathLike[str], target: str | os.PathLike[st
         logger.error("Conversion of {} to {} failed; nothing was written", source, target)
         raise
     logger.info("Converted {} ({}) to {} ({}): {} group(s), {} attribute(s), {} value(s) "
-                "renamed, {} limit(s) at 0.95 added", source, PREVIOUS_FILE_SCHEMA_VERSION,
+                "renamed, {} limit(s) at 0.95 added", source, found,
                 target, FILE_SCHEMA_VERSION, counts["groups"], counts["attributes"],
                 counts["values"], counts["limits"])
     return target
@@ -169,11 +177,24 @@ def _rename(path: Path) -> Counter[str]:
         for run in models.values() if isinstance(models, h5py.Group) else ():
             if isinstance(run, h5py.Group):
                 counts["limits"] += _add_limits_095(run)
+    return counts
+
+
+def _add_audit_trail(path: Path, found: str) -> None:
+    """Give the copy the groups of the current format, its version and the first entry."""
+    from enginir import __version__
+
+    now = _now_iso()
+    with _file_access.writing(path), h5py.File(path, "r+") as f, _audit.journal() as notes:
+        for name in PROJECT_TOP_LEVEL_GROUPS:
+            f.require_group(name)
         meta = f["project_meta"].attrs
+        _audit.note("converted", "project", str(decode(meta.get("project_id", ""))),
+                    field="format", old=found, new=FILE_SCHEMA_VERSION)
+        _audit.append(f, notes, at=now, enginir=__version__)
         meta["FileSchemaVersion"] = FILE_SCHEMA_VERSION
         meta["FileWriter"] = file_writer_label()
-        meta["updated_at"] = _now_iso()  # as every write
-    return counts
+        meta["updated_at"] = now  # as every write
 
 
 def _add_limits_095(run: h5py.Group) -> int:
@@ -230,11 +251,12 @@ def _check(path: Path) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """``enginir-migrate SOURCE TARGET``: convert an engiNIR 1.5/1.6 project; 0 on success."""
+    """``enginir-migrate SOURCE TARGET``: convert an engiNIR 1.5 to 1.10 project; 0 on success."""
     parser = argparse.ArgumentParser(
         prog="enginir-migrate",
-        description=f"Convert an engiNIR project of format {PREVIOUS_FILE_SCHEMA_VERSION} "
-                    f"(engiNIR 1.5.1 to 1.6.1) into a new file of format {FILE_SCHEMA_VERSION}. "
+        description="Convert an engiNIR project of format enginir-1.7 (engiNIR 1.7 to 1.10) or "
+                    "enginir-1.5 (engiNIR 1.5.1 to 1.6.1) into a new file of format "
+                    f"{FILE_SCHEMA_VERSION}. "
                     "The source is not changed.")
     parser.add_argument("source", help="the project to convert")
     parser.add_argument("target", help="the new project file (must not exist)")

@@ -90,6 +90,7 @@ def test_rois_and_values_are_written_signalled_and_reopen_with_their_ids(state, 
 
 
 def test_changes_are_written_without_rereading_the_project(state, wl):
+    state.ask_reason = lambda change: "a test"
     with patch.object(state.project, "_reload", side_effect=AssertionError("reload")):
         state.register_dataset(build.dataset(wl, "dataset_c"))
         state.set_active_reference_correction(build.reference_correction("dataset_c", "cal_c"))
@@ -223,7 +224,12 @@ def test_broken_relationships_are_refused_before_anything_is_written(state, wl):
 def test_a_deleted_roi_leaves_its_calibration_set_stale_but_the_model_usable(fitted, wl):
     assert fitted.sample_sets_referencing_roi("roi_1") == ["sample_set_1"]
     assert fitted.model_runs_for_sample_sets(["sample_set_1"]) == ["model_1"]
+    fitted.ask_reason = lambda change: None
     fitted.remove_roi("roi_1")
+    assert "roi_1" in fitted.rois, "canceled: a model used it, and no reason was given"
+    fitted.ask_reason = lambda change: "wrong tablet"
+    fitted.remove_roi("roi_1")
+    assert fitted.project.audit_trail()[-1].reason == "wrong tablet"
 
     reopened = ProjectState()
     reopened.open_project(fitted.project_path)

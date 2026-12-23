@@ -246,7 +246,8 @@ def test_the_set_column_switches_an_roi_between_calibration_and_prediction(qapp,
     # The drop-down editor of the Set column (terminology contract, Calibration and Prediction).
     delegate = _SetDelegate()
     editor = delegate.createEditor(None, None, index)
-    assert [editor.itemText(i) for i in range(editor.count())] == ["Calibration", "Prediction"]
+    assert [editor.itemText(i) for i in range(editor.count())] == ["Calibration", "Prediction",
+                                                                    "Excluded"]
     delegate.setEditorData(editor, index)
     assert editor.currentText() == "Calibration"
     editor.setCurrentIndex(1)

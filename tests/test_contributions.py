@@ -165,4 +165,4 @@ def test_a_comparison_says_what_the_models_do_not_share(fitted):
             project.compare_models([model, model])
     finally:
         for extra in (logo, fewer):
-            extra.retire()
+            extra.retire("only for this test")

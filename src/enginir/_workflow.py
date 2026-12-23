@@ -16,7 +16,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import fields, replace
 from functools import partial
-from typing import Any, NamedTuple
+from typing import Any, ContextManager, NamedTuple
 
 import numpy as np
 
@@ -40,12 +40,14 @@ from .io import bin_rows, file_format, load_spectra, save_csv, save_xlsx
 from .io._binning import check_binning
 from .io.envi_io import WAVENUMBER_UNITS, reflectance_scale_factor
 from .io._no_data import check_calibration_pixels, ignore_value, pixels_without_data
+from .io import _audit
 from .io import project_store as store
 # Through the package, never a submodule first: a thread importing a submodule while
 # another runs the package's __init__ deadlocks Python's import locks.
 from .io import SpectralData, WavelengthTable, is_band_numbers, wavelength_table
 from .io import wavelength_table as _wavelength_table  # where a parameter has its name
 from .io import hdf5_io  # through the package (see above)
+from .io._audit import AuditEntry, ReasonRequiredError
 from .io._value_table import ValueTable
 from .modeling import (
     BandProposal,
@@ -109,7 +111,7 @@ from .prediction._rois import (
 logger = get_logger(__name__)
 
 __all__ = ["DEFAULT_BLACK_LEVEL", "DEFAULT_WHITE_LEVEL", "Dataset", "GridCell", "Model",
-           "Prediction", "Project", "StoredPrediction", "calibration_file_unit", "calibration_orientation",
+           "Prediction", "Project", "ReasonRequiredError", "StoredPrediction", "calibration_file_unit", "calibration_orientation",
            "check_data_file_location", "data_file_labels",
            "file_wavelengths", "is_data_file_of", "keeps_wavenumbers",
            "make_reference_correction", "make_roi", "read_frames", "read_header",
@@ -188,8 +190,63 @@ class Project:
         """Run a small edit's file write now, or hand it to the write-behind queue."""
         if self._write_behind is None:
             write(*args, **kwargs)
-        else:
-            self._write_behind.submit(description, lambda: write(*args, **kwargs))
+            return
+        reason = _audit.current_reason()  # the queue writes in a thread of its own
+
+        def write_later() -> None:
+            with _audit.because(reason):
+                write(*args, **kwargs)
+
+        self._write_behind.submit(description, write_later)
+
+    @staticmethod
+    def because(reason: str) -> ContextManager[None]:
+        """Within the block, every change is recorded in the audit trail with ``reason``.
+
+        Changing a target value that a model was fitted with, excluding an ROI, removing one
+        that a model used and retiring a model need a reason: here, or as their
+        ``reason=``.
+
+        Examples
+        --------
+        >>> with project.because("assay repeated, sheet of 3 March"):        # doctest: +SKIP
+        ...     project.set_value("tablet 7", "API content", 4.9)
+        """
+        return _audit.because(reason)
+
+    @staticmethod
+    def _reason_for(reason: str | None, change: str) -> str:
+        """The reason given for ``change``, here or by :meth:`because`; refused without one."""
+        text = " ".join(str(reason or "").split()) or _audit.current_reason()
+        if not text:
+            log_and_raise("{} needs a reason for the audit trail: give reason=, or use "
+                          "project.because(...)", change, error=_audit.ReasonRequiredError,
+                          depth=2)
+        return text
+
+    def _models_with_value(self, roi_id: str, target_id: str | None = None) -> list[str]:
+        """The names of the models, retired ones too, fitted with this ROI (and target)."""
+        ws = self.workspace
+        sets = {sample_set_id for sample_set_id, sample_set in ws.sample_sets.items()
+                if roi_id in sample_set.roi_ids
+                and target_id in (None, sample_set.target_id)}
+        return [self._model_name(run) for run in ws.model_runs.values()
+                if run.sample_set_id in sets]
+
+    def audit_trail(self) -> list[AuditEntry]:
+        """Every change of the project, oldest first: who, when, what, old and new value and
+        the reason (project-schema contract §8). Read from the file on every call."""
+        wait_for_queued_writes(self.path)
+        return store.load_audit_trail(self.path)[0]
+
+    def verify_audit_trail(self) -> str:
+        """Why the audit trail does not hold together, ``""`` when it does.
+
+        Finds entries that were changed, moved or removed one by one. It cannot find a trail
+        that was written anew as a whole.
+        """
+        wait_for_queued_writes(self.path)
+        return store.load_audit_trail(self.path)[1]
 
     @classmethod
     def create(cls, path: str | os.PathLike[str], *, overwrite: bool = False) -> Project:
@@ -438,28 +495,33 @@ class Project:
         """
         self.save_roi_sample(self._roi_of(roi).roi_id, label)
 
-    def set_job(self, roi: str | TrainingROI, job: str) -> None:
-        """Set the job of ``roi`` (name or object): ``"calibration"`` or ``"prediction"``.
+    def set_job(self, roi: str | TrainingROI, job: str, *, reason: str | None = None) -> None:
+        """Set the job of ``roi`` (name or object): ``"calibration"``, ``"prediction"`` or
+        ``"excluded"``.
 
-        A prediction ROI is a sample to predict (``model.predict_rois()``); it
-        never enters a calibration set, whatever target values it has.
+        A prediction ROI is a sample to predict (``model.predict_rois()``), an excluded
+        one is left out of models and of the RMSEP; neither enters a calibration set,
+        whatever target values it has. Excluding needs a ``reason``, stored with the ROI.
         """
-        self.save_roi_job(self._roi_of(roi).roi_id, job)
+        self.save_roi_jobs([(self._roi_of(roi).roi_id, job)], reason=reason)
 
     def set_value(self, roi: str | TrainingROI, target: str | TargetDefinition,
-                  value: float | None) -> None:
+                  value: float | None, *, reason: str | None = None) -> None:
         """Set (or replace) the reference value of ``target`` for ``roi``; ``None`` removes it.
+
+        Changing or removing a value that a model was fitted with needs a ``reason``.
 
         ``roi`` and ``target`` are names or the objects themselves
         (reproducible: e.g. ``project.roi(roi_id=...)``).
         """
         roi_ref, target_ref = self._roi_of(roi), self._target_of(target)
         if value is None:
-            self.remove_assignment(roi_ref.roi_id, target_ref.target_id)
+            self.save_assignments([], remove=[(roi_ref.roi_id, target_ref.target_id)],
+                                  reason=reason)
             return
         assignment = TargetAssignment(roi_id=roi_ref.roi_id, target_id=target_ref.target_id,
                                       value=value, assigned_at=now_iso())
-        self.save_assignment(assignment)
+        self.save_assignments([assignment], reason=reason)
 
     def propose_bands(
         self,
@@ -669,24 +731,56 @@ class Project:
         self.workspace.targets[target.target_id] = target
 
     def save_assignments(self, assignments: Sequence[TargetAssignment], *,
-                         remove: Sequence[tuple[str, str]] = ()) -> None:
+                         remove: Sequence[tuple[str, str]] = (),
+                         reason: str | None = None) -> None:
         """Store several reference values and delete others (``remove``: ``(roi_id,
-        target_id)`` pairs) in one write; all are validated before any is written."""
+        target_id)`` pairs) in one write; all are validated before any is written.
+
+        Changing or removing a value that a model was fitted with needs a ``reason``."""
         assignments = list(assignments)
         removed = [(str(roi_id), str(target_id)) for roi_id, target_id in remove]
         if assignments:
             self._validate(target_assignments=assignments)
-        self._write(_edits(len(assignments), "target value") if not removed else
-                    f"{_edits(len(assignments), 'target value')} and "
-                    f"{_edits(len(removed), 'removal')}",
-                    store.save_target_assignments, self.path,
-                    [(a.target_id, a.roi_id, a.to_dict()) for a in assignments],
-                    removed=[(target_id, roi_id) for roi_id, target_id in removed])
+        reason = self._reason_for_values(
+            [(a.roi_id, a.target_id, a.value) for a in assignments]
+            + [(roi_id, target_id, None) for roi_id, target_id in removed], reason)
+        with _audit.because(reason):
+            self._write(_edits(len(assignments), "target value") if not removed else
+                        f"{_edits(len(assignments), 'target value')} and "
+                        f"{_edits(len(removed), 'removal')}",
+                        store.save_target_assignments, self.path,
+                        [(a.target_id, a.roi_id, a.to_dict()) for a in assignments],
+                        removed=[(target_id, roi_id) for roi_id, target_id in removed])
         for assignment in assignments:
             self.workspace.target_assignments[(assignment.roi_id, assignment.target_id)] = \
                 assignment
         for key in removed:
             self.workspace.target_assignments.pop(key, None)
+
+    def value_change_needing_reason(self, changes: Iterable[tuple[str, str, float | None]]
+                                    ) -> str | None:
+        """The first change of ``(roi_id, target_id, value)`` that needs a reason, in words:
+        another value (or none) where a model was fitted with the stored one."""
+        for roi_id, target_id, value in changes:
+            stored = self.workspace.target_assignments.get((roi_id, target_id))
+            if stored is None or stored.value == value:
+                continue
+            models = self._models_with_value(roi_id, target_id)
+            if models:
+                roi, target = self.workspace.rois[roi_id], self.workspace.targets[target_id]
+                return (f"Changing the value of '{target.name}' for ROI '{roi.name}', which "
+                        f"model '{models[0]}' was fitted with,")
+        return None
+
+    def _reason_for_values(self, changes: Iterable[tuple[str, str, float | None]],
+                           reason: str | None) -> str | None:
+        change = self.value_change_needing_reason(changes)
+        return reason if change is None else self._reason_for(reason, change)
+
+    def removal_needing_reason(self, roi_id: str) -> str | None:
+        """Why removing this ROI needs a reason, in words; ``None`` when no model used it."""
+        models = self._models_with_value(roi_id)
+        return f"Removing an ROI that model '{models[0]}' was fitted with" if models else None
 
     def remove_assignment(self, roi_id: str, target_id: str) -> None:
         """Delete the reference value of ``target_id`` for ``roi_id`` (it becomes missing)."""
@@ -716,26 +810,33 @@ class Project:
             check_calibration_pixels(roi.name or roi.roi_id, np.asarray(spectra), ignore_value(
                 self.workspace.datasets[roi.dataset_id].loader_metadata))
 
-    def save_roi_job(self, roi_id: str, job: str) -> None:
-        """Set a stored ROI's job: ``"calibration"`` or ``"prediction"`` (never in a calibration
-        set)."""
-        self.save_roi_jobs([(roi_id, job)])
+    def save_roi_job(self, roi_id: str, job: str, *, reason: str | None = None) -> None:
+        """Set a stored ROI's job: ``"calibration"``, or ``"prediction"`` or ``"excluded"``
+        (never in a calibration set)."""
+        self.save_roi_jobs([(roi_id, job)], reason=reason)
 
-    def save_roi_jobs(self, changes: Sequence[tuple[str, str]]) -> None:
+    def save_roi_jobs(self, changes: Sequence[tuple[str, str]], *,
+                      reason: str | None = None) -> None:
         """Set the jobs of several stored ROIs (``(roi_id, job)``) in one write; all are
-        checked before any is written. An ROI with pixels without data cannot become a
+        checked before any is written. Excluding needs a ``reason``. An ROI with pixels without data cannot become a
         calibration ROI; its pixels are read only when its file can have such pixels."""
         ws = self.workspace
-        updated = {roi_id: replace(_with_id(ws.rois, roi_id, "ROI"),
-                                   job=check_roi_job(job)) for roi_id, job in changes}
+        excluding = [roi_id for roi_id, job in changes if job == "excluded"]
+        if excluding:
+            reason = self._reason_for(reason, "Excluding an ROI")
+        updated = {roi_id: replace(_with_id(ws.rois, roi_id, "ROI"), job=check_roi_job(job),
+                                   excluded_reason=reason if job == "excluded" else None)
+                   for roi_id, job in changes}
         for roi_id, roi in updated.items():
             if (roi.job == "calibration" and ws.rois[roi_id].job != "calibration"
                     and (ws.reference_corrections[roi.reference_correction_id].mode
                          == "already_corrected"
                          or ignore_value(ws.datasets[roi.dataset_id].loader_metadata) is not None)):
                 self._check_pixels(roi, store.load_roi_spectra(self.path, roi.spectra_storage_key))
-        self._write(_edits(len(updated), "ROI job"), store.save_roi_jobs, self.path,
-                    [(roi_id, roi.job) for roi_id, roi in updated.items()])
+        with _audit.because(reason):
+            self._write(_edits(len(updated), "ROI job"), store.save_roi_jobs, self.path,
+                        [(roi_id, roi.job) for roi_id, roi in updated.items()],
+                        excluded_reason=reason or "" if excluding else "")
         self.workspace.rois.update(updated)
 
     def save_roi_sample(self, roi_id: str, sample: str | None) -> None:
@@ -942,15 +1043,20 @@ class Project:
         logger.info("Removed dataset '{}' ({}) from {}; the file is unchanged",
                     dataset_id, dataset.source_path, self.path)
 
-    def remove_roi(self, roi_id: str) -> list[str]:
+    def remove_roi(self, roi_id: str, *, reason: str | None = None) -> list[str]:
         """Delete an ROI and its reference values; return the sample sets still listing it.
 
         Model runs of those sample sets stay usable for prediction, but the
-        sample sets can no longer be refitted.
+        sample sets can no longer be refitted; removing such an ROI needs a ``reason``.
+        Excluding it (:meth:`set_job`) keeps the models refittable.
         """
+        change = self.removal_needing_reason(roi_id)
+        if change is not None:
+            reason = self._reason_for(reason, change)
         affected = [sample_set_id for sample_set_id, sample_set in self.workspace.sample_sets.items()
                     if roi_id in sample_set.roi_ids]
-        store.remove_roi_from_project(self.path, roi_id)
+        with _audit.because(reason):
+            store.remove_roi_from_project(self.path, roi_id)
         ws = self.workspace
         ws.rois.pop(roi_id, None)
         for key in [key for key in ws.target_assignments if key[0] == roi_id]:
@@ -1086,7 +1192,8 @@ class Project:
         return match_values(self, path, by=by, match=match, dataset=dataset, values=values,
                             sample=sample, sheet=sheet, table=table, write=self._write_import)
 
-    def _write_import(self, found: ValueImport, changes: Sequence[ValueChange]) -> int:
+    def _write_import(self, found: ValueImport, changes: Sequence[ValueChange],
+                      reason: str | None = None) -> int:
         """Store the chosen changes of a value import, with its new targets, in one write."""
         ws, now = self.workspace, now_iso()
         used = {change.header for change in changes}
@@ -1107,10 +1214,13 @@ class Project:
                     for change in changes if change.header is None}
         targets = {target.target_id: target for target in made.values()}
         self._validate(targets=targets, target_assignments=assignments)
-        store.save_batch(
-            self.path, targets=[target.to_dict() for target in targets.values()],
-            assignments=[(a.target_id, a.roi_id, a.to_dict()) for a in assignments],
-            samples=[(roi_id, roi.sample or "") for roi_id, roi in labelled.items()])
+        reason = self._reason_for_values([(a.roi_id, a.target_id, a.value)
+                                          for a in assignments], reason)
+        with _audit.because(reason):
+            store.save_batch(
+                self.path, targets=[target.to_dict() for target in targets.values()],
+                assignments=[(a.target_id, a.roi_id, a.to_dict()) for a in assignments],
+                samples=[(roi_id, roi.sample or "") for roi_id, roi in labelled.items()])
         ws.targets.update(targets)
         ws.target_assignments.update({(a.roi_id, a.target_id): a for a in assignments})
         ws.rois.update(labelled)
@@ -2028,14 +2138,14 @@ class Model:
         """Whether the model is retired (:meth:`retire`)."""
         return bool(self.record.retired_at)
 
-    def retire(self, reason: str = "") -> Model:
+    def retire(self, reason: str | None = None) -> Model:
         """Retire the model: it stays in the project as a record but predicts no more.
 
         The model, its calibration set, input contract, recipe, metrics and
         predictive core stay; its per-pixel diagnostics (the scores, T² and
         DModX of every calibration pixel, most of a model's size) are deleted.
         A retired model stays retired: :meth:`refit` gives the same model again,
-        with its diagnostics, as a new model. ``reason`` is optional; it is
+        with its diagnostics, as a new model. ``reason`` is required; it is
         stored with the date and the engiNIR version. The file shrinks only
         with :meth:`Project.compact`.
         """
@@ -2045,7 +2155,7 @@ class Model:
         if self.retired:
             log_and_raise("Model '{}' is already retired ({})", self.name,
                           self.record.retired_at)
-        retired_at, reason = now_iso(), str(reason).strip()
+        retired_at, reason = now_iso(), project._reason_for(reason, "Retiring a model")
         store.retire_model_run(project.path, self.record.model_run_id, retired_at=retired_at,
                                reason=reason, enginir_version=__version__)
         self.record = replace(self.record, retired_at=retired_at, retired_reason=reason,
@@ -2201,9 +2311,12 @@ class Model:
                            len(changed), changed[:5])
         spec = self.record.fit_specification
         self._warn_on_group_drift(spec, sample_set)
-        # The stored algorithm (a 1.5 model without one: nipals or svd), so the refit
-        # reproduces the model (sample-set-model-run contract §7).
         hyperparameters = stored_hyperparameters(self.record.model_type, self.record.hyperparameters)
+        algorithm = self.record.hyperparameters.get("algorithm")
+        if algorithm is not None and algorithm != hyperparameters["algorithm"]:
+            logger.warning("Model '{}' was fitted with {}, which engiNIR 2.0 no longer has; the "
+                           "refit uses {}, the same model within rounding", self.name, algorithm,
+                           hyperparameters["algorithm"])
         result = fit_model_run(
             project_path=project.path, sample_set=sample_set, datasets=ws.datasets,
             reference_corrections=ws.reference_corrections, rois=ws.rois,

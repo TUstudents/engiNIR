@@ -429,8 +429,6 @@ class FitModelRunDialog(QDialog):
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle("Fit model")
-        #: (model type, algorithm) of the run "Fit again..." preset; kept for that type.
-        self._preset_algorithm: tuple[str, str] | None = None
         self._stored_pixels = 0  # pixels per ROI of the model whose settings are shown
         self._readiness = readiness
         self._fold_warner = fold_warner
@@ -765,8 +763,6 @@ class FitModelRunDialog(QDialog):
             if index >= 0:
                 self._signal_unit_combo.setCurrentIndex(index)
         hyper = stored_hyperparameters(model_run.model_type, model_run.hyperparameters)
-        if "algorithm" in hyper:  # Fit again runs the stored algorithm (contract §7)
-            self._preset_algorithm = (model_run.model_type, str(hyper["algorithm"]))
         self._components_spin.setValue(int(hyper.get("n_components", 6)))
         self._auto_check.setChecked(False)
         for combo, key in ((self._x_scaling_combo, "x_scaling"),
@@ -1086,8 +1082,6 @@ class FitModelRunDialog(QDialog):
                                   "x_scaling": str(self._x_scaling_combo.currentData())}
         if self.model_type == "PLS":
             values["y_scaling"] = str(self._y_scaling_combo.currentData())
-        if self._preset_algorithm is not None and self._preset_algorithm[0] == self.model_type:
-            values["algorithm"] = self._preset_algorithm[1]
         return values
 
     @property
@@ -1749,7 +1743,7 @@ class ModelingView(QWidget):
                      recipe: PreprocessingRecipe) -> BandSource | None:
         """Mean spectrum of the ROIs a fit of the target uses, and the selected model's VIP or coefficients."""
         state = self.project_state
-        rois = [roi for roi_id, roi in state.rois.items() if roi.job != "prediction"
+        rois = [roi for roi_id, roi in state.rois.items() if roi.job == "calibration"
                 and (assignment := state.target_assignments.get((roi_id, target_id))) is not None
                 and assignment.value is not None]
         path = state.project_path
@@ -1906,7 +1900,7 @@ class ModelingView(QWidget):
         state = self.project_state
         counts = [roi.n_pixels for roi in state.rois.values()
                   if (roi.roi_id, target_id) in state.target_assignments
-                  and roi.job != "prediction"]
+                  and roi.job == "calibration"]
         return min(counts) if counts else None
 
     def fit_readiness(self, target_id: str) -> tuple[str, bool]:
@@ -2053,7 +2047,7 @@ class ModelingView(QWidget):
         """The ROIs a model of ``target_id`` is fitted to."""
         return [roi_id for roi_id, roi in self.project_state.rois.items()
                 if (roi_id, target_id) in self.project_state.target_assignments
-                and roi.job != "prediction"]
+                and roi.job == "calibration"]
 
     def _sample_set_label(self, sample_set: SampleSet) -> str:
         """``"20 ROIs, SNV"``: the ROI count and the recipe (ids stay in tooltips and exports)."""
@@ -2455,7 +2449,7 @@ class ModelingView(QWidget):
             roi_id
             for roi_id, roi in self.project_state.rois.items()
             if (roi_id, target.target_id) in self.project_state.target_assignments
-            and roi.job != "prediction"
+            and roi.job == "calibration"
         }
         if not self.project_state.rois:
             self._readiness_status.setText("Ready: draw ROIs in Explore.")
