@@ -17,6 +17,7 @@ import numpy as np
 from .._logging import get_logger
 from ..io.project_store import load_model_run_artifact_refs
 from ..project import ModelRun
+from ..project._models import MODEL_TYPE_NAMES
 from ._browser import correction_text
 from ._state import ProjectState
 from ._theme import tokens
@@ -315,7 +316,8 @@ class ProjectInspector(QWidget):
         if roi is None:
             self.show_default()
             return
-        values = [f"{self._target_name(target_id)} = {assignment.value:.4g}"
+        values = [f"{self._target_name(target_id)} = "
+                  f"{self.project_state.targets[target_id].value_text(assignment.value)}"
                   for (assigned_roi_id, target_id), assignment
                   in sorted(self.project_state.target_assignments.items())
                   if assigned_roi_id == roi_id]
@@ -339,7 +341,7 @@ class ProjectInspector(QWidget):
         self._show("Target", [
             f"Name: {target.name}",
             f"Unit: {target.unit}",
-            f"Value type: {target.value_type}",
+            f"Values: {', '.join(target.classes or []) if target.is_class else 'numbers'}",
             f"Missing policy: {target.missing_value_policy}",
             f"Target values: {n_values}",
         ], ("ID", target.target_id))
@@ -390,7 +392,7 @@ class ProjectInspector(QWidget):
         self._show("Retired model" if model_run.retired_at else "Model", [
             f"Name: {self._model_name(model_run)}",
             *retired,
-            f"Type: {model_run.model_type}",
+            f"Type: {MODEL_TYPE_NAMES[model_run.model_type]}",
             f"Fitted: {utc_time(model_run.created_at)}",
             f"Fitted to: {model_run.metrics.get('n_rois', '–')} ROIs, "
             f"{model_run.metrics.get('n_pixels', '–')} pixels",
@@ -452,6 +454,6 @@ class ProjectInspector(QWidget):
         self._show("Target value", [
             f"Target: {self._target_name(target_id)}",
             f"ROI: {self._roi_name(roi_id)}",
-            f"Value: {assignment.value:.4g}",
+            f"Value: {self.project_state.targets[assignment.target_id].value_text(assignment.value)}",
             f"Assigned: {utc_time(assignment.assigned_at)}",
         ], ("ROI ID", roi_id), ("Target ID", target_id))

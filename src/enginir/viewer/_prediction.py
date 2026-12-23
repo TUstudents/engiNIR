@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import textwrap
 import warnings
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from threading import Event
@@ -50,7 +50,7 @@ from ..prediction import (
 )
 from ..project import ReferenceCorrection
 from ..prediction import unusual_rois
-from ..prediction._rois import excluded_mask
+from ..prediction._rois import excluded_mask, outside_model, pixel_classes
 from ..validation.outliers import LIMIT_LEVEL, dmodx_level, dmodx_limit
 from ._predict_dialogs import ModelChoice, PredictMapDialog, PredictRoisDialog
 from ._jobs import BackgroundWorker, BusyStatusWidget, start_background_job
@@ -113,7 +113,8 @@ _MAP_PREVIEW_PIXELS = 512 * 512
 
 #: Map layers of the Predict workspace; the diagnostics come with the saved model's
 #: projection data (prediction-runtime contract, Applicability diagnostics).
-MAP_LAYERS = ("Prediction", "DModXPS", "T²PS", "Prediction interval")
+#: "Class" is that of a PLS-DA model.
+MAP_LAYERS = ("Prediction", "DModXPS", "T²PS", "Prediction interval", "Class")
 _LAYER_LIMITS = {"DModXPS": ("dcrit_095", "n_above_dcrit", "share_above_dcrit", "DCrit"),
                  "T²PS": ("t2_crit_095", "n_above_t2crit", "share_above_t2crit", "T²Crit")}
 _NO_DIAGNOSTICS = "No {} map: this model's projection data is not available."
@@ -210,6 +211,21 @@ class _LayerView:
     label: str
     #: ``(level, DCrit)`` marked on the bar's level scale (DModXPS with ``limit_args``).
     levels: tuple[tuple[float, float], ...] = ()
+    #: The classes of the Class layer, at 0, 1, ... on the bar.
+    classes: tuple[str, ...] = ()
+
+
+def _class_layer(payload: Mapping[str, Any]) -> np.ndarray | None:
+    """The class of every shown pixel as 0, 1, ..., NaN outside the model or without data."""
+    values = np.asarray(payload.get("spatial_map", np.zeros(0)))
+    if values.ndim != 3:
+        return None
+    layers, limits = payload.get("layers") or {}, payload.get("diagnostics") or {}
+    outside = outside_model(layers.get("DModXPS"), layers.get("T²PS"), limits.get("dcrit_095"),
+                            limits.get("t2_crit_095"), values.shape[:2])
+    given = pixel_classes(values, outside).astype(np.float32)
+    given[given < 0] = np.nan
+    return given
 
 
 def _region_scope(payload: dict[str, Any]) -> str:
@@ -233,7 +249,17 @@ def _cell_bounds(regions: Sequence[Any], shape: tuple[int, int]) -> list[tuple[i
 
 
 def _missing_layer_reason(layer: str) -> str:
+    if layer == "Class":
+        return "Only a PLS-DA model gives classes."
     return _NO_INTERVAL if layer == "Prediction interval" else _NO_DIAGNOSTICS.format(layer)
+
+
+def _right_classes(summary: RoiPredictionSummary) -> str:
+    """How many ROIs with a known class were given it."""
+    known = [row for row in summary.rois if row.reference_class]
+    right = sum(row.assigned_class == row.reference_class for row in known)
+    return (f"{right} of {len(known)} ROIs with a known class are right" if known
+            else "no known classes")
 
 
 def _map_previews(result: PredictionResult) -> dict[str, Any]:
@@ -464,6 +490,12 @@ class PredictionMapWidget(QWidget):
             return
 
         self._sync_layer_items(payload)
+        if "Class" in (payload.get("layers") or {}) and layer == "Prediction" \
+                and payload.get("spatial_map") is not (self._last_payload or {}).get("spatial_map"):
+            self._layer_combo.blockSignals(True)
+            self.set_layer("Class")  # a new class map opens on its classes
+            self._layer_combo.blockSignals(False)
+            layer = "Class"
         if layer == "Prediction":
             self._configure_output_selector(spatial_map, payload=payload)
             output_index = self._selected_output_index(spatial_map)
@@ -545,7 +577,14 @@ class PredictionMapWidget(QWidget):
         finite = shown[np.isfinite(shown)]
         preview = f" | preview: every {_ordinal(step)} frame and row" if step > 1 else ""
         scope = _region_scope(payload)
-        if finite.size == 0:
+        if view.classes:
+            counts = [int(np.count_nonzero(finite == index)) for index in range(len(view.classes))]
+            none = max(shown.size - finite.size, 0)
+            self._stats_label.setText(f"Pixels{scope}: " + ", ".join(
+                f"{name} {100 * count / max(shown.size, 1):.0f} %"
+                for name, count in zip((*view.classes, "no class"), (*counts, none), strict=True))
+                + preview)
+        elif finite.size == 0:
             self._stats_label.setText(f"Map stats{scope}: no finite values.{preview}")
         else:
             self._stats_label.setText(
@@ -575,7 +614,7 @@ class PredictionMapWidget(QWidget):
         self._last_empty_reason = empty_reason
         self.displayed_map_changed.emit({
             "values": arr, "target_unit": units, "output": self._output_name(),
-            "quantity": layer, "limit": limit,
+            "quantity": layer, "limit": limit, "classes": view.classes,
             "map_step": step, "provenance": self.plot_table_metadata()})
 
     def _layer_array(self, payload: dict[str, Any], layer: str,
@@ -597,6 +636,13 @@ class PredictionMapWidget(QWidget):
         bed's background would squeeze the regions into one end of the scale). The
         color bar's arrows are the panel background where nothing is outside."""
         colors = panel_colors()
+        if layer == "Class":
+            names = tuple(str(name) for name in payload.get("output_names") or ())
+            palette = [colors[f"series{i % len(SERIES[False])}"] for i in range(len(names))]
+            return _LayerView(ListedColormap(palette).with_extremes(
+                bad=colors["ax_bg"], under=colors["bg"], over=colors["bg"]), -0.5,
+                              len(names) - 0.5, None, "Class (empty: outside the model)",
+                              classes=names)
         empty = {"under": colors["bg"], "over": colors["bg"]}
         units = (str(payload.get("target_unit", ""))
                  if layer in ("Prediction", "Prediction interval") else "")
@@ -679,6 +725,13 @@ class PredictionMapWidget(QWidget):
             mappable.set_norm(Normalize(view.vmin, view.vmax))
         self._style_colorbar(view.label)
         self._show_levels(view)
+        if view.classes:
+            self._colorbar.set_ticks(list(range(len(view.classes))), labels=list(view.classes))
+        else:
+            from matplotlib.ticker import AutoLocator, ScalarFormatter
+
+            self._colorbar.ax.yaxis.set_major_locator(AutoLocator())
+            self._colorbar.ax.yaxis.set_major_formatter(ScalarFormatter())
 
     def _show_levels(self, view: _LayerView) -> None:
         """The level scale on the bar's map side: each level's tick at its DCrit."""
@@ -1052,7 +1105,7 @@ class PredictionMapWidget(QWidget):
                                                output_index=output_index)
         if prediction is not None and prediction.shape == shape:
             layers["Prediction"] = prediction
-        for name in ("DModXPS", "T²PS", "Prediction interval"):
+        for name in ("DModXPS", "T²PS", "Prediction interval", "Class"):
             values = (payload.get("layers") or {}).get(name)
             shown = None if values is None else self._display_spatial_map(values)
             if shown is not None and shown.shape == shape:
@@ -1062,6 +1115,7 @@ class PredictionMapWidget(QWidget):
                 "dcrit": self._layer_limit(payload, "DModXPS"),
                 "removed": payload.get("removed_limit"),
                 "limit_args": payload.get("limit_args"),
+                "classes": list(payload.get("output_names") or ()),
                 "rois": [(entry[0], entry[2] if len(entry) > 2 else str(entry[1]).split()[0])
                          for entry in payload.get("roi_overlays") or ()]}
 
@@ -1076,6 +1130,10 @@ class PredictionMapWidget(QWidget):
             return ""
         frame, row = shown_column * self._step, shown_row * self._step
         parts = [f"Frame {frame}", f"Row {row}"]
+        if "Class" in layers:
+            given = float(layers["Class"][shown_row, shown_column])
+            parts.append(f"Class {self._hover['classes'][int(given)]}" if np.isfinite(given)
+                         else "no class (outside the model)")
         if "Prediction" in layers:
             value = float(layers["Prediction"][shown_row, shown_column])
             text = f"Prediction {value:.4g}"
@@ -1172,9 +1230,36 @@ def _histogram_series(payload: Any) -> list[tuple[str, np.ndarray]]:
     return [("shown map", values[np.isfinite(values)])]
 
 
+def _class_counts(payload: Any) -> tuple[tuple[str, ...], list[tuple[str, np.ndarray]]] | None:
+    """The classes and per model how many pixels were given each, the last without a class;
+    ``None`` when the histogram shows numbers."""
+    names: tuple[str, ...] = tuple(payload.get("classes") or ())
+    if not names:
+        return None
+    if payload.get("class_series"):
+        return (*names, "no class"), payload["class_series"]
+    given = np.nan_to_num(np.asarray(payload["values"], dtype=float), nan=len(names))
+    return (*names, "no class"), [("shown map", np.bincount(given.astype(int).reshape(-1),
+                                                            minlength=len(names) + 1))]
+
+
 def _histogram_render(fig: Figure, payload: Any, colors: Any) -> None:
     ax = fig.add_subplot(111)
     style_axes(ax, colors)
+    counted = _class_counts(payload)
+    if counted is not None:
+        names, models = counted
+        width = 0.8 / len(models)
+        x = np.arange(len(names), dtype=float)
+        for index, (name, counts) in enumerate(models):
+            ax.bar(x + (index - (len(models) - 1) / 2) * width, counts, width=0.92 * width,
+                   color=colors[f"series{index % len(SERIES[False])}"], label=name)
+        ax.set_xticks(x, names)
+        ax.set_xlabel("Class", color=colors["fg"])
+        ax.set_ylabel("Pixels", color=colors["fg"])
+        if len(models) > 1:
+            ax.legend(fontsize=7, labelcolor=colors["fg"], frameon=False)
+        return
     series = _histogram_series(payload)
     edges = _histogram_edges(series)
     if edges is None:
@@ -1219,6 +1304,15 @@ def _histogram_edges(series: list[tuple[str, np.ndarray]]) -> np.ndarray | None:
 
 
 def _histogram_table(payload: Any) -> PlotTable:
+    counted = _class_counts(payload)
+    if counted is not None:
+        names, models = counted
+        return PlotTable(
+            columns=(PlotColumn("class", list(names)), *(
+                PlotColumn("pixel_count" if len(models) == 1 else f"pixel_count {name}", counts)
+                for name, counts in models)),
+            metadata={**payload.get("provenance", {}),
+                      "pixels": str(payload.get("pixels", "shown map"))})
     series = _histogram_series(payload)
     edges = _histogram_edges(series)
     if edges is None:
@@ -1679,7 +1773,12 @@ class PredictionView(QWidget):
                     "share_above_dcrit": row.share_above_dcrit,
                     "share_above_t2crit": row.share_above_t2crit,
                     "unusual": row.roi_id in outside,
-                    "reference": row.reference, "residual": row.residual})
+                    "reference": row.reference, "residual": row.residual,
+                    "class": None if not prediction.classes else row.assigned_class or "none",
+                    "classes": prediction.classes, "class_shares": row.class_shares,
+                    "true_class": row.reference_class})
+            if prediction.classes:
+                rmsep[prediction.model_name] = _right_classes(summary)
             if summary.rmsep is not None:
                 rmsep[prediction.model_name] = (f"RMSEP (per ROI) {summary.rmsep:.4g}, bias "
                                                 f"{summary.bias:.4g}, n {summary.n_reference}")
@@ -1706,6 +1805,7 @@ class PredictionView(QWidget):
         for prediction, summary in zip(self._roi_predictions, self._roi_summaries, strict=True):
             text = (f"RMSEP (per ROI) {summary.rmsep:.3g}, bias {summary.bias:.3g} "
                     f"(n {summary.n_reference})" if summary.rmsep is not None
+                    else _right_classes(summary) if prediction.classes
                     else "no target values: no RMSEP (per ROI)")
             if prediction.refused:
                 text += f"; {len(prediction.refused)} ROI(s) refused"
@@ -1745,7 +1845,10 @@ class PredictionView(QWidget):
                 continue
             reference = row.reference
             text = f"{summary.model_name} {row.mean:.4g}"
-            if np.isfinite(row.sd):
+            if row.assigned_class is not None or row.reference_class is not None:
+                text = (f"{summary.model_name}: class {row.assigned_class or 'none'}"
+                        + (f" (known: {row.reference_class})" if row.reference_class else ""))
+            elif np.isfinite(row.sd):
                 text += f" ± {row.sd:.2g}"
             text += f", {100 * row.n_removed / max(row.n_pixels, 1):.0f} % excluded"
             if np.isfinite(row.share_above_dcrit):
@@ -1781,6 +1884,8 @@ class PredictionView(QWidget):
                 kept.append(pixels.y[keep])
             if kept:
                 series.append((prediction.model_name, np.concatenate(kept)))
+        if self._roi_predictions and all(p.classes for p in self._roi_predictions):
+            return self._class_histogram(shown)
         if not any(values.size for _name, values in series):
             return shown
         payload = self.roi_results_payload()
@@ -1788,6 +1893,21 @@ class PredictionView(QWidget):
         return {"series": series, "target_unit": payload["target_unit"],
                 "quantity": "Prediction",
                 "pixels": f"{n_rois} prediction ROI(s), {payload['exclusion_text']}",
+                "provenance": {} if shown is None else shown.get("provenance", {})}
+
+    def _class_histogram(self, shown: dict[str, Any] | None) -> dict[str, Any]:
+        """The histogram's payload of PLS-DA models: the pixels of the prediction ROIs per
+        class. Models of other classes than the first are left to the ROI table."""
+        rows = [row for row in self.roi_results_payload()["roi_rows"]
+                if row["classes"] == self._roi_predictions[0].classes]
+        counts: dict[str, np.ndarray] = {}
+        for row in rows:
+            given = np.round(np.asarray(row["class_shares"]) * row["pixels"]).astype(int)
+            counts[row["model"]] = (counts.get(row["model"], 0)
+                                    + np.append(given, row["pixels"] - given.sum()))
+        n_rois = len({row["roi_id"] for row in rows})
+        return {"classes": self._roi_predictions[0].classes, "class_series": list(counts.items()),
+                "pixels": f"{n_rois} prediction ROI(s), all pixels",
                 "provenance": {} if shown is None else shown.get("provenance", {})}
 
     # -- Predict map --------------------------------------------------------
@@ -1995,6 +2115,8 @@ class PredictionView(QWidget):
             warning = result.provenance.get("wavelength_warning")
             wavelengths_text = f"Warning: {warning}" if warning else "match the model"
             map_shape_text, map_range_text = self._prediction_map_summary_fields(result)
+            if model_run is not None and model_run.model_type == "PLS-DA":
+                map_range_text = "classes"
             clipping_text = self._prediction_clipping_summary(result)
             diagnostics_text = self._diagnostics_summary(result)
 
@@ -2081,6 +2203,10 @@ class PredictionView(QWidget):
             if key in run.artifact_refs:
                 payload[key] = run.artifact_refs[key]
         payload.update(_map_previews(result))
+        if model_run is not None and model_run.model_type == "PLS-DA":
+            classes = _class_layer(payload)
+            if classes is not None:
+                payload["layers"] = {**payload["layers"], "Class": classes}
         payload.update(self._map_extras(run.model_run_id, result.dataset.dataset_id))
         self._cached_workspace_visual_token = token
         self._cached_workspace_visual_payload = payload
@@ -2108,10 +2234,11 @@ class PredictionView(QWidget):
                 fitted = None
             if fitted is not None:
                 extras["colour_range"] = fitted
-        means: dict[str, float] = {}
+        means: dict[str, str] = {}
         for prediction, summary in zip(self._roi_predictions, self._roi_summaries, strict=True):
             if prediction.model_run_id == model_run_id:
-                means = {row.roi_id: row.mean for row in summary.rois}
+                means = {row.roi_id: (row.assigned_class or "no class") if prediction.classes
+                         else f"{row.mean:.3g}" for row in summary.rois}
                 if self._exclusion_check.isChecked():
                     extras["grey_removed"] = self._grey_removed.isChecked()
                     extras["removed_limit"] = prediction.dmodx_limit_at(
@@ -2126,7 +2253,7 @@ class PredictionView(QWidget):
             extras["regions"] = [roi.spatial_bounds for roi in rois]
         extras["roi_overlays"] = [
             (roi.spatial_bounds, short[roi.roi_id] if roi.roi_id not in means
-             else f"{short[roi.roi_id]}  {means[roi.roi_id]:.3g}", short[roi.roi_id])
+             else f"{short[roi.roi_id]}  {means[roi.roi_id]}", short[roi.roi_id])
             for roi in rois]
         return extras
 

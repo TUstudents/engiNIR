@@ -117,6 +117,7 @@ from .prediction._rois import (
     exclusion_limit,
     model_pixels,
     outside_model,
+    pixel_classes,
     predict_rois,
     roi_prediction_statistics,
     scan_roi_prediction,
@@ -141,6 +142,15 @@ from ._levels import DEFAULT_BLACK_LEVEL, DEFAULT_WHITE_LEVEL  # noqa: E402
 _FRAME_FORMATS = ("eiff", "hdf5")
 #: Formats whose header (shape, wavelengths, dtype) is read without the pixels.
 _HEADER_FORMATS = ("eiff", "hdf5", "envi")
+
+
+class ComputedFit(NamedTuple):
+    """A fitted model that is not stored yet (:meth:`Project.compute_fit`)."""
+
+    run: ModelRun
+    sample_set: SampleSet
+    signal_domain: SignalDomainContract
+    recipe: PreprocessingRecipe
 
 
 class Project:
@@ -178,6 +188,8 @@ class Project:
         #: Per model run: the share of each band it explains (``Model.contributions``), read
         #: from the calibration spectra once.
         self._explained: dict[str, np.ndarray] = {}
+        #: The group ``result``, ``{}`` when the file has none; ``None``: not read yet.
+        self._result: dict[str, Any] | None = None
         #: While :meth:`writing_behind` runs: the queue that writes small edits to the file.
         self._write_behind: WriteQueue | None = None
         self._reload(store_contents)
@@ -246,6 +258,14 @@ class Project:
                 and target_id in (None, sample_set.target_id)}
         return [self._model_name(run) for run in ws.model_runs.values()
                 if run.sample_set_id in sets]
+
+    @property
+    def result(self) -> dict[str, Any] | None:
+        """What a method run stored when this file is its result (``enginir run``): status,
+        method, limits and the table per ROI; ``None`` for any other project. Read once."""
+        if self._result is None:
+            self._result = store.load_result(self.path) or {}
+        return self._result or None
 
     def audit_trail(self) -> list[AuditEntry]:
         """Every change of the project, oldest first: who, when, what, old and new value and
@@ -690,6 +710,24 @@ class Project:
         -------
         Model
         """
+        return self.save_fit(self.compute_fit(
+            target, recipe=recipe, model=model, name=name, cv=cv, fit_spec=fit_spec, unit=unit,
+            cancel=cancel, **hyperparameters))
+
+    def compute_fit(
+        self,
+        target: str | TargetDefinition | None = None,
+        *,
+        recipe: PreprocessingRecipe | Mapping[str, Any] | None = None,
+        model: str | None = None,
+        name: str | None = None,
+        cv: int | str | None = None,
+        fit_spec: FitSpec | Mapping[str, Any] | None = None,
+        unit: str | None = None,
+        cancel: Callable[[], bool] | None = None,
+        **hyperparameters: Any,
+    ) -> ComputedFit:
+        """As :meth:`fit`, but writing nothing: :meth:`save_fit` stores the result."""
         ws = self.workspace
         if fit_spec is not None and FitSpec.coerce(fit_spec).groups:
             log_and_raise("fit_spec folds/groups is written by the fit; leave it out and choose "
@@ -732,7 +770,7 @@ class Project:
                                 cv=cv, target_name="" if target_ref is None else target_ref.name,
                                 **inputs).model_run
         run = replace(run, name=name or self.default_model_name(run, recipe_obj))
-        return self.save_fit(run, sample_set, domain, recipe_obj)
+        return ComputedFit(run, sample_set, domain, recipe_obj)
 
     @staticmethod
     def _fit_model_type(model: str | None, target: TargetDefinition | None) -> str:
@@ -758,10 +796,11 @@ class Project:
                           depth=2)
         return text
 
-    def save_fit(self, run: ModelRun, sample_set: SampleSet, domain: SignalDomainContract,
-                 recipe: PreprocessingRecipe) -> Model:
-        """Store a fitted model with its calibration set, input contract and recipe, those the
-        project does not have yet. Everything is validated before anything is written."""
+    def save_fit(self, fitted: ComputedFit) -> Model:
+        """Store a model of :meth:`compute_fit` with its calibration set, input contract and
+        recipe, those the project does not have yet. Everything is validated before anything is
+        written."""
+        run, sample_set, domain, recipe = fitted
         ws, recipe_id = self.workspace, sample_set.preprocessing_recipe_id
         validate_project_relationships(
             datasets=ws.datasets, reference_corrections=ws.reference_corrections, rois=ws.rois,
@@ -2994,8 +3033,7 @@ class Prediction:
         limits = self.result.diagnostics or {}
         outside = outside_model(self.dmodx_map, self.t2_map, limits.get("dcrit_095"),
                                 limits.get("t2_crit_095"), values.shape[:2])
-        valid = np.isfinite(values).all(axis=2) & ~outside
-        return np.where(valid, np.nan_to_num(values, nan=-np.inf).argmax(axis=2), -1)
+        return pixel_classes(values, outside)
 
     def contributions(self, frame: int, row: int, of: str = "score", *, component: int = 1,
                       compared_with: str | TrainingROI | None = None) -> Contribution:

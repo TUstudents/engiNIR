@@ -13,6 +13,7 @@ project.
 from __future__ import annotations
 
 import itertools
+import json
 from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -115,7 +116,8 @@ def project_checks(project: Project, *, files: bool = True, predict: bool = True
     prediction ROIs for ``predict.rois_outside`` (:func:`prediction_roi_checks`);
     the predictions are cached, so only the first call costs.
     """
-    checks = [*_data_checks(project, files=files), *_roi_checks(project),
+    checks = [*_result_checks(project), *_data_checks(project, files=files),
+              *_roi_checks(project),
               *_value_checks(project)]
     models = _active_models(project)
     if not models:
@@ -212,6 +214,22 @@ def model_verdict(model: Model) -> Verdict | None:
 
 
 # --- steps -----------------------------------------------------------------------------
+
+
+def _result_checks(project: Project) -> list[Check]:
+    """What a result file of a method run says about itself."""
+    result = project.result
+    if result is None:
+        return []
+    status = str(result.get("status", ""))
+    broken = [str(limit.get("name")) for limit in json.loads(result.get("limits") or "[]")
+              if limit.get("met") is False]
+    return [Check(
+        "data.result", "data", "attention" if broken else "ok",
+        f"This file is a result of the method '{result.get('method_name')}', version "
+        f"{result.get('method_version')} ({result.get('method_state')}), of "
+        f"{result.get('created_at')}: {status}"
+        + (f" ({', '.join(broken)})." if broken else "."))]
 
 
 def _data_checks(project: Project, *, files: bool) -> list[Check]:
@@ -396,8 +414,10 @@ def prediction_roi_checks(project: Project) -> list[Check]:
     return [ready, *checks, Check(
         "predict.rois_outside", "predict", "attention",
         f"{len(outside)} prediction ROI(s) are outside '{newest.name}': more of their pixels "
-        f"lie above DCrit ({LIMIT_LEVEL:g}) than in 90 % of its calibration ROIs, so the model "
-        "does not describe their spectra.",
+        f"lie above DCrit ({LIMIT_LEVEL:g}) than in 90 % of its calibration ROIs"
+        + (" or most lie outside the model, so they get no class."
+           if newest.record.model_type == "PLS-DA"
+           else ", so the model does not describe their spectra."),
         roi_ids=outside, model_run_id=newest.record.model_run_id,
         fix=Fix("select_roi", "Go to ROI", {"roi_id": outside[0]}))]
 
@@ -415,7 +435,7 @@ def _rois_refused(model: Model, refused: dict[str, str]) -> Check:
 def _rois_ready(project: Project, prediction: tuple[str, ...]) -> Check:
     newest = max(_active_models(project), key=lambda model: model.record.created_at)
     return Check("predict.rois_ready", "predict", "info",
-                 f"{len(prediction)} prediction ROIs can be predicted.", roi_ids=prediction,
+                 f"{len(prediction)} prediction ROI(s) can be predicted.", roi_ids=prediction,
                  model_run_id=newest.record.model_run_id,
                  fix=Fix("predict_rois", "Predict ROIs",
                          {"model_run_id": newest.record.model_run_id}))

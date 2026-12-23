@@ -18,6 +18,7 @@ import numpy as np
 from PyQt6.QtCore import QObject, QTimer, pyqtSignal
 
 from .._workflow import (
+    ComputedFit,
     DEFAULT_BLACK_LEVEL,
     DEFAULT_WHITE_LEVEL,
     Dataset,
@@ -539,7 +540,7 @@ class ProjectState(QObject):
         unit = f" {target.unit}" if target is not None and target.unit else ""
         self.saved.emit(
             f"{target.name if target is not None else assignment.target_id} = "
-            f"{assignment.value:g}{unit} saved for ROI "
+            f"{target.value_text(assignment.value) if target is not None else assignment.value}{unit} saved for ROI "
             f"'{roi.name if roi is not None else assignment.roi_id}'")
 
     def _reason(self, change: str | None) -> tuple[bool, str | None]:
@@ -579,7 +580,9 @@ class ProjectState(QObject):
             roi_name = roi.name if roi is not None else roi_id
             unit = f" {target.unit}" if target is not None and target.unit else ""
             self.saved.emit(f"{target_name} value removed for ROI '{roi_name}'" if value is None
-                            else f"{target_name} = {value:g}{unit} saved for ROI '{roi_name}'")
+                            else f"{target_name} = "
+                            f"{value if target is None else target.value_text(value)}{unit} "
+                            f"saved for ROI '{roi_name}'")
         elif changes:
             self.saved.emit(f"{len(changes)} target values saved to project")
 
@@ -748,6 +751,17 @@ class ProjectState(QObject):
         self._require_project("register_model_run").save_model_run(model_run)
         self._written()
         self._emit(self.model_runs_changed)
+
+    def save_fit(self, fitted: ComputedFit) -> None:
+        """Store a computed model with what it needs, and make it the active one."""
+        model = self._require_project("save_fit").save_fit(fitted)
+        self._written()
+        self.active_model_name = model.id
+        for signal in (self.recipes_changed, self.signal_domains_changed,
+                       self.sample_sets_changed, self.model_runs_changed):
+            self._emit(signal)
+        self._emit(self.model_fitted, model.id)
+        self._emit(self.active_model_changed, model.id)
 
     def finalize_model_run_result(
         self,

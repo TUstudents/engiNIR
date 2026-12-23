@@ -144,6 +144,8 @@ class RoiStatistics:
     reference_class: str | None = None
     #: The share of the pixels outside the model, above DCrit or T²Crit at 0.95.
     share_outside: float = float("nan")
+    #: PLS-DA: per class of the model, the share of the pixels given it; the rest has none.
+    class_shares: tuple[float, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -417,6 +419,14 @@ def outside_model(dmodx: np.ndarray | None, t2: np.ndarray | None, dcrit: float 
     return outside
 
 
+def pixel_classes(outputs: np.ndarray, outside: np.ndarray) -> np.ndarray:
+    """The class of each pixel, the position of its largest output; -1 outside the model or
+    without data. ``outputs`` has the classes on its last axis, ``outside`` has no such axis."""
+    values = np.asarray(outputs)
+    valid = np.isfinite(values).all(axis=-1) & ~outside
+    return np.where(valid, np.nan_to_num(values, nan=-np.inf).argmax(axis=-1), -1)
+
+
 def _training_diagnostics(project_path: str, model_run: ModelRun) -> dict[str, Any]:
     """The per-ROI calibration diagnostics an ROI prediction uses (empty when the model has
     none); not the per-pixel arrays of the group, which grow with the calibration pixels."""
@@ -498,13 +508,17 @@ def roi_prediction_statistics(
         reference = None if assignment is None else float(assignment.value)
         outside = outside_model(pixels.dmodx, pixels.t2, prediction.dcrit_095,
                                 prediction.t2_crit_095, pixels.y.shape)
-        share_outside = float(outside[valid].mean()) if n_valid else float("nan")
+        share_outside = _share_outside(prediction, pixels)
         given = known = None
+        shares: tuple[float, ...] = ()
         if prediction.classes and pixels.outputs is not None:
             if reference is not None and int(reference) in prediction.class_positions:
                 known = prediction.classes[prediction.class_positions.index(int(reference))]
             reference = None  # a class is no number: no residual, no RMSEP
             inside = kept & ~outside
+            of_pixels = pixel_classes(pixels.outputs, outside)[valid]
+            shares = tuple(float(np.count_nonzero(of_pixels == index) / max(n_valid, 1))
+                           for index in range(len(prediction.classes)))
             if share_outside <= 0.5 and inside.any():
                 best = int(pixels.outputs[inside].mean(axis=0).argmax())
                 given = prediction.classes[best]
@@ -512,6 +526,7 @@ def roi_prediction_statistics(
         mean = float(values.mean()) if values.size else float("nan")
         rows.append(RoiStatistics(
             assigned_class=given, reference_class=known, share_outside=share_outside,
+            class_shares=shares,
             roi_id=roi_id, model_run_id=prediction.model_run_id, n_pixels=n_valid,
             n_removed=int(removed.sum()), mean=mean,
             median=float(np.median(values)) if values.size else float("nan"),
@@ -542,7 +557,8 @@ def unusual_rois(prediction: RoiPrediction) -> tuple[str, ...]:
     An ROI is outside when its share of pixels above DCrit (0.95) exceeds the
     90th percentile of the same share over the model's calibration ROIs
     (``training_share_range``; contract, Prediction ROIs). This is the one rule:
-    the guidance check ``predict.rois_outside`` and the viewer's ring use it.
+    the guidance check ``predict.rois_outside`` and the viewer's ring use it. With a PLS-DA
+    model an ROI without a class (most of its pixels outside the model) is outside too.
     Empty when the model stores no calibration shares at 0.95 (a converted
     model before its refit) or no projection data.
     """
@@ -552,9 +568,18 @@ def unusual_rois(prediction: RoiPrediction) -> tuple[str, ...]:
     outside = []
     for roi_id, pixels in prediction.pixels.items():
         share = _share_above(pixels.dmodx, np.isfinite(pixels.y), prediction.dcrit_095)
-        if np.isfinite(share) and share > high:
+        no_class = bool(prediction.classes) and _share_outside(prediction, pixels) > 0.5
+        if no_class or (np.isfinite(share) and share > high):
             outside.append(roi_id)
     return tuple(outside)
+
+
+def _share_outside(prediction: RoiPrediction, pixels: RoiPixels) -> float:
+    """The share of the predicted pixels outside the model (NaN without one)."""
+    valid = np.isfinite(pixels.y)
+    outside = outside_model(pixels.dmodx, pixels.t2, prediction.dcrit_095,
+                            prediction.t2_crit_095, pixels.y.shape)
+    return float(outside[valid].mean()) if valid.any() else float("nan")
 
 
 def _share_above(values: np.ndarray, valid: np.ndarray, crit: float | None) -> float:

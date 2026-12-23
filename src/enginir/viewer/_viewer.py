@@ -57,6 +57,7 @@ from .._workflow import (
     read_header,
 )
 from ..project import ReferenceCorrection, viewable_signal_units
+from ..project._models import MODEL_TYPE_NAMES
 from .._logging import add_log_sink, get_logger, log_file_path, remove_log_sink
 from ..io import load_spectra
 
@@ -90,6 +91,7 @@ from ._modeling import ModelingView, NewROIDialog, TargetSelectionDialog
 from ._predict_dialogs import ROI_RESULTS
 from ._prediction import PREDICTION_HISTOGRAM, PredictionMapWidget, PredictionView
 from ._windows import keep_open
+from ._report_dialog import ModelReportDialog
 from ._audit_trail import AuditTrailDialog, ask_reason
 from ._table_import import ImportValuesDialog
 from ._state import (
@@ -108,7 +110,7 @@ from ._panels import (
 )
 from ._theme import (apply_qt_theme, is_dark, panel_colors, secondary_text_style,
                      system_is_dark)
-from ._ui_helpers import (DATA_FILE_FILTER, natural_key, reveal_in_file_manager, unique_labels, utc_time,
+from ._ui_helpers import (DATA_FILE_FILTER, ask_save_path, natural_key, reveal_in_file_manager, unique_labels, utc_time,
                           wrap_tooltip)
 
 logger = get_logger(__name__)
@@ -616,6 +618,7 @@ class HSIViewer(QMainWindow):
             self._model_diagnostics_widget.roi_selected.connect(self._on_canvas_roi_selected)
             self._model_diagnostics_widget.components_chosen.connect(self._choose_components)
             self._model_diagnostics_widget.contributions_asked.connect(self._explain_roi)
+            self._model_diagnostics_widget.evidence_asked.connect(self._test_model)
             self.project_state.project_loaded.connect(
                 lambda *_args: self._model_diagnostics_widget.show_comparison(None)
                 if self._model_diagnostics_widget is not None else None)
@@ -693,7 +696,7 @@ class HSIViewer(QMainWindow):
         summary_layout.addRow("Model", self._model_card_model_value)
         summary_layout.addRow("Components", self._model_card_components_value)
         summary_layout.addRow("Validation", self._model_card_cv_value)
-        summary_layout.addRow("Signal, preprocessing", self._model_card_signal_value)
+        summary_layout.addRow("Signal", self._model_card_signal_value)
         summary_layout.addRow("ROIs", self._model_card_roi_count_value)
         summary_layout.addRow("Datasets", self._model_card_dataset_count_value)
         summary_layout.addRow("Pixels", self._model_card_pixel_count_value)
@@ -1760,6 +1763,16 @@ class HSIViewer(QMainWindow):
             run.model_run_id, roi_id, compared_id, widget.contribution_bar.names(),
             widget.show_contributions, widget.show_problem)
 
+    def _test_model(self, n_permutations: int) -> None:
+        """Evidence > Test: permutation test, CV-ANOVA and jack-knife of the shown model."""
+        widget, run = self._model_diagnostics_widget, self._modeling_view.shown_model_run()
+        if widget is None or run is None:
+            return
+        widget.show_evidence(None, "Fitting the model again and again…")
+        widget.evidence_bar.set_busy(True)
+        self._explanations.test(run.model_run_id, n_permutations, widget.show_evidence,
+                                lambda message: widget.show_evidence(None, message))
+
     def _explain_pixel(self, frame: int, row: int) -> None:
         """"Why?" on the prediction map: the contributions of its marked pixel."""
         result = self._prediction_view.shown_prediction()
@@ -1949,7 +1962,7 @@ class HSIViewer(QMainWindow):
                     f"Model: {self._model_card_model_value.text()}",
                     f"Components: {self._model_card_components_value.text()}",
                     f"Validation: {self._model_card_cv_value.text()}",
-                    f"Signal, preprocessing: {self._model_card_signal_value.text()}",
+                    f"Signal: {self._model_card_signal_value.text()}",
                     f"ROIs: {self._model_card_roi_count_value.text()}",
                     f"Datasets: {self._model_card_dataset_count_value.text()}",
                     f"Pixels: {self._model_card_pixel_count_value.text()}",
@@ -2181,6 +2194,9 @@ class HSIViewer(QMainWindow):
         m.addSeparator()
         act = _add_required_action(m, "Rename Model...")
         act.triggered.connect(lambda: self.rename_model())
+        act = _add_required_action(m, "Model Report...")
+        act.setToolTip(wrap_tooltip("A report of a model as one HTML file, which prints to PDF"))
+        act.triggered.connect(lambda: self.report_model())
         act = _add_required_action(m, "Retire Model...")
         act.setToolTip(wrap_tooltip("Keep the model as a record that predicts no more; its "
                                     "per-pixel diagnostics are deleted"))
@@ -2556,7 +2572,7 @@ class HSIViewer(QMainWindow):
             spec = run.fit_spec.get("folds", {}) if isinstance(run.fit_spec, dict) else {}
             validation = (f"{spec.get('rule', '')}".replace("_", " ")
                           + (f", by {spec.get('group_by')}" if spec.get("group_by") else ""))
-            rows.append({"id": run.model_run_id, "name": model.name, "type": run.model_type,
+            rows.append({"id": run.model_run_id, "name": model.name, "type": MODEL_TYPE_NAMES[run.model_type],
                          "components": run.hyperparameters.get("n_components"),
                          "metrics": run.metrics, "validation": validation.strip(", "),
                          "verdict": verdict, "fitted": utc_time(run.created_at)})
@@ -3292,6 +3308,41 @@ class HSIViewer(QMainWindow):
         except ValueError as exc:
             QMessageBox.warning(self, "Cannot rename model", str(exc))
             return False
+        return True
+
+    def report_model(self, model_run_id: str | None = None) -> bool:
+        """Model > Model Report...: write the report in a job and open it in the browser."""
+        from .._workflow import Model
+
+        run = self._modeling_view.shown_model_run()
+        model_run_id = model_run_id or (None if run is None else run.model_run_id) \
+            or self._choose_model("Model report")
+        project = self.project_state.project
+        if model_run_id is None or project is None:
+            return False
+        model = Model(project, self.project_state.model_runs[model_run_id])
+        dialog = ModelReportDialog(model.name, model.record.model_type, self)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return False
+        path = ask_save_path(self, "Model report", "HTML (*.html)", ".html")
+        if not path:
+            return False
+        permutations, jack_knife = dialog.permutations, dialog.jack_knife
+        bar = _require_qt_object(self.statusBar(), "main status bar")
+        bar.showMessage("Writing the report…")
+
+        def done(written: Any) -> None:
+            bar.showMessage(f"Report written to {written}")
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(written)))
+
+        def failed(message: str) -> None:
+            bar.clearMessage()
+            QMessageBox.critical(self, "No report was written", message)
+
+        start_background_job(
+            owner=self, fn=lambda: model.report(path, permutations=permutations,
+                                                jack_knife=jack_knife),
+            on_success=done, on_error=failed, on_finished=lambda: None)
         return True
 
     def retire_model(self, model_run_id: str | None = None) -> bool:

@@ -99,6 +99,24 @@ MODEL_PLOT_HELP: dict[str, str] = {
         "line is the 5 % a 0.95 limit expects. ROIs far above it have spectra the model does "
         "not describe: another substrate, saturation, drift along a scan. Click a bar to "
         "select the ROI."),
+    "evidence.permutation": (
+        "The target values are exchanged between the samples and the model is fitted and "
+        "cross-validated again, many times. Each pair of dots is one such model: further left, "
+        "its values resemble the real ones less. The diamonds are the real model. Its Q² must "
+        "lie clearly above all blue dots; p is the share of exchanged models that reach it. "
+        "The dashed Q² line should meet the left axis below 0.05."),
+    "evidence.cv_anova": (
+        "Whether the cross-validated error is smaller than the spread of the target values by "
+        "more than chance. Samples are counted, not pixels, and each component uses two degrees "
+        "of freedom, as in SIMCA. A p below 0.05 is usually called significant; with few samples "
+        "for the components there is no p."),
+    "evidence.coef_cs": (
+        "The scaled coefficients with their 95 % interval, from the models of the folds "
+        "(jack-knife). Where the interval contains zero, the band has no proven influence on "
+        "the prediction."),
+    "evidence.vip": (
+        "VIP with its 95 % interval from the models of the folds. A band is safely important "
+        "where the whole interval lies above 1."),
     "contributions.score": (
         "The chosen ROI's mean spectrum minus the calibration average (or another ROI), band by "
         "band in the model's scaled units, times how much the band counts for the score of the "

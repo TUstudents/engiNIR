@@ -48,7 +48,8 @@ class ContributionView:
 
 
 def _contribution(view: ContributionView, of: str) -> Contribution | None:
-    if of == "dmodx" and view.explanation.explained is None:
+    if (of == "dmodx" and view.explanation.explained is None) \
+            or (of == "prediction" and view.explanation.coefficients is None):
         return None
     return view.explanation.contribution(of, view.component)
 
@@ -60,7 +61,8 @@ def _render(of: str, label: str) -> Callable[[Figure, Any, Mapping[str, str]], N
         found = _contribution(view, of)
         if found is None:
             draw_placeholder(ax, "DModX needs the spectra of all calibration ROIs of the model; "
-                                 "one was deleted.", colors)
+                                 "one was deleted." if of == "dmodx" else
+                             "Only models that predict a number have this plot.", colors)
             return
         x = found.wavelengths
         step = float(np.median(np.abs(np.diff(x)))) if x.size > 1 else 1.0

@@ -236,9 +236,14 @@ def match_values(project: Project, path: str | os.PathLike[str], *, by: str | No
         log_and_raise("{} has no column named like a target of the project ({}); its columns "
                       "are {}", table.path, ", ".join(t.name for t in ws.targets.values())
                       or "it has none", ", ".join(table.headers))
-    mark = table.decimal_mark(targets)
-    columns: dict[str | None, Sequence[float | str | None]] = {
-        header: table.numbers(header, mark) for header in targets}
+    mark = table.decimal_mark([header for header, target in targets.items()
+                               if not (isinstance(target, str) and ws.targets[target].is_class)])
+    columns: dict[str | None, Sequence[float | str | None]] = {}
+    for header, target in targets.items():
+        known = ws.targets.get(target) if isinstance(target, str) else None
+        columns[header] = table.numbers(header, mark) if known is None or not known.is_class \
+            else [float(known.class_position(name)) if name else None
+                  for name in table.text(header)]
     if label_header is not None:
         columns[None] = [text or None for text in table.text(label_header)]
     keys = table.text(keyed)

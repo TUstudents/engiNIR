@@ -222,6 +222,23 @@ class RoiTableModel(QAbstractTableModel):
         self._roi_ids = self._sorted(self._roi_ids)
         self.layoutChanged.emit()
 
+    def parse(self, target_id: str, text: str) -> float | None:
+        """The stored value of a cell's text: a number, or a class by its name (``None`` for an
+        empty cell); :class:`ValueError` says what is wrong."""
+        target = self.project_state.targets[target_id]
+        if not target.is_class:
+            try:
+                return parse_value(text)
+            except ValueError:
+                raise ValueError(f"{text!r} is not a number") from None
+        name = text.strip()
+        if not name:
+            return None
+        classes = target.classes or []
+        if name not in classes:
+            raise ValueError(f"{name!r} is no class of {target.name} ({', '.join(classes)})")
+        return float(classes.index(name))
+
     def _sorted(self, roi_ids: list[str]) -> list[str]:
         if self._sort is None or not 0 <= self._sort[0] < self.columnCount():
             return roi_ids
@@ -293,7 +310,9 @@ class RoiTableModel(QAbstractTableModel):
         """The shown rows and columns, numbers with all their digits, and the ROI ids."""
         columns = [PlotColumn("roi_id", np.array(self._roi_ids, dtype=object))]
         for column in range(self.columnCount()):
-            numeric = column == 2 or column >= len(_FIXED)
+            target = self.project_state.targets.get(self.target_id(column) or "")
+            numeric = column == 2 or (column >= len(_FIXED)
+                                      and not (target is not None and target.is_class))
             values = [self._sort_value(roi_id, column) if numeric
                       else self.data(self.index(row, column)) or ""
                       for row, roi_id in enumerate(self._roi_ids)]
@@ -370,9 +389,10 @@ class RoiTableModel(QAbstractTableModel):
         assignment = state.target_assignments.get((roi.roi_id, self.target_id(column) or ""))
         if assignment is None:
             return ""
-        if role == Qt.ItemDataRole.EditRole:  # the whole value: leaving the editor stores it
-            return number_text(assignment.value)
-        return f"{assignment.value:g}"
+        target = state.targets[assignment.target_id]
+        if role == Qt.ItemDataRole.EditRole and not target.is_class:
+            return number_text(assignment.value)  # every digit: leaving the editor stores it
+        return target.value_text(assignment.value)
 
     def _text(self, roi: Any, column: int) -> str:
         if column == 0:
@@ -420,10 +440,10 @@ class RoiTableModel(QAbstractTableModel):
             return False
         roi_id = self._roi_ids[index.row()]
         try:
-            parsed = parse_value(str(value))
+            parsed = self.parse(target_id, str(value))
         except ValueError as exc:
             logger.warning("Target value not stored: {}", exc)
-            self.edit_failed.emit(f"{value!r} is not a number; the value was not changed.")
+            self.edit_failed.emit(f"{exc}; the value was not changed.")
             return False
         current = self.project_state.target_assignments.get((roi_id, target_id))
         if (current is None and parsed is None) or (
@@ -467,6 +487,34 @@ class _SetDelegate(QStyledItemDelegate):
                      index: QModelIndex) -> None:
         if isinstance(editor, QComboBox) and model is not None:
             model.setData(index, editor.currentData(), Qt.ItemDataRole.EditRole)
+
+
+class _ValueDelegate(QStyledItemDelegate):
+    """Numbers are typed; a class is chosen from its target's list."""
+
+    def createEditor(self, parent: QWidget | None, option: Any,  # noqa: N802 (Qt API)
+                     index: QModelIndex) -> QWidget | None:
+        model: Any = index.model()
+        target_id = model.target_id(index.column())
+        target = None if target_id is None else model.project_state.targets.get(target_id)
+        if target is None or not target.is_class:
+            return super().createEditor(parent, option, index)
+        combo = QComboBox(parent)
+        combo.addItems(["", *(target.classes or [])])
+        return combo
+
+    def setEditorData(self, editor: QWidget | None, index: QModelIndex) -> None:  # noqa: N802
+        if isinstance(editor, QComboBox):
+            editor.setCurrentIndex(max(0, editor.findText(str(index.data() or ""))))
+        else:
+            super().setEditorData(editor, index)
+
+    def setModelData(self, editor: QWidget | None, model: Any,  # noqa: N802 (Qt API)
+                     index: QModelIndex) -> None:
+        if isinstance(editor, QComboBox) and model is not None:
+            model.setData(index, editor.currentText(), Qt.ItemDataRole.EditRole)
+        else:
+            super().setModelData(editor, model, index)
 
 
 class _RoiTableView(QTableView):
@@ -565,6 +613,7 @@ class RoiTableWidget(QWidget):
         self._no_target_hint.setWordWrap(True)
         self.view = _RoiTableView()
         self.view.setModel(self.model)
+        self.view.setItemDelegate(_ValueDelegate(self.view))
         self.view.setItemDelegateForColumn(_SET_COLUMN, _SetDelegate(self.view))
         self.view.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectItems)
         self.view.setEditTriggers(QAbstractItemView.EditTrigger.DoubleClicked
@@ -750,10 +799,9 @@ class RoiTableWidget(QWidget):
         for offset, line in enumerate(lines):
             field = line.split("\t", 1)[0]
             try:
-                value = parse_value(field)
-            except ValueError:
-                self._show_error(f"Line {offset + 1}: {field!r} is not a number; "
-                                 "nothing pasted.")
+                value = self.model.parse(target_id, field)
+            except ValueError as exc:
+                self._show_error(f"Line {offset + 1}: {exc}; nothing pasted.")
                 return False
             changes.append((self.model.roi_id(current.row() + offset), target_id, value))
         if changes:

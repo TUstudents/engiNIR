@@ -69,8 +69,9 @@ class Explanation:
     """A spectrum and what it is compared with, ready for every kind of contribution."""
 
     projection: Projection
-    #: Coefficients in scaled units (``coef · x_std``), and the prediction at the mean.
-    coefficients: np.ndarray
+    #: Coefficients in scaled units (``coef · x_std``), and the prediction at the mean;
+    #: ``None`` for a PCA or a PLS-DA, which predict no single number.
+    coefficients: np.ndarray | None
     offset: float
     wavelengths: np.ndarray
     #: The spectra in scaled units, centered on the calibration mean (the average is zeros).
@@ -97,8 +98,12 @@ class Explanation:
             amounts = tuple(float(np.sum((z @ rotations) ** 2 / variances))
                             for z in (self.spectrum, self.compared))
         elif of == "prediction":
-            weights = _unit(self.coefficients)
-            amounts = tuple(float(z @ self.coefficients) + self.offset
+            coefficients = self.coefficients
+            if coefficients is None:
+                log_and_raise("Contributions to the predicted value exist for models that "
+                              "predict one number")
+            weights = _unit(coefficients)
+            amounts = tuple(float(z @ coefficients) + self.offset
                             for z in (self.spectrum, self.compared))
         else:
             if self.explained is None:
@@ -138,13 +143,11 @@ def explain(blob: dict[str, Any], projection: Projection, wavelengths: np.ndarra
     def scaled(x: np.ndarray) -> np.ndarray:
         return (np.asarray(x, dtype=np.float64) - projection.x_mean) / projection.x_std
 
-    coefficients = np.asarray(blob["coef_"], dtype=np.float64).reshape(projection.x_mean.size, -1)
-    if coefficients.shape[1] != 1:
-        log_and_raise("Contributions exist for models of one target")
-    coefficients = coefficients[:, 0]
+    columns = np.asarray(blob["coef_"], dtype=np.float64).reshape(projection.x_mean.size, -1)
+    single = np.ndim(blob["coef_"]) == 1
     offset = float(np.asarray(blob["intercept_"], dtype=np.float64).reshape(-1)[0]
-                   + projection.x_mean @ coefficients)
-    return Explanation(projection, coefficients * projection.x_std, offset,
+                   + projection.x_mean @ columns[:, 0]) if single else 0.0
+    return Explanation(projection, columns[:, 0] * projection.x_std if single else None, offset,
                        np.asarray(wavelengths, dtype=np.float64), scaled(spectrum),
                        np.zeros(projection.x_mean.size) if compared is None else scaled(compared),
                        explained)

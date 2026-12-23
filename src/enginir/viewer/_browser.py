@@ -275,8 +275,10 @@ class ProjectBrowser(QTreeWidget):
             names(a)[0].casefold(), natural_key(names(a)[1])))
         for assignment in assignments:
             target_label, roi_label = names(assignment)
-            item = QTreeWidgetItem([f"{roi_label}: {target_label} = "
-                                    f"{figure_text(assignment.value)}"])
+            target = state.targets.get(assignment.target_id)
+            text = (target.value_text(assignment.value) if target is not None and target.is_class
+                    else figure_text(assignment.value))
+            item = QTreeWidgetItem([f"{roi_label}: {target_label} = {text}"])
             item.setData(
                 0,
                 Qt.ItemDataRole.UserRole,

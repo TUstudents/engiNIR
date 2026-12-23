@@ -25,6 +25,7 @@ from .._comparison import ModelComparison
 from .._guidance import figure_text
 from ..validation import bias, r2_score, rmsecv
 from ..validation.outliers import LIMIT_LEVEL
+from . import _kind_plots
 from ._compare_plots import COMPARE_PAGE, COMPARE_SPECS
 from ._contribution_plots import (
     CONTRIBUTION_PAGE,
@@ -32,6 +33,7 @@ from ._contribution_plots import (
     ContributionBar,
     ContributionView,
 )
+from ._evidence_plots import EVIDENCE_PAGE, EVIDENCE_SPECS, Evidence, EvidenceBar
 from ._plot_grid import PlotGrid, PlotPage, PlotSlot
 from ._plot_help import MODEL_PLOT_HELP
 from ._plot_panel import (
@@ -43,7 +45,7 @@ from ._plot_panel import (
     draw_placeholder,
 )
 from ._plot_registry import PLOT_SPECS, WORKSPACE_PAGES, register_pages, register_plot
-from ._theme import GUIDE_COLOR, value_colormap
+from ._theme import GUIDE_COLOR, series_colors, value_colormap
 from ._ui_helpers import is_band_index_axis, legend_above, style_axes
 
 _EMPTY = "No fitted model diagnostics yet."
@@ -380,7 +382,18 @@ def _render_scores(fig: Figure, payload: Any, colors: Mapping[str, str]
     if missing:  # every pixel of these ROIs was excluded: no point (§2)
         ax.text(0.01, 0.97, f"{missing} ROI(s) without fitted pixels not shown",
                 transform=ax.transAxes, va="top", fontsize=8, color=colors["fg"])
-    ax.scatter(scores[:, 0], scores[:, 1], c=pairs[0], s=36, alpha=0.8, edgecolors="none")
+    if payload.get("kind") == "PCA":
+        ax.scatter(scores[:, 0], scores[:, 1], color=colors["accent"], s=36, alpha=0.8,
+                   edgecolors="none")
+    elif payload.get("class_report") is not None:
+        palette = series_colors()
+        names = payload["class_report"].names
+        for index, position in enumerate(np.unique(pairs[0])):
+            mine = pairs[0] == position
+            ax.scatter(scores[mine, 0], scores[mine, 1], color=palette[index % len(palette)],
+                       s=36, alpha=0.8, edgecolors="none", label=names[index])
+    else:
+        ax.scatter(scores[:, 0], scores[:, 1], c=pairs[0], s=36, alpha=0.8, edgecolors="none")
     ax.axhline(0.0, color=GUIDE_COLOR, linewidth=0.6, linestyle="--")
     ax.axvline(0.0, color=GUIDE_COLOR, linewidth=0.6, linestyle="--")
     variances = payload.get("score_variances")
@@ -398,7 +411,10 @@ def _render_scores(fig: Figure, payload: Any, colors: Mapping[str, str]
             ax.plot(ellipse[:, 0], ellipse[:, 1], color=colors["accent"], linewidth=1.1,
                     linestyle=style, label=f"T² {level:.0%} ROIs".replace("%", " %"))
     if ax.get_legend_handles_labels()[0]:
-        _legend(ax, colors, loc="upper right", ncols=2, handlelength=2.2)
+        if payload.get("class_report") is not None:
+            legend_above(ax, colors, ncols=4)  # inside, the longer list would cover ROIs
+        else:
+            _legend(ax, colors, loc="upper right", ncols=2, handlelength=2.2)
     prefix = _component_prefix(payload)
     _label(ax, f"{prefix}1 calibration score", f"{prefix}2 calibration score", colors)
     ids = _roi_ids(payload, pairs[0].size)
@@ -1092,10 +1108,29 @@ _PAGES = (
                           PlotSlot("model.roi_distance", 1, 0, column_span=2))),
 )
 
-_SPECS = tuple(replace(spec, help=MODEL_PLOT_HELP.get(spec.plot_id, "")) for spec in _SPECS)
-for _spec in (*_SPECS, *CONTRIBUTION_SPECS, *COMPARE_SPECS):
+
+
+def _with_kinds(spec: PlotSpec) -> PlotSpec:
+    """``spec`` with its help, and what it shows for a PCA or a PLS-DA (:mod:`._kind_plots`)."""
+    plot_id = spec.plot_id
+
+    def render(fig: Figure, payload: Any, colors: Mapping[str, str]) -> Any:
+        if _kind_plots.draws(plot_id, payload):
+            return _kind_plots.render(plot_id, fig, payload, colors)
+        return spec.render(fig, payload, colors)
+
+    def table(payload: Any) -> PlotTable:
+        return (_kind_plots.table(plot_id, payload) if _kind_plots.draws(plot_id, payload)
+                else spec.table(payload))
+
+    return replace(spec, help=MODEL_PLOT_HELP.get(plot_id, ""), render=render, table=table,
+                   title_for=lambda payload: _kind_plots.title_of(plot_id, payload))
+
+
+_SPECS = tuple(_with_kinds(spec) for spec in _SPECS)
+for _spec in (*_SPECS, *EVIDENCE_SPECS, *CONTRIBUTION_SPECS, *COMPARE_SPECS):
     register_plot(_spec)
-register_pages(_WORKSPACE, (*_PAGES, CONTRIBUTION_PAGE, COMPARE_PAGE))
+register_pages(_WORKSPACE, (*_PAGES, EVIDENCE_PAGE, CONTRIBUTION_PAGE, COMPARE_PAGE))
 
 
 class ModelDiagnosticsWidget(QWidget):
@@ -1106,6 +1141,8 @@ class ModelDiagnosticsWidget(QWidget):
     components_chosen = pyqtSignal(int)
     #: The contributions of an ROI are wanted, compared with another one (``""``: average).
     contributions_asked = pyqtSignal(str, str)
+    #: The tests of the Evidence page are wanted, with this many permutations.
+    evidence_asked = pyqtSignal(int)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -1117,6 +1154,10 @@ class ModelDiagnosticsWidget(QWidget):
         self._provenance: Mapping[str, Any] | None = None
         self._contributions: ContributionView | None = None
         self._comparison: ModelComparison | None = None
+        self._evidence: Evidence | None = None
+        #: Above the Evidence page.
+        self.evidence_bar = EvidenceBar()
+        self.evidence_bar.asked.connect(self.evidence_asked.emit)
         #: Above the Contributions page: which ROI is explained.
         self.contribution_bar = ContributionBar()
         self.contribution_bar.asked.connect(self._ask_contributions)
@@ -1128,6 +1169,7 @@ class ModelDiagnosticsWidget(QWidget):
         self._comparison_notes.setContentsMargins(6, 4, 6, 0)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(self.evidence_bar)
         layout.addWidget(self.contribution_bar)
         layout.addWidget(self._comparison_notes)
         layout.addWidget(self.grid, 1)
@@ -1137,6 +1179,7 @@ class ModelDiagnosticsWidget(QWidget):
 
     def _on_page_changed(self, *_args: Any) -> None:
         page = self.grid.current_page
+        self.evidence_bar.setVisible(page == EVIDENCE_PAGE.name)
         self.contribution_bar.setVisible(page == CONTRIBUTION_PAGE.name)
         self._comparison_notes.setVisible(page == COMPARE_PAGE.name
                                           and bool(self._comparison_notes.text()))
@@ -1165,6 +1208,12 @@ class ModelDiagnosticsWidget(QWidget):
         if self._contributions is not None:
             self.show_contributions(self._contributions)
 
+    def show_evidence(self, evidence: Evidence | None, problem: str = "") -> None:
+        """Show the outcome of the tests on the Evidence page, or say why there is none."""
+        self._evidence = evidence
+        self.evidence_bar.set_busy(False)
+        self._feed(evidence_reason=problem)
+
     def show_comparison(self, comparison: ModelComparison | None) -> None:
         """Show ``comparison`` on the Compare page and open it; ``None`` empties it."""
         self._comparison = comparison
@@ -1186,7 +1235,8 @@ class ModelDiagnosticsWidget(QWidget):
         A new run opens the `Fit` page. The same payload object is a no-op.
         """
         if payload is not self._payload:
-            self._contributions = None  # of the model shown before
+            self._contributions = self._evidence = None  # of the model shown before
+            self.evidence_bar.set_busy(False)
             if payload is not None:
                 self.contribution_bar.set_model(int(payload.get("n_components") or 1))
                 self.grid.set_current_page(self.grid.page_names[0])
@@ -1194,9 +1244,10 @@ class ModelDiagnosticsWidget(QWidget):
         self._provenance = provenance if provenance is not None else self._provenance
         self._feed()
 
-    def _feed(self, contributions_reason: str = "") -> None:
+    def _feed(self, contributions_reason: str = "", evidence_reason: str = "") -> None:
         payloads: dict[str, Any] = {}
         for specs, content in ((_SPECS, self._payload), (CONTRIBUTION_SPECS, self._contributions),
+                               (EVIDENCE_SPECS, self._evidence),
                                (COMPARE_SPECS, self._comparison)):
             if content is not None:
                 payloads |= {spec.plot_id: content for spec in specs}
@@ -1205,8 +1256,9 @@ class ModelDiagnosticsWidget(QWidget):
         reason = "" if self._payload is not None else self._empty_reason or _EMPTY
         self.grid.update_data(
             payloads, empty_reason=reason, provenance=self._provenance,
-            reasons={spec.plot_id: contributions_reason for spec in CONTRIBUTION_SPECS}
-            if contributions_reason else None)
+            reasons={spec.plot_id: text for specs, text in
+                     ((CONTRIBUTION_SPECS, contributions_reason),
+                      (EVIDENCE_SPECS, evidence_reason)) if text for spec in specs})
 
     def clear(self, *, empty_reason: str = "") -> None:
         """Show the empty state on every plot."""

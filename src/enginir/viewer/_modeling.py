@@ -38,6 +38,8 @@ from .._checks import log_and_raise
 from .._logging import get_logger
 from ..io.project_store import load_model_run_artifact_refs
 from .._workflow import (
+    ComputedFit,
+    Model,
     preview_sample_set,
     recipe_id_for,
     resolve_sample_set,
@@ -68,6 +70,7 @@ from ._theme import secondary_text_style
 from ._ui_helpers import (CollapsibleSection, FlowLayout, IntegerSpin, NumberSpin,
                           recipe_text, spectral_axis_label, with_unit, wrap_tooltip)
 from ..project._ids import now_iso
+from ..project._models import MODEL_TYPE_NAMES
 from ..validation.outliers import LIMIT_LEVEL
 
 logger = get_logger(__name__)
@@ -110,7 +113,12 @@ class NewROIDialog(QDialog):
         layout.addRow("Name:", self._name_edit)
 
         self._target_value_edit: QLineEdit | None = None
-        if selected_target is not None:
+        self._class_combo: QComboBox | None = None
+        if selected_target is not None and selected_target.is_class:
+            self._class_combo = QComboBox()
+            self._class_combo.addItems(["", *(selected_target.classes or [])])
+            layout.addRow(f"{selected_target.name}:", self._class_combo)
+        elif selected_target is not None:
             self._target_value_edit = QLineEdit()
             self._target_value_edit.setPlaceholderText("leave blank = unlabelled")
             layout.addRow(f"{selected_target.name}:", self._target_value_edit)
@@ -179,7 +187,10 @@ class NewROIDialog(QDialog):
 
     @property
     def target_value(self) -> float | None:
-        """Return the optional finite target value entered for the new ROI."""
+        """The value entered for the new ROI, for a class its position; ``None`` without one."""
+        if self._class_combo is not None:
+            position = self._class_combo.currentIndex() - 1
+            return None if position < 0 else float(position)
         if self._target_value_edit is None:
             return None
         text = self._target_value_edit.text().strip()
@@ -222,7 +233,19 @@ class NewTargetDialog(QDialog):
         line = self._unit_combo.lineEdit()
         if line is not None:
             line.setPlaceholderText("choose or type, e.g. % w/w")
+        self._kind = QComboBox()
+        self._kind.addItem("Numbers", "float")
+        self._kind.addItem("Classes", "class")
+        self._kind.setToolTip(wrap_tooltip(
+            "Numbers for a content or another quantity; classes for names such as a supplier or "
+            "a polymorph, which a PLS-DA model tells apart"))
+        layout.addRow("Values:", self._kind)
         layout.addRow("Unit:", self._unit_combo)
+        self._classes_edit = QLineEdit()
+        self._classes_edit.setPlaceholderText("e.g. Supplier A, Supplier B")
+        layout.addRow("Classes:", self._classes_edit)
+        self._kind.currentIndexChanged.connect(self._on_kind_changed)
+        self._on_kind_changed()
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
         )
@@ -235,9 +258,26 @@ class NewTargetDialog(QDialog):
         """Why the entered target cannot be defined, or ``None``."""
         if not self.target_name:
             return "Enter a name for the target."
-        if not self.target_unit:
+        if self.classes is not None:
+            if len(self.classes) < 2:
+                return "Enter at least two classes, separated by commas."
+            if len(set(self.classes)) != len(self.classes):
+                return "A class is entered twice."
+        elif not self.target_unit:
             return "Enter the unit of the target values, e.g. % w/w."
         return None
+
+    def _on_kind_changed(self, *_args: Any) -> None:
+        classes = self._kind.currentData() == "class"
+        self._unit_combo.setEnabled(not classes)
+        self._classes_edit.setEnabled(classes)
+
+    @property
+    def classes(self) -> list[str] | None:
+        """The entered classes; ``None`` for a target with numbers."""
+        if self._kind.currentData() != "class":
+            return None
+        return [name.strip() for name in self._classes_edit.text().split(",") if name.strip()]
 
     def _on_accept(self) -> None:
         error = self.validation_error()
@@ -403,6 +443,20 @@ def _flow(*widgets: QWidget) -> FlowLayout:
     return row
 
 
+#: The model types of the Fit settings, with what each is for.
+MODEL_TYPE_TIPS = {
+    "PLS": "Partial least squares: the usual model of a target with numbers.",
+    "PCR": "Principal component regression.",
+    "OPLS": "Orthogonal PLS: predicts exactly as PLS with the same number of components, but "
+            "its first component holds everything that follows the target, which makes scores "
+            "and loadings easier to read.",
+    "PCA": "Principal component analysis of the spectra alone, without a target: how the "
+           "calibration ROIs group and which pixels are unlike the others.",
+    "PLS-DA": "For a target with classes: which class an ROI or a pixel belongs to."}
+#: The types whose target is scaled.
+_SCALES_Y = ("PLS", "OPLS", "PLS-DA")
+
+
 class FitModelRunDialog(QDialog):
     """Everything a fit needs in one place (model diagnostics contract).
 
@@ -425,6 +479,8 @@ class FitModelRunDialog(QDialog):
         band_proposer: Callable[..., ProposalRun | None] | None = None,
         fold_warner: Callable[[str, Any, Any], list[str]] | None = None,
         fold_counter: Callable[[str, str], int] | None = None,
+        is_class: Callable[[str], bool] = lambda _target_id: False,
+        pca_readiness: Callable[[], tuple[str, bool]] = lambda: ("No calibration ROI.", False),
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -436,6 +492,8 @@ class FitModelRunDialog(QDialog):
         self._smallest_roi = smallest_roi
         self._band_source = band_source
         self._band_proposer = band_proposer
+        self._is_class = is_class
+        self._pca_readiness = pca_readiness
         outer = QVBoxLayout(self)
         outer.setSpacing(4)
         self._outer_layout = outer
@@ -521,7 +579,12 @@ class FitModelRunDialog(QDialog):
         # -- Model -----------------------------------------------------------------------
         form = self._section("model", "Model")
         self._model_type_combo = QComboBox()
-        self._model_type_combo.addItems(["PLS", "PCR"])
+        for model_type, tip in MODEL_TYPE_TIPS.items():
+            self._model_type_combo.addItem(MODEL_TYPE_NAMES[model_type], model_type)
+            self._model_type_combo.setItemData(self._model_type_combo.count() - 1,
+                                               wrap_tooltip(tip), Qt.ItemDataRole.ToolTipRole)
+        self._model_type_combo.currentIndexChanged.connect(self._on_model_type_changed)
+        self._target_combo.currentIndexChanged.connect(self._offer_model_types)
         form.addRow("Type:", self._model_type_combo)
 
         self._components_spin = IntegerSpin(usual=(1, 128))
@@ -644,10 +707,12 @@ class FitModelRunDialog(QDialog):
             bands = [f"{name} {format_ranges(ranges)}" for name, ranges in
                      (("keep", recipe.bands_keep), ("exclude", recipe.bands_exclude)) if ranges]
             sections["bands"].set_summary("; ".join(bands) or "all bands")
-        components = (f"components by {self._rule_combo.currentText()}"
+        components = ("components by its own rule" if self._auto_check.isChecked()
+                      and self.model_type in ("PCA", "PLS-DA") else
+                      f"components by {self._rule_combo.currentText()}"
                       if self._auto_check.isChecked()
                       else f"{self._components_spin.value()} components")
-        sections["model"].set_summary(f"{self.model_type}, {components}")
+        sections["model"].set_summary(f"{self._model_type_combo.currentText()}, {components}")
         sections["validation"].set_summary(
             f"{self._cv_combo.currentText()}; hold out: "
             f"{self._group_by_combo.currentText()[:1].lower()}"
@@ -655,7 +720,7 @@ class FitModelRunDialog(QDialog):
         fitting = [f"{self._pixels_spin.value()} pixels per ROI"
                    if self._draw_check.isChecked() else "all pixels",
                    f"X {self._x_scaling_combo.currentText().lower()}"]
-        if self.model_type == "PLS":
+        if self.model_type in _SCALES_Y:
             fitting.append(f"Y {self._y_scaling_combo.currentText().lower()}")
         if self._exclude_check.isChecked():
             fitting.append(f"DModX exclusion at {self._level_spin.value():g}")
@@ -747,9 +812,34 @@ class FitModelRunDialog(QDialog):
     def _update_components(self, *_args: Any) -> None:
         auto = self._auto_check.isChecked()
         self._components_spin.setEnabled(not auto)
-        self._rule_combo.setEnabled(auto)
-        self._guard_check.setEnabled(auto)
-        self._max_spin.setEnabled(auto)
+        # A PCA and a PLS-DA have a rule of their own (contract §8, §9).
+        rules = auto and self.model_type not in ("PCA", "PLS-DA")
+        for widget in (self._rule_combo, self._guard_check, self._max_spin):
+            widget.setEnabled(rules)
+
+    def _offer_model_types(self, *_args: Any) -> None:
+        """Which types fit the target: PLS-DA for classes, the others for numbers."""
+        target_id = self._target_combo.currentData()
+        classes = target_id is not None and self._is_class(str(target_id))
+        items: Any = self._model_type_combo.model()
+        for index in range(self._model_type_combo.count()):
+            kind = str(self._model_type_combo.itemData(index))
+            fits = kind == "PCA" or (target_id is not None and classes == (kind == "PLS-DA"))
+            items.item(index).setEnabled(fits)
+        current = self._model_type_combo.currentIndex()
+        if not items.item(current).isEnabled():
+            wanted = "PCA" if target_id is None else "PLS-DA" if classes else "PLS"
+            self._model_type_combo.setCurrentIndex(self._model_type_combo.findData(wanted))
+
+    def _on_model_type_changed(self, *_args: Any) -> None:
+        kind = self.model_type
+        self._target_combo.setEnabled(kind != "PCA")
+        self._update_components()
+        if hasattr(self, "_group_by_combo"):
+            for widget in (self._cv_combo, self._group_by_combo):
+                widget.setEnabled(kind != "PCA")  # a PCA has no cross-validation
+            self._exclude_check.setEnabled(kind not in ("PCA", "PLS-DA"))
+            self._update_readiness()
 
     def apply_model_run(self, model_run: ModelRun, *, signal_unit: str | None = None) -> None:
         """Preset every choice from a stored model run (for "Fit again...").
@@ -757,7 +847,9 @@ class FitModelRunDialog(QDialog):
         ``signal_unit`` is the run's input contract's signal unit: the fit
         repeats it, whatever Explore shows (viewer-workspace-ui contract).
         """
-        self._model_type_combo.setCurrentText(model_run.model_type)
+        self._offer_model_types()
+        self._model_type_combo.setCurrentIndex(max(0, self._model_type_combo.findData(
+            model_run.model_type)))
         if signal_unit is not None:
             index = self._signal_unit_combo.findData(signal_unit)
             if index >= 0:
@@ -860,7 +952,7 @@ class FitModelRunDialog(QDialog):
             self._smallest_label.setText("")
         for widget in (self._pixels_spin, self._seed_spin):
             widget.setEnabled(self._draw_check.isChecked())
-        self._y_scaling_combo.setEnabled(self._model_type_combo.currentText() == "PLS")
+        self._y_scaling_combo.setEnabled(self.model_type in _SCALES_Y)
         for widget in (self._level_spin, self._rounds_spin, self._share_spin,
                        self._formula_combo):
             widget.setEnabled(self._exclude_check.isChecked())
@@ -873,14 +965,16 @@ class FitModelRunDialog(QDialog):
 
     def _update_readiness(self, *_args: Any) -> None:
         target_id = self._target_combo.currentData()
-        text, ready = ("Define a target first.", False) if target_id is None \
+        pca = hasattr(self, "_model_type_combo") and self.model_type == "PCA"
+        text, ready = self._pca_readiness() if pca else \
+            ("Define a target first, or fit a PCA.", False) if target_id is None \
             else self._readiness(str(target_id))
         warning = ""
         if hasattr(self, "_group_by_combo"):  # what Auto does for this calibration set
             count = 0 if target_id is None or self._fold_counter is None \
                 else self._fold_counter(str(target_id), self.group_by)
             self._cv_combo.setItemText(0, _auto_folds_label(count))
-        if target_id is not None and self._fold_warner is not None \
+        if target_id is not None and not pca and self._fold_warner is not None \
                 and hasattr(self, "_group_by_combo"):
             try:
                 spec, cv = self.fit_spec, self.cv
@@ -1048,7 +1142,7 @@ class FitModelRunDialog(QDialog):
     @property
     def model_type(self) -> str:
         """Return the selected model family."""
-        return self._model_type_combo.currentText()
+        return str(self._model_type_combo.currentData())
 
     @property
     def n_components(self) -> int | str:
@@ -1080,7 +1174,7 @@ class FitModelRunDialog(QDialog):
         """Components and the X (and, for PLS, Y) scaling of the model."""
         values: dict[str, Any] = {"n_components": self.n_components,
                                   "x_scaling": str(self._x_scaling_combo.currentData())}
-        if self.model_type == "PLS":
+        if self.model_type in _SCALES_Y:
             values["y_scaling"] = str(self._y_scaling_combo.currentData())
         return values
 
@@ -1116,13 +1210,14 @@ def _component_payload(model_run: ModelRun, artifact: dict[str, Any]) -> dict[st
     """
     payload: dict[str, Any] = {"n_components": model_run.hyperparameters.get("n_components"),
                                # LV for PLS, PC for PCR (terminology contract, LV, PC)
-                               "component_prefix": "PC" if model_run.model_type == "PCR"
+                               "component_prefix": "PC" if model_run.model_type in ("PCR", "PCA")
                                else "LV",
                                "fit_statistics": {key: model_run.metrics[key] for key in
                                                   ("rmsee", "r2_adj", "pixel_rmsee")
                                                   if key in model_run.metrics}}
     curve = artifact.get("component_curve")
-    if isinstance(curve, dict) and "rmsecv" in curve:
+    if isinstance(curve, dict) and ("rmsecv" in curve
+                                    or model_run.model_type in ("PCA", "PLS-DA")):
         payload["component_curve"] = curve
         spec = model_run.fit_specification
         selected = model_run.hyperparameters.get("n_components")
@@ -1202,6 +1297,8 @@ def describe_cv(cv_spec: Mapping[str, Any]) -> str:
     """
     if not cv_spec:
         return "-"
+    if cv_spec.get("type") == "none":
+        return "none"
     if "type" not in cv_spec:
         value = cv_spec.get("cv", next(iter(cv_spec.values())) if len(cv_spec) == 1 else None)
         return "-" if value is None else str(value)
@@ -1474,6 +1571,8 @@ class ModelingView(QWidget):
             band_proposer=self._band_proposer,
             fold_warner=self._dialog_fold_warnings,
             fold_counter=self._dialog_fold_groups,
+            is_class=self._is_class_target,
+            pca_readiness=self._pca_readiness,
             parent=self,
         )
 
@@ -1532,7 +1631,7 @@ class ModelingView(QWidget):
             sample_set.preprocessing_recipe_id)
         domain = state.signal_domains.get(model_run.signal_domain_id)
         if sample_set is not None:
-            form.set_targets(self._target_choices(), sample_set.target_id)
+            form.set_targets(self._target_choices(), sample_set.target_id or None)
         if recipe is not None:
             form.apply_recipe(PreprocessingRecipe.from_dict(recipe),
                               None if domain is None else domain.required_signal_unit)
@@ -1677,14 +1776,15 @@ class ModelingView(QWidget):
         dlg = NewTargetDialog([target.name for target in self.visible_targets()], parent=self)
         if dlg.exec() != QDialog.DialogCode.Accepted:
             return None
-        return self._define_target(dlg.target_name, dlg.target_unit)
+        return self._define_target(dlg.target_name, dlg.target_unit, dlg.classes)
 
-    def _define_target(self, name: str, unit: str) -> str:
+    def _define_target(self, name: str, unit: str, classes: list[str] | None = None) -> str:
         target = TargetDefinition(
             target_id=str(uuid.uuid4()),
             name=name,
-            unit=unit,
-            value_type="float",
+            unit="" if classes else unit,
+            value_type="class" if classes else "float",
+            classes=classes,
             missing_value_policy="allowed",
             created_at=now_iso(),
         )
@@ -1786,8 +1886,9 @@ class ModelingView(QWidget):
         if state.project_path is None:
             QMessageBox.warning(self, "No project open", "Open a project before fitting a model.")
             return
-        if not state.targets:
-            QMessageBox.information(self, "No target", "Define a target and its values first.")
+        if not state.targets and (self._fit_form is None or self._fit_form.model_type != "PCA"):
+            QMessageBox.information(self, "No target", "Define a target and its values first, or "
+                                                       "fit a PCA, which needs none.")
             return
         preset_sample_set = (None if preset is None
                              else state.sample_sets.get(preset.sample_set_id))
@@ -1811,6 +1912,9 @@ class ModelingView(QWidget):
                     preset, signal_unit=None if domain is None else domain.required_signal_unit)
             if dlg.exec() != QDialog.DialogCode.Accepted:
                 return
+        if dlg.model_type in ("PCA", "PLS-DA"):
+            self._fit_with_project(dlg)
+            return
         self._selected_target_id = dlg.target_id
         # Read once: showing the bands in Explore changes the preview, which must not
         # put Explore's other preprocessing into the form (or into this fit).
@@ -1895,6 +1999,49 @@ class ModelingView(QWidget):
             on_finished=self._clear_job,
         )
 
+    def _fit_with_project(self, dlg: FitModelRunDialog) -> None:
+        """Fit a PCA or a PLS-DA: the library plans, computes and stores it."""
+        project, project_path = self.project_state.project, self._require_project_path()
+        if project is None:
+            return
+        pca = dlg.model_type == "PCA"
+        target = None if pca else self.project_state.targets[dlg.target_id]
+        if target is not None:
+            self._selected_target_id = target.target_id
+        recipe, fit_spec = dlg.recipe, dlg.fit_spec
+        self._show_bands_in_explore(recipe)
+        arguments: dict[str, Any] = dict(
+            recipe=recipe, model=dlg.model_type, unit=dlg.signal_unit, fit_spec=fit_spec,
+            **dlg.hyperparameters)
+        if not pca and fit_spec is None:
+            arguments["cv"] = dlg.cv
+        cancel = threading.Event()
+        fitted_key = None if self._fit_form is None else self._fit_form.settings_key()
+
+        def done(fitted: ComputedFit) -> None:
+            if self._job_result_is_stale(project_path, what="model", job_project=project):
+                return
+            if self._fit_form is not None:
+                self._fitted_key, self._fitted_run_id = fitted_key, fitted.run.model_run_id
+
+            def stored(_result: Any) -> None:
+                self._last_sample_set_id = fitted.sample_set.sample_set_id
+                self._service_status.set_idle(f"Service: model {fitted.run.name}")
+                self._update_model_status()
+                self._update_fit_changed_mark()
+
+            self.project_state.write_in_background(
+                window=self.window(), text="Saving the model in the project…",
+                write=lambda: self.project_state.save_fit(fitted), on_done=stored,
+                on_error=lambda message: self._on_job_error("Fit model failed", message))
+
+        self._fit_cancel = cancel
+        self._set_busy(True, "Fitting model...")
+        self._job_thread, self._job_worker, self._job_relay = start_background_job(
+            owner=self, fn=lambda: project.compute_fit(target, cancel=cancel.is_set, **arguments),
+            on_success=done, on_error=lambda msg: self._on_job_error("Fit model failed", msg),
+            on_finished=self._clear_job)
+
     def _smallest_labelled_roi(self, target_id: str) -> int | None:
         """Pixel count of the smallest ROI with a value for ``target_id`` (the draw limit)."""
         state = self.project_state
@@ -1902,6 +2049,17 @@ class ModelingView(QWidget):
                   if (roi.roi_id, target_id) in state.target_assignments
                   and roi.job == "calibration"]
         return min(counts) if counts else None
+
+    def _is_class_target(self, target_id: str) -> bool:
+        target = self.project_state.targets.get(target_id)
+        return target is not None and target.is_class
+
+    def _pca_readiness(self) -> tuple[str, bool]:
+        """What a PCA would use: every calibration ROI."""
+        rois = [roi for roi in self.project_state.rois.values() if roi.job == "calibration"]
+        n_datasets = len({roi.dataset_id for roi in rois})
+        return (f"The PCA uses {len(rois)} calibration ROIs from {n_datasets} dataset(s)."
+                if rois else "No calibration ROI yet.", bool(rois))
 
     def fit_readiness(self, target_id: str) -> tuple[str, bool]:
         """What a fit of ``target_id`` would use, per data file; and whether it can run."""
@@ -2170,6 +2328,10 @@ class ModelingView(QWidget):
                 and 1 <= int(n) <= np.size(curve["r2y_cum_roi"]):
             r2y = f"{float(np.asarray(curve['r2y_cum_roi'])[int(n) - 1]):.4g}"
         roi = [(label, text) for label, text in (
+            ("Balanced accuracy", value("balanced_accuracy")),
+            ("Wrong class (CV)", None if "n_wrong_rois" not in metrics else
+             f"{int(metrics['n_wrong_rois'])} of {int(metrics['n_rois'])} ROIs"),
+            ("Q² over all classes", value("q2")), ("R²X", value("r2x")),
             ("R²Y (fit)", r2y), ("Q² (CV R²)", value("r2")), ("RMSEE (per ROI)", value("rmsee")),
             ("RMSECV (per ROI)", value("rmsecv")), ("Bias", value("bias")), ("RPD", value("rpd")))
             if text is not None]
@@ -2241,6 +2403,9 @@ class ModelingView(QWidget):
             return None
         y_true_roi = cv_outputs.get("y_true_roi")
         y_pred_roi = cv_outputs.get("y_pred_roi")
+        if model_run.model_type == "PCA":  # no values: one place per ROI, for its scores
+            y_true_roi = y_pred_roi = cv_outputs["y_true_roi"] = cv_outputs["y_pred_roi"] = \
+                np.zeros(np.size(cv_outputs["roi_ids"]), dtype=np.float32)
         if y_true_roi is None or y_pred_roi is None:
             self._cached_workspace_diagnostics_token = None
             self._cached_workspace_diagnostics_payload = None
@@ -2267,6 +2432,7 @@ class ModelingView(QWidget):
             return self._cached_workspace_diagnostics_payload
 
         payload: dict[str, Any] = {
+            "kind": model_run.model_type,
             "target_unit": target_unit,
             "y_true_roi": np.asarray(y_true_roi, dtype=np.float32),
             "y_pred_roi": np.asarray(y_pred_roi, dtype=np.float32),
@@ -2298,6 +2464,12 @@ class ModelingView(QWidget):
                 if spectral_axis.ndim == 1:
                     payload["spectral_axis"] = spectral_axis
             payload.update(_component_payload(model_run, artifact))
+            if model_run.model_type in ("PCA", "PLS-DA"):
+                payload.pop("coefficients", None)  # one vector per component or class
+            if model_run.model_type == "PLS-DA" and self.project_state.project is not None:
+                payload["class_report"] = Model(self.project_state.project,
+                                                model_run).class_report()
+                payload["coef_cs_classes"] = np.asarray(artifact["coef_cs"], dtype=np.float32)
         self._cached_workspace_diagnostics_token = token
         self._cached_workspace_diagnostics_payload = payload
         return payload
@@ -2660,7 +2832,8 @@ class ModelingView(QWidget):
         model_run: ModelRun | None,
         sample_set: SampleSet | None,
     ) -> TargetDefinition | None:
-        del model_run
+        if model_run is not None and model_run.model_type == "PCA":
+            return None  # a PCA has no target
         if sample_set is not None:
             target = self.project_state.targets.get(sample_set.target_id)
             if target is not None:

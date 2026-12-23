@@ -1108,6 +1108,7 @@ class ProjectRoisView(QWidget):
         """Short ROI names (without what all shown ROIs share) and the current value."""
         state = self.project_state
         values = self._values()
+        target = state.targets.get(self._current_target_id() or "")
         files = self._file_names()
         shown = self._shown_rois() or list(state.rois.values())
         short = _short_names({roi.roi_id: roi.name for roi in shown},
@@ -1116,7 +1117,8 @@ class ProjectRoisView(QWidget):
         for roi in state.rois.values():
             value = values.get(roi.roi_id)
             labels[roi.roi_id] = short.get(roi.roi_id, roi.name) + (
-                "" if value is None else f"  {value:.3g}")
+                "" if value is None else "  " + (target.value_text(value) if target is not None
+                                                 and target.is_class else f"{value:.3g}"))
         return labels
 
     def _refresh_files(self, *_args: Any) -> None:

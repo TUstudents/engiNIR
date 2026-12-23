@@ -321,7 +321,7 @@ def test_a_prediction_roi_the_model_refuses_is_named_not_counted_as_ready(tmp_pa
     scan.add_roi("p1", frames=(0, 2), rows=(0, 3), job="prediction")
     checks = _by_id(project.checks())
     (ready,) = checks["predict.rois_ready"]
-    assert ready.message.startswith("1 prediction ROIs can be predicted")
+    assert ready.message.startswith("1 prediction ROI(s) can be predicted")
     assert ready.roi_ids == (project.roi("p1").roi_id,)
     (refused,) = checks["predict.rois_refused"]
     assert refused.severity == "attention" and refused.roi_ids == (project.roi("p0").roi_id,)

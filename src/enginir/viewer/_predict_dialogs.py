@@ -236,6 +236,9 @@ def _render_roi_results(fig: Figure, payload: Any, colors: Mapping[str, str]
         return None
     from ._project_rois import _short_names
 
+    if all(row.get("class") for row in rows):
+        return _render_class_shares(ax, rows, colors)
+    rows = [row for row in rows if not row.get("class")]  # classes are no numbers: ROI table
     models = list(dict.fromkeys(row["model"] for row in rows))
     rois = list(dict.fromkeys(row["roi_id"] for row in rows))
     names = _short_names({row["roi_id"]: row["roi"] for row in rows}, {})
@@ -252,9 +255,9 @@ def _render_roi_results(fig: Figure, payload: Any, colors: Mapping[str, str]
         ax.vlines(x, low, high, colors=color, linewidth=max(2.0, 18 * width), alpha=0.35)
         ax.scatter(x, mean, color=color, s=28, zorder=3, label=f"{model} (mean, 5–95 %)")
         if len(rows) <= 40:  # the reported value, readable at the dot
-            for xi, value in zip(x, mean, strict=True):
+            for xi, value, row in zip(x, mean, mine, strict=True):
                 if np.isfinite(value):
-                    ax.annotate(f"{value:.3g}", (xi, value), xytext=(5, 0),
+                    ax.annotate(row.get("class") or f"{value:.3g}", (xi, value), xytext=(5, 0),
                                 textcoords="offset points", va="center", fontsize=7,
                                 color=color)
         refs = [(xi, row["reference"]) for xi, row in zip(x, mine, strict=True)
@@ -294,6 +297,55 @@ def _render_roi_results(fig: Figure, payload: Any, colors: Mapping[str, str]
     return points
 
 
+def _share_columns(rows: list[dict[str, Any]]) -> list[PlotColumn]:
+    classes = dict.fromkeys(name for row in rows for name in row["classes"])
+    shares = [dict(zip(row["classes"], row["class_shares"], strict=True)) for row in rows]
+    return [PlotColumn(f"share {name}", [share.get(name, np.nan) for share in shares])
+            for name in classes]
+
+
+def _render_class_shares(ax: Any, rows: list[dict[str, Any]], colors: Mapping[str, str]
+                         ) -> Sequence[RoiPoints]:
+    """PLS-DA: per ROI and model the share of its pixels given each class, stacked, with the
+    ROI's class above the bar."""
+    from ._project_rois import _short_names
+
+    models = list(dict.fromkeys(row["model"] for row in rows))
+    rois = list(dict.fromkeys(row["roi_id"] for row in rows))
+    classes = list(dict.fromkeys(name for row in rows for name in row["classes"]))
+    names = _short_names({row["roi_id"]: row["roi"] for row in rows}, {})
+    width = 0.8 / len(models)
+    x = np.array([rois.index(row["roi_id"])
+                  + (models.index(row["model"]) - (len(models) - 1) / 2) * width for row in rows])
+    bottom = np.zeros(len(rows))
+    for index, name in enumerate(classes):
+        share = np.array([100 * dict(zip(row["classes"], row["class_shares"], strict=True)
+                                     ).get(name, 0.0) for row in rows])
+        ax.bar(x, share, width=0.92 * width, bottom=bottom, label=name,
+               color=colors[f"series{index % len(SERIES[False])}"])
+        bottom += share
+    ax.bar(x, 100 - bottom, width=0.92 * width, bottom=bottom, label="no class (outside the model)",
+           facecolor="none", edgecolor=colors["fg"], linewidth=0.8)
+    if len(rows) <= 40:
+        for xi, row in zip(x, rows, strict=True):
+            known = row["true_class"]
+            wrong = known is not None and known != row["class"]
+            ax.annotate(f"{row['class']} (known: {known})" if wrong else row["class"], (xi, 100),
+                        xytext=(0, 2), textcoords="offset points", ha="center", va="bottom",
+                        fontsize=7, color=colors["fg"])
+    ax.set_xticks(range(len(rois)), [names[roi_id] for roi_id in rois], fontsize=7)
+    if max(len(names[roi_id]) for roi_id in rois) > 6:
+        ax.tick_params(axis="x", labelrotation=60)
+    ax.set_ylim(0, 112)
+    ax.set_yticks(range(0, 101, 25))
+    ax.set_ylabel("Share of the pixels (%)", color=colors["fg"])
+    ax.set_xlabel("ROI" if len(models) == 1 else f"ROI ({', '.join(models)}, left to right)",
+                  color=colors["fg"], fontsize=8)
+    ax.set_xlim(-0.6, len(rois) - 0.4)
+    legend_above(ax, colors, ncols=min(4, len(classes) + 1))
+    return [RoiPoints(ax, x, np.full(len(rows), 50.0), tuple(row["roi_id"] for row in rows))]
+
+
 def _table_roi_results(payload: Any) -> PlotTable:
     rows = _rows(payload)
     if not rows:
@@ -313,7 +365,11 @@ def _table_roi_results(payload: Any) -> PlotTable:
                  PlotColumn("target_value", [np.nan if row["reference"] is None
                                           else row["reference"] for row in rows], unit),
                  PlotColumn("residual", [np.nan if row["residual"] is None
-                                         else row["residual"] for row in rows], unit)),
+                                         else row["residual"] for row in rows], unit),
+                 *([PlotColumn("class", [row["class"] or "" for row in rows]),
+                    PlotColumn("known_class", [row["true_class"] or "" for row in rows]),
+                    *_share_columns(rows)]
+                   if any(row.get("class") for row in rows) else [])),
         metadata={"exclusion": payload.get("exclusion_text", "none") or "none",
                   **{f"rmsep {name}": text for name, text in
                      (payload.get("rmsep") or {}).items()}})
@@ -325,7 +381,9 @@ ROI_RESULTS = PlotSpec(
     help=("Each prediction ROI (a tablet), predicted from its stored pixels: the dot is the "
           "mean of its pixel predictions (the reported value, written next to it), the bar "
           "the 5–95 % range of its pixels; one color per model; × the target value when "
-          "the ROI has one. A ring marks unusual spectra: a larger share of the ROI's pixels "
+          "the ROI has one. With a PLS-DA model the bar is the share of the ROI's pixels given "
+          "each class, the ROI's class written above it; pixels outside the model have none. "
+          "A ring marks unusual spectra: a larger share of the ROI's pixels "
           "above DCrit (0.95) than 90 % of the model's calibration ROIs have. The shares, SD "
           "and excluded pixels are in the ROI table. Exclude pixels above the DModXPS limit "
           "(Predict controls) to leave glare and substrate out of the statistics."))

@@ -254,3 +254,28 @@ def kernel_project(tmp_path, *, n_datasets=2, n_rois=6, frames=(3, 8), seed=0):
         for name, a, b, api in rois:
             dataset.add_roi(name, frames=(a, b), rows=(0, 5), values={"API": float(api)})
     return project
+
+
+def supplier_project(folder):
+    """18 tablets of three suppliers (a peak of their own each) with an API content, then one
+    of a supplier nobody knows, a prediction ROI."""
+    rng = np.random.default_rng(8)
+    peaks = [np.exp(-((np.arange(30) - center) / 2.5) ** 2) for center in (5, 12, 19, 26)]
+    api = np.append(rng.uniform(1, 5, 18), 3.0)
+    supplier = np.append(np.tile([0, 1, 2], 6), 3)
+    absorbance = (0.5 + 0.03 * np.outer(api, peaks[3])
+                  + 0.04 * np.array([peaks[s] if s < 3 else -3 * peaks[0] for s in supplier]))
+    cube = np.repeat(absorbance, 3, axis=0)[:, None, :].repeat(5, axis=1)
+    counts = 128 + 2972 * 10 ** -(cube + rng.normal(0, 1e-3, cube.shape))
+    save_hdf5(str(folder / "scan.h5"), counts.round().astype(np.uint16), np.linspace(1000, 1580, 30))
+    project = Project.create(folder / "p.h5")
+    project.add_target("API", unit="%")
+    project.add_target("Supplier", classes=["A", "B"])
+    project.add_class("Supplier", "C")
+    scan = project.add_dataset(folder / "scan.h5")
+    for index in range(19):
+        scan.add_roi(f"T{index}", frames=(3 * index, 3 * index + 2), rows=(0, 4),
+                     values={"API": float(api[index]),
+                             **({"Supplier": "ABC"[supplier[index]]} if index < 18 else {})},
+                     job="calibration" if index < 18 else "prediction")
+    return project

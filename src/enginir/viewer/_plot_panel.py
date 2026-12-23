@@ -239,6 +239,8 @@ class PlotSpec:
     empty_text: str = "No data yet."
     #: How to read the plot (what, at which level, a bad sign); shown by the header's ?.
     help: str = ""
+    #: Another title for some payloads (``None``: ``title``).
+    title_for: Callable[[Any], str | None] = lambda _payload: None
 
 
 def draw_placeholder(ax: Axes, message: str, colors: Mapping[str, str]) -> None:
@@ -651,6 +653,8 @@ class PlotPanel(PlotFrame):
             return
         self._payload = payload
         self._empty_reason = empty_reason
+        self.set_title((None if payload is None else self.spec.title_for(payload))
+                       or self.spec.title)
         self._table = None
         self._pending = True
         self._update_export_actions()

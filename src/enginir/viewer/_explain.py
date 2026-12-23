@@ -12,6 +12,7 @@ from .._logging import get_logger
 from .._workflow import Model, Prediction, Project
 from ..prediction import PredictionResult
 from ._contribution_plots import AVERAGE, ContributionView
+from ._evidence_plots import Evidence
 from ._jobs import start_background_job
 from ._state import ProjectState
 
@@ -86,10 +87,27 @@ class Explanations(QObject):
         models = [self._model(project, run_id) for run_id in model_run_ids]
         self._run("compare", lambda: project.compare_models(models), on_done, on_error)
 
+    def test(self, model_run_id: str, n_permutations: int, on_done: Callable[[Evidence], None],
+             on_error: Callable[[str], None]) -> None:
+        """The tests of the Evidence page."""
+        project = self._state.project
+        if project is None:
+            return
+        model = self._model(project, model_run_id)
+        numbers = model.record.model_type != "PLS-DA"
+
+        def run() -> Evidence:
+            return Evidence(model.permutation_test(n_permutations),
+                            model.cv_anova() if numbers else None,
+                            model.jack_knife() if numbers else None)
+
+        self._run("evidence", run, on_done, on_error)
+
     @staticmethod
     def _view(model: Model, found: Explanation, names: tuple[str, str]) -> ContributionView:
         return ContributionView(found, 1, *names,
-                                prefix="PC" if model.record.model_type == "PCR" else "LV",
+                                prefix="PC" if model.record.model_type in ("PCR", "PCA")
+                                else "LV",
                                 unit=model.target.unit)
 
 
