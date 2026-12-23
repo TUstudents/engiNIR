@@ -3993,6 +3993,9 @@ def _frame_range(frames: tuple[int, int], n_frames: int, label: str) -> tuple[in
 
 #: Share of the counts between dark and white by which a row may change over a reference's frames.
 UNEVEN_FRAME_SHARE = 0.05
+#: Frames over which such a change is smoothed first: a dust speck or scratch on the standard
+#: darkens a row for a few frames, which the average levels out.
+UNEVEN_FRAME_WINDOW = 25
 
 
 class _ReadReference(NamedTuple):
@@ -4016,20 +4019,34 @@ def reference_frame_warnings(dark: tuple[np.ndarray, int] | None,
 
     ``dark`` and ``white`` are the :func:`row_means` of the two references, each with
     the number of its first frame. Every camera row is compared with itself, since rows
-    respond differently to light: a white frame is uneven when a row is darker than in
-    the row's brightest frame by more than :data:`UNEVEN_FRAME_SHARE` of the counts
-    between dark and white (a dark frame: brighter than in its darkest). At the edges of
-    a round white standard only the middle rows are white. The longest run of even
-    frames is named.
+    respond differently to light: a white frame is uneven when a row is darker than its
+    typical white, the median of its bright frames, by more than
+    :data:`UNEVEN_FRAME_SHARE` of the counts between dark and white (a dark frame: brighter
+    than its typical dark). The brightest frame would not do: a used standard varies by
+    several percent from scratches and dust, and what lasts only a few frames
+    (:data:`UNEVEN_FRAME_WINDOW`) does not count. At the edges of a round white standard only the
+    middle rows are white. The longest run of even frames is named.
     """
     if dark is None or white is None:
         return []
-    limit = UNEVEN_FRAME_SHARE * abs(float(np.max(white[0])) - float(np.min(dark[0])))
+    from scipy.ndimage import median_filter
+
+    low, high = float(np.min(dark[0])), float(np.max(white[0]))
+    limit = UNEVEN_FRAME_SHARE * abs(high - low)
+
+    def typical(means: np.ndarray, bright: bool) -> np.ndarray:
+        """Per row the median of its frames on the bright (dark) side of its own middle."""
+        middle = (low + means.max(axis=0)) / 2 if bright else (means.min(axis=0) + high) / 2
+        with np.errstate(invalid="ignore"):
+            return np.nanmedian(np.where(means >= middle if bright else means <= middle, means,
+                                         np.nan), axis=0)
+
     warnings = []
     for label, change, (means, first), off in (
-            ("Dark", "brighter", dark, dark[0] - dark[0].min(axis=0)),
-            ("White", "darker", white, white[0].max(axis=0) - white[0])):
-        uneven = (off > limit).any(axis=1)
+            ("Dark", "brighter", dark, dark[0] - typical(dark[0], bright=False)),
+            ("White", "darker", white, typical(white[0], bright=True) - white[0])):
+        lasting = median_filter(off, size=(UNEVEN_FRAME_WINDOW, 1), mode="nearest")
+        uneven = (lasting > limit).any(axis=1)
         if not uneven.any():
             continue
         edges = np.flatnonzero(np.diff(np.concatenate(([True], uneven, [True])).astype(int)))

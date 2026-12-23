@@ -100,6 +100,23 @@ def test_the_frames_a_round_white_standard_covers_in_every_row_are_named(tmp_pat
     assert f"frames {first} to {last} are even in every row" in warning
 
 
+def test_scratches_on_a_round_standard_do_not_hide_its_even_frames():
+    """A used standard has dark specks and a bright spot: up to 1.10 no frame was even then."""
+    from enginir._workflow import reference_frame_warnings
+
+    frames, rows = np.mgrid[:600, :40]
+    white = np.where((frames - 300) ** 2 + (8 * (rows - 19.5)) ** 2 <= 250 ** 2, 3200.0, 1200.0)
+    covered = np.flatnonzero((white > 3000).all(axis=1))
+    first, last = int(covered[0]), int(covered[-1])
+    for row, frame in enumerate(range(first + 20, last - 20, 10)):
+        white[frame:frame + 5, row % 40] -= 400
+    white[300:303, :] += 220
+    dark = np.full((600, 40), 120.0)
+    assert reference_frame_warnings((dark, 0), (white[first:last + 1], first)) == []
+    (warning,) = reference_frame_warnings((dark, 0), (white, 0))
+    assert f"frames {first} to {last} are even in every row" in warning
+
+
 def test_a_session_shares_one_reference_set(tmp_path, files):
     paths, _tray = files
     project = Project.create(tmp_path / "p.h5")

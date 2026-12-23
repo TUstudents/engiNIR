@@ -45,6 +45,11 @@ file runs a finished model on new scans from the command line. New file format `
 
 - `save_dataset_ref` is now `save_dataset_record`; the old name still works.
 
+### Fixed
+
+- **The frames of a round white standard** are named also when the standard has scratches or dust.
+  The check said "no frame is even in every row" for a used one.
+
 ### Removed
 
 - The algorithms `nipals` (PLS) and `svd` (PCR).
