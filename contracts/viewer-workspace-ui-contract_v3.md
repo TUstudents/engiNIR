@@ -78,7 +78,7 @@ This contract depends on:
 - `project-dataset-attachment-contract_v3.md`
 - `dataset-reference-correction-contract_v3.md`
 - `roi-target-contract_v3.md`
-- `sample-set-model-run-contract_v3.md`
+- `calibration-set-model-contract_v3.md`
 - `prediction-runtime-contract_v3.md`
 
 If those contracts and this document conflict, workflow validity wins over
@@ -242,7 +242,7 @@ Model page preselected; Retire asks for the reason and says what is
 removed and that it cannot be undone), Project > **Remove Dataset…** (a
 confirmation names the file; refusals name what refers to the dataset) and
 File > **Compact Project…** (shows the sizes before and after) act through the
-library (`sample-set-model-run-contract_v3.md` §6.1,
+library (`calibration-set-model-contract_v3.md` §6.1,
 `project-dataset-attachment-contract_v3.md` Removing a dataset,
 `project-schema-contract_v3.md` §5; engiNIR 1.7.7).
 
@@ -350,7 +350,7 @@ seconds to minutes; on the UI thread they froze the window, and Windows
 offers to close a window that has not answered for 5 s.
 
 - storing an ROI or a grid of ROIs, saving a fitted model (its recipe,
-  sample set, signal domain and model run) and Compact Project run in a
+  calibration set, input contract and model) and Compact Project run in a
   background job (`ProjectState.write_in_background`), through
   `Project.save_*` as every write
 - a `Project` is used by one thread at a time: while a large write runs, the
@@ -384,7 +384,7 @@ Decided 2026-11-29: on a slow network drive
 each small edit opened, wrote and closed the project on the UI thread, about
 0.8 s per edit, so typing a column of values froze the window per value.
 
-- target values, sample labels, ROI jobs, dataset names and model names are
+- target values, sample labels, ROI roles, dataset names and model names are
   checked against the project and shown at once; their file write follows
   in the background (`Project.writing_behind`), through `Project.save_*` as
   every write
@@ -540,7 +540,7 @@ Required controls:
 - axis controls
 - ROI creation, single and as a grid (the grid dialog opens with the defaults of
   ROI > ROI Grid Defaults... and shows the cells on the image, outside cells in red); both dialogs have a **Prediction only**
-  checkbox that sets the ROIs' `job` and remembers the last choice per dataset (user settings); prediction ROIs are marked in the ROI table (the Set
+  checkbox that sets the ROIs' `role` and remembers the last choice per dataset (user settings); prediction ROIs are marked in the ROI table (the Set
   column), the browser, the mosaic (dashed outline) and the ROI spectra
   (dashed lines, still colored by value); counts of ROIs with a value name
   calibration and prediction ROIs separately
@@ -677,11 +677,11 @@ Required controls:
   the preview's signal unit, leaves a shown model's preprocessing), never
   the reverse: a fit takes its preprocessing and signal unit from the settings
   alone, also when it shows its bands in Explore; its input contract comes
-  from the rule of `Project.fit`, `training_signal_domain`, which checks
+  from the rule of `Project.fit`, `training_input_contract`, which checks
   every ROI, not only the first, since 1.9.3) with target, signal unit,
   preprocessing, model,
   components (a number, or **Auto** with a rule, the noise guard (on by
-  default) and a maximum: `sample-set-model-run-contract_v3.md` §7.4; the
+  default) and a maximum: `calibration-set-model-contract_v3.md` §7.4; the
   Fit settings warn, before fitting, when the chosen
   grouping gives fewer than 7 fold groups or a dataset's ROIs share one
   target value while they are held out in different folds (the fold
@@ -690,7 +690,7 @@ Required controls:
   cross-validation and which
   ROIs are held out together (each
   ROI, same sample label, same target value;
-  `sample-set-model-run-contract_v3.md` §4.1; "Auto" names the folds it
+  `calibration-set-model-contract_v3.md` §4.1; "Auto" names the folds it
   makes for the calibration set, e.g. "Auto (7 folds)"), and a Fitting group: pixels
   per ROI with seed (at most the smallest calibration ROI with a value), X and Y scaling
   (Y for PLS only), and DModX pixel exclusion with level, rounds, the

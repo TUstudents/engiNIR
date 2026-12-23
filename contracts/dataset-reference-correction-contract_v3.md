@@ -61,7 +61,7 @@ There are three separate but linked objects:
    Owns dataset identity.
 2. `ReferenceCorrection`
    Owned by the dataset.
-3. `SignalDomainContract`
+3. `InputContract`
    Owned by the model.
 
 The model references an input contract.
@@ -255,7 +255,7 @@ Reflectance clipping rule:
 - future contract versions may move the clip range into explicit
   `ReferenceCorrection` fields, but v3 implementations must not clip silently
 
-## 3. SignalDomainContract
+## 3. InputContract
 
 Represents the input contract a saved model requires before preprocessing.
 
@@ -263,7 +263,7 @@ This is model-owned, not dataset-owned.
 
 Required fields:
 
-- `signal_domain_id`
+- `input_contract_id`
 - `input_format`
 - `source_modality`
 - `required_signal_unit`
@@ -298,7 +298,7 @@ Required invariants:
 - every saved model references exactly one input contract
 - a prediction dataset must satisfy the input contract before model preprocessing is applied
 - `required_signal_unit` is the signal state the estimator expects at fit and predict time
-- `SignalDomainContract` does not own raw dark/white arrays
+- `InputContract` does not own raw dark/white arrays
 - `output_dtype` must be canonical `float32` in v3
 - non-`float32` output dtypes are rejected during prediction preflight unless a
   future backend contract explicitly expands this field
@@ -505,7 +505,7 @@ When a model is fit, the system must persist:
 
 - the reference corrections (`reference_correction_id`) of the calibration datasets,
   through the calibration set's ROIs
-- the model's `SignalDomainContract`
+- the model's `InputContract`
 - the `PreprocessingRecipe`
 
 Required fitted-preprocessing behavior:
@@ -535,7 +535,7 @@ default; `prediction-runtime-contract_v3.md` §Result handling):
 2. create/select the `ReferenceCorrection` in memory (a registered file reuses its
    stored active reference correction read-only)
 3. if dataset-associated reference correction defaults already exist, reuse them by default
-4. compare the dataset + reference correction state to the model's `SignalDomainContract`
+4. compare the dataset + reference correction state to the model's `InputContract`
 5. if compatible, allocate the in-memory result maps
 6. load and process bounded chunks
 7. for each chunk, convert to the required signal unit
@@ -645,7 +645,7 @@ inside the project file.
 
 ## Required persisted model input-contract information
 
-- `signal_domain_id`
+- `input_contract_id`
 - `input_format`
 - `source_modality`
 - `required_signal_unit`
@@ -665,8 +665,8 @@ inside the project file.
 - `prediction_run_id`
 - `prediction_dataset_id`
 - `applied_reference_correction_id`
-- `model_run_id`
-- `signal_domain_id`
+- `model_id`
+- `input_contract_id`
 - `preprocessing_recipe_id`
 - artifact metadata sufficient to interpret disk-backed prediction outputs
   without hydrating the full arrays
@@ -683,8 +683,8 @@ v3 requires project-internal groups shaped like:
 ```text
 /datasets/{dataset_id}/
 /datasets/{dataset_id}/reference_corrections/{reference_correction_id}/
-/model_runs/{model_run_id}/
-/model_runs/{model_run_id}/artifact_refs/prediction_model/
+/models/{model_id}/
+/models/{model_id}/artifact_refs/prediction_model/
 /predictions/{prediction_run_id}/
   /artifact_refs/
     y_pred
@@ -703,7 +703,7 @@ v3 note:
   group is rejected by the project reader
 - extra fields, including a root `/models` group, are ignored with a
   warning; canonical project models remain exclusively under
-  `/model_runs`, and no legacy field is treated as an alias or migration source
+  `/models`, and no legacy field is treated as an alias or migration source
 
 ## Required UI behavior
 

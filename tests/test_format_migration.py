@@ -104,7 +104,7 @@ def _limits(path: Path) -> list[tuple[float, float]]:
     with h5py.File(path, "r") as f:
         return [(float(run["artifact_refs/prediction_model"].attrs["dcrit_095"]),
                  float(run["artifact_refs/prediction_model"].attrs["t2_crit_095"]))
-                for run in f["model_runs"].values()]
+                for run in f["models"].values()]
 
 
 def test_a_model_of_many_bands_gets_its_limits_too(tmp_path):
@@ -113,7 +113,7 @@ def test_a_model_of_many_bands_gets_its_limits_too(tmp_path):
     source = copy_old_project(tmp_path)
     reference = migrate_project(source, source.with_name("as_attribute.h5"))
     with h5py.File(source, "r+") as f:
-        for run in f["model_runs"].values():
+        for run in f["models"].values():
             model = run["artifact_refs/prediction_model"]
             x_mean = model.attrs["x_mean"]
             del model.attrs["x_mean"]

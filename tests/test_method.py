@@ -71,7 +71,7 @@ def folder(tmp_path_factory):
         frame, row = 4 * (index // 2), 6 * (index % 2)
         roi = tray.add_roi(f"c{index}", frames=(frame, frame + 3), rows=(row, row + 5),
                            values={"API": float(value)},
-                           job="prediction" if index % 4 == 3 else "calibration")
+                           role="prediction" if index % 4 == 3 else "calibration")
         project.set_sample(roi, f"batch {index}" if index != 23 else "batch 22")
     model = project.fit("API", recipe=PreprocessingRecipe(), n_components=2)
     (folder / "method.toml").write_text(METHOD.format(model=model.id), encoding="utf-8")
@@ -110,7 +110,7 @@ def test_a_run_writes_a_result_that_opens_as_a_project(folder):
     direct = method.model.predict(folder / "good.h5")
     (stored,) = project.predictions.values()
     np.testing.assert_array_equal(stored.map, direct.map)
-    assert len(project.rois) == 7 and all(roi.job == "prediction" for roi in project.rois.values())
+    assert len(project.rois) == 7 and all(roi.role == "prediction" for roi in project.rois.values())
     assert project.verify_audit_trail() == ""
     content = load_result(result.path)
     assert content["status"] == "limits met" and content["method"] == method.text

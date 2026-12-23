@@ -14,7 +14,7 @@ Current contracts:
 - `model-workspace-diagnostics-contract_v3.md`
 - `project-dataset-attachment-contract_v3.md`
 - `roi-target-contract_v3.md`
-- `sample-set-model-run-contract_v3.md`
+- `calibration-set-model-contract_v3.md`
 - `project-schema-contract_v3.md`
 - `prediction-runtime-contract_v3.md`
 - `viewer-workspace-ui-contract_v3.md`

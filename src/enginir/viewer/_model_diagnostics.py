@@ -1,4 +1,4 @@
-"""Model workspace diagnostics: the plots of one model run on the `Fit`, `Spectral`,
+"""Model workspace diagnostics: the plots of one model on the `Fit`, `Spectral`,
 `Components` and `Distance` pages, with the `Contributions` and `Compare` pages.
 
 Every diagnostic is a :class:`~enginir.viewer._plot_panel.PlotSpec`
@@ -1239,7 +1239,7 @@ class ModelDiagnosticsWidget(QWidget):
         empty_reason: str = "",
         provenance: Mapping[str, Any] | None = None,
     ) -> None:
-        """Show the diagnostics of one model run; ``None`` shows ``empty_reason``.
+        """Show the diagnostics of one model; ``None`` shows ``empty_reason``.
 
         A new run opens the `Fit` page. The same payload object is a no-op.
         """

@@ -331,7 +331,7 @@ correction belonging to another dataset, raises ``ValueError`` before the
 scan's pixels are predicted.
 
 Storing a prediction in the project is a low-level operation for scripts
-(``enginir.prediction.predict_with_model_run(..., persist_artifacts=True)``
+(``enginir.prediction.predict_with_model(..., persist_artifacts=True)``
 after writing the scan's dataset and reference correction); such runs are listed in
 ``project.predictions``.
 

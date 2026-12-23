@@ -222,7 +222,7 @@ def test_a_model_fitted_on_band_numbers_predicts_the_same_after_set_wavelengths(
     after = next(iter(reopened.models.values())).predict(path).map
     np.testing.assert_allclose(after, before, rtol=0, atol=1e-6)
     refit = reopened.fit("API", n_components=2, cv=3)  # a new model: in nm
-    contract = reopened.workspace.signal_domains[refit.record.signal_domain_id]
+    contract = reopened.workspace.input_contracts[refit.record.input_contract_id]
     assert contract.wavelengths[0] == pytest.approx(1041.75)
 
 
@@ -240,7 +240,7 @@ def test_a_new_band_number_file_is_predicted_on_the_models_axis(tmp_path):
     layer = stream_file(tmp_path / "stream_hsi.h5")
     prediction, warnings = warnings_during(lambda: model.predict(layer))
     assert not [w for w in warnings if "band indices" in w], warnings
-    contract = project.workspace.signal_domains[model.record.signal_domain_id]
+    contract = project.workspace.input_contracts[model.record.input_contract_id]
     np.testing.assert_array_equal(prediction.result.dataset.wavelengths, contract.wavelengths)
     assert prediction.result.dataset.wavelength_table == f"axis of model '{model.name}'"
     np.testing.assert_allclose(prediction.map,

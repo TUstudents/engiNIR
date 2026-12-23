@@ -1,6 +1,6 @@
 """Band proposal by forward interval PLS with nested validation (headless contract).
 
-:func:`propose_bands` prepares the calibration data like a fit (signal domain,
+:func:`propose_bands` prepares the calibration data like a fit (input contract,
 pixel subsample, fold groups) and searches for band ranges on the recipe's axis
 after Savitzky-Golay: forward selection of contiguous intervals, the number
 of components of every candidate chosen by the component rule, stopped by
@@ -24,8 +24,8 @@ from ..preprocessing._pipeline import apply_preprocessing_recipe, transform_prep
 from ..project import (
     ReferenceCorrection,
     DatasetRecord,
-    SampleSet,
-    SignalDomainContract,
+    CalibrationSet,
+    InputContract,
     TargetAssignment,
     TrainingROI,
 )
@@ -39,7 +39,7 @@ from ._service import (
     _CURVE_ESTIMATORS,
     _model_type,
     _plan_training,
-    _signal_domain_matrix,
+    _input_contract_matrix,
     _splitter,
     _with_default_scaling,
 )
@@ -381,14 +381,14 @@ def _ranges(chosen: tuple[int, ...], intervals: list[np.ndarray], axis: np.ndarr
 def propose_bands(
     *,
     project_path: str,
-    sample_set: SampleSet,
+    calibration_set: CalibrationSet,
     datasets: dict[str, DatasetRecord],
     reference_corrections: dict[str, ReferenceCorrection],
     rois: dict[str, TrainingROI],
     target_assignments: dict[tuple[str, str], TargetAssignment],
     recipes: dict[str, dict[str, Any]],
-    signal_domains: dict[str, SignalDomainContract],
-    signal_domain_id: str,
+    input_contracts: dict[str, InputContract],
+    input_contract_id: str,
     model_type: str = "PLS",
     hyperparameters: dict[str, Any] | None = None,
     n_intervals: int = 20,
@@ -399,7 +399,7 @@ def propose_bands(
 ) -> BandProposal:
     """Propose band ranges by forward interval PLS with nested validation.
 
-    The search uses the sample set's recipe without its band selection, the
+    The search uses the calibration set's recipe without its band selection, the
     fit specification's folds, fold groups, pixel subsample and component rule
     (``headless-workflow-contract_v3.md``, Band proposal). ``progress(done,
     total)`` counts candidate evaluations (``total`` is an upper bound);
@@ -414,9 +414,9 @@ def propose_bands(
     model_type = _model_type(model_type)
     params = _with_default_scaling(model_type, dict(hyperparameters or {}))
     plan = _plan_training(
-        sample_set=sample_set, datasets=datasets, reference_corrections=reference_corrections,
+        calibration_set=calibration_set, datasets=datasets, reference_corrections=reference_corrections,
         rois=rois, target_assignments=target_assignments, recipes=recipes,
-        signal_domains=signal_domains, signal_domain_id=signal_domain_id, cv=None, fit_spec=fit_spec)
+        input_contracts=input_contracts, input_contract_id=input_contract_id, cv=None, fit_spec=fit_spec)
     spec = plan.spec
     if plan.n_fold_groups < 3:
         log_and_raise("Proposing bands needs at least 3 fold groups (nested validation), got {}",
@@ -437,8 +437,8 @@ def propose_bands(
     if spec.components_rule == "fixed" and not isinstance(requested, str):
         fixed = check_integer(requested, "n_components", minimum=1)
     rule = "one_se" if spec.components_rule == "fixed" else spec.components_rule
-    signal_unit = plan.signal_domain.required_signal_unit
-    data, X, _checksum = _signal_domain_matrix(
+    signal_unit = plan.input_contract.required_signal_unit
+    data, X, _checksum = _input_contract_matrix(
         project_path, replace(plan, recipe=recipe), target_assignments, datasets, reference_corrections)
     y = np.asarray(data.y, dtype=np.float64)
     groups, roi_index = plan.cv_groups, plan.roi_index
@@ -491,7 +491,7 @@ def propose_bands(
             held_out_roi[test_rois] = np.asarray(model.predict(roi_x[test_rois])).reshape(-1)
         nested, _nested_se, _press = _curve_values_roi(held_out_roi[:, None],
                                                        stats.roi_means()[1][:, 0])
-        return _proposal(sample_set, steps, intervals, axis, nested, all_rmsecv)
+        return _proposal(calibration_set, steps, intervals, axis, nested, all_rmsecv)
 
     def search_on(rows: np.ndarray | slice, X_all: np.ndarray | None = None) -> _Search:
         sub_groups = groups[rows]
@@ -523,10 +523,10 @@ def propose_bands(
         model = estimator(n_components=last.n_components, **params).fit(X_train, y[train])
         held_out[test] = np.asarray(model.predict(X_test)).reshape(-1)
     nested, _nested_se, _press = _curve_values(held_out[:, None], y, roi_index)
-    return _proposal(sample_set, steps, intervals, axis, nested, all_rmsecv)
+    return _proposal(calibration_set, steps, intervals, axis, nested, all_rmsecv)
 
 
-def _proposal(sample_set: SampleSet, steps: list[BandStep], intervals: list[np.ndarray],
+def _proposal(calibration_set: CalibrationSet, steps: list[BandStep], intervals: list[np.ndarray],
               axis: np.ndarray, nested: np.ndarray, all_rmsecv: float) -> BandProposal:
     proposal = BandProposal(
         ranges=_ranges(steps[-1].intervals, intervals, axis),
@@ -538,7 +538,7 @@ def _proposal(sample_set: SampleSet, steps: list[BandStep], intervals: list[np.n
     )
     logger.info("Band proposal for calibration set '{}': ranges {}, RMSECV (per ROI) {:.4g} "
                 "after {} step(s), nested RMSECV (per ROI) {:.4g}, all bands {:.4g}",
-                sample_set.sample_set_id, list(proposal.ranges), steps[-1].rmsecv,
+                calibration_set.calibration_set_id, list(proposal.ranges), steps[-1].rmsecv,
                 len(steps) - 1, proposal.nested_rmsecv, proposal.all_bands_rmsecv)
     return proposal
 

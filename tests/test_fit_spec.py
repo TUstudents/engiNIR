@@ -47,11 +47,11 @@ def test_every_key_is_stored_and_reopens_unchanged(tmp_path):
     project = uneven_project(tmp_path)
     model = project.fit("API", n_components=1, fit_spec={"pixels": {"per_roi": 4, "seed": 9}})
     with h5py.File(project.path, "r") as f:
-        group = f[f"/model_runs/{model.record.model_run_id}/fit_spec"]
+        group = f[f"/models/{model.record.model_id}/fit_spec"]
         stored = {part: dict(group[part].attrs) for part in group}
     assert {part: set(keys) for part, keys in stored.items()} == {
         part: set(keys) for part, keys in FitSpec().to_dict().items()}
-    reopened = Project.open(project.path).model(model_run_id=model.record.model_run_id)
+    reopened = Project.open(project.path).model(model_id=model.record.model_id)
     assert reopened.record.fit_specification == model.record.fit_specification
     assert reopened.record.fit_specification.checksum == model.record.fit_specification.checksum != ""
 
@@ -112,7 +112,7 @@ def test_more_folds_than_rois_hold_out_one_roi_each(tmp_path):
 
 def test_the_fit_draws_the_pixels_of_the_simca_reference_table(tmp_path):
     """The library and the reference script implement §7.1 independently and agree."""
-    from enginir.modeling import fit_model_run
+    from enginir.modeling import fit_model
 
     reference = ref.build(tmp_path)
     project = reference.project
@@ -120,15 +120,15 @@ def test_the_fit_draws_the_pixels_of_the_simca_reference_table(tmp_path):
     model = project.fit("conc", n_components=1, cv="logo",
                         fit_spec={"pixels": {"per_roi": ref.PIXELS_PER_ROI, "seed": ref.SEED}})
     ws = project.workspace
-    result = fit_model_run(
-        project_path=project.path, sample_set=ws.sample_sets[model.record.sample_set_id],
+    result = fit_model(
+        project_path=project.path, calibration_set=ws.calibration_sets[model.record.calibration_set_id],
         datasets=ws.datasets, reference_corrections=ws.reference_corrections, rois=ws.rois,
         target_assignments=ws.target_assignments, recipes=ws.recipes,
-        signal_domains=ws.signal_domains, signal_domain_id=model.record.signal_domain_id,
+        input_contracts=ws.input_contracts, input_contract_id=model.record.input_contract_id,
         model_type="PLS", hyperparameters={"n_components": 1},
         fit_spec=model.record.fit_specification)
     ids, rois, _y, _X = ref.read_table(ref.DATA_DIR / "pixels.csv")
-    data = result.sample_set_data  # the raw spectra stay in the project file
+    data = result.calibration_set_data  # the raw spectra stay in the project file
     assert data.pixel_indices is not None
     for name in reference.names:
         drawn = reference.raw[name][data.pixel_indices[ref.roi_id(name)]]
@@ -136,7 +136,7 @@ def test_the_fit_draws_the_pixels_of_the_simca_reference_table(tmp_path):
             table = [int(i.split("_p")[1]) for i, roi in zip(ids, rois) if roi == name]
             np.testing.assert_array_equal(drawn, reference.raw[name][table])
     assert model.metrics["n_pixels"] == ref.PIXELS_PER_ROI * len(reference.names)
-    assert result.model_run.fit_specification.checksum == model.record.fit_specification.checksum
+    assert result.model_record.fit_specification.checksum == model.record.fit_specification.checksum
 
 
 def test_the_draw_depends_only_on_the_seed_and_the_roi_spectra():
@@ -189,7 +189,7 @@ def test_fitting_converts_each_batch_before_reading_more_pixels(tray, monkeypatc
     reads = []
     converted = []
     read = h5py.Dataset.__getitem__
-    convert = _service.roi_to_signal_domain
+    convert = _service.roi_to_input_contract
 
     def record_read(dataset, selection):
         if dataset.name.endswith("/spectra"):
@@ -206,10 +206,10 @@ def test_fitting_converts_each_batch_before_reading_more_pixels(tray, monkeypatc
 
     monkeypatch.setattr("enginir.io.project_store._ROI_BATCH_BYTES", 1)
     monkeypatch.setattr(h5py.Dataset, "__getitem__", record_read)
-    monkeypatch.setattr(_service, "roi_to_signal_domain", record_conversion)
+    monkeypatch.setattr(_service, "roi_to_input_contract", record_conversion)
     spec = None if per_roi is None else {"pixels": {"per_roi": per_roi, "seed": 26}}
     run = project.fit("API", n_components=2, fit_spec=spec).record
-    assert converted == project.workspace.sample_sets[run.sample_set_id].roi_ids
+    assert converted == project.workspace.calibration_sets[run.calibration_set_id].roi_ids
 
 
 @pytest.mark.parametrize("n", [1, 50, 201, 202])
@@ -227,8 +227,8 @@ def test_a_refit_reports_a_different_pixel_sample(tmp_path):
     assert refitted.record.fit_specification == model.record.fit_specification
 
     with h5py.File(project.path, "a") as f:  # as if an ROI's stored spectra had changed
-        f[f"/model_runs/{model.record.model_run_id}/fit_spec/pixels"].attrs["checksum"] = "0" * 64
-    changed = Project.open(project.path).model(model_run_id=model.record.model_run_id)
+        f[f"/models/{model.record.model_id}/fit_spec/pixels"].attrs["checksum"] = "0" * 64
+    changed = Project.open(project.path).model(model_id=model.record.model_id)
     _refitted, warnings = warnings_during(changed.refit)
     assert any("different pixel subsample" in w for w in warnings)
 
@@ -301,11 +301,11 @@ def _held_out_folds(project, monkeypatch, **fit_args):
     monkeypatch.setattr(_gram_fit, "folds", recording_folds)
     model = project.fit("API", n_components=1, **fit_args)
     run, ws = model.record, project.workspace
-    sample_set = ws.sample_sets[run.sample_set_id]
-    data = _service.build_sample_set(
+    calibration_set = ws.calibration_sets[run.calibration_set_id]
+    data = _service.build_calibration_set(
         project_path=project.path, rois=ws.rois, target_assignments=ws.target_assignments,
-        target_id=sample_set.target_id, preprocessing_recipe_id=sample_set.preprocessing_recipe_id,
-        roi_ids=sample_set.roi_ids)
+        target_id=calibration_set.target_id, preprocessing_recipe_id=calibration_set.preprocessing_recipe_id,
+        roi_ids=calibration_set.roi_ids)
     name_of = {roi_id: roi.name for roi_id, roi in ws.rois.items()}
     cv = seen["cv"]
     if cv == "logo":
@@ -391,7 +391,7 @@ def test_a_project_with_malformed_stored_groups_is_refused(tmp_path, groups):
     project, _names = _blend_project(tmp_path)
     model = project.fit("API", n_components=1, fit_spec={"folds": {"group_by": "target"}})
     with h5py.File(project.path, "r+") as f:
-        f[f"model_runs/{model.record.model_run_id}/fit_spec/folds"].attrs["groups"] = np.asarray(
+        f[f"models/{model.record.model_id}/fit_spec/folds"].attrs["groups"] = np.asarray(
             groups, dtype=np.int64)
     with pytest.raises(ValueError, match="folds/groups is not well-formed"):
         Project.open(project.path)

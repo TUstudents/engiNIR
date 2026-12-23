@@ -134,8 +134,8 @@ def test_the_calibration_orientation_skips_datasets_no_longer_known(tmp_path):
     second.set_orientation(flip_frames=False, flip_rows=True)
     ws = project.workspace
     known = {first.record.dataset_id: first.record}  # the other one is not in the mapping
-    assert calibration_orientation(model.record, ws.sample_sets, known) == (False, False)
-    assert calibration_orientation(model.record, ws.sample_sets, {}) is None
+    assert calibration_orientation(model.record, ws.calibration_sets, known) == (False, False)
+    assert calibration_orientation(model.record, ws.calibration_sets, {}) is None
 
 
 # -- the ROI grid -----------------------------------------------------------------------

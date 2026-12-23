@@ -145,9 +145,9 @@ def test_a_model_on_selected_bands_predicts_like_it_was_trained(tmp_path, msc):
     model = project.fit("API", recipe=recipe, n_components=2)
     assert model.name.endswith("bands")
     n_model = N_BANDS - 2 - 2
-    from enginir.io import load_model_run_prediction_artifact
+    from enginir.io import load_model_prediction_artifact
 
-    blob = load_model_run_prediction_artifact(project.path, model.record.model_run_id)
+    blob = load_model_prediction_artifact(project.path, model.record.model_id)
     assert np.shape(blob["coef_"])[0] == np.size(blob["wavelengths"]) == n_model
     np.testing.assert_allclose(blob["wavelengths"], np.delete(wavelengths[1:-1], [1, 2]),
                                rtol=1e-6)
@@ -155,7 +155,7 @@ def test_a_model_on_selected_bands_predicts_like_it_was_trained(tmp_path, msc):
         assert np.size(blob["preprocessing_state"]["msc"]["reference"]) == N_BANDS - 2
     prediction = predicts_its_training_scan(model, scan)
     assert np.isfinite(prediction.map).all()
-    reopened = type(project).open(project.path).model(model_run_id=model.record.model_run_id)
+    reopened = type(project).open(project.path).model(model_id=model.record.model_id)
     assert reopened.recipe == recipe if hasattr(reopened, "recipe") else True
 
 
@@ -177,10 +177,10 @@ def test_the_explore_preview_shows_unselected_bands_as_missing():
 
 def _dialog(recipe, band_source=None):
     from enginir.viewer._app import ensure_app
-    from enginir.viewer._modeling import FitModelRunDialog
+    from enginir.viewer._modeling import FitModelDialog
 
     ensure_app()
-    return FitModelRunDialog([("t", "target")], default_target_id="t", recipe=recipe,
+    return FitModelDialog([("t", "target")], default_target_id="t", recipe=recipe,
                              default_signal_unit="Absorbance",
                              readiness=lambda _t: ("ready", True), band_source=band_source)
 
@@ -254,13 +254,13 @@ def test_the_band_source_and_explore_follow_the_fit_dialog(tmp_path):
 
     # The mean is that of the ROIs a fit uses: a prediction ROI with a value is none.
     rois = list(project_state.rois.values())
-    project_state.set_roi_jobs([(rois[0].roi_id, "prediction")])
+    project_state.set_roi_roles([(rois[0].roi_id, "prediction")])
     raw = PreprocessingRecipe()
     _axis, without = _loaded(view._band_source(target_id, "DN", raw))
     stored = [load_roi_spectra(str(project.path), roi.spectra_storage_key) for roi in rois[1:]]
     expected = np.mean([spectra.mean(axis=0) for spectra in stored], axis=0)
     np.testing.assert_allclose(without, expected, rtol=1e-5)
-    project_state.set_roi_jobs([(roi.roi_id, "prediction") for roi in rois])
+    project_state.set_roi_roles([(roi.roi_id, "prediction") for roi in rois])
     assert view._band_source(target_id, "DN", raw) is None
     chosen = PreprocessingRecipe(snv=True, bands_exclude=[(1100, 1200)])
     view._show_bands_in_explore(chosen)

@@ -1,7 +1,7 @@
-"""The fit specification of a model run (``sample-set-model-run-contract_v3.md`` §7).
+"""The fit specification of a model (``calibration-set-model-contract_v3.md`` §7).
 
 A :class:`FitSpec` records how a model was fitted: the fold rule, the pixel
-sample and the DModX exclusion. Every new model run stores its complete
+sample and the DModX exclusion. Every new model stores its complete
 specification as the nested mapping of :meth:`FitSpec.to_dict`; every stored
 run has one (formats enginir-1.5 and enginir-1.7).
 """
@@ -41,7 +41,7 @@ _KEYS = {
 
 @dataclass(frozen=True, slots=True)
 class FitSpec:
-    """How a model run is fitted and cross-validated.
+    """How a model is fitted and cross-validated.
 
     Attributes
     ----------
@@ -58,7 +58,7 @@ class FitSpec:
         ``"sample"`` (ROIs with the same sample label) or ``"target"`` (ROIs
         with the same target value).
     groups : tuple of int
-        Fold-group index of every ROI of the sample set (in ``roi_ids``
+        Fold-group index of every ROI of the calibration set (in ``roi_ids``
         order), set by the fit; empty before the fit.
     pixels_per_roi : int or None
         Pixels drawn from every ROI; ``None`` uses all pixels.

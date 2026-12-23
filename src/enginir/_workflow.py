@@ -1,7 +1,7 @@
 """The project workflow in a few calls: datasets, ROIs, targets, models, predictions.
 
-:class:`Project` creates the bookkeeping objects (reference corrections, sample sets,
-signal domains, stored recipes, provenance) itself and writes everything
+:class:`Project` creates the bookkeeping objects (reference corrections, calibration sets,
+input contracts, stored recipes, provenance) itself and writes everything
 through the validated project store. Its rules are the "Project Facade Rules"
 of ``contracts/headless-workflow-contract_v3.md``.
 """
@@ -53,8 +53,8 @@ from .io._audit import AuditEntry
 from .io._value_table import ValueTable
 from .modeling import (
     BandProposal,
-    fit_model_run,
-    plan_sample_set,
+    fit_model,
+    plan_calibration_set,
     propose_bands,
     roi_spectrum_summaries,
     stored_hyperparameters,
@@ -70,12 +70,12 @@ from .modeling._evidence import (
     project_inputs,
 )
 from .modeling._unsupervised import fit_pca_run, plan_pca_set
-from .modeling._service import _plan_sample_set, fold_groups, roi_pixel_spectra
+from .modeling._service import _plan_calibration_set, fold_groups, roi_pixel_spectra
 from .prediction import (
     PredictionResult,
     build_dataset_ref_from_spectral_data,
     spectral_axis_in_nm,
-    predict_with_model_run,
+    predict_with_model,
     preflight_prediction,
 )
 from .preprocessing import PreprocessingRecipe
@@ -83,16 +83,16 @@ from .project import (
     ReferenceCorrection,
     DatasetRecord,
     FitSpec,
-    ModelRun,
+    ModelRecord,
     PredictionRun,
     ProjectWorkspace,
-    SampleSet,
-    SignalDomainContract,
+    CalibrationSet,
+    InputContract,
     TargetAssignment,
     TargetDefinition,
     TrainingROI,
     hydrate_project_store,
-    transform_spectra_to_signal_domain,
+    transform_spectra_to_input_contract,
     validate_project_relationships,
 )
 from .project._models import MODEL_TYPE_NAMES, MODEL_TYPES, pixel_size
@@ -104,7 +104,7 @@ from .project._data_paths import (
     stored_path,
 )
 from .project._ids import new_id, now_iso
-from .project._models import check_roi_job, sample_label
+from .project._models import check_roi_role, sample_label
 from .prediction._diagnostics import projection_of
 from .prediction._service import _preprocess_chunk as preprocess_chunk
 from .prediction._service import valid_rows
@@ -132,8 +132,8 @@ __all__ = ["DEFAULT_BLACK_LEVEL", "DEFAULT_WHITE_LEVEL", "Dataset", "GridCell", 
            "make_reference_correction", "make_roi", "read_frames", "read_header",
            "recipe_id_for", "resolve_reference_correction", "resolve_dataset",
            "reference_levels_warning", "resolve_prediction_reference_correction",
-           "resolve_sample_set", "resolve_signal_domain", "roi_grid", "signal_unit_problem",
-           "training_signal_domain", "training_signal_domain_problem"]
+           "resolve_calibration_set", "resolve_input_contract", "roi_grid", "signal_unit_problem",
+           "training_input_contract", "training_input_contract_problem"]
 
 # Re-exported: the default levels live in a light module (Preferences reads them).
 from ._levels import DEFAULT_BLACK_LEVEL, DEFAULT_WHITE_LEVEL  # noqa: E402
@@ -147,9 +147,9 @@ _HEADER_FORMATS = ("eiff", "hdf5", "envi")
 class ComputedFit(NamedTuple):
     """A fitted model that is not stored yet (:meth:`Project.compute_fit`)."""
 
-    run: ModelRun
-    sample_set: SampleSet
-    signal_domain: SignalDomainContract
+    run: ModelRecord
+    calibration_set: CalibrationSet
+    input_contract: InputContract
     recipe: PreprocessingRecipe
 
 
@@ -181,11 +181,11 @@ class Project:
         self.path = os.path.abspath(os.fspath(path))
         #: Where each dataset's data file was found this session (None: not found).
         self._found: dict[str, DataFileCandidate | None] = {}
-        #: Per model run: its ``cv_outputs`` (per-ROI vectors), read once for the checks.
-        #: A stored model run never changes (retiring it removes per-pixel diagnostics
+        #: Per model: its ``cv_outputs`` (per-ROI vectors), read once for the checks.
+        #: A stored model never changes (retiring it removes per-pixel diagnostics
         #: only), so nothing invalidates an entry.
         self._cv_outputs: dict[str, dict[str, Any]] = {}
-        #: Per model run: the share of each band it explains (``Model.contributions``), read
+        #: Per model: the share of each band it explains (``Model.contributions``), read
         #: from the calibration spectra once.
         self._explained: dict[str, np.ndarray] = {}
         #: The group ``result``, ``{}`` when the file has none; ``None``: not read yet.
@@ -200,7 +200,7 @@ class Project:
         ``queue`` (:func:`enginir._write_queue.write_queue` of this file) afterwards.
 
         For a window, whose edits must not wait for a slow drive: target values
-        (:meth:`save_assignments`), sample labels, ROI jobs, dataset labels and model
+        (:meth:`save_assignments`), sample labels, ROI roles, dataset labels and model
         names. Other writes are written at once, as outside the block. A failed write
         is reported to the queue's listeners, which read the project again
         (viewer-workspace-ui contract, Writes).
@@ -253,11 +253,11 @@ class Project:
     def _models_with_value(self, roi_id: str, target_id: str | None = None) -> list[str]:
         """The names of the models, retired ones too, fitted with this ROI (and target)."""
         ws = self.workspace
-        sets = {sample_set_id for sample_set_id, sample_set in ws.sample_sets.items()
-                if roi_id in sample_set.roi_ids
-                and target_id in (None, sample_set.target_id)}
-        return [self._model_name(run) for run in ws.model_runs.values()
-                if run.sample_set_id in sets]
+        sets = {calibration_set_id for calibration_set_id, calibration_set in ws.calibration_sets.items()
+                if roi_id in calibration_set.roi_ids
+                and target_id in (None, calibration_set.target_id)}
+        return [self._model_name(run) for run in ws.models.values()
+                if run.calibration_set_id in sets]
 
     @property
     def result(self) -> dict[str, Any] | None:
@@ -300,7 +300,7 @@ class Project:
     def __repr__(self) -> str:
         ws = self.workspace
         return (f"Project({self.path!r}: {len(ws.datasets)} datasets, {len(ws.rois)} ROIs, "
-                f"{len(ws.targets)} targets, {len(ws.model_runs)} models, "
+                f"{len(ws.targets)} targets, {len(ws.models)} models, "
                 f"{len(ws.predictions)} predictions)")
 
     # -- reading ---------------------------------------------------------------
@@ -322,17 +322,17 @@ class Project:
 
     @property
     def models(self) -> dict[str, Model]:
-        """Active models by name; an error if names repeat (``workspace.model_runs`` is by
+        """Active models by name; an error if names repeat (``workspace.models`` is by
         id). Retired models are in :attr:`retired_models`."""
-        runs = _by_name([run for run in self.workspace.model_runs.values() if not run.retired_at],
-                        "model", "model_run_id", key=self._model_name)
+        runs = _by_name([run for run in self.workspace.models.values() if not run.retired_at],
+                        "model", "model_id", key=self._model_name)
         return {name: Model(self, run) for name, run in runs.items()}
 
     @property
     def retired_models(self) -> dict[str, Model]:
         """Retired models by name (see :meth:`Model.retire`)."""
-        runs = _by_name([run for run in self.workspace.model_runs.values() if run.retired_at],
-                        "model", "model_run_id", key=self._model_name)
+        runs = _by_name([run for run in self.workspace.models.values() if run.retired_at],
+                        "model", "model_id", key=self._model_name)
         return {name: Model(self, run) for name, run in runs.items()}
 
     @property
@@ -358,13 +358,13 @@ class Project:
             return _with_id(self.workspace.targets, target_id, "target")
         return _one_named(self.workspace.targets.values(), str(name), "target")
 
-    def model(self, name: str | None = None, *, model_run_id: str | None = None) -> Model:
-        """Return the model called ``name``, or the model with ``model_run_id``."""
-        if _by_id_or_name(name, model_run_id, "model"):
-            return Model(self, _with_id(self.workspace.model_runs, model_run_id, "model"))
-        runs = [run for run in self.workspace.model_runs.values()
+    def model(self, name: str | None = None, *, model_id: str | None = None) -> Model:
+        """Return the model called ``name``, or the model with ``model_id``."""
+        if _by_id_or_name(name, model_id, "model"):
+            return Model(self, _with_id(self.workspace.models, model_id, "model"))
+        runs = [run for run in self.workspace.models.values()
                 if self._model_name(run) == name]
-        return Model(self, _only(runs, str(name), "model", id_field="model_run_id"))
+        return Model(self, _only(runs, str(name), "model", id_field="model_id"))
 
     def dataset(self, path: str | os.PathLike[str] | None = None, *,
                 dataset_id: str | None = None) -> Dataset:
@@ -545,8 +545,8 @@ class Project:
         """
         self.save_roi_sample(self._roi_of(roi).roi_id, label)
 
-    def set_job(self, roi: str | TrainingROI, job: str, *, reason: str | None = None) -> None:
-        """Set the job of ``roi`` (name or object): ``"calibration"``, ``"prediction"`` or
+    def set_role(self, roi: str | TrainingROI, role: str, *, reason: str | None = None) -> None:
+        """Set the role of ``roi`` (name or object): ``"calibration"``, ``"prediction"`` or
         ``"excluded"``.
 
         A prediction ROI is a sample to predict (``model.predict_rois()``), an excluded
@@ -554,7 +554,7 @@ class Project:
         whatever target values it has. ``reason`` says why an ROI is excluded and is stored
         with it.
         """
-        self.save_roi_jobs([(self._roi_of(roi).roi_id, job)], reason=reason)
+        self.save_roi_roles([(self._roi_of(roi).roi_id, role)], reason=reason)
 
     def set_value(self, roi: str | TrainingROI, target: str | TargetDefinition,
                   value: float | str | None, *, reason: str | None = None) -> None:
@@ -641,20 +641,20 @@ class Project:
         recipes = {**ws.recipes, recipe_id: recipe_obj.to_dict()}
         if target_ref is None:
             planned = plan_pca_set(rois=ws.rois, preprocessing_recipe_id=recipe_id)
-            sample_set = _existing(ws.sample_sets.values(), planned, _same_sample_set)
+            calibration_set = _existing(ws.calibration_sets.values(), planned, _same_calibration_set)
         else:
-            sample_set, _new = resolve_sample_set(
+            calibration_set, _new = resolve_calibration_set(
                 rois=ws.rois, target_assignments=ws.target_assignments,
-                target_id=target_ref.target_id, recipe_id=recipe_id, sample_sets=ws.sample_sets,
+                target_id=target_ref.target_id, recipe_id=recipe_id, calibration_sets=ws.calibration_sets,
                 target_name=target_ref.name)
-        domain = resolve_signal_domain(self._training_signal_domain(sample_set, unit),
-                                       ws.signal_domains)
+        domain = resolve_input_contract(self._training_input_contract(calibration_set, unit),
+                                       ws.input_contracts)
         return propose_bands(
-            project_path=self.path, sample_set=sample_set, datasets=ws.datasets,
+            project_path=self.path, calibration_set=calibration_set, datasets=ws.datasets,
             reference_corrections=ws.reference_corrections, rois=ws.rois,
             target_assignments=ws.target_assignments, recipes=recipes,
-            signal_domains={**ws.signal_domains, domain.signal_domain_id: domain},
-            signal_domain_id=domain.signal_domain_id, model_type=model,
+            input_contracts={**ws.input_contracts, domain.input_contract_id: domain},
+            input_contract_id=domain.input_contract_id, model_type=model,
             hyperparameters=hyperparameters, n_intervals=n_intervals, max_steps=max_steps,
             fit_spec=fit_spec, progress=progress, cancel=cancel)
 
@@ -691,7 +691,7 @@ class Project:
             round-robin folds, or ``"logo"`` (leave one ROI out).
         fit_spec:
             Full control of the fit (:class:`~enginir.project.FitSpec` or a
-            mapping with the keys of ``sample-set-model-run-contract_v3.md``
+            mapping with the keys of ``calibration-set-model-contract_v3.md``
             §7), e.g. ``{"pixels": {"per_roi": 50, "seed": 1}}`` or
             ``{"folds": {"group_by": "sample"}}`` (hold the ROIs of one sample
             out together, see :meth:`set_sample`); keys left out take their
@@ -703,7 +703,7 @@ class Project:
             or ``"DN"`` (raw counts, for data without reference correction).
             Default: the unit of the data's reference corrections. Reflectance
             and absorbance convert into each other (e.g. an absorbance model of
-            reflectance files); :func:`training_signal_domain`.
+            reflectance files); :func:`training_input_contract`.
         **hyperparameters:
             Estimator parameters, e.g. ``n_components=2``.
 
@@ -741,25 +741,25 @@ class Project:
         recipe_obj = _as_recipe(recipe)
         recipe_id, recipe_dict = _recipe_id(recipe_obj), recipe_obj.to_dict()
         if name is not None:
-            self._require_new_name(ws.model_runs.values(), name, "model", key=self._model_name)
+            self._require_new_name(ws.models.values(), name, "model", key=self._model_name)
         recipes = {**ws.recipes, recipe_id: recipe_dict}
 
-        # The fit reads the spectra; the sample set itself needs none.
+        # The fit reads the spectra; the calibration set itself needs none.
         if target_ref is None:
             planned = plan_pca_set(rois=ws.rois, preprocessing_recipe_id=recipe_id)
-            sample_set = _existing(ws.sample_sets.values(), planned, _same_sample_set)
+            calibration_set = _existing(ws.calibration_sets.values(), planned, _same_calibration_set)
         else:
-            sample_set, _new = resolve_sample_set(
+            calibration_set, _new = resolve_calibration_set(
                 rois=ws.rois, target_assignments=ws.target_assignments,
-                target_id=target_ref.target_id, recipe_id=recipe_id, sample_sets=ws.sample_sets,
+                target_id=target_ref.target_id, recipe_id=recipe_id, calibration_sets=ws.calibration_sets,
                 target_name=target_ref.name)
-        domain = resolve_signal_domain(self._training_signal_domain(sample_set, unit),
-                                       ws.signal_domains)
+        domain = resolve_input_contract(self._training_input_contract(calibration_set, unit),
+                                       ws.input_contracts)
         inputs: dict[str, Any] = dict(
-            project_path=self.path, sample_set=sample_set, datasets=ws.datasets,
+            project_path=self.path, calibration_set=calibration_set, datasets=ws.datasets,
             reference_corrections=ws.reference_corrections, rois=ws.rois, recipes=recipes,
-            signal_domains={**ws.signal_domains, domain.signal_domain_id: domain},
-            signal_domain_id=domain.signal_domain_id, hyperparameters=hyperparameters,
+            input_contracts={**ws.input_contracts, domain.input_contract_id: domain},
+            input_contract_id=domain.input_contract_id, hyperparameters=hyperparameters,
             fit_spec=fit_spec, cancel=cancel)
         if model_type == "PCA":
             run = fit_pca_run(**inputs)
@@ -767,11 +767,11 @@ class Project:
             run = fit_class_run(classes=target_ref.classes or [], cv=cv,
                                 target_assignments=ws.target_assignments, **inputs)
         else:
-            run = fit_model_run(target_assignments=ws.target_assignments, model_type=model_type,
+            run = fit_model(target_assignments=ws.target_assignments, model_type=model_type,
                                 cv=cv, target_name="" if target_ref is None else target_ref.name,
-                                **inputs).model_run
+                                **inputs).model_record
         run = replace(run, name=name or self.default_model_name(run, recipe_obj))
-        return ComputedFit(run, sample_set, domain, recipe_obj)
+        return ComputedFit(run, calibration_set, domain, recipe_obj)
 
     @staticmethod
     def _fit_model_type(model: str | None, target: TargetDefinition | None) -> str:
@@ -801,26 +801,26 @@ class Project:
         """Store a model of :meth:`compute_fit` with its calibration set, input contract and
         recipe, those the project does not have yet. Everything is validated before anything is
         written."""
-        run, sample_set, domain, recipe = fitted
-        ws, recipe_id = self.workspace, sample_set.preprocessing_recipe_id
+        run, calibration_set, domain, recipe = fitted
+        ws, recipe_id = self.workspace, calibration_set.preprocessing_recipe_id
         validate_project_relationships(
             datasets=ws.datasets, reference_corrections=ws.reference_corrections, rois=ws.rois,
             targets=ws.targets, target_assignments=ws.target_assignments.values(),
             recipes={**ws.recipes, recipe_id: recipe.to_dict()},
-            signal_domains={domain.signal_domain_id: domain},
-            sample_sets={sample_set.sample_set_id: sample_set},
-            model_runs={run.model_run_id: run}, predictions={},
+            input_contracts={domain.input_contract_id: domain},
+            calibration_sets={calibration_set.calibration_set_id: calibration_set},
+            models={run.model_id: run}, predictions={},
         )
         # In dependency order.
         if recipe_id not in ws.recipes:
             self.save_recipe(recipe_id, recipe)
-        if sample_set.sample_set_id not in ws.sample_sets:
-            self.save_sample_set(sample_set)
-        if domain.signal_domain_id not in ws.signal_domains:
-            self.save_signal_domain(domain)
-        self.save_model_run(run)
+        if calibration_set.calibration_set_id not in ws.calibration_sets:
+            self.save_calibration_set(calibration_set)
+        if domain.input_contract_id not in ws.input_contracts:
+            self.save_input_contract(domain)
+        self.save_model(run)
         logger.info("Fitted model '{}': {}", run.name, _summary(run.metrics))
-        return Model(self, self.workspace.model_runs[run.model_run_id])
+        return Model(self, self.workspace.models[run.model_id])
 
     # -- typed objects (advanced) ----------------------------------------------
     #
@@ -928,36 +928,36 @@ class Project:
 
     def _check_pixels(self, roi: TrainingROI, spectra: np.ndarray) -> None:
         """Refuse a calibration ROI with pixels without data, which a fit could not use."""
-        if roi.job == "calibration":
+        if roi.role == "calibration":
             check_calibration_pixels(roi.name or roi.roi_id, np.asarray(spectra), ignore_value(
                 self.workspace.datasets[roi.dataset_id].loader_metadata))
 
-    def save_roi_job(self, roi_id: str, job: str, *, reason: str | None = None) -> None:
-        """Set a stored ROI's job: ``"calibration"``, or ``"prediction"`` or ``"excluded"``
+    def save_roi_role(self, roi_id: str, role: str, *, reason: str | None = None) -> None:
+        """Set a stored ROI's role: ``"calibration"``, or ``"prediction"`` or ``"excluded"``
         (never in a calibration set)."""
-        self.save_roi_jobs([(roi_id, job)], reason=reason)
+        self.save_roi_roles([(roi_id, role)], reason=reason)
 
-    def save_roi_jobs(self, changes: Sequence[tuple[str, str]], *,
+    def save_roi_roles(self, changes: Sequence[tuple[str, str]], *,
                       reason: str | None = None) -> None:
-        """Set the jobs of several stored ROIs (``(roi_id, job)``) in one write; all are
+        """Set the roles of several stored ROIs (``(roi_id, role)``) in one write; all are
         checked before any is written. ``reason`` is stored with excluded ROIs. An ROI with pixels
         without data cannot become a calibration ROI; its pixels are read only when its file can have such pixels."""
         ws = self.workspace
-        excluding = [roi_id for roi_id, job in changes if job == "excluded"]
+        excluding = [roi_id for roi_id, role in changes if role == "excluded"]
         if excluding:
             reason = self._reason_for(reason, "Excluding an ROI")
-        updated = {roi_id: replace(_with_id(ws.rois, roi_id, "ROI"), job=check_roi_job(job),
-                                   excluded_reason=reason if job == "excluded" else None)
-                   for roi_id, job in changes}
+        updated = {roi_id: replace(_with_id(ws.rois, roi_id, "ROI"), role=check_roi_role(role),
+                                   excluded_reason=reason if role == "excluded" else None)
+                   for roi_id, role in changes}
         for roi_id, roi in updated.items():
-            if (roi.job == "calibration" and ws.rois[roi_id].job != "calibration"
+            if (roi.role == "calibration" and ws.rois[roi_id].role != "calibration"
                     and (ws.reference_corrections[roi.reference_correction_id].mode
                          == "already_corrected"
                          or ignore_value(ws.datasets[roi.dataset_id].loader_metadata) is not None)):
                 self._check_pixels(roi, store.load_roi_spectra(self.path, roi.spectra_storage_key))
         with _audit.because(reason):
-            self._write(_edits(len(updated), "ROI job"), store.save_roi_jobs, self.path,
-                        [(roi_id, roi.job) for roi_id, roi in updated.items()],
+            self._write(_edits(len(updated), "ROI role"), store.save_roi_roles, self.path,
+                        [(roi_id, roi.role) for roi_id, roi in updated.items()],
                         excluded_reason=reason or "" if excluding else "")
         self.workspace.rois.update(updated)
 
@@ -1013,32 +1013,32 @@ class Project:
         store.save_preprocessing_recipe(self.path, recipe_id, recipe_dict)
         self.workspace.recipes[recipe_id] = recipe_dict
 
-    def save_signal_domain(self, signal_domain: SignalDomainContract) -> None:
-        """Store a signal-domain contract."""
-        store.save_signal_domain_contract(self.path, signal_domain.signal_domain_id,
-                                          signal_domain.to_dict())
-        self.workspace.signal_domains[signal_domain.signal_domain_id] = signal_domain
+    def save_input_contract(self, input_contract: InputContract) -> None:
+        """Store an input contract."""
+        store.save_input_contract(self.path, input_contract.input_contract_id,
+                                          input_contract.to_dict())
+        self.workspace.input_contracts[input_contract.input_contract_id] = input_contract
 
-    def save_sample_set(self, sample_set: SampleSet) -> None:
-        """Store a sample set; all its ROIs must exist."""
+    def save_calibration_set(self, calibration_set: CalibrationSet) -> None:
+        """Store a calibration set; all its ROIs must exist."""
         ws = self.workspace
-        # Strict for the new sample set, stale sample sets already stored are allowed.
+        # Strict for the new calibration set, stale calibration sets already stored are allowed.
         validate_project_relationships(
             datasets=ws.datasets, reference_corrections=ws.reference_corrections, rois=ws.rois,
             targets=ws.targets, target_assignments=ws.target_assignments.values(),
-            recipes=ws.recipes, signal_domains=ws.signal_domains,
-            sample_sets={sample_set.sample_set_id: sample_set}, model_runs={}, predictions={})
-        self._validate(sample_sets={sample_set.sample_set_id: sample_set})
-        store.save_sample_set(self.path, sample_set.sample_set_id, sample_set.to_dict())
-        self.workspace.sample_sets[sample_set.sample_set_id] = sample_set
+            recipes=ws.recipes, input_contracts=ws.input_contracts,
+            calibration_sets={calibration_set.calibration_set_id: calibration_set}, models={}, predictions={})
+        self._validate(calibration_sets={calibration_set.calibration_set_id: calibration_set})
+        store.save_calibration_set(self.path, calibration_set.calibration_set_id, calibration_set.to_dict())
+        self.workspace.calibration_sets[calibration_set.calibration_set_id] = calibration_set
 
-    def save_model_run(self, model_run: ModelRun) -> None:
-        """Store a model run of a sample set whose ROIs all still exist."""
-        self.require_current_sample_set(model_run.sample_set_id, action="store the model run")
-        self._validate(model_runs={model_run.model_run_id: model_run})
-        store.save_model_run(self.path, model_run.model_run_id, model_run.to_dict())
+    def save_model(self, model_record: ModelRecord) -> None:
+        """Store a model of a calibration set whose ROIs all still exist."""
+        self.require_current_calibration_set(model_record.calibration_set_id, action="store the model")
+        self._validate(models={model_record.model_id: model_record})
+        store.save_model(self.path, model_record.model_id, model_record.to_dict())
         # Artifact arrays stay on disk; they are read on demand.
-        self.workspace.model_runs[model_run.model_run_id] = replace(model_run, artifact_refs={})
+        self.workspace.models[model_record.model_id] = replace(model_record, artifact_refs={})
 
     def save_prediction_run(self, prediction: PredictionRun) -> None:
         """Store a complete prediction run."""
@@ -1052,7 +1052,7 @@ class Project:
                    rois: bool = True) -> Model:
         """Copy a model and what it was made from into another project; return the copy.
 
-        Copied, with their ids: the model run, its calibration set, input contract,
+        Copied, with their ids: the model, its calibration set, input contract,
         recipe and target, the datasets of the calibration set with the reference
         corrections its ROIs use and each dataset's active one, and with ``rois`` the
         calibration ROIs (pixels and reference snapshots) and their target values.
@@ -1085,18 +1085,18 @@ class Project:
         ws = self.workspace
         if isinstance(model, Model):
             run = model.record
-        elif str(model) in ws.model_runs:
-            run = ws.model_runs[str(model)]
+        elif str(model) in ws.models:
+            run = ws.models[str(model)]
         else:
             run = self.model(str(model)).record
         if run.retired_at:
             log_and_raise("Model '{}' is retired; a retired model is not copied (it does not "
                           "predict)", self._model_name(run))
-        sample_set = ws.sample_sets[run.sample_set_id]
-        roi_ids = [roi_id for roi_id in sample_set.roi_ids if roi_id in ws.rois] if rois else []
+        calibration_set = ws.calibration_sets[run.calibration_set_id]
+        roi_ids = [roi_id for roi_id in calibration_set.roi_ids if roi_id in ws.rois] if rois else []
         corrections: dict[str, list[str]] = {
             dataset_id: [ws.active_reference_correction_ids[dataset_id]]
-            for dataset_id in sample_set.dataset_ids
+            for dataset_id in calibration_set.dataset_ids
             if dataset_id in ws.active_reference_correction_ids}
         for roi_id in roi_ids:
             roi = ws.rois[roi_id]
@@ -1106,22 +1106,22 @@ class Project:
             store.create_project(target)
         relative = {dataset_id: relative_data_path(target, ws.datasets[dataset_id].source_path)
                     if os.path.isabs(ws.datasets[dataset_id].source_path) else ""
-                    for dataset_id in sample_set.dataset_ids}
+                    for dataset_id in calibration_set.dataset_ids}
         wait_for_queued_writes(self.path)  # this project's last small edits are in the file
         store.copy_project_objects(
             self.path, target,
-            {"targets": [sample_set.target_id] if sample_set.target_id else [],
-             "recipes": [sample_set.preprocessing_recipe_id],
-             "signal_domains": [run.signal_domain_id],
-             "datasets": list(sample_set.dataset_ids), "rois": roi_ids,
-             "sample_sets": [sample_set.sample_set_id], "model_runs": [run.model_run_id]},
+            {"targets": [calibration_set.target_id] if calibration_set.target_id else [],
+             "recipes": [calibration_set.preprocessing_recipe_id],
+             "input_contracts": [run.input_contract_id],
+             "datasets": list(calibration_set.dataset_ids), "rois": roi_ids,
+             "calibration_sets": [calibration_set.calibration_set_id], "models": [run.model_id]},
             corrections=corrections,
-            assignments=[(sample_set.target_id, roi_id) for roi_id in roi_ids
-                         if (roi_id, sample_set.target_id) in ws.target_assignments],
+            assignments=[(calibration_set.target_id, roi_id) for roi_id in roi_ids
+                         if (roi_id, calibration_set.target_id) in ws.target_assignments],
             relative_paths=relative)
-        logger.info("Model '{}' ({}) copied into {}{}", self._model_name(run), run.model_run_id,
+        logger.info("Model '{}' ({}) copied into {}{}", self._model_name(run), run.model_id,
                     target, "" if rois else " without its ROIs")
-        return Project.open(target).model(model_run_id=run.model_run_id)
+        return Project.open(target).model(model_id=run.model_id)
 
     def compact(self) -> tuple[int, int]:
         """Rewrite the project file without the space freed by deletions; return the
@@ -1145,8 +1145,8 @@ class Project:
         ws = self.workspace
         dataset = _with_id(ws.datasets, dataset_id, "dataset")
         rois = sorted(roi.name for roi in ws.rois.values() if roi.dataset_id == dataset_id)
-        sets = sorted(sample_set_id for sample_set_id, sample_set in ws.sample_sets.items()
-                      if dataset_id in sample_set.dataset_ids)
+        sets = sorted(calibration_set_id for calibration_set_id, calibration_set in ws.calibration_sets.items()
+                      if dataset_id in calibration_set.dataset_ids)
         predictions = sorted(run_id for run_id, run in ws.predictions.items()
                              if run.dataset_id == dataset_id)
         if rois or sets or predictions:
@@ -1166,17 +1166,17 @@ class Project:
                     dataset_id, dataset.source_path, self.path)
 
     def remove_roi(self, roi_id: str, *, reason: str | None = None) -> list[str]:
-        """Delete an ROI and its reference values; return the sample sets still listing it.
+        """Delete an ROI and its reference values; return the calibration sets still listing it.
 
-        Model runs of those sample sets stay usable for prediction, but the
-        sample sets can no longer be refitted; give a ``reason`` then.
-        Excluding it (:meth:`set_job`) keeps the models refittable.
+        Models of those calibration sets stay usable for prediction, but the
+        calibration sets can no longer be refitted; give a ``reason`` then.
+        Excluding it (:meth:`set_role`) keeps the models refittable.
         """
         change = self.removal_needing_reason(roi_id)
         if change is not None:
             reason = self._reason_for(reason, change)
-        affected = [sample_set_id for sample_set_id, sample_set in self.workspace.sample_sets.items()
-                    if roi_id in sample_set.roi_ids]
+        affected = [calibration_set_id for calibration_set_id, calibration_set in self.workspace.calibration_sets.items()
+                    if roi_id in calibration_set.roi_ids]
         with _audit.because(reason):
             store.remove_roi_from_project(self.path, roi_id)
         ws = self.workspace
@@ -1382,19 +1382,19 @@ class Project:
         return compare_models([model if isinstance(model, Model) else self.model(model)
                                for model in models])
 
-    def missing_rois(self, sample_set_id: str) -> list[str]:
-        """Ids of deleted ROIs a sample set still lists."""
-        sample_set = self.workspace.sample_sets.get(sample_set_id)
-        return [] if sample_set is None else [roi_id for roi_id in sample_set.roi_ids
+    def missing_rois(self, calibration_set_id: str) -> list[str]:
+        """Ids of deleted ROIs a calibration set still lists."""
+        calibration_set = self.workspace.calibration_sets.get(calibration_set_id)
+        return [] if calibration_set is None else [roi_id for roi_id in calibration_set.roi_ids
                                               if roi_id not in self.workspace.rois]
 
-    def require_current_sample_set(self, sample_set_id: str, *, action: str) -> None:
-        """Refuse ``action`` on a sample set that lists deleted ROIs."""
-        missing = self.missing_rois(sample_set_id)
+    def require_current_calibration_set(self, calibration_set_id: str, *, action: str) -> None:
+        """Refuse ``action`` on a calibration set that lists deleted ROIs."""
+        missing = self.missing_rois(calibration_set_id)
         if missing:
             log_and_raise("Cannot {}: calibration set '{}' lists deleted ROI(s) {}; its models "
                           "remain usable for prediction, but it cannot be altered or refit "
-                          "until recreated", action, sample_set_id, missing, depth=2)
+                          "until recreated", action, calibration_set_id, missing, depth=2)
 
     def _validate(self, **objects: Any) -> None:
         """Check the references of ``objects`` together with everything stored."""
@@ -1403,9 +1403,9 @@ class Project:
             datasets=ws.datasets, reference_corrections=ws.reference_corrections, rois=ws.rois,
             targets=ws.targets, target_assignments=ws.target_assignments.values(),
             active_reference_correction_ids=ws.active_reference_correction_ids, recipes=ws.recipes,
-            signal_domains=ws.signal_domains, sample_sets=ws.sample_sets,
-            model_runs=ws.model_runs, predictions=ws.predictions,
-            allow_stale_sample_set_rois=True)
+            input_contracts=ws.input_contracts, calibration_sets=ws.calibration_sets,
+            models=ws.models, predictions=ws.predictions,
+            allow_stale_calibration_set_rois=True)
         for key, value in objects.items():
             if key in ("target_assignments",):
                 # A new value of a (roi, target) pair replaces the stored one: updating
@@ -1446,7 +1446,7 @@ class Project:
         if store_contents is None:
             store_contents = store.load_project_store(self.path)
         before = self.workspace.datasets if hasattr(self, "workspace") else {}
-        self.workspace = hydrate_project_store(store_contents, allow_stale_sample_set_rois=True)
+        self.workspace = hydrate_project_store(store_contents, allow_stale_calibration_set_rois=True)
         self._forget_moved_files(before)
         for ref in self.workspace.datasets.values():
             if ref.wavelength_table:
@@ -1690,28 +1690,28 @@ class Project:
                                != reference_correction.reference_correction_id):
             self.save_reference_correction(reference_correction)
 
-    def _training_signal_domain(self, sample_set: SampleSet,
-                                unit: str | None = None) -> SignalDomainContract:
-        """The one signal domain of all calibration ROIs (:func:`training_signal_domain`)."""
+    def _training_input_contract(self, calibration_set: CalibrationSet,
+                                unit: str | None = None) -> InputContract:
+        """The one input contract of all calibration ROIs (:func:`training_input_contract`)."""
         ws = self.workspace
-        return training_signal_domain(sample_set, ws.rois, ws.datasets, ws.reference_corrections,
+        return training_input_contract(calibration_set, ws.rois, ws.datasets, ws.reference_corrections,
                                       unit)
 
-    def _model_name(self, run: ModelRun) -> str:
+    def _model_name(self, run: ModelRecord) -> str:
         if run.name:
             return run.name
         return _model_size_label(run.model_type, run.hyperparameters.get("n_components"))
 
-    def default_model_name(self, model_run: ModelRun,
+    def default_model_name(self, model_record: ModelRecord,
                            recipe: PreprocessingRecipe | None = None) -> str:
         """A free name like ``"PLS 2 LV, SNV"`` (``"PCR 5 PC, SNV"``) for a model of a stored calibration set."""
         if recipe is None:
             ws = self.workspace
             recipe = PreprocessingRecipe.from_dict(
-                ws.recipes[ws.sample_sets[model_run.sample_set_id].preprocessing_recipe_id])
-        size = _model_size_label(model_run.model_type, model_run.hyperparameters.get("n_components"))
+                ws.recipes[ws.calibration_sets[model_record.calibration_set_id].preprocessing_recipe_id])
+        size = _model_size_label(model_record.model_type, model_record.hyperparameters.get("n_components"))
         base = f"{size}, {_recipe_label(recipe)}"
-        taken = {self._model_name(run) for run in self.workspace.model_runs.values()}
+        taken = {self._model_name(run) for run in self.workspace.models.values()}
         name, index = base, 2
         while name in taken:
             name, index = f"{base} ({index})", index + 1
@@ -1755,7 +1755,7 @@ class Dataset:
 
     def add_roi(self, name: str, *, frames: tuple[int, int], rows: tuple[int, int],
                 values: Mapping[str, float | str] | None = None,
-                job: str = "calibration") -> TrainingROI:
+                role: str = "calibration") -> TrainingROI:
         """Store the pixels ``frames`` x ``rows`` as an ROI with its reference values.
 
         Parameters
@@ -1768,7 +1768,7 @@ class Dataset:
             Inclusive ``(first, last)`` index ranges.
         values:
             Reference values ``{target name: value}``.
-        job:
+        role:
             ``"calibration"`` (default) or ``"prediction"``: a sample to
             predict (``model.predict_rois()``), never in a calibration set.
 
@@ -1784,7 +1784,7 @@ class Dataset:
         roi, spectra, refs = make_roi(self.record, self.reference_correction, name=name,
                                       frames=(first, last), rows=rows,
                                       pixels=read_frames(self.path, first, last,
-                                                         self.record.binning), job=job)
+                                                         self.record.binning), role=role)
         created_at = roi.created_at
         assignments = [TargetAssignment(roi_id=roi.roi_id, target_id=target.target_id,
                                         value=_stored_value(target, values[target_name]),
@@ -1792,8 +1792,8 @@ class Dataset:
                        for target_name, target in targets.items()] if values else []
         validate_project_relationships(
             datasets=ws.datasets, reference_corrections=ws.reference_corrections, rois={roi.roi_id: roi},
-            targets=ws.targets, target_assignments=assignments, recipes={}, signal_domains={},
-            sample_sets={}, model_runs={}, predictions={})
+            targets=ws.targets, target_assignments=assignments, recipes={}, input_contracts={},
+            calibration_sets={}, models={}, predictions={})
 
         project.save_rois([(roi, spectra, refs)], assignments)
         return roi
@@ -1987,7 +1987,7 @@ class Dataset:
         unit = correction.output_signal_unit if unit is None else unit
         domain = None
         if unit != "DN":
-            domain = SignalDomainContract.for_training_data(
+            domain = InputContract.for_training_data(
                 dataset=record, reference_correction=correction, required_signal_unit=unit)
         elif correction.mode == "already_corrected":
             log_and_raise("{} holds corrected values, no raw counts (DN)", self.path)
@@ -2006,9 +2006,9 @@ class Dataset:
             if empty is not None:
                 spectra = np.where(empty[:, np.newaxis], 1, spectra).astype(raw.dtype)
             signal = (spectra.astype(np.float32) if domain is None else
-                      transform_spectra_to_signal_domain(
+                      transform_spectra_to_input_contract(
                           spectra, dataset=record, reference_correction=correction,
-                          signal_domain=domain, spatial_shape=(stop - first, height)))
+                          input_contract=domain, spatial_shape=(stop - first, height)))
             if empty is not None:
                 signal[empty] = np.nan
             signal = signal.reshape(stop - first, height, n_bands)
@@ -2039,12 +2039,12 @@ class Dataset:
         sets without a model and stored predictions that use its pixels."""
         ws, dataset_id = self.project.workspace, self.record.dataset_id
         users = []
-        for sample_set in ws.sample_sets.values():
-            if dataset_id in sample_set.dataset_ids:
+        for calibration_set in ws.calibration_sets.values():
+            if dataset_id in calibration_set.dataset_ids:
                 models = [f"model '{self.project._model_name(run)}'" + (
-                    " (retired)" if run.retired_at else "") for run in ws.model_runs.values()
-                    if run.sample_set_id == sample_set.sample_set_id]
-                users += models or [f"calibration set '{sample_set.sample_set_id}'"]
+                    " (retired)" if run.retired_at else "") for run in ws.models.values()
+                    if run.calibration_set_id == calibration_set.calibration_set_id]
+                users += models or [f"calibration set '{calibration_set.calibration_set_id}'"]
         return users + [f"stored prediction '{run_id}'" for run_id, run in ws.predictions.items()
                         if run.dataset_id == dataset_id]
 
@@ -2065,7 +2065,7 @@ class Dataset:
         The parameters are those of :meth:`Project.add_dataset`. Unlike adding the
         file again, which changes later ROIs only, every ROI of the dataset is made
         again with the new correction: under a new id, with its name, bounds, raw
-        counts, target values, sample label, job and grid position. Without
+        counts, target values, sample label, role and grid position. Without
         parameters the ROIs get the dataset's active correction.
 
         Refused while a model (also a retired one), a calibration set or a stored
@@ -2114,7 +2114,7 @@ class Dataset:
 
     def add_rois_from_rows(self, *, name: str | None = None, sample: str | bool = True,
                            values: Mapping[str, str | tuple[str, str]] | None = None,
-                           job: str = "calibration") -> list[TrainingROI]:
+                           role: str = "calibration") -> list[TrainingROI]:
         """Make the rows of this table of spectra (``.csv``, ``.xlsx``) ROIs, all or none.
 
         Neighboring rows with the same name, label and values are the pixels of one ROI;
@@ -2132,7 +2132,7 @@ class Dataset:
         values:
             ``{target: header}`` of the columns with target values. A target the project
             does not have is given as ``{name: (header, unit)}``. An empty cell is no value.
-        job:
+        role:
             ``"calibration"`` (default) or ``"prediction"``.
 
         Returns
@@ -2150,10 +2150,10 @@ class Dataset:
         columns = {target: spec[0] if isinstance(spec, tuple) else spec
                    for target, spec in (values or {}).items()}
         rows = rows_as_rois(row_columns(self.path), name=name, sample=sample, values=columns)
-        return self._save_row_rois(rows, new, job)
+        return self._save_row_rois(rows, new, role)
 
     def _save_row_rois(self, rows: Sequence[RowROI], units: Mapping[str, str],
-                       job: str = "calibration") -> list[TrainingROI]:
+                       role: str = "calibration") -> list[TrainingROI]:
         """Store the ROIs of table rows, their values and new targets (name to unit)."""
         project, now = self.project, now_iso()
         n_rows, height, _n_bands = self.record.cube_shape
@@ -2178,7 +2178,7 @@ class Dataset:
             roi, spectra, refs = make_roi(
                 self.record, self.reference_correction, name=row.name,
                 frames=(row.first, row.last), rows=(0, 0),
-                pixels=pixels[row.first:row.last + 1], job=job, created_at=now)
+                pixels=pixels[row.first:row.last + 1], role=role, created_at=now)
             built.append((replace(roi, sample=row.sample), spectra, refs))
             assignments += [TargetAssignment(roi_id=roi.roi_id, target_id=ids[target],
                                              value=value, assigned_at=now)
@@ -2220,7 +2220,7 @@ class Dataset:
 class Model:
     """A fitted, cross-validated model."""
 
-    def __init__(self, project: Project, record: ModelRun) -> None:
+    def __init__(self, project: Project, record: ModelRecord) -> None:
         self.project = project
         self.record = record
 
@@ -2234,18 +2234,18 @@ class Model:
 
     @property
     def id(self) -> str:
-        """The model's stable id (``model_run_id``): its identity, unlike the name."""
-        return self.record.model_run_id
+        """The model's stable id (``model_id``): its identity, unlike the name."""
+        return self.record.model_id
 
     @property
-    def input_contract(self) -> SignalDomainContract:
+    def input_contract(self) -> InputContract:
         """What a data file must give the model: band count, wavelength axis,
         signal unit, reference correction mode and binning (a copy).
 
         A layout on a scan of a binned model is in binned pixels
         (``input_contract.binning``).
         """
-        domain = self.project.workspace.signal_domains[self.record.signal_domain_id]
+        domain = self.project.workspace.input_contracts[self.record.input_contract_id]
         return replace(domain, wavelengths=np.array(domain.wavelengths, copy=True))
 
     def rename(self, name: str) -> Model:
@@ -2255,13 +2255,13 @@ class Model:
         """
         project, ws = self.project, self.project.workspace
         name = str(name).strip()
-        others = [run for run in ws.model_runs.values()
-                  if run.model_run_id != self.record.model_run_id]
+        others = [run for run in ws.models.values()
+                  if run.model_id != self.record.model_id]
         project._require_new_name(others, name, "model", key=project._model_name)
-        project._write(f"The model name '{name}'", store.save_model_run_name, project.path,
-                       self.record.model_run_id, name)
+        project._write(f"The model name '{name}'", store.save_model_name, project.path,
+                       self.record.model_id, name)
         self.record = replace(self.record, name=name)
-        ws.model_runs[self.record.model_run_id] = self.record
+        ws.models[self.record.model_id] = self.record
         return self
 
     @property
@@ -2287,12 +2287,12 @@ class Model:
             log_and_raise("Model '{}' is already retired ({})", self.name,
                           self.record.retired_at)
         retired_at, reason = now_iso(), project._reason_for(reason, "Retiring a model")
-        store.retire_model_run(project.path, self.record.model_run_id, retired_at=retired_at,
+        store.retire_model(project.path, self.record.model_id, retired_at=retired_at,
                                reason=reason, enginir_version=__version__)
         self.record = replace(self.record, retired_at=retired_at, retired_reason=reason,
                               retired_enginir=__version__)
-        ws.model_runs[self.record.model_run_id] = self.record
-        logger.info("Model '{}' ({}) retired{}", self.name, self.record.model_run_id,
+        ws.models[self.record.model_id] = self.record
+        logger.info("Model '{}' ({}) retired{}", self.name, self.record.model_id,
                     f": {reason}" if reason else "")
         return self
 
@@ -2312,7 +2312,7 @@ class Model:
         copied without ROIs.
         """
         ws = self.project.workspace
-        return calibration_orientation(self.record, ws.sample_sets, ws.datasets)
+        return calibration_orientation(self.record, ws.calibration_sets, ws.datasets)
 
     @property
     def calibration_range(self) -> tuple[float, float] | None:
@@ -2343,7 +2343,7 @@ class Model:
         """The target the model predicts; for a PCA, which has none, a stand-in named
         "Scores" that is not in the project."""
         ws = self.project.workspace
-        target_id = ws.sample_sets[self.record.sample_set_id].target_id
+        target_id = ws.calibration_sets[self.record.calibration_set_id].target_id
         return ws.targets[target_id] if target_id else _NO_TARGET
 
     @property
@@ -2352,8 +2352,8 @@ class Model:
         other models."""
         if self.record.model_type != "PLS-DA":
             return ()
-        blob = store.load_model_run_prediction_artifact(self.project.path,
-                                                        self.record.model_run_id)
+        blob = store.load_model_prediction_artifact(self.project.path,
+                                                        self.record.model_id)
         return tuple(str(name) for name in np.asarray(blob["target_names"]).reshape(-1))
 
     def class_report(self) -> ClassReport:
@@ -2374,7 +2374,7 @@ class Model:
         """The preprocessing recipe the model was fitted with."""
         ws = self.project.workspace
         return PreprocessingRecipe.from_dict(
-            ws.recipes[ws.sample_sets[self.record.sample_set_id].preprocessing_recipe_id])
+            ws.recipes[ws.calibration_sets[self.record.calibration_set_id].preprocessing_recipe_id])
 
     @property
     def diagnostics(self) -> dict[str, Any]:
@@ -2384,7 +2384,7 @@ class Model:
         cross-validated values per ROI), and the stored model diagnostics
         such as coefficients, loadings and scores.
         """
-        refs = store.load_model_run_artifact_refs(self.project.path, self.record.model_run_id,
+        refs = store.load_model_artifact_refs(self.project.path, self.record.model_id,
                                                   keys=("cv_outputs", "diagnostics"))
         return {**refs.get("diagnostics", {}), **refs.get("cv_outputs", {})}
 
@@ -2399,7 +2399,7 @@ class Model:
         ``structure_ceiling``. ``None`` for a model fitted before engiNIR 1.3
         (sample-set-model-run contract §7.4).
         """
-        refs = store.load_model_run_artifact_refs(self.project.path, self.record.model_run_id,
+        refs = store.load_model_artifact_refs(self.project.path, self.record.model_id,
                                                   keys=("component_curve",))
         return refs.get("component_curve") or None
 
@@ -2410,7 +2410,7 @@ class Model:
         Indices into each ROI's stored spectra; empty without exclusion
         (sample-set-model-run contract §7.2).
         """
-        refs = store.load_model_run_artifact_refs(self.project.path, self.record.model_run_id,
+        refs = store.load_model_artifact_refs(self.project.path, self.record.model_id,
                                                   keys=("exclusion",))
         exclusion = refs.get("exclusion", {})
         if not exclusion:
@@ -2499,20 +2499,20 @@ class Model:
                           self.name, MODEL_TYPE_NAMES[self.record.model_type], depth=2)
 
     def _evidence_inputs(self) -> Mapping[str, Any]:
-        self.project.require_current_sample_set(self.record.sample_set_id,
+        self.project.require_current_calibration_set(self.record.calibration_set_id,
                                                 action="test the model")
         return project_inputs(self.project.path, self.record, self.project.workspace)
 
     def refit(self, *, name: str | None = None) -> Model:
         """Fit this model again on exactly what it was fitted on, and store the new run.
 
-        Uses the stored sample set (its ``roi_ids`` and preprocessing recipe),
-        signal domain, model type, hyperparameters and fit specification, not
-        the ROIs that have values now. Folds depend only on the sample set and
+        Uses the stored calibration set (its ``roi_ids`` and preprocessing recipe),
+        input contract, model type, hyperparameters and fit specification, not
+        the ROIs that have values now. Folds depend only on the calibration set and
         the pixel subsample only on the seed and the ROI spectra, so unchanged
         data give the same metrics; reference values changed since the fit
         and a different pixel subsample are reported. Refused when an ROI of the
-        sample set was deleted.
+        calibration set was deleted.
 
         Parameters
         ----------
@@ -2525,18 +2525,18 @@ class Model:
             The new model; compare ``refitted.metrics`` with ``self.metrics``.
         """
         project, ws = self.project, self.project.workspace
-        sample_set = ws.sample_sets[self.record.sample_set_id]
-        project.require_current_sample_set(sample_set.sample_set_id, action="refit the model")
+        calibration_set = ws.calibration_sets[self.record.calibration_set_id]
+        project.require_current_calibration_set(calibration_set.calibration_set_id, action="refit the model")
         if name is not None:
-            project._require_new_name(ws.model_runs.values(), name, "model",
+            project._require_new_name(ws.models.values(), name, "model",
                                       key=project._model_name)
-        changed = self._changed_values(sample_set)
+        changed = self._changed_values(calibration_set)
         if changed:
             logger.warning("Refitting model '{}': {} target value(s) changed since it was "
                            "fitted (ROI ids {}); the metrics will differ", self.name,
                            len(changed), changed[:5])
         spec = self.record.fit_specification
-        self._warn_on_group_drift(spec, sample_set)
+        self._warn_on_group_drift(spec, calibration_set)
         hyperparameters = stored_hyperparameters(self.record.model_type, self.record.hyperparameters)
         algorithm = self.record.hyperparameters.get("algorithm")
         if algorithm is not None and algorithm != hyperparameters["algorithm"]:
@@ -2544,9 +2544,9 @@ class Model:
                            "refit uses {}, the same model within rounding", self.name, algorithm,
                            hyperparameters["algorithm"])
         inputs: dict[str, Any] = dict(
-            project_path=project.path, sample_set=sample_set, datasets=ws.datasets,
+            project_path=project.path, calibration_set=calibration_set, datasets=ws.datasets,
             reference_corrections=ws.reference_corrections, rois=ws.rois, recipes=ws.recipes,
-            signal_domains=ws.signal_domains, signal_domain_id=self.record.signal_domain_id,
+            input_contracts=ws.input_contracts, input_contract_id=self.record.input_contract_id,
             hyperparameters=hyperparameters, fit_spec=spec)
         if self.record.model_type == "PCA":
             refitted = fit_pca_run(**inputs)
@@ -2554,9 +2554,9 @@ class Model:
             refitted = fit_class_run(classes=self.target.classes or [],
                                      target_assignments=ws.target_assignments, **inputs)
         else:
-            refitted = fit_model_run(
+            refitted = fit_model(
                 target_assignments=ws.target_assignments, model_type=self.record.model_type,
-                target_name=self.target.name, **inputs).model_run
+                target_name=self.target.name, **inputs).model_record
         if spec.exclusion == "dmodx":
             self._warn_on_exclusion_drift(refitted)
         drawn = refitted.fit_specification.checksum
@@ -2565,8 +2565,8 @@ class Model:
                            "fitted on (checksum {} instead of {}): the stored spectra of an ROI "
                            "changed", self.name, drawn[:12], spec.checksum[:12])
         run = replace(refitted, name=name or project.default_model_name(refitted, self.recipe))
-        project.save_model_run(run)
-        again = Model(project, project.workspace.model_runs[run.model_run_id])
+        project.save_model(run)
+        again = Model(project, project.workspace.models[run.model_id])
         differences = _metric_differences(self.metrics, again.metrics)
         if differences:
             before = self.record.software or {}
@@ -2580,7 +2580,7 @@ class Model:
             logger.info("Refit of '{}' reproduced its metrics as '{}'", self.name, again.name)
         return again
 
-    def _warn_on_exclusion_drift(self, refitted: ModelRun) -> None:
+    def _warn_on_exclusion_drift(self, refitted: ModelRecord) -> None:
         """Warn about ROIs whose excluded pixels differ from the stored ones (contract §6)."""
         before = self.excluded_pixels
         exclusion = refitted.artifact_refs.get("exclusion", {})
@@ -2596,7 +2596,7 @@ class Model:
                            "(ids {}); borderline pixels can change with floating-point "
                            "differences", self.name, len(differing), differing[:5])
 
-    def _warn_on_group_drift(self, spec: FitSpec, sample_set: SampleSet) -> None:
+    def _warn_on_group_drift(self, spec: FitSpec, calibration_set: CalibrationSet) -> None:
         """Warn when current sample labels or values would group the ROIs differently.
 
         The refit keeps the stored groups (sample-set-model-run contract §6).
@@ -2605,7 +2605,7 @@ class Model:
             return
         ws = self.project.workspace
         try:
-            now = fold_groups(spec.group_by, sample_set, ws.rois, ws.target_assignments)
+            now = fold_groups(spec.group_by, calibration_set, ws.rois, ws.target_assignments)
         except (KeyError, ValueError) as exc:
             logger.warning("Refit of '{}' keeps its stored fold groups; the current ones cannot "
                            "be built: {}", self.name, exc)
@@ -2622,15 +2622,15 @@ class Model:
         The checks ask for them after every change; reading only this group, not the
         per-pixel diagnostics, keeps that cheap on a network drive.
         """
-        run_id = self.record.model_run_id
+        run_id = self.record.model_id
         cache = self.project._cv_outputs
         if run_id not in cache:
-            refs = store.load_model_run_artifact_refs(self.project.path, run_id,
+            refs = store.load_model_artifact_refs(self.project.path, run_id,
                                                       keys=("cv_outputs",))
             cache[run_id] = dict(refs.get("cv_outputs") or {})
         return cache[run_id]
 
-    def _changed_values(self, sample_set: SampleSet) -> list[str]:
+    def _changed_values(self, calibration_set: CalibrationSet) -> list[str]:
         """Ids of ROIs whose current reference value differs from the one the model used."""
         stored = self._stored_cv_outputs()
         if "roi_ids" not in stored or "y_true_roi" not in stored:
@@ -2639,7 +2639,7 @@ class Model:
         changed = []
         for roi_id, used in zip(np.asarray(stored["roi_ids"]).astype(str),
                                 np.asarray(stored["y_true_roi"], dtype=float).reshape(-1)):
-            now = assignments.get((roi_id, sample_set.target_id))
+            now = assignments.get((roi_id, calibration_set.target_id))
             # The values are stored as float32 (about 7 digits); a tighter
             # comparison reports values such as 12/7 as changed.
             if now is None or not np.isclose(now.value, used, rtol=1e-6, atol=1e-12):
@@ -2678,7 +2678,7 @@ class Model:
             exclude_dmodx=exclusion_level(prediction, exclude_dmodx))
         logger.info("Predicted {} ROI(s) of {} with model '{}' ({}); exclusion {}; {} refused; "
                     "RMSEP (per ROI) {} over {} ROI(s) with a value", len(prediction.pixels),
-                    self.project.path, self.name, self.record.model_run_id,
+                    self.project.path, self.name, self.record.model_id,
                     "none" if summary.exclusion is None else f"DModX {summary.exclusion}",
                     len(prediction.refused), summary.rmsep, summary.n_reference)
         return summary
@@ -2687,14 +2687,14 @@ class Model:
         """The pixel predictions of the prediction ROIs (see :meth:`predict_rois`)."""
         self._require_active("predict")
         ws = self.project.workspace
-        chosen = ([roi for roi in ws.rois.values() if roi.job == "prediction"] if rois is None
+        chosen = ([roi for roi in ws.rois.values() if roi.role == "prediction"] if rois is None
                   else [self.project._roi_of(roi) for roi in rois])
         if not chosen:
-            log_and_raise("No prediction ROIs to predict; mark ROIs with job='prediction'")
+            log_and_raise("No prediction ROIs to predict; mark ROIs with role='prediction'")
         return predict_rois(
-            project_path=self.project.path, model_run=self.record, model_name=self.name,
+            project_path=self.project.path, model_record=self.record, model_name=self.name,
             rois=chosen, datasets=ws.datasets, reference_corrections=ws.reference_corrections,
-            signal_domains=ws.signal_domains, recipes=ws.recipes, sample_sets=ws.sample_sets)
+            input_contracts=ws.input_contracts, recipes=ws.recipes, calibration_sets=ws.calibration_sets)
 
     def predict(self, path: str | os.PathLike[str], *,
                 dark: str | os.PathLike[str] | np.ndarray | None = None,
@@ -2746,7 +2746,7 @@ class Model:
             path, dark=dark, white=white, dark_frames=dark_frames, white_frames=white_frames,
             black_level=black_level, white_level=white_level, wavelength_table=wavelength_table,
             unit=unit)
-        result: PredictionResult = predict_with_model_run(
+        result: PredictionResult = predict_with_model(
             # The file the caller named (a registered dataset may be found there, e.g. at Z:).
             **common, data_path=_native_path(path), preprocessing_recipe_id=recipe_id,
             checksum=checksum, reference_warning=warning)
@@ -2790,7 +2790,7 @@ class Model:
                 white_frames=white_frames, black_level=black_level, white_level=white_level,
                 wavelength_table=wavelength_table, unit=unit)
         except (ValueError, OSError) as exc:
-            # ValueError covers the refusals (SignalDomainCompatibilityError among them);
+            # ValueError covers the refusals (InputContractCompatibilityError among them);
             # OSError a missing or unreadable file. Both are logged where they arise.
             return str(exc)
         logger.info("File {} can be predicted with model '{}'", _native_path(path), self.name)
@@ -2853,7 +2853,7 @@ class Model:
                        row: int) -> np.ndarray:
         """One pixel of a data file as the model takes it."""
         ws, run = self.project.workspace, self.record
-        domain = ws.signal_domains[run.signal_domain_id]
+        domain = ws.input_contracts[run.input_contract_id]
         raw = read_frames(path, frame, frame, dataset.binning)
         if raw.shape[1:] != tuple(dataset.cube_shape[1:]):
             log_and_raise("{} has frames of shape {}, the prediction {}: it was changed", path,
@@ -2863,19 +2863,19 @@ class Model:
         if invalid is not None and invalid[row]:
             log_and_raise("The pixel at frame {}, row {} has no data", frame, row)
         preflight = preflight_prediction(
-            project_path=self.project.path, model_run=run, signal_domain=domain,
+            project_path=self.project.path, model_record=run, input_contract=domain,
             recipe=self.recipe, dataset=dataset, reference_correction=reference_correction,
             model_registry={})
-        signal = transform_spectra_to_signal_domain(
+        signal = transform_spectra_to_input_contract(
             flat, dataset=dataset, reference_correction=reference_correction,
-            signal_domain=domain, spatial_shape=(1, dataset.cube_shape[1]),
+            input_contract=domain, spatial_shape=(1, dataset.cube_shape[1]),
             check_compatibility=False, valid_rows=None if invalid is None else ~invalid)
         return np.asarray(preprocess_chunk(signal, preflight)[row], dtype=np.float64)
 
     def _explain(self, spectrum: np.ndarray, compared: np.ndarray | None, *,
                  dmodx: bool) -> Explanation:
-        blob = store.load_model_run_prediction_artifact(self.project.path,
-                                                        self.record.model_run_id)
+        blob = store.load_model_prediction_artifact(self.project.path,
+                                                        self.record.model_id)
         projection = projection_of(blob)
         if projection is None:
             log_and_raise("Model '{}' has no projection data (fitted before engiNIR 1.3); refit "
@@ -2888,13 +2888,13 @@ class Model:
 
     def _explained_share(self, projection: Any) -> np.ndarray | None:
         """The share of each band the model explains; ``None`` when a calibration ROI is gone."""
-        project, run_id = self.project, self.record.model_run_id
+        project, run_id = self.project, self.record.model_id
         if run_id in project._explained:
             return project._explained[run_id]
         ws = project.workspace
-        if project.missing_rois(self.record.sample_set_id):
+        if project.missing_rois(self.record.calibration_set_id):
             return None
-        rois = [ws.rois[roi_id] for roi_id in ws.sample_sets[self.record.sample_set_id].roi_ids]
+        rois = [ws.rois[roi_id] for roi_id in ws.calibration_sets[self.record.calibration_set_id].roi_ids]
         excluded, refused = self.excluded_pixels, dict[str, str]()
 
         def fitted() -> Iterator[np.ndarray]:
@@ -2914,9 +2914,9 @@ class Model:
                       ) -> Iterator[ModelPixels]:
         ws = self.project.workspace
         return model_pixels(
-            project_path=self.project.path, model_run=self.record, model_name=self.name,
+            project_path=self.project.path, model_record=self.record, model_name=self.name,
             rois=rois, datasets=ws.datasets, reference_corrections=ws.reference_corrections,
-            signal_domains=ws.signal_domains, recipes=ws.recipes, sample_sets=ws.sample_sets,
+            input_contracts=ws.input_contracts, recipes=ws.recipes, calibration_sets=ws.calibration_sets,
             refused=refused, incompatible=set(), wavelength_warnings={})
 
     def _prediction_inputs(self, path: str | os.PathLike[str], *, dark, white, dark_frames,
@@ -2924,8 +2924,8 @@ class Model:
                            unit=None) -> tuple[dict[str, Any], str, str | None]:
         """Resolve ``path`` and its reference correction for this model and run the preflight."""
         project, ws = self.project, self.project.workspace
-        domain = ws.signal_domains[self.record.signal_domain_id]
-        recipe_id = ws.sample_sets[self.record.sample_set_id].preprocessing_recipe_id
+        domain = ws.input_contracts[self.record.input_contract_id]
+        recipe_id = ws.calibration_sets[self.record.calibration_set_id].preprocessing_recipe_id
         recipe = PreprocessingRecipe.from_dict(ws.recipes[recipe_id])
         registered = project._dataset_ref(_native_path(path))
         if registered is not None:
@@ -2960,24 +2960,24 @@ class Model:
                     self._calibration_unit_for, _native_path(path), domain),
                 wavelength_table=wavelength_table, model_axis=model_axis,
                 binning=None if registered is not None else domain.binning)
-        common: dict[str, Any] = dict(project_path=project.path, model_run=self.record, signal_domain=domain,
+        common: dict[str, Any] = dict(project_path=project.path, model_record=self.record, input_contract=domain,
                       recipe=recipe, dataset=dataset, reference_correction=reference_correction,
                       model_registry={})
         preflight_prediction(**common)
-        warning = reference_levels_warning(self.record, ws.sample_sets, ws.rois,
+        warning = reference_levels_warning(self.record, ws.calibration_sets, ws.rois,
                                            ws.reference_corrections, reference_correction)
         if warning is not None:
             logger.warning("{}: {} (model '{}')", _native_path(path), warning, self.name)
         return common, recipe_id, warning
 
-    def _calibration_unit_for(self, path: str, domain: SignalDomainContract) -> str:
+    def _calibration_unit_for(self, path: str, domain: InputContract) -> str:
         """The unit an already corrected file at ``path`` is taken to hold: that of the
         model's calibration files; refused when they disagree (dataset-reference-correction
         contract §2: ``output_signal_unit`` states what the file holds)."""
         ws = self.project.workspace
         if domain.required_correction_mode != "already_corrected":
             return domain.required_signal_unit  # the reference correction check refuses the file
-        found = calibration_file_unit(self.record, ws.sample_sets, ws.rois,
+        found = calibration_file_unit(self.record, ws.calibration_sets, ws.rois,
                                       ws.reference_corrections)
         if found is None:
             log_and_raise("{} holds already corrected values, and the calibration files of "
@@ -3097,8 +3097,8 @@ class Prediction:
         ws = self.model.project.workspace
         record = self.model.record
         return layout_roi_prediction(
-            project_path=self.model.project.path, model_run=record, model_name=self.model.name,
-            target_id=ws.sample_sets[record.sample_set_id].target_id, layout=layout,
+            project_path=self.model.project.path, model_record=record, model_name=self.model.name,
+            target_id=ws.calibration_sets[record.calibration_set_id].target_id, layout=layout,
             prediction_map=self.map, dmodx_map=self.dmodx_map, t2_map=self.t2_map,
             intervals=self.result.intervals)
 
@@ -3127,8 +3127,8 @@ class Prediction:
         ws = self.model.project.workspace
         record = self.model.record
         base = scan_roi_prediction(
-            project_path=self.model.project.path, model_run=record, model_name=self.model.name,
-            target_id=ws.sample_sets[record.sample_set_id].target_id, intervals=None)
+            project_path=self.model.project.path, model_record=record, model_name=self.model.name,
+            target_id=ws.calibration_sets[record.calibration_set_id].target_id, intervals=None)
         limit = exclusion_limit(base, exclusion_level(base, exclude_dmodx))
         values = self.map
         dmodx = self.dmodx_map
@@ -3193,7 +3193,7 @@ class StoredPrediction:
     @property
     def model(self) -> Model:
         """The model that made the prediction."""
-        return Model(self.project, self.project.workspace.model_runs[self.record.model_run_id])
+        return Model(self.project, self.project.workspace.models[self.record.model_id])
 
     @property
     def dataset(self) -> Dataset:
@@ -3442,61 +3442,61 @@ def recipe_id_for(recipe: PreprocessingRecipe | Mapping[str, Any] | None) -> str
     return _recipe_id(_as_recipe(recipe))
 
 
-def resolve_signal_domain(candidate: SignalDomainContract,
-                          signal_domains: Mapping[str, SignalDomainContract]
-                          ) -> SignalDomainContract:
-    """Return the stored signal domain with the content of ``candidate``, or ``candidate``.
+def resolve_input_contract(candidate: InputContract,
+                          input_contracts: Mapping[str, InputContract]
+                          ) -> InputContract:
+    """Return the stored input contract with the content of ``candidate``, or ``candidate``.
 
     Refitting with the same data and signal unit reuses the stored contract
     instead of adding an equal one with a new id.
     """
-    return _existing(signal_domains.values(), candidate, _same_signal_domain)
+    return _existing(input_contracts.values(), candidate, _same_input_contract)
 
 
-def resolve_sample_set(
+def resolve_calibration_set(
     *,
     rois: Mapping[str, TrainingROI],
     target_assignments: Mapping[tuple[str, str], TargetAssignment],
     target_id: str,
     recipe_id: str,
-    sample_sets: Mapping[str, SampleSet],
+    calibration_sets: Mapping[str, CalibrationSet],
     target_name: str | None = None,
-) -> tuple[SampleSet, bool]:
-    """The sample set of every ROI with a value for ``target_id``, and whether it is new.
+) -> tuple[CalibrationSet, bool]:
+    """The calibration set of every ROI with a value for ``target_id``, and whether it is new.
 
-    A stored sample set with the same ROIs, target and recipe is reused;
+    A stored calibration set with the same ROIs, target and recipe is reused;
     otherwise a new one is returned (not yet stored). No spectra are read.
 
     Raises
     ------
     ValueError
         If no ROI has a value for the target, or the labelled ROIs have
-        different wavelength axes (see :func:`enginir.modeling.plan_sample_set`).
+        different wavelength axes (see :func:`enginir.modeling.plan_calibration_set`).
     """
-    planned = plan_sample_set(rois=dict(rois), target_assignments=dict(target_assignments),
+    planned = plan_calibration_set(rois=dict(rois), target_assignments=dict(target_assignments),
                               target_id=target_id, preprocessing_recipe_id=recipe_id,
                               target_name=target_name)
-    stored = _existing(sample_sets.values(), planned, _same_sample_set)
+    stored = _existing(calibration_sets.values(), planned, _same_calibration_set)
     return stored, stored is planned
 
 
-def preview_sample_set(
+def preview_calibration_set(
     *,
     rois: Mapping[str, TrainingROI],
     target_assignments: Mapping[tuple[str, str], TargetAssignment],
     target_id: str,
     target_name: str | None = None,
-) -> SampleSet | str:
-    """The sample set a fit of ``target_id`` would use now, or why there is none, as text.
+) -> CalibrationSet | str:
+    """The calibration set a fit of ``target_id`` would use now, or why there is none, as text.
 
-    The rules of :func:`resolve_sample_set` (every calibration ROI with a value,
+    The rules of :func:`resolve_calibration_set` (every calibration ROI with a value,
     one wavelength axis), for a display of whether a fit is possible: it logs
     nothing, because asking is not a failed fit. The viewer asks after every
-    change; :func:`resolve_sample_set` logs and raises.
+    change; :func:`resolve_calibration_set` logs and raises.
     """
-    planned = _plan_sample_set(rois=dict(rois), target_assignments=dict(target_assignments),
+    planned = _plan_calibration_set(rois=dict(rois), target_assignments=dict(target_assignments),
                                target_id=target_id, preprocessing_recipe_id="recipe_preview",
-                               roi_ids=None, sample_set_id=None, created_at=None,
+                               roi_ids=None, calibration_set_id=None, created_at=None,
                                target_name=target_name)
     return planned if isinstance(planned, str) else planned[0]
 
@@ -3630,8 +3630,8 @@ def resolve_reference_correction(
 
 
 def reference_levels_warning(
-    model_run: ModelRun,
-    sample_sets: Mapping[str, SampleSet],
+    model_record: ModelRecord,
+    calibration_sets: Mapping[str, CalibrationSet],
     rois: Mapping[str, TrainingROI],
     reference_corrections: Mapping[str, ReferenceCorrection],
     reference_correction: ReferenceCorrection,
@@ -3647,8 +3647,8 @@ def reference_levels_warning(
             or reference_correction.dark_ref_data is not None \
             or reference_correction.black_level is None:
         return None
-    sample_set = sample_sets.get(model_run.sample_set_id)
-    roi_ids = () if sample_set is None else sample_set.roi_ids
+    calibration_set = calibration_sets.get(model_record.calibration_set_id)
+    roi_ids = () if calibration_set is None else calibration_set.roi_ids
     measured = any(
         reference_corrections[rois[roi_id].reference_correction_id].dark_ref_data is not None
         for roi_id in roi_ids
@@ -3685,14 +3685,14 @@ def signal_unit_problem(reference_correction: ReferenceCorrection, unit: str) ->
             f"model in {unit} is not possible; choose Raw counts (DN)")
 
 
-def training_signal_domain(
-    sample_set: SampleSet,
+def training_input_contract(
+    calibration_set: CalibrationSet,
     rois: Mapping[str, TrainingROI],
     datasets: Mapping[str, DatasetRecord],
     reference_corrections: Mapping[str, ReferenceCorrection],
     unit: str | None = None,
-) -> SignalDomainContract:
-    """The one signal domain of every calibration ROI of ``sample_set``, in ``unit``.
+) -> InputContract:
+    """The one input contract of every calibration ROI of ``calibration_set``, in ``unit``.
 
     ``unit`` (``"Absorbance"``, ``"Reflectance"`` or ``"DN"``) defaults to the
     unit of the ROIs' reference corrections. Every ROI is checked: one that
@@ -3701,31 +3701,31 @@ def training_signal_domain(
     refused with its name, since one model has one input contract. The rule
     of :meth:`Project.fit` and of the viewer's fit. No spectra are read.
     """
-    domain, problem = _training_domain(sample_set, rois, datasets, reference_corrections, unit)
+    domain, problem = _training_domain(calibration_set, rois, datasets, reference_corrections, unit)
     if domain is None:
         log_and_raise("{}", problem)
     return domain
 
 
-def training_signal_domain_problem(
-    sample_set: SampleSet,
+def training_input_contract_problem(
+    calibration_set: CalibrationSet,
     rois: Mapping[str, TrainingROI],
     datasets: Mapping[str, DatasetRecord],
     reference_corrections: Mapping[str, ReferenceCorrection],
     unit: str | None = None,
 ) -> str | None:
-    """Why :func:`training_signal_domain` would refuse, or ``None``; nothing is logged
+    """Why :func:`training_input_contract` would refuse, or ``None``; nothing is logged
     (the viewer asks it for its readiness line)."""
-    return _training_domain(sample_set, rois, datasets, reference_corrections, unit)[1]
+    return _training_domain(calibration_set, rois, datasets, reference_corrections, unit)[1]
 
 
-def _training_domain(sample_set, rois, datasets, reference_corrections, unit
-                     ) -> tuple[SignalDomainContract | None, str | None]:
+def _training_domain(calibration_set, rois, datasets, reference_corrections, unit
+                     ) -> tuple[InputContract | None, str | None]:
     if unit is not None and unit not in SIGNAL_UNITS:
         return None, f"unit must be one of {', '.join(SIGNAL_UNITS)}, got {unit!r}"
-    first: tuple[TrainingROI, SignalDomainContract] | None = None
+    first: tuple[TrainingROI, InputContract] | None = None
     checked: set[tuple[str, str]] = set()  # a domain depends on these two and the unit only
-    for roi_id in sample_set.roi_ids:
+    for roi_id in calibration_set.roi_ids:
         roi = rois.get(roi_id)
         if roi is None:
             return None, f"ROI '{roi_id}' of the calibration set is not in the project"
@@ -3742,27 +3742,27 @@ def _training_domain(sample_set, rois, datasets, reference_corrections, unit
         problem = signal_unit_problem(reference_correction, wanted)
         if problem is not None:
             return None, f"{problem} (ROI '{roi.name}')"
-        domain = SignalDomainContract.for_training_data(
+        domain = InputContract.for_training_data(
             dataset=dataset, reference_correction=reference_correction,
             required_signal_unit=wanted)
         if first is None:
             first = (roi, domain)
-        elif not _same_signal_domain(first[1], domain):
+        elif not _same_input_contract(first[1], domain):
             return None, (f"ROI '{roi.name}' was recorded with a different signal (format, "
                           f"unit, reference correction or wavelengths) than ROI "
                           f"'{first[0].name}'; one model needs one input contract")
     if first is None:
-        return None, f"The calibration set '{sample_set.sample_set_id}' has no ROI"
+        return None, f"The calibration set '{calibration_set.calibration_set_id}' has no ROI"
     return first[1], None
 
 
 def calibration_file_unit(
-    model_run: ModelRun,
-    sample_sets: Mapping[str, SampleSet],
+    model_record: ModelRecord,
+    calibration_sets: Mapping[str, CalibrationSet],
     rois: Mapping[str, TrainingROI],
     reference_corrections: Mapping[str, ReferenceCorrection],
 ) -> str | None:
-    """What the already corrected calibration files of ``model_run`` held, when they agree.
+    """What the already corrected calibration files of ``model_record`` held, when they agree.
 
     ``"Reflectance"`` or ``"Absorbance"``, from the reference corrections of the
     model's calibration ROIs (no array is read); ``None`` when the model was
@@ -3770,11 +3770,11 @@ def calibration_file_unit(
     ROIs is left. The default unit of an already corrected file predicted with
     the model (dataset-reference-correction contract §2).
     """
-    sample_set = sample_sets.get(model_run.sample_set_id)
-    if sample_set is None:
+    calibration_set = calibration_sets.get(model_record.calibration_set_id)
+    if calibration_set is None:
         return None
     units = {reference_corrections[roi.reference_correction_id].output_signal_unit
-             for roi_id in sample_set.roi_ids
+             for roi_id in calibration_set.roi_ids
              if (roi := rois.get(roi_id)) is not None
              and roi.reference_correction_id in reference_corrections
              and reference_corrections[roi.reference_correction_id].mode == "already_corrected"}
@@ -3782,11 +3782,11 @@ def calibration_file_unit(
 
 
 def calibration_orientation(
-    model_run: ModelRun,
-    sample_sets: Mapping[str, SampleSet],
+    model_record: ModelRecord,
+    calibration_sets: Mapping[str, CalibrationSet],
     datasets: Mapping[str, DatasetRecord],
 ) -> tuple[bool, bool] | None:
-    """How the calibration datasets of ``model_run`` are shown, when they all agree.
+    """How the calibration datasets of ``model_record`` are shown, when they all agree.
 
     ``(flip_frames, flip_rows)`` of the datasets of the model's calibration set
     (:meth:`Dataset.set_orientation`); ``None`` when they are shown differently or
@@ -3795,11 +3795,11 @@ def calibration_orientation(
     keeps it. No array is read. The orientation a scan to predict with the model
     starts in (project-dataset-attachment contract, display orientation).
     """
-    sample_set = sample_sets.get(model_run.sample_set_id)
-    if sample_set is None:
+    calibration_set = calibration_sets.get(model_record.calibration_set_id)
+    if calibration_set is None:
         return None
     flips = {(dataset.flip_frames, dataset.flip_rows)
-             for dataset_id in sample_set.dataset_ids
+             for dataset_id in calibration_set.dataset_ids
              if (dataset := datasets.get(dataset_id)) is not None}
     return flips.pop() if len(flips) == 1 else None
 
@@ -3862,7 +3862,7 @@ def make_roi(
     preview_recipe: PreprocessingRecipe | None = None,
     created_at: str | None = None,
     grid_cell: GridCell | None = None,
-    job: str = "calibration",
+    role: str = "calibration",
 ) -> tuple[TrainingROI, np.ndarray, tuple[np.ndarray, np.ndarray] | None]:
     """Build an ROI of ``dataset`` from its frames ``pixels`` ``(frames, height, n_bands)``.
 
@@ -3885,7 +3885,7 @@ def make_roi(
     created_at = created_at or now_iso()
     recipe = preview_recipe or PreprocessingRecipe()
     roi = TrainingROI(
-        roi_id=new_id(), job=check_roi_job(job), dataset_id=dataset.dataset_id,
+        roi_id=new_id(), role=check_roi_role(role), dataset_id=dataset.dataset_id,
         reference_correction_id=reference_correction.reference_correction_id, name=name,
         wavelengths=dataset.wavelengths, n_pixels=int(spectra.shape[0]),
         spatial_bounds=(f0, f1, r0, r1), source_file=dataset.source_path, created_at=created_at,
@@ -4123,17 +4123,17 @@ def _recipe_label(recipe: PreprocessingRecipe) -> str:
     return " + ".join(steps) or "raw"
 
 
-def _same_sample_set(a: SampleSet, b: SampleSet) -> bool:
+def _same_calibration_set(a: CalibrationSet, b: CalibrationSet) -> bool:
     return (set(a.roi_ids) == set(b.roi_ids) and a.target_id == b.target_id
             and a.preprocessing_recipe_id == b.preprocessing_recipe_id)
 
 
-def _same_signal_domain(a: SignalDomainContract, b: SignalDomainContract) -> bool:
+def _same_input_contract(a: InputContract, b: InputContract) -> bool:
     from .io._hdf5_groups import values_equal
 
-    def content(domain: SignalDomainContract) -> dict[str, Any]:
+    def content(domain: InputContract) -> dict[str, Any]:
         return {k: v for k, v in domain.to_dict().items()
-                if k not in ("signal_domain_id", "created_at")}
+                if k not in ("input_contract_id", "created_at")}
 
     return values_equal(content(a), content(b))
 
@@ -4211,7 +4211,7 @@ def _only(matches: list, name: str, kind: str, *, id_field: str):
 
 
 def _metric_differences(before: Mapping[str, Any], after: Mapping[str, Any]) -> dict[str, Any]:
-    """Numeric metrics that differ between two model runs: ``{name: (before, after)}``."""
+    """Numeric metrics that differ between two models: ``{name: (before, after)}``."""
     differences: dict[str, Any] = {}
     for key, value in before.items():
         other = after.get(key)

@@ -2,7 +2,7 @@
 
 A project file is an HDF5 file holding the scientific workspace: datasets and
 their reference corrections, ROIs with their spectra, targets and target assignments,
-preprocessing recipes, signal-domain contracts, sample sets, model runs and
+preprocessing recipes, input contracts, calibration sets, models and
 prediction runs. Every object is stored as one group under a top-level
 collection, keyed by its stable id:
 
@@ -15,10 +15,10 @@ Group                                                  Object
 ``/targets/{target_id}``                               target definition
 ``/target_assignments/{target_id}/{roi_id}``           target value of one ROI
 ``/recipes/{recipe_id}``                               preprocessing recipe
-``/signal_domains/{signal_domain_id}``                 signal-domain contract
+``/input_contracts/{input_contract_id}``                 input contract
 ``/rois/{roi_id}``                                     ROI metadata and spectra
-``/sample_sets/{sample_set_id}``                       sample set
-``/model_runs/{model_run_id}``                         model run and artifacts
+``/calibration_sets/{calibration_set_id}``                       calibration set
+``/models/{model_id}``                         model and artifacts
 ``/predictions/{prediction_run_id}``                   prediction run and maps
 =====================================================  ================================
 
@@ -92,10 +92,10 @@ PROJECT_TOP_LEVEL_GROUPS = (
     "targets",
     "target_assignments",
     "recipes",
-    "signal_domains",
+    "input_contracts",
     "rois",
-    "sample_sets",
-    "model_runs",
+    "calibration_sets",
+    "models",
     "predictions",
     "transfers",
     _audit.GROUP,
@@ -105,8 +105,8 @@ RESULT_GROUP = "result"
 _PREDICTION_RUN_FIELDS = frozenset({
     "dataset_id",
     "reference_correction_id",
-    "model_run_id",
-    "signal_domain_id",
+    "model_id",
+    "input_contract_id",
     "preprocessing_recipe_id",
     "created_at",
     "artifact_refs",
@@ -265,7 +265,7 @@ def load_project_store(
         for roi_group in f["rois"].values():
             _check_roi_arrays(roi_group)
             _check_roi_references(f, roi_group)
-        for model_group in f["model_runs"].values():
+        for model_group in f["models"].values():
             _check_executable_model(model_group)
         for prediction_group in f["predictions"].values():
             _check_prediction_values(prediction_group)
@@ -288,10 +288,10 @@ def load_project_store(
                 for target_id, assignments in f["target_assignments"].items()
             },
             "recipes": read_all("recipes"),
-            "signal_domains": read_all("signal_domains"),
+            "input_contracts": read_all("input_contracts"),
             "rois": read_all("rois", **roi_options),
-            "sample_sets": read_all("sample_sets"),
-            "model_runs": read_all("model_runs", **artifact_options),
+            "calibration_sets": read_all("calibration_sets"),
+            "models": read_all("models", **artifact_options),
             "predictions": predictions,
         }
 
@@ -519,15 +519,15 @@ def save_preprocessing_recipe(
     _save_object(path, "recipes", recipe_id, stored_payload, "PreprocessingRecipe", compression)
 
 
-def save_signal_domain_contract(
+def save_input_contract(
     path: PathLike,
-    signal_domain_id: str,
-    signal_domain_dict: dict[str, Any],
+    input_contract_id: str,
+    input_contract_dict: dict[str, Any],
     compression: str = PROJECT_COMPRESSION,
 ) -> None:
-    """Save a signal-domain contract to ``/signal_domains/{signal_domain_id}``."""
-    _save_object(path, "signal_domains", signal_domain_id, signal_domain_dict,
-                 "SignalDomainContract", compression)
+    """Save an input contract to ``/input_contracts/{input_contract_id}``."""
+    _save_object(path, "input_contracts", input_contract_id, input_contract_dict,
+                 "InputContract", compression)
 
 
 def save_training_roi(
@@ -562,7 +562,7 @@ def save_training_roi(
     """
     payload = _roi_payload(roi_dict, spectra, dark_ref_spectra, white_ref_spectra)
     _save_object(path, "rois", roi_id, payload, "TrainingROI", compression,
-                 mutable_fields=frozenset({"name"}))  # sample, job: only their writers
+                 mutable_fields=frozenset({"name"}))  # sample, role: only their writers
 
 
 def save_batch(
@@ -724,28 +724,28 @@ def save_roi_samples(path: PathLike, changes: Iterable[tuple[str, str | None]]) 
         logger.info("Set the sample label of ROI '{}' to {!r} in {}", roi_id, sample, path)
 
 
-def save_roi_job(path: PathLike, roi_id: str, job: str) -> None:
-    """Set an ROI's ``job`` (``"calibration"`` or ``"prediction"``) in place.
+def save_roi_role(path: PathLike, roi_id: str, role: str) -> None:
+    """Set an ROI's ``role`` (``"calibration"`` or ``"prediction"``) in place.
 
-    The only field written (roi-target contract, ``job``). Several ROIs:
-    :func:`save_roi_jobs`.
+    The only field written (roi-target contract, ``role``). Several ROIs:
+    :func:`save_roi_roles`.
     """
-    save_roi_jobs(path, [(roi_id, job)])
+    save_roi_roles(path, [(roi_id, role)])
 
 
-def save_roi_jobs(path: PathLike, changes: Iterable[tuple[str, str]],
+def save_roi_roles(path: PathLike, changes: Iterable[tuple[str, str]],
                   excluded_reason: str = "") -> None:
-    """Set the jobs of several stored ROIs (``(roi_id, job)``), opening the file once.
+    """Set the roles of several stored ROIs (``(roi_id, role)``), opening the file once.
 
-    Every job and ROI is checked before anything is written (see :func:`save_roi_job`).
+    Every role and ROI is checked before anything is written (see :func:`save_roi_role`).
     ``excluded_reason`` is stored with the ROIs that become ``"excluded"``.
     """
-    from enginir.project._models import check_roi_job  # enginir.project imports this module
+    from enginir.project._models import check_roi_role  # enginir.project imports this module
 
-    items = [(str(roi_id), check_roi_job(job)) for roi_id, job in changes]
-    _set_roi_attributes(path, "job", items, excluded_reason)
-    for roi_id, job in items:
-        logger.info("Set the job of ROI '{}' to {!r} in {}", roi_id, job, path)
+    items = [(str(roi_id), check_roi_role(role)) for roi_id, role in changes]
+    _set_roi_attributes(path, "role", items, excluded_reason)
+    for roi_id, role in items:
+        logger.info("Set the role of ROI '{}' to {!r} in {}", roi_id, role, path)
 
 
 def _set_roi_attributes(path: PathLike, name: str, values: list[tuple[str, str]],
@@ -764,30 +764,30 @@ def _set_roi_attributes(path: PathLike, name: str, values: list[tuple[str, str]]
             _audit.note("changed", "ROI", roi_id, name=group.attrs.get("name"),
                         field=_ROI_FIELD_NAMES[name], old=group.attrs.get(name, ""), new=value)
             group.attrs[name] = value
-            if name == "job":
+            if name == "role":
                 if value == "excluded":
                     group.attrs["excluded_reason"] = excluded_reason
                 elif "excluded_reason" in group.attrs:
                     del group.attrs["excluded_reason"]
 
 
-def save_sample_set(
-    path: PathLike, sample_set_id: str, sample_set_dict: dict[str, Any], compression: str = PROJECT_COMPRESSION
+def save_calibration_set(
+    path: PathLike, calibration_set_id: str, calibration_set_dict: dict[str, Any], compression: str = PROJECT_COMPRESSION
 ) -> None:
-    """Save a sample set to ``/sample_sets/{sample_set_id}``."""
-    _save_object(path, "sample_sets", sample_set_id, sample_set_dict, "SampleSet", compression)
+    """Save a calibration set to ``/calibration_sets/{calibration_set_id}``."""
+    _save_object(path, "calibration_sets", calibration_set_id, calibration_set_dict, "CalibrationSet", compression)
 
 
-def save_model_run(
-    path: PathLike, model_run_id: str, model_run_dict: dict[str, Any], compression: str = PROJECT_COMPRESSION
+def save_model(
+    path: PathLike, model_id: str, model_dict: dict[str, Any], compression: str = PROJECT_COMPRESSION
 ) -> None:
-    """Save a model run, including its ``artifact_refs``, to ``/model_runs/{model_run_id}``.
+    """Save a model, including its ``artifact_refs``, to ``/models/{model_id}``.
 
     Its ``name`` may change.
     """
-    if model_run_dict.get("name") is None:  # no name: an empty string, never left out
-        model_run_dict = {**model_run_dict, "name": ""}
-    _save_object(path, "model_runs", model_run_id, model_run_dict, "ModelRun", compression,
+    if model_dict.get("name") is None:  # no name: an empty string, never left out
+        model_dict = {**model_dict, "name": ""}
+    _save_object(path, "models", model_id, model_dict, "ModelRecord", compression,
                  mutable_fields=frozenset({"name"}))
 
 
@@ -925,16 +925,16 @@ def save_dataset_pixel_size(path: PathLike, dataset_id: str, frame_mm: float,
                 path)
 
 
-def save_model_run_name(path: PathLike, model_run_id: str, name: str) -> None:
-    """Rename a stored model run; a name is a mutable label, not identity (§5)."""
+def save_model_name(path: PathLike, model_id: str, name: str) -> None:
+    """Rename a stored model; a name is a mutable label, not identity (§5)."""
     with _open_project(path, writable=True) as f:
-        group = f["model_runs"].get(model_run_id)
+        group = f["models"].get(model_id)
         if not isinstance(group, h5py.Group):
-            log_and_raise("Unknown model '{}' in {}", model_run_id, path, error=KeyError)
-        _audit.note("changed", "model", model_run_id, name=name, field="name",
+            log_and_raise("Unknown model '{}' in {}", model_id, path, error=KeyError)
+        _audit.note("changed", "model", model_id, name=name, field="name",
                     old=group.attrs.get("name", ""), new=str(name))
         group.attrs["name"] = str(name)
-    logger.info("Model '{}' renamed to '{}' in {}", model_run_id, name, path)
+    logger.info("Model '{}' renamed to '{}' in {}", model_id, name, path)
 
 
 #: The per-pixel arrays of a model's diagnostics, one row per calibration pixel; retiring
@@ -943,7 +943,7 @@ def save_model_run_name(path: PathLike, model_run_id: str, name: str) -> None:
 PER_PIXEL_DIAGNOSTICS = ("x_scores_", "scores_", "t2", "dmodx")
 
 
-def retire_model_run(path: PathLike, model_run_id: str, *, retired_at: str, reason: str,
+def retire_model(path: PathLike, model_id: str, *, retired_at: str, reason: str,
                      enginir_version: str) -> int:
     """Retire a model in one write: record when, why and by which engiNIR, and delete its
     per-pixel diagnostics (:data:`PER_PIXEL_DIAGNOSTICS`); return the bytes they held.
@@ -952,11 +952,11 @@ def retire_model_run(path: PathLike, model_run_id: str, *, retired_at: str, reas
     shrink until :func:`compact_project`; HDF5 reuses the space for later writes.
     """
     with _open_project(path, writable=True) as f:
-        group = f["model_runs"].get(model_run_id)
+        group = f["models"].get(model_id)
         if not isinstance(group, h5py.Group):
-            log_and_raise("Unknown model '{}' in {}", model_run_id, path, error=KeyError)
+            log_and_raise("Unknown model '{}' in {}", model_id, path, error=KeyError)
         if "retired_at" in group.attrs:
-            log_and_raise("Model '{}' is already retired ({})", model_run_id,
+            log_and_raise("Model '{}' is already retired ({})", model_id,
                           group.attrs["retired_at"])
         freed = 0
         diagnostics = group.get("artifact_refs/diagnostics")
@@ -970,12 +970,12 @@ def retire_model_run(path: PathLike, model_run_id: str, *, retired_at: str, reas
                     freed += int(np.asarray(diagnostics.attrs[name]).nbytes)
                     del diagnostics.attrs[name]
         with _audit.because(reason):
-            _audit.note("retired", "model", model_run_id, name=group.attrs.get("name"))
+            _audit.note("retired", "model", model_id, name=group.attrs.get("name"))
         group.attrs["retired_at"] = retired_at
         group.attrs["retired_reason"] = str(reason)
         group.attrs["retired_enginir"] = str(enginir_version)
     logger.info("Retired model '{}' in {} ({} bytes of per-pixel diagnostics freed){}",
-                model_run_id, path, freed, f": {reason}" if reason else "")
+                model_id, path, freed, f": {reason}" if reason else "")
     return freed
 
 
@@ -1012,8 +1012,8 @@ def compact_project(path: PathLike) -> tuple[int, int]:
 
 
 #: Order of the collections a copy writes (a referenced object before its users).
-_COPY_ORDER = ("targets", "recipes", "signal_domains", "datasets", "rois", "sample_sets",
-               "model_runs")
+_COPY_ORDER = ("targets", "recipes", "input_contracts", "datasets", "rois", "calibration_sets",
+               "models")
 #: Fields that may differ between two stored copies of one object (labels, locations, the
 #: Set Wavelengths identity exception, a model's retirement): not compared by a copy.
 _COPY_MUTABLE = {
@@ -1021,8 +1021,8 @@ _COPY_MUTABLE = {
                            "wavelength_table", "wavelength_table_id",
                            "wavelengths",
                            "active_reference_correction_id", "reference_corrections"}),
-    "rois": frozenset({"name", "sample", "job", "excluded_reason", "wavelengths"}),
-    "model_runs": frozenset({"name", "retired_at", "retired_reason", "retired_enginir"}),
+    "rois": frozenset({"name", "sample", "role", "excluded_reason", "wavelengths"}),
+    "models": frozenset({"name", "retired_at", "retired_reason", "retired_enginir"}),
 }
 
 
@@ -1033,7 +1033,7 @@ def copy_project_objects(source: PathLike, target: PathLike, objects: Mapping[st
     """Copy stored objects of the project ``source`` into the project ``target``, keeping ids.
 
     ``objects`` maps collections (``datasets``, ``targets``, ``recipes``,
-    ``signal_domains``, ``rois``, ``sample_sets``, ``model_runs``) to ids;
+    ``input_contracts``, ``rois``, ``calibration_sets``, ``models``) to ids;
     ``corrections`` maps a copied dataset to the reference corrections it needs in the
     target; ``assignments`` are ``(target_id, roi_id)`` target values to copy;
     ``relative_paths`` the copied datasets' ``relative_path`` for the target's folder.
@@ -1177,7 +1177,7 @@ def _refuse_used_dataset(f: h5py.File, path: PathLike, dataset_id: str, what: st
     """
     users = [f"{collection} '{object_id}'" for collection in collections
              for object_id in _of_dataset(f[collection], dataset_id)]
-    users += [f"sample_sets '{object_id}'" for object_id, group in f["sample_sets"].items()
+    users += [f"calibration_sets '{object_id}'" for object_id, group in f["calibration_sets"].items()
               if isinstance(group, h5py.Group)
               and dataset_id in _referenced_ids(read_mapping(group, keys={"dataset_ids"})
                                                 .get("dataset_ids"))]
@@ -1705,36 +1705,36 @@ def iter_roi_reference_spectra(
 _REFERENCE_BATCH_BYTES = 64 * 1024 * 1024
 
 
-def load_model_run_artifact_refs(
-    path: PathLike, model_run_id: str, keys: Iterable[str] | None = None
+def load_model_artifact_refs(
+    path: PathLike, model_id: str, keys: Iterable[str] | None = None
 ) -> dict[str, Any]:
-    """Read ``/model_runs/{model_run_id}/artifact_refs``, optionally only ``keys``."""
+    """Read ``/models/{model_id}/artifact_refs``, optionally only ``keys``."""
     with _open_project(path) as f:
-        artifact_group = _object_group(f, "model_runs", model_run_id).get("artifact_refs")
+        artifact_group = _object_group(f, "models", model_id).get("artifact_refs")
         if not isinstance(artifact_group, h5py.Group):
             return {}
         return read_mapping(artifact_group, keys=None if keys is None else set(map(str, keys)))
 
 
-def load_model_run_diagnostics(path: PathLike, model_run_id: str,
+def load_model_diagnostics(path: PathLike, model_id: str,
                                keys: Iterable[str]) -> dict[str, Any]:
-    """Only the members ``keys`` of a model run's ``artifact_refs/diagnostics``.
+    """Only the members ``keys`` of a model's ``artifact_refs/diagnostics``.
 
     The group also holds per-pixel arrays (scores, T², DModX of every calibration
     pixel); callers that need per-ROI values read just those.
     """
     with _open_project(path) as f:
-        group = _object_group(f, "model_runs", model_run_id).get("artifact_refs/diagnostics")
+        group = _object_group(f, "models", model_id).get("artifact_refs/diagnostics")
         if not isinstance(group, h5py.Group):
             return {}
         return read_mapping(group, keys=set(map(str, keys)))
 
 
-def load_model_run_prediction_artifact(
-    path: PathLike, model_run_id: str, *, active: bool = False,
+def load_model_prediction_artifact(
+    path: PathLike, model_id: str, *, active: bool = False,
     recipe: PreprocessingRecipe | None = None, preprocessing_recipe_id: str | None = None,
 ) -> dict[str, Any]:
-    """Return the ``prediction_model`` artifact needed to apply a saved model run.
+    """Return the ``prediction_model`` artifact needed to apply a saved model.
 
     ``active``: refuse a model the file records as retired, also when the caller's
     project handle has not seen the retirement yet (the same read, one attribute).
@@ -1744,15 +1744,15 @@ def load_model_run_prediction_artifact(
     Raises
     ------
     KeyError
-        If the model run has no ``prediction_model`` artifact.
+        If the model has no ``prediction_model`` artifact.
     ValueError
         If ``active`` and the model is retired in the file, or the recipe differs.
     """
     with _open_project(path) as f:
-        group = _object_group(f, "model_runs", model_run_id)
+        group = _object_group(f, "models", model_id)
         if active and "retired_at" in group.attrs:
             log_and_raise("Model '{}' was retired ({}) by another window or program; it does "
-                          "not predict. Reload the project", model_run_id,
+                          "not predict. Reload the project", model_id,
                           decode(group.attrs["retired_at"]))
         if recipe is not None or preprocessing_recipe_id is not None:
             _check_prediction_recipe(f, group, recipe, preprocessing_recipe_id)
@@ -1761,7 +1761,7 @@ def load_model_run_prediction_artifact(
             artifact_group, keys={"prediction_model"})
     prediction_model = artifact.get("prediction_model")
     if not isinstance(prediction_model, dict):
-        log_and_raise("ModelRun '{}' has no prediction_model artifact", model_run_id,
+        log_and_raise("ModelRecord '{}' has no prediction_model artifact", model_id,
                       error=KeyError)
     return prediction_model
 
@@ -1769,8 +1769,8 @@ def load_model_run_prediction_artifact(
 def _check_prediction_recipe(f: h5py.File, model: h5py.Group, recipe: PreprocessingRecipe | None,
                              recipe_id: str | None) -> None:
     """Check both identity and content while the model file is already open."""
-    sample_id = decode(model.attrs.get("sample_set_id"))
-    sample = f["sample_sets"].get(sample_id) if sample_id else None
+    sample_id = decode(model.attrs.get("calibration_set_id"))
+    sample = f["calibration_sets"].get(sample_id) if sample_id else None
     if not isinstance(sample, h5py.Group):
         log_and_raise("Stored model '{}' has no calibration set '{}'", model.name, sample_id)
     stored_id = decode(sample.attrs.get("preprocessing_recipe_id"))
@@ -1889,8 +1889,8 @@ def as_roi_storage_array(value: Any) -> np.ndarray:
 
 _ID_FIELDS = {
     "datasets": "dataset_id", "targets": "target_id", "recipes": "recipe_id",
-    "signal_domains": "signal_domain_id", "rois": "roi_id", "sample_sets": "sample_set_id",
-    "model_runs": "model_run_id", "predictions": "prediction_run_id",
+    "input_contracts": "input_contract_id", "rois": "roi_id", "calibration_sets": "calibration_set_id",
+    "models": "model_id", "predictions": "prediction_run_id",
 }
 
 #: The stored objects each kind refers to (field, collection), checked in the file when a
@@ -1899,18 +1899,18 @@ _ID_FIELDS = {
 #: the reader refuses a project with a dangling reference.
 _REFERENCES: dict[str, tuple[tuple[str, str], ...]] = {
     "rois": (("dataset_id", "datasets"),),
-    "sample_sets": (("target_id", "targets"), ("preprocessing_recipe_id", "recipes"),
+    "calibration_sets": (("target_id", "targets"), ("preprocessing_recipe_id", "recipes"),
                     ("dataset_ids", "datasets"), ("roi_ids", "rois")),
-    "model_runs": (("sample_set_id", "sample_sets"), ("signal_domain_id", "signal_domains")),
-    "predictions": (("dataset_id", "datasets"), ("model_run_id", "model_runs"),
-                    ("signal_domain_id", "signal_domains"),
+    "models": (("calibration_set_id", "calibration_sets"), ("input_contract_id", "input_contracts")),
+    "predictions": (("dataset_id", "datasets"), ("model_id", "models"),
+                    ("input_contract_id", "input_contracts"),
                     ("preprocessing_recipe_id", "recipes")),
 }
 #: What the audit trail calls the objects it records; recipes, input contracts and
 #: calibration sets are parts of a model.
-_KIND_NAMES = {"datasets": "dataset", "targets": "target", "rois": "ROI", "model_runs": "model",
+_KIND_NAMES = {"datasets": "dataset", "targets": "target", "rois": "ROI", "models": "model",
                "predictions": "prediction"}
-_ROI_FIELD_NAMES = {"sample": "sample label", "job": "set"}
+_ROI_FIELD_NAMES = {"sample": "sample label", "role": "set"}
 
 
 def _name(f: h5py.File, collection: str, object_id: str) -> str:
@@ -2299,9 +2299,9 @@ __all__ = [
     "is_project_file",
     "iter_roi_reference_spectra",
     "load_audit_trail",
-    "load_model_run_artifact_refs",
-    "load_model_run_diagnostics",
-    "load_model_run_prediction_artifact",
+    "load_model_artifact_refs",
+    "load_model_diagnostics",
+    "load_model_prediction_artifact",
     "load_prediction_run_artifact_refs",
     "load_prediction_spatial_map_preview",
     "load_project_store",
@@ -2317,24 +2317,24 @@ __all__ = [
     "remove_dataset",
     "remove_roi_from_project",
     "remove_target_assignment",
-    "retire_model_run",
+    "retire_model",
     "save_dataset_label",
     "save_dataset_orientation",
     "save_dataset_record",
     "save_dataset_ref",
     "save_dataset_sensor",
     "save_result",
-    "save_model_run",
-    "save_model_run_name",
+    "save_model",
+    "save_model_name",
     "save_prediction_run",
     "save_preprocessing_recipe",
     "save_reference_correction",
-    "save_roi_job",
-    "save_roi_jobs",
+    "save_roi_role",
+    "save_roi_roles",
     "save_roi_sample",
     "save_roi_samples",
-    "save_sample_set",
-    "save_signal_domain_contract",
+    "save_calibration_set",
+    "save_input_contract",
     "save_target_assignment",
     "save_target_assignments",
     "save_target_classes",

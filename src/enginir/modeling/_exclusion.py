@@ -1,4 +1,4 @@
-"""Pixel exclusion by DModX (``sample-set-model-run-contract_v3.md`` §7.2).
+"""Pixel exclusion by DModX (``calibration-set-model-contract_v3.md`` §7.2).
 
 :class:`DModXExclusion` wraps a model (a PLS or PCR estimator, or a pipeline
 ending in one). Its ``fit`` fits the model, computes the normalised DModX of

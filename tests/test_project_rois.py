@@ -394,7 +394,7 @@ def test_summaries_release_pixels_between_batches_and_use_one_reference(trays, m
     together = summarize()
     monkeypatch.setattr("enginir.io.project_store._ROI_BATCH_BYTES", 1)
     monkeypatch.setattr(_service, "_SCATTER_CACHE_BYTES", 0)
-    convert = _service.roi_to_signal_domain
+    convert = _service.roi_to_input_contract
     signals = []
 
     def track_pixels(*args, **kwargs):
@@ -404,7 +404,7 @@ def test_summaries_release_pixels_between_batches_and_use_one_reference(trays, m
             assert signals[-3]() is None, "pixels from earlier batches are still in memory"
         return pixels
 
-    monkeypatch.setattr(_service, "roi_to_signal_domain", track_pixels)
+    monkeypatch.setattr(_service, "roi_to_input_contract", track_pixels)
     streamed = summarize()
     assert len(signals) >= len(rois)
     for roi_id, expected in together.items():
@@ -445,7 +445,7 @@ def test_cancelled_msc_summary_stops_before_reading_uncached_pixels_again(trays,
 
 def test_the_tab_reads_only_rois_it_has_not_summarized_yet(qapp, trays, monkeypatch):
     """A stored ROI's spectra never change: 1.8.1 read every ROI again after each sample
-    label, job or dataset change, about 30 s on a network drive (plan network-speed, P3)."""
+    label, role or dataset change, about 30 s on a network drive (plan network-speed, P3)."""
     from enginir.viewer import _project_rois
 
     project, _paths = trays
@@ -476,9 +476,9 @@ def test_the_tab_reads_only_rois_it_has_not_summarized_yet(qapp, trays, monkeypa
         summarized.clear(), tiles.clear()
         state.set_roi_samples([(a1.roi_id, "S1")])
         _settle(qapp, view)
-        state.set_roi_jobs([(a1.roi_id, "prediction")])
+        state.set_roi_roles([(a1.roi_id, "prediction")])
         _settle(qapp, view)
-        assert summarized == [] and tiles == [], "a label or job change reads no spectra"
+        assert summarized == [] and tiles == [], "a label or role change reads no spectra"
         assert set(view._summaries) == set(state.rois)
 
         state.project.dataset(dataset_id=a1.dataset_id).add_roi("tray_a-A3", frames=(14, 17),

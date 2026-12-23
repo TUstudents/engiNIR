@@ -18,7 +18,7 @@ from scipy.stats import t as t_distribution
 from .._checks import check_integer, log_and_raise
 from .._logging import get_logger
 from ..models import PCR, PLSRegression
-from ..project import ModelRun, SampleSet
+from ..project import ModelRecord, CalibrationSet
 from . import _gram_fit, _service
 from ._cancel import cancellable, stop_if_cancelled
 from ._folds import FoldSums, fold_sums, held_out
@@ -140,22 +140,22 @@ class _Inputs:
     n_components: int
 
 
-def _inputs(*, project_path: str, run: ModelRun, sample_set: SampleSet, datasets: dict[str, Any],
+def _inputs(*, project_path: str, run: ModelRecord, calibration_set: CalibrationSet, datasets: dict[str, Any],
             reference_corrections: dict[str, Any], rois: dict[str, Any],
             target_assignments: dict[tuple[str, str], Any], recipes: dict[str, Any],
-            signal_domains: dict[str, Any]) -> _Inputs:
+            input_contracts: dict[str, Any]) -> _Inputs:
     if run.model_type == "PCA":
         log_and_raise("A PCA has no target values to test")
     plan = _service._plan_training(
-        sample_set=sample_set, datasets=datasets, reference_corrections=reference_corrections,
+        calibration_set=calibration_set, datasets=datasets, reference_corrections=reference_corrections,
         rois=rois, target_assignments=target_assignments, recipes=recipes,
-        signal_domains=signal_domains, signal_domain_id=run.signal_domain_id, cv=None,
+        input_contracts=input_contracts, input_contract_id=run.input_contract_id, cv=None,
         fit_spec=run.fit_specification)
-    data, X, _checksum = _service._signal_domain_matrix(
+    data, X, _checksum = _service._input_contract_matrix(
         project_path, plan, target_assignments, datasets, reference_corrections,
         retain_raw=plan.recipe.requires_fitting)
-    values = np.array([float(target_assignments[(roi_id, sample_set.target_id)].value)
-                       for roi_id in plan.sample_set.roi_ids])[:, None]
+    values = np.array([float(target_assignments[(roi_id, calibration_set.target_id)].value)
+                       for roi_id in plan.calibration_set.roi_ids])[:, None]
     if run.model_type == "PLS-DA":
         values = np.eye(np.unique(values).size)[np.unique(values, return_inverse=True)[1].ravel()]
     if plan.spec.exclusion != "none":
@@ -163,7 +163,7 @@ def _inputs(*, project_path: str, run: ModelRun, sample_set: SampleSet, datasets
                     "exclusion of the model")
     lay = _gram_fit.layout(plan.roi_index, plan.cv_groups)
     common: dict[str, Any] = dict(recipe=plan.recipe, wavelengths=data.wavelengths,
-                                  signal_unit=plan.signal_domain.required_signal_unit, lay=lay)
+                                  signal_unit=plan.input_contract.required_signal_unit, lay=lay)
     Y = values[plan.roi_index]
     folds, _scheme = fold_sums(X, Y, splitter=plan.splitter, cv_groups=plan.cv_groups, **common)
     if plan.recipe.requires_fitting:  # MSC and EMSC of the final model: fitted on every pixel
@@ -218,7 +218,7 @@ def permutation_test(*, n_permutations: int = 100, seed: int = 0,
                 progress(index + 1, n_permutations)
     p = (1 + int(np.count_nonzero(found[:, 1] >= q2))) / (1 + n_permutations)
     logger.info("Permutation test of model '{}': Q² {:.3f}, best of {} permutations {:.3f}, "
-                "p = {:.3g}", project["run"].model_run_id, q2, n_permutations, found[:, 1].max(), p)
+                "p = {:.3g}", project["run"].model_id, q2, n_permutations, found[:, 1].max(), p)
     return PermutationTest(r2, q2, found[:, 0], found[:, 1], found[:, 2], p,
                            _intercept(found[:, 2], found[:, 0], r2),
                            _intercept(found[:, 2], found[:, 1], q2))
@@ -262,7 +262,7 @@ def jack_knife(*, level: float = 0.95, wavelengths: np.ndarray, coef_cs: np.ndar
     """See :meth:`enginir._workflow.Model.jack_knife`."""
     if not 0.5 < level < 1:
         log_and_raise("level must be between 0.5 and 1, got {}", level)
-    run: ModelRun = project["run"]
+    run: ModelRecord = project["run"]
     if run.model_type == "PLS-DA":
         log_and_raise("The jack-knife exists for models of one target with numbers")
     coefs, vips = [], []
@@ -292,13 +292,13 @@ def jack_knife(*, level: float = 0.95, wavelengths: np.ndarray, coef_cs: np.ndar
                      vip_se, None if vip_se is None else factor * vip_se, count, level)
 
 
-def project_inputs(project_path: str, run: ModelRun, workspace: Any) -> Mapping[str, Any]:
+def project_inputs(project_path: str, run: ModelRecord, workspace: Any) -> Mapping[str, Any]:
     """What the tests need of a project (a ``ProjectWorkspace``)."""
     return dict(project_path=project_path, run=run,
-                sample_set=workspace.sample_sets[run.sample_set_id], datasets=workspace.datasets,
+                calibration_set=workspace.calibration_sets[run.calibration_set_id], datasets=workspace.datasets,
                 reference_corrections=workspace.reference_corrections, rois=workspace.rois,
                 target_assignments=workspace.target_assignments, recipes=workspace.recipes,
-                signal_domains=workspace.signal_domains)
+                input_contracts=workspace.input_contracts)
 
 
 __all__ = ["CvAnova", "JackKnife", "PermutationTest", "cv_anova", "jack_knife",

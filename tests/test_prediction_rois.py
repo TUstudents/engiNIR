@@ -13,28 +13,28 @@ from tests._scans import TRAY_BANDS as N_BANDS, TRAY_HEIGHT as HEIGHT, warnings_
 
 def test_the_api_accepts_only_calibration_and_prediction(tray):
     project, scan, _path = tray
-    with pytest.raises(ValueError, match="job must be one of"):
-        project.set_job("t01", "training")
-    with pytest.raises(ValueError, match="job must be one of"):
-        scan.add_roi("t11", frames=(0, 1), rows=(0, 1), job="training")
-    assert project.roi("t01").job == "calibration"
+    with pytest.raises(ValueError, match="role must be one of"):
+        project.set_role("t01", "training")
+    with pytest.raises(ValueError, match="role must be one of"):
+        scan.add_roi("t11", frames=(0, 1), rows=(0, 1), role="training")
+    assert project.roi("t01").role == "calibration"
 
 
 def test_prediction_rois_never_enter_a_fit(tray):
     project, _scan, _path = tray
     model = project.fit("API", n_components=2, cv=3)
-    sample_set = project.workspace.sample_sets[model.record.sample_set_id]
-    names = {project.workspace.rois[roi_id].name for roi_id in sample_set.roi_ids}
+    calibration_set = project.workspace.calibration_sets[model.record.calibration_set_id]
+    names = {project.workspace.rois[roi_id].name for roi_id in calibration_set.roi_ids}
     assert names == {f"t{i:02d}" for i in range(1, 8)}, "t08-t10 are prediction ROIs"
 
-    # A stored sample set keeps its ROIs: switching one later only warns on refit.
-    project.set_job("t03", "prediction")
+    # A stored calibration set keeps its ROIs: switching one later only warns on refit.
+    project.set_role("t03", "prediction")
     refitted, messages = warnings_during(model.refit)
     assert any("no calibration ROIs now" in message for message in messages)
-    assert refitted.record.sample_set_id == model.record.sample_set_id
+    assert refitted.record.calibration_set_id == model.record.calibration_set_id
 
     for name in [f"t{i:02d}" for i in range(1, 8)]:
-        project.set_job(name, "prediction")
+        project.set_role(name, "prediction")
     with pytest.raises(ValueError, match=r"No calibration ROI has a value .*10 other ROI"):
         project.fit("API", n_components=2, cv=3)
 
@@ -47,7 +47,7 @@ def test_an_roi_that_cannot_give_the_models_signal_is_refused_and_the_others_pre
     save_hdf5(raw, np.full((4, HEIGHT, N_BANDS), 2000, dtype=np.uint16),
               np.linspace(1000, 1600, N_BANDS))
     counts = project.add_dataset(raw, unit="DN")
-    counts.add_roi("raw", frames=(0, 3), rows=(0, HEIGHT - 1), job="prediction")
+    counts.add_roi("raw", frames=(0, 3), rows=(0, HEIGHT - 1), role="prediction")
     prediction = model.roi_prediction()
     assert set(prediction.refused) == {project.roi("raw").roi_id}
     assert len(prediction.pixels) == 3
@@ -63,8 +63,8 @@ def test_predicting_rois_reads_the_project_a_fixed_number_of_times(tray, monkeyp
     project, dataset, _path = tray
     model = project.fit("API", n_components=2, cv=3)
     for i in range(6):
-        dataset.add_roi(f"extra{i}", frames=(1 + i, 1 + i), rows=(0, 1), job="prediction")
-    rois = [roi for roi in project.workspace.rois.values() if roi.job == "prediction"]
+        dataset.add_roi(f"extra{i}", frames=(1 + i, 1 + i), rows=(0, 1), role="prediction")
+    rois = [roi for roi in project.workspace.rois.values() if roi.role == "prediction"]
     assert len(rois) >= 8
     real = _file_access.reading
     reads: list[str] = []
@@ -92,7 +92,7 @@ def test_cancelled_roi_prediction_does_not_read_later_batches(tray, monkeypatch)
     project, _dataset, _path = tray
     model = project.fit("API", n_components=2)
     ws = project.workspace
-    rois = [r for r in ws.rois.values() if r.job == "prediction"]
+    rois = [r for r in ws.rois.values() if r.role == "prediction"]
     expected = model.roi_prediction(rois).pixels[rois[0].roi_id]
     read = _rois.load_roi_spectra_batch
     predict = _rois._predict_chunk
@@ -114,9 +114,9 @@ def test_cancelled_roi_prediction_does_not_read_later_batches(tray, monkeypatch)
     monkeypatch.setattr(_rois, "_predict_chunk", finish_first)
     monkeypatch.setattr(_rois, "load_roi_spectra_batch", record)
     prediction = _rois.predict_rois(
-        project_path=project.path, model_run=model.record, model_name=model.name,
+        project_path=project.path, model_record=model.record, model_name=model.name,
         rois=rois, datasets=ws.datasets, reference_corrections=ws.reference_corrections,
-        signal_domains=ws.signal_domains, recipes=ws.recipes, sample_sets=ws.sample_sets,
+        input_contracts=ws.input_contracts, recipes=ws.recipes, calibration_sets=ws.calibration_sets,
         cancelled=lambda: completed)
     assert seen == [rois[0].spectra_storage_key]
     assert list(prediction.pixels) == [rois[0].roi_id]
@@ -147,10 +147,10 @@ def test_a_model_without_calibration_shares_has_no_rule(tmp_path):
     project, _dataset, _path = tray_project(tmp_path, odd="t09")
     model = project.fit("API", n_components=2, cv=3)
     with h5py.File(project.path, "r+") as f:
-        diagnostics = f[f"model_runs/{model.record.model_run_id}/artifact_refs/diagnostics"]
+        diagnostics = f[f"models/{model.record.model_id}/artifact_refs/diagnostics"]
         diagnostics.attrs["roi_share_above_dcrit_099"] = diagnostics.attrs["roi_share_above_dcrit"]
         del diagnostics.attrs["roi_share_above_dcrit"]
-    model = Project.open(project.path).model(model_run_id=model.record.model_run_id)
+    model = Project.open(project.path).model(model_id=model.record.model_id)
     assert unusual_rois(model.roi_prediction([project.roi("t09")])) == ()
 
 
@@ -257,7 +257,7 @@ def test_check_file_gives_the_refusal_of_predict_without_predicting(tray, tmp_pa
     def no_prediction(**_kwargs):
         raise AssertionError("check_file predicted the file")
 
-    monkeypatch.setattr(workflow, "predict_with_model_run", no_prediction)
+    monkeypatch.setattr(workflow, "predict_with_model", no_prediction)
     assert model.check_file(new, black_level=120, white_level=3400) is None
     assert model.check_file(path) is None
     model.retire("replaced")

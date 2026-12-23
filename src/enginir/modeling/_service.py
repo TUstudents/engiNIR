@@ -1,6 +1,6 @@
-"""Building sample sets and fitting model runs from project ROIs.
+"""Building calibration sets and fitting models from project ROIs.
 
-Modeling follows the fixed v3 semantics of :class:`~enginir.project.SampleSet`:
+Modeling follows the fixed v3 semantics of :class:`~enginir.project.CalibrationSet`:
 every ROI pixel is one observation and carries the ROI's target value,
 cross-validation keeps all pixels of an ROI in the same fold (ROI groups), and
 figures of merit are reported per ROI from the mean prediction of its pixels.
@@ -44,13 +44,13 @@ from ..project import (
     ReferenceCorrection,
     ReferenceCorrectionStats,
     DatasetRecord,
-    ModelRun,
-    SampleSet,
-    SignalDomainContract,
+    ModelRecord,
+    CalibrationSet,
+    InputContract,
     TargetAssignment,
     TrainingROI,
-    check_signal_domain_compatibility,
-    transform_spectra_to_signal_domain,
+    check_input_contract_compatibility,
+    transform_spectra_to_input_contract,
 )
 from ..project._fit_spec import FitSpec, fold_groups_problem
 from . import _gram_fit
@@ -58,7 +58,7 @@ from ._cancel import FitCancelledError, cancellable, stop_if_cancelled
 from ._components import component_curve, default_max, rank_limit, training_diagnostics
 from ._exclusion import DModXExclusion
 from ..project._ids import new_id, now_iso
-from ..project._models import SAMPLE_SET_SEMANTICS, software_versions
+from ..project._models import CALIBRATION_SET_SEMANTICS, software_versions
 from ._pixels import draw_pixels, roi_digest, sample_checksum
 from ..validation import (
     RoundRobinGroups,
@@ -97,12 +97,12 @@ def _cancellable_fit(fit: Callable[..., Any]) -> Callable[..., Any]:
 
 
 @dataclass(slots=True)
-class SampleSetData:
-    """A sample set with its modeling arrays.
+class CalibrationSetData:
+    """A calibration set with its modeling arrays.
 
     Attributes
     ----------
-    sample_set : SampleSet
+    calibration_set : CalibrationSet
         The sample-set description (to be stored in the project).
     X : numpy.ndarray
         Raw ROI pixel spectra as stored (uint16 counts or float32), one row
@@ -120,7 +120,7 @@ class SampleSetData:
         ROI's stored spectra (and reference snapshot); ``None`` for all pixels.
     """
 
-    sample_set: SampleSet
+    calibration_set: CalibrationSet
     X: np.ndarray
     y: np.ndarray
     groups: np.ndarray
@@ -130,12 +130,12 @@ class SampleSetData:
 
 
 @dataclass(slots=True)
-class ModelRunResult:
-    """Outcome of :func:`fit_model_run`.
+class ModelResult:
+    """Outcome of :func:`fit_model`.
 
     Attributes
     ----------
-    model_run : ModelRun
+    model_record : ModelRecord
         Run description with ROI-level ``metrics`` (``rmsecv``, ``r2``,
         ``bias``, ``rpd``, ``rpiq``) and pixel-level ``pixel_*`` metrics, the
         ``cv_spec`` and the saved ``artifact_refs``.
@@ -143,10 +143,10 @@ class ModelRunResult:
         The final PLS or PCR model fitted on all pixels.
     predictor : object
         ``estimator`` combined with the fitted preprocessing; predicts
-        signal-domain spectra.
-    sample_set_data : SampleSetData
+        input contract spectra.
+    calibration_set_data : CalibrationSetData
         Calibration data. For stateless recipes, ``X`` has zero columns because the
-        fit converts raw spectra in batches. Use :func:`build_sample_set`
+        fit converts raw spectra in batches. Use :func:`build_calibration_set`
         to load the raw spectra separately.
     pixel_y_true, pixel_y_pred : numpy.ndarray
         Reference values and cross-validated predictions per pixel (float32).
@@ -156,10 +156,10 @@ class ModelRunResult:
         Reference value and mean cross-validated prediction per ROI (float32).
     """
 
-    model_run: ModelRun
+    model_record: ModelRecord
     estimator: Any
     predictor: Any
-    sample_set_data: SampleSetData
+    calibration_set_data: CalibrationSetData
     pixel_y_true: np.ndarray
     pixel_y_pred: np.ndarray
     roi_ids: np.ndarray
@@ -181,20 +181,20 @@ class _StatelessRecipePredictor:
         return self.estimator.predict(transform_preprocessing_steps(X, self.steps))
 
 
-def plan_sample_set(
+def plan_calibration_set(
     *,
     rois: Mapping[str, TrainingROI],
     target_assignments: Mapping[tuple[str, str], TargetAssignment],
     target_id: str,
     preprocessing_recipe_id: str,
     roi_ids: list[str] | None = None,
-    sample_set_id: str | None = None,
+    calibration_set_id: str | None = None,
     created_at: str | None = None,
     target_name: str | None = None,
-) -> SampleSet:
-    """The sample set of the labelled ROIs of a target, without reading any spectra.
+) -> CalibrationSet:
+    """The calibration set of the labelled ROIs of a target, without reading any spectra.
 
-    Applies the same selection rules as :func:`build_sample_set`: ROIs
+    Applies the same selection rules as :func:`build_calibration_set`: ROIs
     without a value for the target are left out, and all ROIs must share
     one wavelength axis.
 
@@ -205,48 +205,48 @@ def plan_sample_set(
         value, or the ROIs have different wavelength axes. Messages name the
         target by ``target_name`` when it is given, else by its id.
     """
-    planned = _plan_sample_set(rois=rois, target_assignments=target_assignments,
+    planned = _plan_calibration_set(rois=rois, target_assignments=target_assignments,
                                target_id=target_id,
                                preprocessing_recipe_id=preprocessing_recipe_id, roi_ids=roi_ids,
-                               sample_set_id=sample_set_id, created_at=created_at,
+                               calibration_set_id=calibration_set_id, created_at=created_at,
                                target_name=target_name)
     if isinstance(planned, str):
         log_and_raise("{}", planned)
-    sample_set, unlabelled, switched = planned
-    if switched:  # a stored sample set keeps its ROIs (sample-set contract §1)
+    calibration_set, unlabelled, switched = planned
+    if switched:  # a stored calibration set keeps its ROIs (sample-set contract §1)
         logger.warning("ROI(s) of the stored selection are no calibration ROIs now and are used "
                        "as stored: {}", switched)
     if unlabelled:
         logger.warning("Skipping {} ROI(s) without a value for target '{}': {}",
                        len(unlabelled), target_id, unlabelled)
-    return sample_set
+    return calibration_set
 
 
-def _plan_sample_set(
+def _plan_calibration_set(
     *,
     rois: Mapping[str, TrainingROI],
     target_assignments: Mapping[tuple[str, str], TargetAssignment],
     target_id: str,
     preprocessing_recipe_id: str,
     roi_ids: list[str] | None,
-    sample_set_id: str | None,
+    calibration_set_id: str | None,
     created_at: str | None,
     target_name: str | None,
-) -> tuple[SampleSet, list[str], list[str]] | str:
-    """The selection rules of :func:`plan_sample_set`, without logging.
+) -> tuple[CalibrationSet, list[str], list[str]] | str:
+    """The selection rules of :func:`plan_calibration_set`, without logging.
 
-    Returns the sample set with the ids of the ROIs left out for lack of a value
+    Returns the calibration set with the ids of the ROIs left out for lack of a value
     and the names of stored-selection ROIs that are prediction ROIs now, or the
-    reason there is no sample set. The caller logs: a fit refuses and logs the
+    reason there is no calibration set. The caller logs: a fit refuses and logs the
     reason; a readiness display only shows it.
     """
     target_label = target_name or target_id
     explicit = roi_ids is not None
-    selected = ([roi_id for roi_id, roi in rois.items() if roi.job == "calibration"]
+    selected = ([roi_id for roi_id, roi in rois.items() if roi.role == "calibration"]
                 if roi_ids is None else [str(roi_id) for roi_id in roi_ids])
     left_out = 0 if explicit else sum(
         1 for roi_id, roi in rois.items()
-        if roi.job != "calibration" and (roi_id, target_id) in target_assignments)
+        if roi.role != "calibration" and (roi_id, target_id) in target_assignments)
     no_value = ("No calibration ROI has a value for target '{}' ({} other ROI(s) with a "
                 "value left out)".format(target_label, left_out) if left_out else None)
     if not selected:
@@ -269,25 +269,25 @@ def _plan_sample_set(
             unlabelled.append(roi_id)
     if not labelled:
         return no_value or "No selected ROI has a value for target '{}'".format(target_label)
-    switched = [roi.name for roi in labelled if roi.job != "calibration"] if explicit else []
+    switched = [roi.name for roi in labelled if roi.role != "calibration"] if explicit else []
     wavelengths = labelled[0].wavelengths
     for roi in labelled[1:]:
         if not same_axis(roi.wavelengths, wavelengths):
             return "ROI '{}' has a different wavelength axis than ROI '{}'".format(
                 roi.name, labelled[0].name)
-    sample_set = SampleSet(
-        sample_set_id=sample_set_id or new_id(),
+    calibration_set = CalibrationSet(
+        calibration_set_id=calibration_set_id or new_id(),
         roi_ids=[roi.roi_id for roi in labelled],
         target_id=target_id,
         preprocessing_recipe_id=preprocessing_recipe_id,
         dataset_ids=list(dict.fromkeys(roi.dataset_id for roi in labelled)),
         created_at=created_at or now_iso(),
-        **SAMPLE_SET_SEMANTICS,
+        **CALIBRATION_SET_SEMANTICS,
     )
-    return sample_set, unlabelled, switched
+    return calibration_set, unlabelled, switched
 
 
-def build_sample_set(
+def build_calibration_set(
     *,
     project_path: str,
     rois: dict[str, TrainingROI],
@@ -295,10 +295,10 @@ def build_sample_set(
     target_id: str,
     preprocessing_recipe_id: str,
     roi_ids: list[str] | None = None,
-    sample_set_id: str | None = None,
+    calibration_set_id: str | None = None,
     created_at: str | None = None,
-) -> SampleSetData:
-    """Collect the labelled ROIs of a target into a sample set and read their spectra.
+) -> CalibrationSetData:
+    """Collect the labelled ROIs of a target into a calibration set and read their spectra.
 
     Parameters
     ----------
@@ -313,12 +313,12 @@ def build_sample_set(
     roi_ids:
         ROIs to consider (default: all), each at most once; ROIs without a
         value for the target are skipped with a warning.
-    sample_set_id, created_at:
-        Id and timestamp of the new sample set (generated by default).
+    calibration_set_id, created_at:
+        Id and timestamp of the new calibration set (generated by default).
 
     Returns
     -------
-    SampleSetData
+    CalibrationSetData
 
     Raises
     ------
@@ -326,34 +326,34 @@ def build_sample_set(
         If an ROI id is unknown or repeated, no selected ROI has a target
         value, or the ROIs have different wavelength axes.
     """
-    sample_set = plan_sample_set(rois=rois, target_assignments=target_assignments,
+    calibration_set = plan_calibration_set(rois=rois, target_assignments=target_assignments,
                                  target_id=target_id,
                                  preprocessing_recipe_id=preprocessing_recipe_id,
-                                 roi_ids=roi_ids, sample_set_id=sample_set_id,
+                                 roi_ids=roi_ids, calibration_set_id=calibration_set_id,
                                  created_at=created_at)
-    selected = [rois[key] for key in sample_set.roi_ids]
+    selected = [rois[key] for key in calibration_set.roi_ids]
     wavelengths = selected[0].wavelengths.copy()
     X, rows = load_roi_spectra_matrix(
         project_path, [roi.spectra_storage_key for roi in selected], n_bands=wavelengths.size
     )
     slices = {roi.roi_id: rows[roi.spectra_storage_key] for roi in selected}
-    return _sample_arrays(sample_set, X, wavelengths, slices, target_assignments)
+    return _sample_arrays(calibration_set, X, wavelengths, slices, target_assignments)
 
 
-def _sample_arrays(sample_set: SampleSet, X: np.ndarray, wavelengths: np.ndarray,
+def _sample_arrays(calibration_set: CalibrationSet, X: np.ndarray, wavelengths: np.ndarray,
                    roi_slices: dict[str, slice],
                    target_assignments: dict[tuple[str, str], TargetAssignment],
-                   pixel_indices: dict[str, np.ndarray] | None = None) -> SampleSetData:
+                   pixel_indices: dict[str, np.ndarray] | None = None) -> CalibrationSetData:
     """Repeat each ROI's assignment and id over its rows, in calibration-set order."""
     y = np.empty(X.shape[0], dtype=_WORKING_DTYPE)
     groups = np.empty(X.shape[0], dtype=object)
-    target_id = sample_set.target_id
+    target_id = calibration_set.target_id
     for roi_id, rows in roi_slices.items():
         y[rows] = target_assignments[roi_id, target_id].value
         groups[rows] = roi_id
     logger.info("Built calibration set '{}' for target '{}': {} ROIs, {} pixels",
-                sample_set.sample_set_id, target_id, len(roi_slices), X.shape[0])
-    return SampleSetData(sample_set, X, y, groups, wavelengths, roi_slices, pixel_indices)
+                calibration_set.calibration_set_id, target_id, len(roi_slices), X.shape[0])
+    return CalibrationSetData(calibration_set, X, y, groups, wavelengths, roi_slices, pixel_indices)
 
 
 @dataclass(frozen=True)
@@ -362,8 +362,8 @@ class _TrainingPlan:
 
     spec: FitSpec
     requested: Any
-    signal_domain: SignalDomainContract
-    sample_set: SampleSet
+    input_contract: InputContract
+    calibration_set: CalibrationSet
     selected: list[TrainingROI]
     sizes: list[int]
     wavelengths: np.ndarray
@@ -376,43 +376,43 @@ class _TrainingPlan:
 
 def _plan_training(
     *,
-    sample_set: SampleSet,
+    calibration_set: CalibrationSet,
     datasets: dict[str, DatasetRecord],
     reference_corrections: dict[str, ReferenceCorrection],
     rois: dict[str, TrainingROI],
     target_assignments: dict[tuple[str, str], TargetAssignment],
     recipes: dict[str, dict[str, Any]],
-    signal_domains: dict[str, SignalDomainContract],
-    signal_domain_id: str,
+    input_contracts: dict[str, InputContract],
+    input_contract_id: str,
     cv: int | str | None,
     fit_spec: FitSpec | Mapping[str, Any] | None,
 ) -> _TrainingPlan:
-    """Give model fitting and band proposal the same pixels, signal domain and fold groups."""
+    """Give model fitting and band proposal the same pixels, input contract and fold groups."""
     spec, requested = resolve_fit_spec(cv, fit_spec)
-    if sample_set.preprocessing_recipe_id not in recipes:
+    if calibration_set.preprocessing_recipe_id not in recipes:
         log_and_raise("Calibration set '{}' references the unknown recipe '{}'",
-                      sample_set.sample_set_id, sample_set.preprocessing_recipe_id)
-    if signal_domain_id not in signal_domains:
-        log_and_raise("Unknown input contract '{}'", signal_domain_id)
-    signal_domain = signal_domains[signal_domain_id]
-    _check_fit_spec_feasible(spec, sample_set, rois)
-    groups = _resolved_groups(spec, sample_set, rois, target_assignments)
+                      calibration_set.calibration_set_id, calibration_set.preprocessing_recipe_id)
+    if input_contract_id not in input_contracts:
+        log_and_raise("Unknown input contract '{}'", input_contract_id)
+    input_contract = input_contracts[input_contract_id]
+    _check_fit_spec_feasible(spec, calibration_set, rois)
+    groups = _resolved_groups(spec, calibration_set, rois, target_assignments)
     n_fold_groups = int(np.unique(groups).size)
     if n_fold_groups < 2:
         log_and_raise("Cross-validation needs at least 2 fold groups; grouping the {} ROIs of "
-                      "calibration set '{}' by {} gives {}", len(sample_set.roi_ids),
-                      sample_set.sample_set_id, spec.group_by, n_fold_groups)
+                      "calibration set '{}' by {} gives {}", len(calibration_set.roi_ids),
+                      calibration_set.calibration_set_id, spec.group_by, n_fold_groups)
     spec = spec.with_groups(groups)
 
-    planned = plan_sample_set(
-        rois=rois, target_assignments=target_assignments, target_id=sample_set.target_id,
-        preprocessing_recipe_id=sample_set.preprocessing_recipe_id, roi_ids=sample_set.roi_ids,
-        sample_set_id=sample_set.sample_set_id, created_at=sample_set.created_at)
-    if len(planned.roi_ids) != len(sample_set.roi_ids):
+    planned = plan_calibration_set(
+        rois=rois, target_assignments=target_assignments, target_id=calibration_set.target_id,
+        preprocessing_recipe_id=calibration_set.preprocessing_recipe_id, roi_ids=calibration_set.roi_ids,
+        calibration_set_id=calibration_set.calibration_set_id, created_at=calibration_set.created_at)
+    if len(planned.roi_ids) != len(calibration_set.roi_ids):
         included = set(planned.roi_ids)
-        unlabelled = [roi_id for roi_id in sample_set.roi_ids if roi_id not in included]
+        unlabelled = [roi_id for roi_id in calibration_set.roi_ids if roi_id not in included]
         log_and_raise("Calibration set '{}' includes ROI(s) without a value for target '{}': {}; "
-                      "build a new calibration set", sample_set.sample_set_id, sample_set.target_id,
+                      "build a new calibration set", calibration_set.calibration_set_id, calibration_set.target_id,
                       unlabelled)
     values = {float(target_assignments[(roi_id, planned.target_id)].value)
               for roi_id in planned.roi_ids}
@@ -420,16 +420,16 @@ def _plan_training(
         log_and_raise("All {} calibration ROIs have the same target value ({:g}); a model needs "
                       "ROIs with different values", len(planned.roi_ids), values.pop())
     wavelengths = rois[planned.roi_ids[0]].wavelengths
-    if signal_domain.wavelengths.shape != wavelengths.shape or not np.allclose(
-        signal_domain.wavelengths, wavelengths, atol=1e-6, rtol=0.0
+    if input_contract.wavelengths.shape != wavelengths.shape or not np.allclose(
+        input_contract.wavelengths, wavelengths, atol=1e-6, rtol=0.0
     ):
-        if not _relabelled_by_a_table(signal_domain, wavelengths, sample_set, datasets):
+        if not _relabelled_by_a_table(input_contract, wavelengths, calibration_set, datasets):
             log_and_raise("Input contract '{}' has a different wavelength axis than calibration "
-                          "set '{}'", signal_domain_id, sample_set.sample_set_id)
+                          "set '{}'", input_contract_id, calibration_set.calibration_set_id)
         logger.warning("The datasets of calibration set '{}' got wavelengths from a table after "
                        "input contract '{}' was made; fitting on its band numbers",
-                       sample_set.sample_set_id, signal_domain_id)
-        wavelengths = signal_domain.wavelengths
+                       calibration_set.calibration_set_id, input_contract_id)
+        wavelengths = input_contract.wavelengths
 
     # Build the row layout from metadata. The splitter sees fold groups in
     # calibration-set order, independent of the random ROI ids (contract §4.1).
@@ -439,55 +439,55 @@ def _plan_training(
     for dataset_id, correction_id in pairs:
         if dataset_id not in datasets or correction_id not in reference_corrections:
             log_and_raise("Unknown dataset '{}' or reference correction '{}' in calibration set '{}'",
-                          dataset_id, correction_id, planned.sample_set_id)
-        check_signal_domain_compatibility(dataset=datasets[dataset_id],
+                          dataset_id, correction_id, planned.calibration_set_id)
+        check_input_contract_compatibility(dataset=datasets[dataset_id],
                                           reference_correction=reference_corrections[correction_id],
-                                          signal_domain=signal_domain)
+                                          input_contract=input_contract)
     recipe = PreprocessingRecipe.from_dict(recipes[planned.preprocessing_recipe_id])
     roi_index = np.repeat(np.arange(len(selected)), sizes)
     cv_groups = roi_index if spec.group_by == "roi" else np.repeat(groups, sizes)
-    return _TrainingPlan(spec, requested, signal_domain, planned, selected, sizes,
+    return _TrainingPlan(spec, requested, input_contract, planned, selected, sizes,
                          wavelengths.copy(), recipe, n_fold_groups, roi_index, cv_groups,
                          _splitter(spec, n_fold_groups))
 
 
-def _relabelled_by_a_table(signal_domain: SignalDomainContract, wavelengths: np.ndarray,
-                           sample_set: SampleSet, datasets: Mapping[str, DatasetRecord]) -> bool:
+def _relabelled_by_a_table(input_contract: InputContract, wavelengths: np.ndarray,
+                           calibration_set: CalibrationSet, datasets: Mapping[str, DatasetRecord]) -> bool:
     """Whether ``wavelengths`` differ from the contract's axis only by Set Wavelengths: the
     contract has band numbers of the same count and every dataset of the set has a table."""
     from ..io.wavelength_tables import is_band_numbers
 
-    return (signal_domain.wavelengths.shape == wavelengths.shape
-            and is_band_numbers(signal_domain.wavelengths)
+    return (input_contract.wavelengths.shape == wavelengths.shape
+            and is_band_numbers(input_contract.wavelengths)
             and all(dataset_id in datasets and bool(datasets[dataset_id].wavelength_table)
-                    for dataset_id in sample_set.dataset_ids))
+                    for dataset_id in calibration_set.dataset_ids))
 
 
 @_cancellable_fit
-def fit_model_run(
+def fit_model(
     *,
     project_path: str,
-    sample_set: SampleSet,
+    calibration_set: CalibrationSet,
     datasets: dict[str, DatasetRecord],
     reference_corrections: dict[str, ReferenceCorrection],
     rois: dict[str, TrainingROI],
     target_assignments: dict[tuple[str, str], TargetAssignment],
     recipes: dict[str, dict[str, Any]],
-    signal_domains: dict[str, SignalDomainContract],
-    signal_domain_id: str,
+    input_contracts: dict[str, InputContract],
+    input_contract_id: str,
     model_type: str,
     hyperparameters: dict[str, Any] | None = None,
     cv: int | str | None = None,
     fit_spec: FitSpec | Mapping[str, Any] | None = None,
-    model_run_id: str | None = None,
+    model_id: str | None = None,
     created_at: str | None = None,
     target_name: str | None = None,
     cancel: Callable[[], bool] | None = None,
-) -> ModelRunResult:
-    """Cross-validate and fit a PLS or PCR model on a sample set.
+) -> ModelResult:
+    """Cross-validate and fit a PLS or PCR model on a calibration set.
 
     The ROI spectra (all pixels, or the pixels drawn by the fit
-    specification) are converted to the signal domain (with each ROI's
+    specification) are converted to the input contract (with each ROI's
     calibration), cross-validated with ROI groups, and a final model is
     fitted on all of them. A recipe without MSC/EMSC works spectrum by spectrum
     and is applied once beforehand. A recipe with MSC or EMSC runs completely
@@ -498,13 +498,13 @@ def fit_model_run(
     ----------
     project_path:
         Project file with the ROI spectra and reference snapshots.
-    sample_set:
-        Sample set to fit.
-    datasets, reference_corrections, rois, target_assignments, recipes, signal_domains:
+    calibration_set:
+        Calibration set to fit.
+    datasets, reference_corrections, rois, target_assignments, recipes, input_contracts:
         Project objects by id (as in :class:`~enginir.project.ProjectWorkspace`).
-    signal_domain_id:
-        Signal domain of the calibration spectra; its wavelengths must match
-        the sample set.
+    input_contract_id:
+        Input contract of the calibration spectra; its wavelengths must match
+        the calibration set.
     model_type:
         ``"PLS"``, ``"PCR"`` or ``"OPLS"``.
     hyperparameters:
@@ -517,13 +517,13 @@ def fit_model_run(
     fit_spec:
         The fit specification (:class:`~enginir.project.FitSpec` or its
         mapping): fold rule, pixel subsample and exclusion
-        (``sample-set-model-run-contract_v3.md`` §7). The stored run gets the
+        (``calibration-set-model-contract_v3.md`` §7). The stored run gets the
         complete specification with the checksum of its pixel subsample.
-        Folds follow the order of the ROIs in the sample set and the pixel
+        Folds follow the order of the ROIs in the calibration set and the pixel
         sample depends only on the seed and the ROI spectra, so repeating
         the analysis gives the same folds and metrics.
-    model_run_id, created_at:
-        Id and timestamp of the new model run (generated by default).
+    model_id, created_at:
+        Id and timestamp of the new model (generated by default).
     target_name:
         Name stored with the model output (default: the target id).
     cancel:
@@ -533,7 +533,7 @@ def fit_model_run(
 
     Returns
     -------
-    ModelRunResult
+    ModelResult
 
     Raises
     ------
@@ -545,20 +545,20 @@ def fit_model_run(
     """
     model_type = _model_type(model_type)
     plan = _plan_training(
-        sample_set=sample_set, datasets=datasets, reference_corrections=reference_corrections,
+        calibration_set=calibration_set, datasets=datasets, reference_corrections=reference_corrections,
         rois=rois, target_assignments=target_assignments, recipes=recipes,
-        signal_domains=signal_domains, signal_domain_id=signal_domain_id, cv=cv, fit_spec=fit_spec)
-    requested, signal_domain, recipe = plan.requested, plan.signal_domain, plan.recipe
+        input_contracts=input_contracts, input_contract_id=input_contract_id, cv=cv, fit_spec=fit_spec)
+    requested, input_contract, recipe = plan.requested, plan.input_contract, plan.recipe
     n_fold_groups, roi_index = plan.n_fold_groups, plan.roi_index
-    roi_ids = np.asarray(plan.sample_set.roi_ids, dtype=object)
+    roi_ids = np.asarray(plan.calibration_set.roi_ids, dtype=object)
     cv_groups, splitter = plan.cv_groups, plan.splitter
-    signal_unit = signal_domain.required_signal_unit  # AsLS direction (schema contract §4)
+    signal_unit = input_contract.required_signal_unit  # AsLS direction (schema contract §4)
     model_wavelengths = recipe.output_wavelengths(plan.wavelengths)
     hyperparameters = _with_default_scaling(model_type, dict(hyperparameters or {}))
     spec, hyperparameters, a_max = _components_request(
         plan, hyperparameters, model_type, n_variables=model_wavelengths.size)
     # Stateless recipes run once on read. MSC/EMSC are fitted inside each fold.
-    data, X_cv, checksum = _signal_domain_matrix(
+    data, X_cv, checksum = _input_contract_matrix(
         project_path, plan, target_assignments, datasets, reference_corrections,
         retain_raw=recipe.requires_fitting)
     spec = spec.with_checksum(checksum)
@@ -615,13 +615,13 @@ def fit_model_run(
         roi_ids=roi_ids, roi_index=roi_index, splitter=splitter, X=X_cv,
         cv_groups=cv_groups,
         dataset_of={str(r): rois[str(r)].dataset_id for r in np.asarray(roi_ids)},
-        value_of={str(r): float(target_assignments[(str(r), sample_set.target_id)].value)
+        value_of={str(r): float(target_assignments[(str(r), calibration_set.target_id)].value)
                   for r in np.asarray(roi_ids)},
         sample_of={str(r): rois[str(r)].sample for r in np.asarray(roi_ids)},
         n_groups=n_fold_groups)
     if cv_warnings:
         logger.warning("Cross-validation of calibration set '{}' is likely optimistic: {}",
-                       sample_set.sample_set_id, "; ".join(fold_warning_text(cv_warnings)))
+                       calibration_set.calibration_set_id, "; ".join(fold_warning_text(cv_warnings)))
     n_chosen = int(hyperparameters["n_components"])
     chosen_params = dict(hyperparameters)
 
@@ -658,7 +658,7 @@ def fit_model_run(
     # ROI positions already follow first appearance. Avoid sorting object
     # labels once per pixel, and keep diagnostics in this same order.
     _positions, roi_y_true, roi_y_pred = aggregate_regression_predictions(
-        data.y, pixel_y_pred, roi_index, aggregation=sample_set.roi_aggregation
+        data.y, pixel_y_pred, roi_index, aggregation=calibration_set.roi_aggregation
     )
     roi_y_true = roi_y_true.astype(_WORKING_DTYPE)
     roi_y_pred = roi_y_pred.astype(_WORKING_DTYPE)
@@ -715,10 +715,10 @@ def fit_model_run(
         pixel_t2=training.get("t2"), pixel_dmodx=training.get("dmodx"),
         roi_y_true=roi_y_true, roi_y_cv=roi_y_pred, roi_scores=training.get("roi_scores")))
 
-    model_run = ModelRun(
-        model_run_id=model_run_id or new_id(),
-        sample_set_id=sample_set.sample_set_id,
-        signal_domain_id=signal_domain_id,
+    model_record = ModelRecord(
+        model_id=model_id or new_id(),
+        calibration_set_id=calibration_set.calibration_set_id,
+        input_contract_id=input_contract_id,
         model_type=model_type,
         hyperparameters=hyperparameters,
         cv_spec={
@@ -726,7 +726,7 @@ def fit_model_run(
             "requested": requested,
             "n_groups": n_fold_groups,
             "warnings": ",".join(cv_warnings),
-            **{key: SAMPLE_SET_SEMANTICS[key] for key in
+            **{key: CALIBRATION_SET_SEMANTICS[key] for key in
                ("grouping_unit", "validation_unit", "reporting_level", "roi_aggregation")},
         },
         metrics={
@@ -735,8 +735,8 @@ def fit_model_run(
             "bias": bias(roi_y_true, roi_y_pred),
             "rpd": rpd(roi_y_true, roi_y_pred),
             "rpiq": rpiq(roi_y_true, roi_y_pred),
-            "primary_reporting_level": sample_set.reporting_level,
-            "primary_roi_aggregation": sample_set.roi_aggregation,
+            "primary_reporting_level": calibration_set.reporting_level,
+            "primary_roi_aggregation": calibration_set.roi_aggregation,
             "n_rois": int(roi_ids.size),
             "n_pixels": int(data.X.shape[0]),
             "n_excluded_pixels": n_excluded,
@@ -752,7 +752,7 @@ def fit_model_run(
             "prediction_model": {
                 "model_type": type(estimator).__name__,
                 "wavelengths": model_wavelengths.astype(_WORKING_DTYPE),
-                "target_names": [target_name or sample_set.target_id],
+                "target_names": [target_name or calibration_set.target_id],
                 "coef_": np.asarray(estimator.coef_, dtype=_WORKING_DTYPE),
                 "intercept_": np.atleast_1d(np.asarray(estimator.intercept_, _WORKING_DTYPE)),
                 **_preprocessing_state_entry(predictor, recipe),
@@ -770,13 +770,13 @@ def fit_model_run(
         software=software_versions(),
     )
     logger.info("Fitted model '{}' ({}) on calibration set '{}': {} ROIs, {} pixels, RMSECV (per ROI) {:.4g}",
-                model_run.model_run_id, model_type, sample_set.sample_set_id, roi_ids.size,
-                data.X.shape[0], model_run.metrics["rmsecv"])
-    return ModelRunResult(
-        model_run=model_run,
+                model_record.model_id, model_type, calibration_set.calibration_set_id, roi_ids.size,
+                data.X.shape[0], model_record.metrics["rmsecv"])
+    return ModelResult(
+        model_record=model_record,
         estimator=estimator,
         predictor=predictor,
-        sample_set_data=data,
+        calibration_set_data=data,
         pixel_y_true=data.y,
         pixel_y_pred=pixel_y_pred,
         roi_ids=roi_ids,
@@ -824,14 +824,14 @@ def resolve_fit_spec(cv: int | str | None,
     return replace(spec, fold_rule=folds.fold_rule, n_folds=folds.n_folds), cv
 
 
-def _check_fit_spec_feasible(spec: FitSpec, sample_set: SampleSet,
+def _check_fit_spec_feasible(spec: FitSpec, calibration_set: CalibrationSet,
                              rois: dict[str, TrainingROI]) -> None:
     """Block a fit whose specification cannot be met, before any spectra are read."""
-    if len(sample_set.roi_ids) < 2:
+    if len(calibration_set.roi_ids) < 2:
         log_and_raise("A model needs at least 2 ROIs for cross-validation, calibration set '{}' has {}",
-                      sample_set.sample_set_id, len(sample_set.roi_ids))
+                      calibration_set.calibration_set_id, len(calibration_set.roi_ids))
     if spec.pixels_per_roi is not None:
-        known = [rois[roi_id] for roi_id in sample_set.roi_ids if roi_id in rois]
+        known = [rois[roi_id] for roi_id in calibration_set.roi_ids if roi_id in rois]
         smallest = min(known, key=lambda roi: roi.n_pixels, default=None)
         if smallest is not None and spec.pixels_per_roi > smallest.n_pixels:
             log_and_raise("Cannot draw {} pixels per ROI: ROI '{}' has only {}; choose at most {}",
@@ -1026,7 +1026,7 @@ def predicted_fold_warnings(*, roi_ids: Sequence[str], target_id: str,
     """The fold warnings a fit of these ROIs would record, without fitting (§7.4).
 
     For the fit dialog and the readiness line: the same fold groups and folds
-    as :func:`fit_model_run`, over ROIs instead of pixels. ROIs without a value
+    as :func:`fit_model`, over ROIs instead of pixels. ROIs without a value
     for ``target_id`` are left out, as the fit leaves them out.
     """
     from types import SimpleNamespace
@@ -1034,11 +1034,11 @@ def predicted_fold_warnings(*, roi_ids: Sequence[str], target_id: str,
     spec, _requested = resolve_fit_spec(cv, fit_spec)
     roi_ids = [roi_id for roi_id in roi_ids
                if (roi_id, target_id) in target_assignments and roi_id in rois
-               and rois[roi_id].job == "calibration"]
+               and rois[roi_id].role == "calibration"]
     if len(roi_ids) < 2:
         return []
     subset: Any = SimpleNamespace(roi_ids=roi_ids, target_id=target_id,
-                                  sample_set_id="(not fitted)")
+                                  calibration_set_id="(not fitted)")
     try:
         groups = _resolved_groups(replace(spec, groups=()), subset, dict(rois),
                                   dict(target_assignments))
@@ -1086,13 +1086,13 @@ _NO_EXCLUSION: dict[str, Any] = {"roi_ids": np.array([], dtype=object),
                                  "dcrit": float("nan")}
 
 
-def _exclusion_artifact(exclusion: DModXExclusion, data: SampleSetData,
+def _exclusion_artifact(exclusion: DModXExclusion, data: CalibrationSetData,
                         roi_ids: np.ndarray) -> dict[str, Any]:
     """The excluded pixels of the final model per ROI, as indices into its stored spectra."""
     listed: list[str] = []
     counts: list[int] = []
     indices: list[np.ndarray] = []
-    for roi_id in data.sample_set.roi_ids:
+    for roi_id in data.calibration_set.roi_ids:
         rows = data.roi_slices.get(roi_id)
         if rows is None:
             continue
@@ -1147,18 +1147,18 @@ def stored_hyperparameters(model_type: str, hyperparameters: Mapping[str, Any]) 
     return values
 
 
-def fold_groups(group_by: str, sample_set: SampleSet, rois: dict[str, TrainingROI],
+def fold_groups(group_by: str, calibration_set: CalibrationSet, rois: dict[str, TrainingROI],
                 target_assignments: dict[tuple[str, str], TargetAssignment]) -> np.ndarray:
-    """Fold-group index of every ROI of ``sample_set``, in ``roi_ids`` order (contract §4.1).
+    """Fold-group index of every ROI of ``calibration_set``, in ``roi_ids`` order (contract §4.1).
 
     ``"roi"``: every ROI is its own group, in sample-set order. ``"sample"``:
     ROIs with the same sample label form one group (an ROI without a label is
     its own group), ordered by the position of the group's first ROI.
-    ``"target"``: ROIs with the same stored value of the sample set's target
+    ``"target"``: ROIs with the same stored value of the calibration set's target
     form one group, ordered by value. Only equality of labels and the
     positions or values decide the groups, never the label text.
     """
-    roi_ids = list(sample_set.roi_ids)
+    roi_ids = list(calibration_set.roi_ids)
     if group_by == "roi":
         return np.arange(len(roi_ids), dtype=np.int64)
     if group_by == "sample":
@@ -1174,10 +1174,10 @@ def fold_groups(group_by: str, sample_set: SampleSet, rois: dict[str, TrainingRO
     if group_by == "target":
         values = []
         for roi_id in roi_ids:
-            assignment = target_assignments.get((roi_id, sample_set.target_id))
+            assignment = target_assignments.get((roi_id, calibration_set.target_id))
             if assignment is None:
                 log_and_raise("ROI '{}' has no value for target '{}'; it cannot be grouped by "
-                              "target", roi_id, sample_set.target_id)
+                              "target", roi_id, calibration_set.target_id)
             values.append(float(assignment.value))
         levels = sorted(set(values))
         index = {value: j for j, value in enumerate(levels)}
@@ -1185,22 +1185,22 @@ def fold_groups(group_by: str, sample_set: SampleSet, rois: dict[str, TrainingRO
     log_and_raise("Unknown fold grouping {!r}", group_by)
 
 
-def _resolved_groups(spec: FitSpec, sample_set: SampleSet, rois: dict[str, TrainingROI],
+def _resolved_groups(spec: FitSpec, calibration_set: CalibrationSet, rois: dict[str, TrainingROI],
                      target_assignments: dict[tuple[str, str], TargetAssignment]) -> np.ndarray:
     """The groups the fit uses: those of ``spec`` (a refit), or computed from ``group_by``."""
-    n_rois = len(sample_set.roi_ids)
+    n_rois = len(calibration_set.roi_ids)
     if spec.groups:
         problem = fold_groups_problem(spec.groups, spec.group_by, n_rois)
         if problem is not None:
             log_and_raise("folds/groups of the fit specification cannot be used for calibration set "
-                          "'{}': {}", sample_set.sample_set_id, problem)
+                          "'{}': {}", calibration_set.calibration_set_id, problem)
         return np.asarray(spec.groups, dtype=np.int64)
     if spec.group_by == "sample":
-        labels = [rois[roi_id].sample for roi_id in sample_set.roi_ids if roi_id in rois]
+        labels = [rois[roi_id].sample for roi_id in calibration_set.roi_ids if roi_id in rois]
         present = sorted({label for label in labels if label is not None})
         if not present:
             logger.warning("Folds grouped by sample, but no ROI of calibration set '{}' has a sample "
-                           "label: every ROI is its own group", sample_set.sample_set_id)
+                           "label: every ROI is its own group", calibration_set.calibration_set_id)
         folded: dict[str, list[str]] = {}
         for label in present:
             folded.setdefault(label.casefold(), []).append(label)
@@ -1208,7 +1208,7 @@ def _resolved_groups(spec: FitSpec, sample_set: SampleSet, rois: dict[str, Train
         if alike:
             logger.warning("Sample labels that differ only in case form separate groups: {}; "
                            "if they are one sample, give them the same label", alike)
-    return fold_groups(spec.group_by, sample_set, rois, target_assignments)
+    return fold_groups(spec.group_by, calibration_set, rois, target_assignments)
 
 
 def _splitter(spec: FitSpec, n_groups: int) -> Any:
@@ -1220,9 +1220,9 @@ def _splitter(spec: FitSpec, n_groups: int) -> Any:
     return GroupKFold(n_splits=spec.n_folds)  # the optional group_kfold rule (contract §4)
 
 
-def aggregate_sample_set_predictions(
+def aggregate_calibration_set_predictions(
     *,
-    sample_set_data: SampleSetData,
+    calibration_set_data: CalibrationSetData,
     y_pred: np.ndarray,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Average pixel predictions per ROI.
@@ -1233,8 +1233,8 @@ def aggregate_sample_set_predictions(
         See :func:`enginir.validation.aggregate_regression_predictions`.
     """
     return aggregate_regression_predictions(
-        sample_set_data.y, y_pred, sample_set_data.groups,
-        aggregation=sample_set_data.sample_set.roi_aggregation,
+        calibration_set_data.y, y_pred, calibration_set_data.groups,
+        aggregation=calibration_set_data.calibration_set.roi_aggregation,
     )
 
 
@@ -1264,17 +1264,17 @@ def _diagnostics_artifact(model: Any, wavelengths: np.ndarray) -> dict[str, Any]
     return artifact
 
 
-def roi_to_signal_domain(
+def roi_to_input_contract(
     raw_spectra: np.ndarray,
     *,
     roi: TrainingROI,
     dataset: DatasetRecord,
     reference_correction: ReferenceCorrection,
     snapshot: tuple[np.ndarray, np.ndarray] | None,
-    signal_domain: SignalDomainContract,
+    input_contract: InputContract,
     stats: ReferenceCorrectionStats | None = None,
 ) -> np.ndarray:
-    """Convert one ROI's stored spectra to ``signal_domain``, exactly as model fitting does.
+    """Convert one ROI's stored spectra to ``input_contract``, exactly as model fitting does.
 
     The dataset and correction ids must match the ROI's recorded ids.
     Reference corrections with per-pixel references use ``snapshot``, the ROI's stored
@@ -1288,8 +1288,8 @@ def roi_to_signal_domain(
         log_and_raise("ROI '{}' was recorded with reference correction '{}', received '{}'",
                       roi.roi_id, roi.reference_correction_id,
                       reference_correction.reference_correction_id)
-    check_signal_domain_compatibility(dataset=dataset, reference_correction=reference_correction,
-                                      signal_domain=signal_domain)
+    check_input_contract_compatibility(dataset=dataset, reference_correction=reference_correction,
+                                      input_contract=input_contract)
     if reference_correction.dark_ref_data is not None:
         if snapshot is None:
             log_and_raise("ROI '{}' has no reference snapshot for reference correction '{}'", roi.roi_id,
@@ -1299,8 +1299,8 @@ def roi_to_signal_domain(
             log_and_raise("ROI '{}' reference snapshot shape {} does not match its spectra {}",
                           roi.roi_id, dark.shape, raw_spectra.shape)
         reference_correction = replace(reference_correction, dark_ref_data=dark, white_ref_data=white)
-    return transform_spectra_to_signal_domain(
-        raw_spectra, dataset=dataset, reference_correction=reference_correction, signal_domain=signal_domain,
+    return transform_spectra_to_input_contract(
+        raw_spectra, dataset=dataset, reference_correction=reference_correction, input_contract=input_contract,
         stats=stats, check_compatibility=False,
         per_spectrum_references=reference_correction.dark_ref_data is not None)
 
@@ -1328,7 +1328,7 @@ def roi_spectrum_summaries(
 ) -> tuple[dict[str, RoiSpectrumSummary], dict[str, str]]:
     """Mean, median and 5–95 % spectra of each ROI as model fitting would see its pixels.
 
-    Each ROI is converted with :func:`roi_to_signal_domain` (its own
+    Each ROI is converted with :func:`roi_to_input_contract` (its own
     reference correction and stored references) and preprocessed pixel by pixel with
     ``recipe``; pixels without data are left out. ``signal_unit="DN"`` shows the stored raw counts of every ROI
     that has them. Every ROI is preprocessed on its own wavelength axis. MSC and EMSC
@@ -1377,7 +1377,7 @@ def roi_pixel_spectra(
     ROIs left out with the reason."""
     recipe = recipe or PreprocessingRecipe()
     by_id = {roi.roi_id: roi for roi in rois}
-    domains: dict[str, SignalDomainContract | None] = {}
+    domains: dict[str, InputContract | None] = {}
     for roi_id, roi in by_id.items():
         dataset, reference_correction = datasets[roi.dataset_id], reference_corrections[roi.reference_correction_id]
         reason = _signal_unit_unavailable(reference_correction, signal_unit)
@@ -1388,7 +1388,7 @@ def roi_pixel_spectra(
             domains[roi_id] = None
             continue
         try:
-            domains[roi_id] = SignalDomainContract.for_training_data(
+            domains[roi_id] = InputContract.for_training_data(
                 dataset=dataset, reference_correction=reference_correction,
                 required_signal_unit=signal_unit)
         except ValueError as exc:
@@ -1430,10 +1430,10 @@ def roi_pixel_spectra(
                     yield roi_id, np.asarray(values, dtype=_WORKING_DTYPE)
                     continue
                 try:
-                    yield roi_id, roi_to_signal_domain(
+                    yield roi_id, roi_to_input_contract(
                         values, roi=roi, dataset=datasets[roi.dataset_id],
                         reference_correction=reference_corrections[roi.reference_correction_id],
-                        snapshot=snapshot, signal_domain=domain)
+                        snapshot=snapshot, input_contract=domain)
                 except ValueError as exc:
                     skipped[roi_id] = str(exc)
 
@@ -1511,7 +1511,7 @@ def _signal_unit_unavailable(reference_correction: ReferenceCorrection, unit: st
     return ""
 
 
-def _signal_domain_matrix(
+def _input_contract_matrix(
     project_path: str,
     plan: _TrainingPlan,
     target_assignments: dict[tuple[str, str], TargetAssignment],
@@ -1519,15 +1519,15 @@ def _signal_domain_matrix(
     reference_corrections: dict[str, ReferenceCorrection],
     *,
     retain_raw: bool = False,
-) -> tuple[SampleSetData, np.ndarray, str]:
+) -> tuple[CalibrationSetData, np.ndarray, str]:
     """Draw and convert each ROI directly into its rows of the calibration matrix.
 
     The SHA-256 draw needs every stored pixel, but only the chosen ones and
     their matching reference rows need converting. The low-level stateful
-    fit also returns those raw rows in its SampleSetData.
+    fit also returns those raw rows in its CalibrationSetData.
     """
     spec, selected, wavelengths = plan.spec, plan.selected, plan.wavelengths
-    signal_domain, sample_set = plan.signal_domain, plan.sample_set
+    input_contract, calibration_set = plan.input_contract, plan.calibration_set
     preprocess = None if plan.recipe.requires_fitting else plan.recipe
     n_out = (wavelengths.size if preprocess is None
              else preprocess.output_wavelengths(wavelengths).size)
@@ -1572,38 +1572,38 @@ def _signal_domain_matrix(
                                      ignore_value(datasets[roi.dataset_id].loader_metadata))
             if retained is not None:
                 retained[rows] = raw
-            converted = roi_to_signal_domain(
+            converted = roi_to_input_contract(
                 raw, roi=roi, dataset=datasets[roi.dataset_id],
                 reference_correction=reference_corrections[roi.reference_correction_id],
-                snapshot=snapshot, signal_domain=signal_domain, stats=stats)
+                snapshot=snapshot, input_contract=input_contract, stats=stats)
             X_signal[rows] = (converted if preprocess is None else apply_preprocessing_recipe(
                 converted, recipe=preprocess, wavelengths=wavelengths,
-                signal_unit=signal_domain.required_signal_unit))
+                signal_unit=input_contract.required_signal_unit))
             del raw, snapshot, converted
     if stats.clip_low_count or stats.clip_high_count or stats.near_zero_denominator_count:
         logger.warning("Conversion of calibration set '{}' clipped reflectance "
                        "values (clip_low={}, clip_high={}, near_zero_denominators={})",
-                       sample_set.sample_set_id, stats.clip_low_count,
+                       calibration_set.calibration_set_id, stats.clip_low_count,
                        stats.clip_high_count, stats.near_zero_denominator_count)
     if drawn:
         logger.info("Drew {} pixels from each of {} ROIs (seed {})", spec.pixels_per_roi,
                     len(selected), spec.seed)
     if retained is None:
         retained = np.empty((n_rows, 0), dtype=np.float32 if floating else np.uint16)
-    data = _sample_arrays(sample_set, retained, wavelengths, slices, target_assignments,
+    data = _sample_arrays(calibration_set, retained, wavelengths, slices, target_assignments,
                           pixel_indices or None)
     return data, X_signal, sample_checksum(drawn) if drawn else ""
 
 
 __all__ = [
-    "ModelRunResult",
-    "SampleSetData",
+    "ModelResult",
+    "CalibrationSetData",
     "RoiSpectrumSummary",
-    "aggregate_sample_set_predictions",
-    "build_sample_set",
-    "fit_model_run",
-    "plan_sample_set",
+    "aggregate_calibration_set_predictions",
+    "build_calibration_set",
+    "fit_model",
+    "plan_calibration_set",
     "roi_spectrum_summaries",
-    "roi_to_signal_domain",
+    "roi_to_input_contract",
     "stored_hyperparameters",
 ]

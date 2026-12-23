@@ -198,7 +198,7 @@ same quantity), and the words it replaces.
   RMSEP comes from prediction ROIs that have target values. Shown in the ROI
   table's column "Set"; in text always "calibration ROI(s)" or "prediction
   ROI(s)".
-: Stored as the ROI field `job` = `calibration` or `prediction`, required
+: Stored as the ROI field `role` = `calibration` or `prediction`, required
   (`roi-target-contract_v3.md`).
 : Elsewhere: SIMCA *prediction set* for prediction ROIs; prediction ROIs
   with target values form an external *test set* (they give the RMSEP).
@@ -210,7 +210,7 @@ same quantity), and the words it replaces.
 : An ROI that is kept and used for nothing, with the reason. Shown in the column "Set";
   menu: ROI > Exclude ROI.... Different from *excluded pixels*, which a DModX limit leaves
   out.
-: Stored as `job` = `excluded` with `excluded_reason`.
+: Stored as `role` = `excluded` with `excluded_reason`.
 : Elsewhere: SIMCA *excluded* observations.
 
 **Calibration set**
@@ -218,7 +218,7 @@ same quantity), and the words it replaces.
   preprocessing recipe, that one model was fitted on.
 : Elsewhere: SIMCA *workset*; USP <1039> and The Unscrambler *calibration
   set*.
-: Replaces: "sample set" in user-visible text.
+: Replaces: "calibration set" in user-visible text.
 
 **Calibration range**
 : The range (minimum to maximum) of the target values in the calibration
@@ -232,21 +232,21 @@ same quantity), and the words it replaces.
 **Pixel subsample**
 : The pixels a fit draws from every ROI: the same number from each, chosen
   by a seed, so that every ROI weighs the same
-  (`sample-set-model-run-contract_v3.md` §7.1). Without one, a fit uses
+  (`calibration-set-model-contract_v3.md` §7.1). Without one, a fit uses
   every pixel.
 : Replaces: "pixel sample" ("sample" is the physical sample only).
 
 **Model**
 : One fitted model with its id, never overwritten; its name describes it
   ("PLS 7 LV, SNV").
-: Replaces: "model run" in user-visible text.
+: Replaces: "model" in user-visible text.
 
 **Input contract**
 : What a dataset must provide for a model to predict it: input format,
   signal unit, and the reference correction it requires (dark/white
   references or detector levels). Shown under its model. The band axis is
   not part of it: a differing wavelength axis only warns (G18).
-: Replaces: "signal domain" in user-visible text.
+: Replaces: "input contract" in user-visible text.
 
 **O-PLS**, **PCA**, **PLS-DA** (engiNIR 2.0)
 : Model types: *O-PLS* is a PLS turned so that one component predicts and the others,
@@ -397,10 +397,10 @@ for:
 |---|---|
 | `DatasetRecord` (`dataset.record`; `DatasetRef` and `.ref` before 1.7.3: "Ref" read as a dark/white reference), `add_dataset`, `dataset_id` | Dataset |
 | `ReferenceCorrection`, `reference_correction_id`, `/reference_corrections/`, `dataset-reference-correction-contract_v3.md` | Reference correction |
-| `SignalDomainContract`, `signal_domain_id` | Input contract |
-| `SampleSet`, `sample_set_id`, `sample-set-model-run-contract_v3.md` | Calibration set |
-| `ModelRun`, `model_run_id` | Model |
-| `job` (ROI field), `TrainingROI.job` | Calibration, Prediction and Excluded (ROI set) |
+| `InputContract`, `input_contract_id` | Input contract |
+| `CalibrationSet`, `calibration_set_id`, `calibration-set-model-contract_v3.md` | Calibration set |
+| `ModelRecord`, `model_id` | Model |
+| `role` (ROI field), `TrainingROI.role` | Calibration, Prediction and Excluded (ROI set) |
 | `sensor_name` (dataset) | Camera |
 | `PreprocessingRecipe`, `recipe_id` | Preprocessing recipe |
 | `raw_dn` (signal unit) | Raw counts (DN) |
@@ -422,8 +422,8 @@ Renamed in 1.5.0:
 
 Renamed in 1.5.x (format `enginir-1.5`, no reading of earlier files):
 
-- ROI `use` → `job` (`TrainingROI.job`, `add_roi(job=...)`, `set_job`,
-  `save_roi_job`).
+- ROI `use` → `role` (`TrainingROI.role`, `add_roi(role=...)`, `set_role`,
+  `save_roi_role`).
 - `Prediction.uncertainty_map(level)` → `Prediction.interval_map(level)`
   (breaking: the old name is removed).
 
@@ -435,9 +435,9 @@ Renamed in 1.5.x (format `enginir-1.5`, no reading of earlier files):
 | data set (two words) | Dataset |
 | calibration (for dark/white correction) | Reference correction |
 | training (any meaning) | calibration, Calibration set |
-| sample set | Calibration set |
-| model run | Model |
-| signal domain | Input contract |
+| calibration set | Calibration set |
+| model | Model |
+| input contract | Input contract |
 | normalisation / normalization (as the SNV group) | Scatter correction |
 | filtering (as the SG group) | Smoothing and derivatives |
 | uncertainty (for the interval) | Prediction interval |
@@ -479,7 +479,7 @@ Renamed in 1.5.x (format `enginir-1.5`, no reading of earlier files):
   case (the same scan, for strings passed to buttons, actions and titles),
   with an allow-list of abbreviations (ROI, PLS, PCR, PCA, LV, PC, SNV, MSC,
   EMSC, SG, DModX, DCrit, T², RMSE…).
-- Every ROI stores `job` = `calibration`, `prediction` or `excluded`; a missing `job`
+- Every ROI stores `role` = `calibration`, `prediction` or `excluded`; a missing `role`
   or any other value is refused on read.
 - `Prediction.interval_map(level)` returns what `uncertainty_map` returned;
   `uncertainty_map` no longer exists.

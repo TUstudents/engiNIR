@@ -683,7 +683,7 @@ class RoiMosaic(QWidget):
             pen = pg.mkPen(color=_value_color(value, norm, cmap),
                            width=1 if value is None else 2.5)
             roi = self._rois.get(roi_id)
-            if roi is not None and roi.job == "prediction":  # a sample to predict, not calibration
+            if roi is not None and roi.role == "prediction":  # a sample to predict, not calibration
                 pen.setStyle(Qt.PenStyle.DashLine)
             pen.setCosmetic(True)
             outline.setPen(pen)
@@ -1350,7 +1350,7 @@ class ProjectRoisView(QWidget):
                             if roi_id in payload["axes"]}
         payload["prediction_ids"] = [roi_id for roi_id in self._summaries
                                      if roi_id in state.rois
-                                     and state.rois[roi_id].job == "prediction"]
+                                     and state.rois[roi_id].role == "prediction"]
         payload["values"] = {
             roi_id: (state.target_assignments[(roi_id, target_id)].value
                      if target_id and (roi_id, target_id) in state.target_assignments else None)

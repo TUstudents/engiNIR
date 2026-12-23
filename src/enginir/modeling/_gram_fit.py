@@ -1,6 +1,6 @@
-"""The fit of a model run on sufficient statistics.
+"""The fit of a model on sufficient statistics.
 
-For a recipe without MSC or EMSC, :func:`enginir.modeling.fit_model_run` builds one
+For a recipe without MSC or EMSC, :func:`enginir.modeling.fit_model` builds one
 :class:`~enginir.models._gram.GramStats` with a block per fold group (folds
 never split one) and works on it:
 

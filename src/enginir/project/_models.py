@@ -36,8 +36,8 @@ MODEL_TYPES = ("PLS", "PCR", "OPLS", "PCA", "PLS-DA")
 #: The model types as people read them (terminology contract).
 MODEL_TYPE_NAMES = {"PLS": "PLS", "PCR": "PCR", "OPLS": "O-PLS", "PCA": "PCA",
                     "PLS-DA": "PLS-DA"}
-#: The only allowed value of each modeling-semantics field of a :class:`SampleSet`.
-SAMPLE_SET_SEMANTICS = {
+#: The only allowed value of each modeling-semantics field of a :class:`CalibrationSet`.
+CALIBRATION_SET_SEMANTICS = {
     "observation_unit": "pixel",
     "target_level": "roi",
     "grouping_unit": "roi",
@@ -460,17 +460,17 @@ class ReferenceCorrection(SerializableModel):
 # ---------------------------------------------------------------------------
 
 
-#: What an ROI is for (roi-target contract, ``job``; terminology contract, Calibration,
+#: What an ROI is for (roi-target contract, ``role``; terminology contract, Calibration,
 #: Prediction and Excluded).
-ROI_JOBS = ("calibration", "prediction", "excluded")
+ROI_ROLES = ("calibration", "prediction", "excluded")
 
 
-def check_roi_job(value: Any) -> str:
-    """An ROI's ``job``: one of :data:`ROI_JOBS`; anything else is refused."""
+def check_roi_role(value: Any) -> str:
+    """An ROI's ``role``: one of :data:`ROI_ROLES`; anything else is refused."""
     if isinstance(value, bytes):
         value = value.decode()
-    if value not in ROI_JOBS:
-        log_and_raise("An ROI's job must be one of {}, got {!r}", list(ROI_JOBS), value,
+    if value not in ROI_ROLES:
+        log_and_raise("An ROI's role must be one of {}, got {!r}", list(ROI_ROLES), value,
                       depth=2)
     return str(value)
 
@@ -521,14 +521,14 @@ class TrainingROI(SerializableModel):
         Label of the physical sample the ROI was taken from (may be changed);
         ROIs with equal labels are held out together when folds are grouped
         by sample. ``None`` (default): the ROI is its own sample.
-    job : str
+    role : str
         ``"calibration"`` (default), ``"prediction"`` or ``"excluded"`` (may be
         changed): a prediction ROI marks a sample to predict, an excluded one is left
         out of everything; neither enters a calibration set (roi-target contract,
-        ``job``).
+        ``role``).
     excluded_reason : str or None
         Why the ROI is excluded, ``""`` when nobody said; ``None``, and then not stored, for
-        the other jobs.
+        the other roles.
     """
 
     roi_id: str
@@ -542,18 +542,18 @@ class TrainingROI(SerializableModel):
     created_at: str
     provenance: dict[str, Any]
     sample: str | None = None
-    job: str = "calibration"
+    role: str = "calibration"
     excluded_reason: str | None = None
 
     def __post_init__(self) -> None:
         self.roi_id = _text(self.roi_id, "roi_id")
         self.sample = sample_label(self.sample)
-        self.job = check_roi_job(self.job)
+        self.role = check_roi_role(self.role)
         reason = _text(self.excluded_reason or "", "excluded_reason", required=False)
-        if self.job != "excluded" and reason:
-            log_and_raise("ROI '{}': only an excluded ROI has an excluded_reason (job {!r}, "
-                          "reason {!r})", self.roi_id, self.job, reason)
-        self.excluded_reason = reason if self.job == "excluded" else None
+        if self.role != "excluded" and reason:
+            log_and_raise("ROI '{}': only an excluded ROI has an excluded_reason (role {!r}, "
+                          "reason {!r})", self.roi_id, self.role, reason)
+        self.excluded_reason = reason if self.role == "excluded" else None
         self.dataset_id = _text(self.dataset_id, "dataset_id")
         self.reference_correction_id = _text(self.reference_correction_id, "reference_correction_id")
         self.name = _text(self.name, "name")
@@ -705,12 +705,12 @@ class TargetAssignment(SerializableModel):
 
 
 @dataclass(slots=True, eq=False)
-class SignalDomainContract(SerializableModel):
+class InputContract(SerializableModel):
     """The spectral input a model was trained on, and that prediction must reproduce.
 
     Attributes
     ----------
-    signal_domain_id : str
+    input_contract_id : str
         Stable id.
     input_format : str
         Source format of the calibration data, e.g. ``"eiff"``.
@@ -743,7 +743,7 @@ class SignalDomainContract(SerializableModel):
         (engiNIR 1.7.5).
     """
 
-    signal_domain_id: str
+    input_contract_id: str
     input_format: str
     source_modality: str
     required_signal_unit: str
@@ -760,7 +760,7 @@ class SignalDomainContract(SerializableModel):
     binning: int = 1
 
     def __post_init__(self) -> None:
-        self.signal_domain_id = _text(self.signal_domain_id, "signal_domain_id")
+        self.input_contract_id = _text(self.input_contract_id, "input_contract_id")
         self.input_format = _text(self.input_format, "input_format")
         self.source_modality = _text(self.source_modality, "source_modality")
         self.required_signal_unit = _signal_unit(self.required_signal_unit,
@@ -775,12 +775,12 @@ class SignalDomainContract(SerializableModel):
         produces_dn = self.required_correction_mode == "raw_dn"
         if produces_dn != (self.required_signal_unit == "DN"):
             log_and_raise("Input contract '{}': reference correction mode {!r} cannot produce {!r} spectra",
-                          self.signal_domain_id, self.required_correction_mode,
+                          self.input_contract_id, self.required_correction_mode,
                           self.required_signal_unit)
         if ((self.requires_dark_ref or self.requires_white_ref)
                 and self.required_correction_mode != "dark_white_reference"):
             log_and_raise("Input contract '{}': reference requirements need reference correction mode "
-                          "'dark_white_reference', got {!r}", self.signal_domain_id,
+                          "'dark_white_reference', got {!r}", self.input_contract_id,
                           self.required_correction_mode)
         self.n_bands = check_integer(self.n_bands, "n_bands", minimum=1)
         self.wavelengths = _wavelengths(self.wavelengths, "wavelengths", size=self.n_bands)
@@ -809,9 +809,9 @@ class SignalDomainContract(SerializableModel):
         dataset: DatasetRecord,
         reference_correction: ReferenceCorrection,
         required_signal_unit: str,
-        signal_domain_id: str | None = None,
+        input_contract_id: str | None = None,
         created_at: str | None = None,
-    ) -> SignalDomainContract:
+    ) -> InputContract:
         """Return the contract of a model trained on ``dataset`` with ``reference_correction``.
 
         Follows the writer rules of the dataset-reference-correction contract: the
@@ -831,7 +831,7 @@ class SignalDomainContract(SerializableModel):
         has_white = any(value is not None for value in (
             reference_correction.white_ref_source, reference_correction.white_ref_data, reference_correction.white_level))
         return cls(
-            signal_domain_id=signal_domain_id or new_id(),
+            input_contract_id=input_contract_id or new_id(),
             input_format=dataset.source_format,
             source_modality=dataset.source_modality,
             required_signal_unit=required_signal_unit,
@@ -850,7 +850,7 @@ class SignalDomainContract(SerializableModel):
 
 
 @dataclass(slots=True)
-class SampleSet(SerializableModel):
+class CalibrationSet(SerializableModel):
     """The ROIs and target used to fit a model, with the fixed v3 modeling semantics.
 
     Pixels are the observations, each ROI's target value applies to all of its
@@ -861,10 +861,10 @@ class SampleSet(SerializableModel):
 
     Attributes
     ----------
-    sample_set_id : str
+    calibration_set_id : str
         Stable id.
     roi_ids : list of str
-        ROIs in the sample set (non-empty, no duplicates).
+        ROIs in the calibration set (non-empty, no duplicates).
     target_id : str
         Modeled target; empty for a PCA, which has none.
     observation_unit : str
@@ -883,7 +883,7 @@ class SampleSet(SerializableModel):
         ISO 8601 creation time.
     """
 
-    sample_set_id: str
+    calibration_set_id: str
     roi_ids: list[str]
     target_id: str
     observation_unit: str
@@ -898,20 +898,20 @@ class SampleSet(SerializableModel):
     created_at: str
 
     def __post_init__(self) -> None:
-        self.sample_set_id = _text(self.sample_set_id, "sample_set_id")
+        self.calibration_set_id = _text(self.calibration_set_id, "calibration_set_id")
         self.target_id = _text(self.target_id, "target_id", required=False)
         self.preprocessing_recipe_id = _text(self.preprocessing_recipe_id,
                                              "preprocessing_recipe_id")
         self.roi_ids = _text_list(self.roi_ids, "roi_ids")
         if not self.roi_ids:
-            log_and_raise("Calibration set '{}' has no roi_ids", self.sample_set_id)
+            log_and_raise("Calibration set '{}' has no roi_ids", self.calibration_set_id)
         if len(set(self.roi_ids)) != len(self.roi_ids):
-            log_and_raise("Calibration set '{}' lists an ROI more than once: {}", self.sample_set_id,
+            log_and_raise("Calibration set '{}' lists an ROI more than once: {}", self.calibration_set_id,
                           self.roi_ids)
         self.dataset_ids = _text_list(self.dataset_ids, "dataset_ids")
         if not self.dataset_ids:
-            log_and_raise("Calibration set '{}' has no dataset_ids", self.sample_set_id)
-        for name, allowed in SAMPLE_SET_SEMANTICS.items():
+            log_and_raise("Calibration set '{}' has no dataset_ids", self.calibration_set_id)
+        for name, allowed in CALIBRATION_SET_SEMANTICS.items():
             setattr(self, name, _choice(getattr(self, name), name, (allowed,)))
         self.created_at = _timestamp(self.created_at, "created_at")
 
@@ -944,14 +944,14 @@ def check_software(value: Any) -> dict[str, str]:
 
 
 @dataclass(slots=True, eq=False)
-class ModelRun(SerializableModel):
+class ModelRecord(SerializableModel):
     """One fitted model with its cross-validation results and saved artifacts.
 
     Attributes
     ----------
-    model_run_id : str
+    model_id : str
         Stable id.
-    sample_set_id, signal_domain_id : str
+    calibration_set_id, input_contract_id : str
         Calibration data and their spectral domain.
     model_type : str
         ``"PLS"``, ``"PCR"``, ``"OPLS"``, ``"PCA"`` or ``"PLS-DA"``.
@@ -981,9 +981,9 @@ class ModelRun(SerializableModel):
         not stored, so an active model keeps its content.
     """
 
-    model_run_id: str
-    sample_set_id: str
-    signal_domain_id: str
+    model_id: str
+    calibration_set_id: str
+    input_contract_id: str
     model_type: str
     hyperparameters: dict[str, Any]
     cv_spec: dict[str, Any]
@@ -998,11 +998,11 @@ class ModelRun(SerializableModel):
     retired_enginir: str | None = None
 
     def __post_init__(self) -> None:
-        self.model_run_id = _text(self.model_run_id, "model_run_id")
+        self.model_id = _text(self.model_id, "model_id")
         if self.retired_at is None:
             if self.retired_reason is not None or self.retired_enginir is not None:
                 log_and_raise("Model '{}' has retirement details without retired_at",
-                              self.model_run_id)
+                              self.model_id)
         else:
             self.retired_at = _timestamp(self.retired_at, "retired_at")
             self.retired_reason = _text(self.retired_reason or "", "retired_reason",
@@ -1015,12 +1015,12 @@ class ModelRun(SerializableModel):
                                        else self.software)
         if self.fit_spec is None:
             log_and_raise("Model '{}' has no fit_spec; every model stores its fit "
-                          "specification", self.model_run_id)
+                          "specification", self.model_id)
         self.fit_spec = FitSpec.from_dict(self.fit_spec, stored=True).to_dict()
         if self.name is not None:  # an empty stored name means no name
             self.name = _text(self.name, "name", required=False) or None
-        self.sample_set_id = _text(self.sample_set_id, "sample_set_id")
-        self.signal_domain_id = _text(self.signal_domain_id, "signal_domain_id")
+        self.calibration_set_id = _text(self.calibration_set_id, "calibration_set_id")
+        self.input_contract_id = _text(self.input_contract_id, "input_contract_id")
         self.model_type = _choice(self.model_type, "model_type", MODEL_TYPES)
         for name in ("hyperparameters", "artifact_refs"):
             setattr(self, name, _mapping(getattr(self, name), name))
@@ -1030,7 +1030,7 @@ class ModelRun(SerializableModel):
             value = getattr(self, name)
             if not isinstance(value, dict):
                 logger.warning("Model '{}' has no readable {} (got {}); it is shown as "
-                               "not available", self.model_run_id, name, type(value).__name__)
+                               "not available", self.model_id, name, type(value).__name__)
                 value = {}
             setattr(self, name, value)
         self.created_at = _timestamp(self.created_at, "created_at")
@@ -1043,7 +1043,7 @@ class ModelRun(SerializableModel):
 
 @dataclass(slots=True, eq=False)
 class PredictionRun(SerializableModel):
-    """Predictions of one model run for one dataset.
+    """Predictions of one model for one dataset.
 
     Attributes
     ----------
@@ -1051,7 +1051,7 @@ class PredictionRun(SerializableModel):
         Stable id.
     dataset_id, reference_correction_id : str
         Predicted dataset and the reference correction used.
-    model_run_id, signal_domain_id, preprocessing_recipe_id : str
+    model_id, input_contract_id, preprocessing_recipe_id : str
         Model and the spectral domain and recipe it was applied with.
     artifact_refs : dict
         Prediction outputs (``y_pred``, ``spatial_map``) and their metadata.
@@ -1062,15 +1062,15 @@ class PredictionRun(SerializableModel):
     prediction_run_id: str
     dataset_id: str
     reference_correction_id: str
-    model_run_id: str
-    signal_domain_id: str
+    model_id: str
+    input_contract_id: str
     preprocessing_recipe_id: str
     artifact_refs: dict[str, Any]
     created_at: str
 
     def __post_init__(self) -> None:
-        for name in ("prediction_run_id", "dataset_id", "reference_correction_id", "model_run_id",
-                     "signal_domain_id", "preprocessing_recipe_id", "created_at"):
+        for name in ("prediction_run_id", "dataset_id", "reference_correction_id", "model_id",
+                     "input_contract_id", "preprocessing_recipe_id", "created_at"):
             setattr(self, name, _text(getattr(self, name), name))
         self.artifact_refs = _mapping(self.artifact_refs, "artifact_refs")
 
@@ -1082,15 +1082,15 @@ __all__ = [
     "CORRECTION_MODES",
     "MODEL_TYPES",
     "MODEL_TYPE_NAMES",
-    "SAMPLE_SET_SEMANTICS",
+    "CALIBRATION_SET_SEMANTICS",
     "SIGNAL_UNITS",
     "ReferenceCorrection",
     "DatasetRecord",
-    "ModelRun",
+    "ModelRecord",
     "PredictionRun",
-    "SampleSet",
+    "CalibrationSet",
     "SerializableModel",
-    "SignalDomainContract",
+    "InputContract",
     "TargetAssignment",
     "TargetDefinition",
     "TrainingROI",

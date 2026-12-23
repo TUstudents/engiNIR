@@ -140,12 +140,12 @@ def _tray_project(path, files, **references):
         roi = dataset.add_roi(f"T{i}", frames=(3 + 4 * i, 5 + 4 * i), rows=(i, i + 2),
                               values={"API": float(i)})
         project.set_sample(roi, f"blend {i}")
-    dataset.add_roi("P", frames=(15, 16), rows=(0, 1), job="prediction")
+    dataset.add_roi("P", frames=(15, 16), rows=(0, 1), role="prediction")
     return project, dataset
 
 
 def _contents(project):
-    """Name, bounds, job, sample, value and corrected spectra of every ROI, as stored."""
+    """Name, bounds, role, sample, value and corrected spectra of every ROI, as stored."""
     project = Project.open(project.path)
     ws = project.workspace
     summaries, skipped = roi_spectrum_summaries(
@@ -153,7 +153,7 @@ def _contents(project):
         reference_corrections=ws.reference_corrections, signal_unit="Absorbance")
     assert not skipped
     values = {roi_id: a.value for (roi_id, _target), a in ws.target_assignments.items()}
-    return {roi.name: (roi.spatial_bounds, roi.job, roi.sample, values.get(roi_id),
+    return {roi.name: (roi.spatial_bounds, roi.role, roi.sample, values.get(roi_id),
                        summaries[roi_id].mean.tolist()) for roi_id, roi in ws.rois.items()}
 
 
@@ -606,7 +606,7 @@ def test_a_moved_file_with_pixels_without_data_is_found(tmp_path):
     save_hdf5(str(share / "scan.h5"), cube, WAVELENGTHS)
     project = Project.create(share / "demo.h5")
     project.add_dataset(share / "scan.h5").add_roi("edge", frames=(1, 2), rows=(0, 1),
-                                                   job="prediction")
+                                                   role="prediction")
     (dataset_id,) = project.workspace.datasets
     moved = tmp_path / "moved"
     shutil.move(share, moved)

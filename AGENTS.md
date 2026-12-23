@@ -45,7 +45,7 @@ bands)`).
 
 | Package | Contents |
 |---|---|
-| `enginir.Project` (`_workflow.py`) | the workflow facade: datasets, targets, ROIs, `fit`, `predict`, addressed by name; plus the shared rules `resolve_dataset`, `make_reference_correction`, `resolve_reference_correction`, `resolve_prediction_reference_correction`, `reference_levels_warning`, `make_roi`, `resolve_sample_set`, `preview_sample_set`, `resolve_signal_domain`, `recipe_id_for` |
+| `enginir.Project` (`_workflow.py`) | the workflow facade: datasets, targets, ROIs, `fit`, `predict`, addressed by name; plus the shared rules `resolve_dataset`, `make_reference_correction`, `resolve_reference_correction`, `resolve_prediction_reference_correction`, `reference_levels_warning`, `make_roi`, `resolve_calibration_set`, `preview_calibration_set`, `resolve_input_contract`, `recipe_id_for` |
 | `io/` | file readers (`load_spectra` dispatches by extension; every loader returns `SpectralData`), project store (`project_store.py`, groups in `_hdf5_groups.py`) |
 | `project/` | typed project objects, hydration, relationship validation, signal conversion |
 | `preprocessing/` | SNV, MSC, EMSC, Savitzky-Golay, Detrend, Smoother; `PreprocessingRecipe` |
@@ -78,7 +78,7 @@ These are contract decisions; do not change them without a contract change.
 - Stateful preprocessing (MSC, EMSC) is fitted inside every cross-validation
   fold.
 - Calibration and prediction convert spectra with the same function
-  (`transform_spectra_to_signal_domain`).
+  (`transform_spectra_to_input_contract`).
 - Reference corrections belong to their dataset; stable ids, not names, define
   identity; stored objects are never overwritten with different content
   (names are mutable labels).

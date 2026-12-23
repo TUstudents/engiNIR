@@ -85,7 +85,7 @@ def test_an_exclusion_without_a_level_uses_simcas_095(tmp_path):
     n_drawn = int(model.metrics["n_pixels"])  # every drawn pixel, the excluded ones included
     k = int(np.asarray(model.diagnostics["mean_spectrum"]).size)
     with h5py.File(project.path, "r") as f:
-        dcrit = float(f[f"model_runs/{model.record.model_run_id}/artifact_refs/exclusion"]
+        dcrit = float(f[f"models/{model.record.model_id}/artifact_refs/exclusion"]
                       .attrs["dcrit"])
     assert dcrit == pytest.approx(dmodx_limit(n_drawn, k, 2, 0.95), rel=1e-6)
 
@@ -123,14 +123,14 @@ def test_a_refit_repeats_the_exclusion_and_reports_a_different_one(tmp_path):
     assert refitted.metrics["rmsecv"] == pytest.approx(model.metrics["rmsecv"], rel=1e-9)
     assert not any("excluded other pixels" in message for message in messages)
     with h5py.File(project.path, "r+") as f:  # pretend the stored model excluded another pixel
-        group = f[f"model_runs/{model.record.model_run_id}/artifact_refs/exclusion"]
+        group = f[f"models/{model.record.model_id}/artifact_refs/exclusion"]
         indices = np.array(group["pixel_indices"]) if "pixel_indices" in group \
             else np.array(group.attrs["pixel_indices"])
         indices[0] = (indices[0] + 1) % 12
         if "pixel_indices" in group:
             del group["pixel_indices"]
         group.attrs["pixel_indices"] = indices.astype(np.uint32)
-    reopened = Project.open(project.path).model(model_run_id=model.record.model_run_id)
+    reopened = Project.open(project.path).model(model_id=model.record.model_id)
     _refitted, messages = warnings_during(reopened.refit)
     assert any("excluded other pixels" in message for message in messages)
 

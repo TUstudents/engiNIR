@@ -61,10 +61,10 @@ logger = get_logger(__name__)
 
 _FIXED = ("Dataset", "ROI", "Pixels", "Set", "Sample")
 _SAMPLE_COLUMN = _FIXED.index("Sample")
-#: The ROI's set, chosen from a drop-down (roi-target contract, ``job``; terminology
+#: The ROI's set, chosen from a drop-down (roi-target contract, ``role``; terminology
 #: contract, Calibration, Prediction and Excluded).
 _SET_COLUMN = _FIXED.index("Set")
-#: Stored ``job`` -> the label of the Set column, in the drop-down's order.
+#: Stored ``role`` -> the label of the Set column, in the drop-down's order.
 SET_LABELS = {"calibration": "Calibration", "prediction": "Prediction", "excluded": "Excluded"}
 _ALL_FILES = "__all__"
 #: The source of the columns with the ROI's values in the shown Spatial Image.
@@ -140,7 +140,7 @@ class RoiTableModel(QAbstractTableModel):
         self._missing_target: str | None = None
         self._roi_ids: list[str] = []
         self._target_ids: list[str] = []
-        #: (source, its name, key) per result column; the source is a model run id or the image.
+        #: (source, its name, key) per result column; the source is a model id or the image.
         self._result_columns: list[tuple[str, str, str]] = []
         #: (source, roi id) -> the values by key.
         self._results: dict[tuple[str, str], dict[str, float | None]] = {}
@@ -183,10 +183,10 @@ class RoiTableModel(QAbstractTableModel):
         roi_ids = [roi.roi_id for roi in rois]
         label, image_values = state.image_values
         self._results = {(_IMAGE, roi_id): dict(values) for roi_id, values in image_values.items()}
-        self._results |= {(summary.model_run_id, row.roi_id): _prediction_values(row)
+        self._results |= {(summary.model_id, row.roi_id): _prediction_values(row)
                           for summary in state.roi_results for row in summary.rois}
         result_columns = [(_IMAGE, label, key) for key, _h, _f in _IMAGE_COLUMNS if image_values]
-        result_columns += [(summary.model_run_id, summary.model_name, key)
+        result_columns += [(summary.model_id, summary.model_name, key)
                            for summary in state.roi_results for key, _h, _f in _RESULT_COLUMNS]
         if (set(roi_ids) == set(self._roi_ids) and target_ids == self._target_ids
                 and result_columns == self._result_columns):
@@ -252,7 +252,7 @@ class RoiTableModel(QAbstractTableModel):
         """A cell's sort key: a float for numbers, a natural key for text, None if empty."""
         roi = self.project_state.rois[roi_id]
         if column == _SET_COLUMN:
-            return SET_LABELS[roi.job]
+            return SET_LABELS[roi.role]
         if column == 0:
             return natural_key(self._file_key(roi.dataset_id))
         if column == 2:
@@ -355,10 +355,10 @@ class RoiTableModel(QAbstractTableModel):
         column = index.column()
         if column == _SET_COLUMN:
             if role in (Qt.ItemDataRole.DisplayRole, Qt.ItemDataRole.EditRole):
-                return SET_LABELS[roi.job]
+                return SET_LABELS[roi.role]
             if role == Qt.ItemDataRole.ToolTipRole:
                 return ("Prediction ROI: predicted in Predict > Predict ROIs, never used to fit "
-                        "a model (double-click to change)" if roi.job == "prediction"
+                        "a model (double-click to change)" if roi.role == "prediction"
                         else "Calibration ROI: used to fit models (double-click to change)")
             return None
         result = self.result_column(column)
@@ -415,17 +415,17 @@ class RoiTableModel(QAbstractTableModel):
                 role: int = Qt.ItemDataRole.EditRole) -> bool:
         if role == Qt.ItemDataRole.EditRole and index.column() == _SET_COLUMN:
             roi_id = self._roi_ids[index.row()]
-            by_label = {label.lower(): job for job, label in SET_LABELS.items()}
-            job = by_label.get(str(value).strip().lower(), str(value))
-            if job not in SET_LABELS:
+            by_label = {label.lower(): new_role for new_role, label in SET_LABELS.items()}
+            new_role = by_label.get(str(value).strip().lower(), str(value))
+            if new_role not in SET_LABELS:
                 self.edit_failed.emit(f"{value!r} is not a set: choose "
                                       f"{', '.join(SET_LABELS.values())}.")
                 return False
-            if job != self.project_state.rois[roi_id].job:
+            if new_role != self.project_state.rois[roi_id].role:
                 try:
-                    self.project_state.set_roi_jobs([(roi_id, job)])
+                    self.project_state.set_roi_roles([(roi_id, new_role)])
                 except (OSError, ValueError, KeyError) as exc:
-                    logger.error("ROI job not stored: {}", exc)
+                    logger.error("ROI role not stored: {}", exc)
                     self.edit_failed.emit(str(exc))
                     return False
             return True
@@ -475,8 +475,8 @@ class _SetDelegate(QStyledItemDelegate):
     def createEditor(self, parent: QWidget | None, option: Any,  # noqa: N802 (Qt API)
                      index: QModelIndex) -> QWidget:
         combo = QComboBox(parent)
-        for job, label in SET_LABELS.items():
-            combo.addItem(label, job)
+        for stored, label in SET_LABELS.items():
+            combo.addItem(label, stored)
         return combo
 
     def setEditorData(self, editor: QWidget | None, index: QModelIndex) -> None:  # noqa: N802

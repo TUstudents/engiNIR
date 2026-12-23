@@ -86,7 +86,7 @@ def create_example_project(folder: str | os.PathLike[str], *, fit: bool = True) 
         try:
             existing = Project.open(path)
             calibration = sum(1 for roi in existing.workspace.rois.values()
-                              if roi.job == "calibration")
+                              if roi.role == "calibration")
             if (folder / _PREDICT_FILE).is_file() and calibration == _CALIBRATION_TABLETS:
                 return path
             logger.info("Creating the example project again; {} is an older example", path)
@@ -112,7 +112,7 @@ def create_example_project(folder: str | os.PathLike[str], *, fit: bool = True) 
             roi = dataset.add_roi(
                 name, frames=(first, first + _TABLET_FRAMES - 5), rows=tablet_rows,
                 values=None if predict else {"Layers": float(layers[tablet])},
-                job="prediction" if predict else "calibration")
+                role="prediction" if predict else "calibration")
             project.set_sample(roi, name)
     if fit:
         # No SNV: these synthetic spectra have no scatter to remove, and SNV would

@@ -31,7 +31,7 @@ TOML, UTF-8. A relative path starts at the folder of the file.
 | Table | Entries |
 |---|---|
 | `[method]` | `name`, `version` (both required, text), `state` (required: `draft`, `validated` or `retired`), `description` |
-| `[model]` | `project` (path), `id` (the model run id); both required |
+| `[model]` | `project` (path), `id` (the model id); both required |
 | `[scan]` | `cameras` (names of the accepted cameras), `unit`, `wavelength_table` |
 | `[reference_correction]` | `dark`, `white` (files), `dark_frames`, `white_frames` (first and last frame), `black_level`, `white_level`; the rules of `Model.predict` |
 | `[roi_grid]` | `rows`, `columns`, `size` (required in the table), `origin`, `spacing`, `empty` (positions such as `"A3"`), `names` (pattern); the rules of the ROI grid (`roi-target-contract_v3.md`). Without the table the whole scan is one ROI |

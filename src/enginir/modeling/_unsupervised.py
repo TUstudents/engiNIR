@@ -17,16 +17,16 @@ from ..preprocessing import PreprocessingRecipe
 from ..preprocessing._pipeline import apply_preprocessing_recipe, make_model_pipeline
 from ..project import (
     DatasetRecord,
-    ModelRun,
+    ModelRecord,
     ReferenceCorrection,
-    SampleSet,
-    SignalDomainContract,
+    CalibrationSet,
+    InputContract,
     TrainingROI,
-    check_signal_domain_compatibility,
+    check_input_contract_compatibility,
 )
 from ..project._fit_spec import FitSpec
 from ..project._ids import new_id, now_iso
-from ..project._models import SAMPLE_SET_SEMANTICS, software_versions
+from ..project._models import CALIBRATION_SET_SEMANTICS, software_versions
 from ..validation.components import NOISE_R2X
 from . import _service
 from ._cancel import FitCancelledError, cancellable
@@ -36,9 +36,9 @@ logger = get_logger(__name__)
 
 
 def plan_pca_set(*, rois: Mapping[str, TrainingROI], preprocessing_recipe_id: str,
-                 roi_ids: list[str] | None = None) -> SampleSet:
+                 roi_ids: list[str] | None = None) -> CalibrationSet:
     """The calibration set of a PCA: every calibration ROI (or ``roi_ids``), no target."""
-    selected = ([roi for roi in rois.values() if roi.job == "calibration"] if roi_ids is None
+    selected = ([roi for roi in rois.values() if roi.role == "calibration"] if roi_ids is None
                 else [rois[roi_id] for roi_id in roi_ids])
     if not selected:
         log_and_raise("A PCA needs calibration ROIs")
@@ -46,27 +46,27 @@ def plan_pca_set(*, rois: Mapping[str, TrainingROI], preprocessing_recipe_id: st
         if not _service.same_axis(roi.wavelengths, selected[0].wavelengths):
             log_and_raise("ROI '{}' has a different wavelength axis than ROI '{}'", roi.name,
                           selected[0].name)
-    return SampleSet(
-        sample_set_id=new_id(), roi_ids=[roi.roi_id for roi in selected], target_id="",
+    return CalibrationSet(
+        calibration_set_id=new_id(), roi_ids=[roi.roi_id for roi in selected], target_id="",
         preprocessing_recipe_id=preprocessing_recipe_id,
         dataset_ids=list(dict.fromkeys(roi.dataset_id for roi in selected)),
-        created_at=now_iso(), **SAMPLE_SET_SEMANTICS)
+        created_at=now_iso(), **CALIBRATION_SET_SEMANTICS)
 
 
 def fit_pca_run(
     *,
     project_path: str,
-    sample_set: SampleSet,
+    calibration_set: CalibrationSet,
     datasets: Mapping[str, DatasetRecord],
     reference_corrections: Mapping[str, ReferenceCorrection],
     rois: Mapping[str, TrainingROI],
     recipes: Mapping[str, Mapping[str, Any]],
-    signal_domains: Mapping[str, SignalDomainContract],
-    signal_domain_id: str,
+    input_contracts: Mapping[str, InputContract],
+    input_contract_id: str,
     hyperparameters: Mapping[str, Any] | None = None,
     fit_spec: FitSpec | Mapping[str, Any] | None = None,
     cancel: Callable[[], bool] | None = None,
-) -> ModelRun:
+) -> ModelRecord:
     """Principal components of the calibration spectra, stored like every model.
 
     ``hyperparameters``: ``n_components``, a number or ``"auto"`` (the leading components that
@@ -74,16 +74,16 @@ def fit_pca_run(
     pixel subsample counts. The model "predicts" the scores: ``coef_`` has a column per
     component.
     """
-    if signal_domain_id not in signal_domains:
-        log_and_raise("Unknown input contract '{}'", signal_domain_id)
-    domain = signal_domains[signal_domain_id]
-    recipe = PreprocessingRecipe.from_dict(dict(recipes[sample_set.preprocessing_recipe_id]))
-    selected = [rois[roi_id] for roi_id in sample_set.roi_ids]
+    if input_contract_id not in input_contracts:
+        log_and_raise("Unknown input contract '{}'", input_contract_id)
+    domain = input_contracts[input_contract_id]
+    recipe = PreprocessingRecipe.from_dict(dict(recipes[calibration_set.preprocessing_recipe_id]))
+    selected = [rois[roi_id] for roi_id in calibration_set.roi_ids]
     for roi in selected:
-        check_signal_domain_compatibility(
+        check_input_contract_compatibility(
             dataset=datasets[roi.dataset_id],
             reference_correction=reference_corrections[roi.reference_correction_id],
-            signal_domain=domain)
+            input_contract=domain)
     spec = FitSpec.coerce(fit_spec) if fit_spec is not None else FitSpec.from_cv(None)
     if spec.exclusion != "none":
         log_and_raise("A PCA is fitted without the DModX pixel exclusion")
@@ -102,11 +102,11 @@ def fit_pca_run(
     a_max = max(min(CURVE_COMPONENTS, limit), given or 1)
 
     plan: Any = SimpleNamespace(spec=spec, selected=selected, sizes=sizes, recipe=recipe,
-                                wavelengths=domain.wavelengths, signal_domain=domain,
-                                sample_set=sample_set)
+                                wavelengths=domain.wavelengths, input_contract=domain,
+                                calibration_set=calibration_set)
     zero: Any = SimpleNamespace(value=0.0)
     with cancellable(cancel):
-        data, X, checksum = _service._signal_domain_matrix(
+        data, X, checksum = _service._input_contract_matrix(
             project_path, plan, {(roi.roi_id, ""): zero for roi in selected},
             dict(datasets), dict(reference_corrections), retain_raw=recipe.requires_fitting)
         if cancel is not None and cancel():
@@ -140,9 +140,9 @@ def fit_pca_run(
     axis = recipe.output_wavelengths(data.wavelengths).astype(np.float32)
     spec = replace(spec.with_checksum(checksum), components_max=a_max,
                    components_selected=n_components, components_rule_choice=n_components)
-    run = ModelRun(
-        model_run_id=new_id(), sample_set_id=sample_set.sample_set_id,
-        signal_domain_id=signal_domain_id, model_type="PCA",
+    run = ModelRecord(
+        model_id=new_id(), calibration_set_id=calibration_set.calibration_set_id,
+        input_contract_id=input_contract_id, model_type="PCA",
         hyperparameters={"n_components": n_components, "x_scaling": str(params["x_scaling"]),
                          "algorithm": "gram"},
         cv_spec={"type": "none", "n_splits": 0, "requested": "none", "n_groups": len(selected),
@@ -161,12 +161,12 @@ def fit_pca_run(
                             **training},
             "component_curve": {"n_components": np.arange(1, a_max + 1, dtype=np.int64),
                                 "r2x_cum": np.cumsum(r2x), "suggested_delta_r2x": suggested},
-            "cv_outputs": {"roi_ids": np.asarray(sample_set.roi_ids, dtype=object)},
+            "cv_outputs": {"roi_ids": np.asarray(calibration_set.roi_ids, dtype=object)},
             "exclusion": _service._NO_EXCLUSION,
         },
         created_at=now_iso(), fit_spec=spec.to_dict(), software=software_versions())
     logger.info("Fitted PCA '{}' on calibration set '{}': {} ROIs, {} pixels, {} components "
-                "explain {:.1%} of the spectra", run.model_run_id, sample_set.sample_set_id,
+                "explain {:.1%} of the spectra", run.model_id, calibration_set.calibration_set_id,
                 len(selected), X.shape[0], n_components, run.metrics["r2x"])
     return run
 

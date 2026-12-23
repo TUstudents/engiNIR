@@ -157,7 +157,7 @@ Modeling
    Excluded ROI
    Excluded
       An ROI kept in the project but used for nothing, with the reason. Not to be confused with
-      :term:`excluded pixels`. Elsewhere: SIMCA *excluded* observation. API: ``job = excluded``.
+      :term:`excluded pixels`. Elsewhere: SIMCA *excluded* observation. API: ``role = excluded``.
 
    Calibration ROI
    Prediction ROI
@@ -165,14 +165,14 @@ Modeling
       The two roles of an ROI (the ROI table's "Set"). Calibration ROIs build
       models; prediction ROIs are predicted and never enter a model; those
       with target values give the RMSEP (an external test set). Elsewhere:
-      SIMCA *prediction set*. Project file and API: ``job = calibration |
+      SIMCA *prediction set*. Project file and API: ``role = calibration |
       prediction``.
 
    Calibration set
       The frozen calibration ROIs, with their target values and the
       preprocessing recipe, that one model was fitted on. Elsewhere: SIMCA
       *workset*; USP <1039> and The Unscrambler *calibration set*. API:
-      ``SampleSet``.
+      ``CalibrationSet``.
 
    Calibration range
       The range (minimum to maximum) of the target values in the calibration
@@ -188,7 +188,7 @@ Modeling
       physical sample. API: ``fit_spec={"pixels": {"per_roi": n, "seed": s}}``.
 
    Model
-      One fitted model with its id, never overwritten. API: ``ModelRun``.
+      One fitted model with its id, never overwritten. API: ``ModelRecord``.
 
    Retired model
       A model kept in the project as a record that predicts no more (Model >
@@ -201,7 +201,7 @@ Modeling
       What a dataset must provide for a model to predict it: input format,
       signal unit and the reference correction it requires. The wavelength
       axis is not part of it (a differing axis only warns). API:
-      ``SignalDomainContract``.
+      ``InputContract``.
 
    O-PLS
       Orthogonal PLS: a PLS model turned so that one component predicts the target and the

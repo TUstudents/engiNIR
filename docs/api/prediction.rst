@@ -10,7 +10,7 @@ enginir.prediction
 Running predictions
 -------------------
 
-.. autofunction:: enginir.prediction.predict_with_model_run
+.. autofunction:: enginir.prediction.predict_with_model
 
 .. autofunction:: enginir.prediction.preflight_prediction
 

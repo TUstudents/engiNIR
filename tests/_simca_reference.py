@@ -23,8 +23,8 @@ import numpy as np
 from enginir import Project
 from enginir._workflow import make_roi, read_frames
 from enginir.io import iter_roi_reference_spectra, save_hdf5
-from enginir.modeling import roi_to_signal_domain
-from enginir.project import SignalDomainContract, TargetAssignment
+from enginir.modeling import roi_to_input_contract
+from enginir.project import InputContract, TargetAssignment
 
 DATA_DIR = Path(__file__).parent / "data" / "simca_reference"
 TARGET = "conc"
@@ -130,7 +130,7 @@ def build(directory: Path) -> Reference:
 
 
 def roi_digest(spectra: np.ndarray) -> bytes:
-    """SHA-256 of an ROI's stored spectra (``sample-set-model-run-contract_v3.md`` §7.1, step 1)."""
+    """SHA-256 of an ROI's stored spectra (``calibration-set-model-contract_v3.md`` §7.1, step 1)."""
     stored = np.ascontiguousarray(spectra)
     little = stored.astype(stored.dtype.newbyteorder("<"), copy=False)
     header = f"{stored.dtype.name}:{stored.shape[0]}x{stored.shape[1]}:".encode("ascii")
@@ -150,13 +150,13 @@ def absorbance(reference: Reference, names: list[str]) -> dict[str, np.ndarray]:
     ws = reference.project.workspace
     dataset = next(iter(ws.datasets.values()))
     correction = next(iter(ws.reference_corrections.values()))
-    domain = SignalDomainContract.for_training_data(
+    domain = InputContract.for_training_data(
         dataset=dataset, reference_correction=correction,
         required_signal_unit="Absorbance")
     snapshots = dict(iter_roi_reference_spectra(reference.project.path, map(roi_id, names)))
-    return {name: roi_to_signal_domain(
+    return {name: roi_to_input_contract(
         reference.raw[name], roi=ws.rois[roi_id(name)], dataset=dataset,
-        reference_correction=correction, snapshot=snapshots[roi_id(name)], signal_domain=domain)
+        reference_correction=correction, snapshot=snapshots[roi_id(name)], input_contract=domain)
         for name in names}
 
 

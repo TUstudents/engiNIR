@@ -24,7 +24,7 @@ MIN_MODELS, MAX_MODELS = 2, 5
 class ComparedModel:
     """What a comparison shows of one model; arrays are empty where the model stores none."""
 
-    model_run_id: str
+    model_id: str
     name: str
     components: int
     #: RMSECV (per ROI) with 1, 2, ... components.

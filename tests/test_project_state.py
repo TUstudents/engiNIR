@@ -42,7 +42,7 @@ def state(tmp_path, wl, qapp) -> ProjectState:
         ps.set_active_reference_correction(build.reference_correction(f"dataset_{name}", f"cal_{name}"))
     ps.define_target(build.target())
     ps.register_recipe("recipe_1", build.recipe_payload())
-    ps.register_signal_domain(build.signal_domain(wl))
+    ps.register_input_contract(build.input_contract(wl))
     ps.add_roi(build.roi(wl, "roi_1", "dataset_a", "cal_a"), _spectra())
     return ps
 
@@ -52,8 +52,8 @@ def fitted(state) -> ProjectState:
     """``state`` with a value, a calibration set and a model with its artifacts."""
     wl = state.datasets["dataset_a"].wavelengths
     state.assign_target_to_roi(build.assignment("roi_1", value=12.3))
-    state.create_sample_set(build.sample_set(["roi_1"], dataset_ids=["dataset_a"]))
-    state.register_model_run(build.model_run(artifact_refs={
+    state.create_calibration_set(build.calibration_set(["roi_1"], dataset_ids=["dataset_a"]))
+    state.register_model(build.model_record(artifact_refs={
         "prediction_model": build.prediction_model_payload(wl),
         "cv_outputs": {"roi_ids": np.array(["roi_1"], dtype=object),
                        "y_true_roi": np.array([12.3], dtype=np.float32),
@@ -95,15 +95,15 @@ def test_changes_are_written_without_rereading_the_project(state, wl):
         state.register_dataset(build.dataset(wl, "dataset_c"))
         state.set_active_reference_correction(build.reference_correction("dataset_c", "cal_c"))
         state.register_recipe("recipe_2", build.recipe_payload(snv=True))
-        state.register_signal_domain(build.signal_domain(wl, "signal_2"))
+        state.register_input_contract(build.input_contract(wl, "signal_2"))
         state.add_roi(build.roi(wl, "roi_2", "dataset_a", "cal_a"), _spectra())
         state.define_target(build.target("target_2", "protein"))
         state.assign_target_to_roi(build.assignment("roi_2", "target_2", 8.5))
-        state.create_sample_set(build.sample_set(["roi_2"], target_id="target_2",
+        state.create_calibration_set(build.calibration_set(["roi_2"], target_id="target_2",
                                                  dataset_ids=["dataset_a"]))
-        state.register_model_run(build.model_run())
+        state.register_model(build.model_record())
         state.remove_roi("roi_2")
-    assert state.model_runs["model_1"].sample_set_id == "sample_set_1"
+    assert state.models["model_1"].calibration_set_id == "calibration_set_1"
 
 
 def test_a_pasted_column_of_values_labels_or_jobs_is_one_write(state, wl, monkeypatch):
@@ -120,7 +120,7 @@ def test_a_pasted_column_of_values_labels_or_jobs_is_one_write(state, wl, monkey
                                           ("roi_2", "target_1", 20.0)]),
             lambda: state.set_roi_samples([(roi_id, "S-1") for roi_id in ids[:4]]
                                           + [("roi_5", None)]),
-            lambda: state.set_roi_jobs([(roi_id, "prediction") for roi_id in ids[3:]])):
+            lambda: state.set_roi_roles([(roi_id, "prediction") for roi_id in ids[3:]])):
         with counting_opens(monkeypatch, path) as opens:
             edit()
             state.wait_for_writes()  # written behind (I5)
@@ -131,7 +131,7 @@ def test_a_pasted_column_of_values_labels_or_jobs_is_one_write(state, wl, monkey
     values = {roi_id: a.value for (roi_id, _t), a in reopened.target_assignments.items()}
     assert values == pytest.approx({"roi_2": 20.0, "roi_3": 12.0, "roi_4": 13.0, "roi_5": 14.0})
     assert [reopened.rois[r].sample for r in ids] == ["S-1"] * 4 + [None]
-    assert [reopened.rois[r].job for r in ids] == ["calibration"] * 3 + ["prediction"] * 2
+    assert [reopened.rois[r].role for r in ids] == ["calibration"] * 3 + ["prediction"] * 2
 
     with counting_opens(monkeypatch, path) as opens, pytest.raises(KeyError, match="roi_9"):
         state.set_roi_samples([("roi_1", "S-2"), ("roi_9", "S-2")])
@@ -192,38 +192,38 @@ def _refused(match: str, write) -> None:
 def test_broken_relationships_are_refused_before_anything_is_written(state, wl):
     _refused("missing reference_correction_id 'cal_missing'", lambda: state.add_roi(
         build.roi(wl, "roi_orphan", "dataset_a", "cal_missing"), _spectra()))
-    _refused("missing target_id 'target_missing'", lambda: state.create_sample_set(
-        build.sample_set(["roi_1"], target_id="target_missing", dataset_ids=["dataset_a"])))
-    state.create_sample_set(build.sample_set(["roi_1"], dataset_ids=["dataset_a"]))
-    _refused("missing signal_domain_id 'signal_missing'", lambda: state.register_model_run(
-        build.model_run(signal_domain_id="signal_missing")))
-    state.register_model_run(build.model_run(
+    _refused("missing target_id 'target_missing'", lambda: state.create_calibration_set(
+        build.calibration_set(["roi_1"], target_id="target_missing", dataset_ids=["dataset_a"])))
+    state.create_calibration_set(build.calibration_set(["roi_1"], dataset_ids=["dataset_a"]))
+    _refused("missing input_contract_id 'signal_missing'", lambda: state.register_model(
+        build.model_record(input_contract_id="signal_missing")))
+    state.register_model(build.model_record(
         artifact_refs={"prediction_model": build.prediction_model_payload(wl)}))
 
     def prediction(**fields):
         values = dict(prediction_run_id="prediction_1", dataset_id="dataset_a",
-                      reference_correction_id="cal_a", model_run_id="model_1",
-                      signal_domain_id="signal_1", preprocessing_recipe_id="recipe_1",
+                      reference_correction_id="cal_a", model_id="model_1",
+                      input_contract_id="signal_1", preprocessing_recipe_id="recipe_1",
                       artifact_refs={"y_pred": np.array([1.0], dtype=np.float32)},
                       created_at=build.T0)
         return PredictionRun(**{**values, **fields})
 
-    _refused("missing model_run_id 'model_missing'", lambda: state.project.save_prediction_run(
-        prediction(model_run_id="model_missing")))
+    _refused("missing model_id 'model_missing'", lambda: state.project.save_prediction_run(
+        prediction(model_id="model_missing")))
     _refused("uses reference correction 'cal_b' of dataset 'dataset_b'",
              lambda: state.project.save_prediction_run(prediction(reference_correction_id="cal_b")))
 
     reopened = ProjectState()
     reopened.open_project(state.project_path)
     assert set(reopened.rois) == {"roi_1"}
-    assert set(reopened.sample_sets) == {"sample_set_1"}
-    assert set(reopened.model_runs) == {"model_1"}
+    assert set(reopened.calibration_sets) == {"calibration_set_1"}
+    assert set(reopened.models) == {"model_1"}
     assert reopened.project.workspace.predictions == {}
 
 
 def test_a_deleted_roi_leaves_its_calibration_set_stale_but_the_model_usable(fitted, wl):
-    assert fitted.sample_sets_referencing_roi("roi_1") == ["sample_set_1"]
-    assert fitted.model_runs_for_sample_sets(["sample_set_1"]) == ["model_1"]
+    assert fitted.calibration_sets_referencing_roi("roi_1") == ["calibration_set_1"]
+    assert fitted.models_for_calibration_sets(["calibration_set_1"]) == ["model_1"]
     fitted.ask_reason = lambda change: None
     fitted.remove_roi("roi_1")
     assert "roi_1" in fitted.rois, "canceled: a model used it, and no reason was given"
@@ -234,17 +234,17 @@ def test_a_deleted_roi_leaves_its_calibration_set_stale_but_the_model_usable(fit
     reopened = ProjectState()
     reopened.open_project(fitted.project_path)
     assert "roi_1" not in reopened.rois
-    assert reopened.sample_sets["sample_set_1"].roi_ids == ["roi_1"]
-    assert reopened.missing_roi_ids_for_sample_set("sample_set_1") == ["roi_1"]
-    assert reopened.build_prediction_job_context(model_run_id="model_1").model_run \
-        .model_run_id == "model_1"
+    assert reopened.calibration_sets["calibration_set_1"].roi_ids == ["roi_1"]
+    assert reopened.missing_roi_ids_for_calibration_set("calibration_set_1") == ["roi_1"]
+    assert reopened.build_prediction_job_context(model_id="model_1").model_record \
+        .model_id == "model_1"
     refit = CoreSession()
     refit.open_project(fitted.project_path)
     with pytest.raises(ValueError, match="cannot be altered or refit"):
-        refit.fit_model_run(sample_set_id="sample_set_1", signal_domain_id="signal_1",
+        refit.fit_model(calibration_set_id="calibration_set_1", input_contract_id="signal_1",
                             model_type="PLS", hyperparameters={"n_components": 1})
 
     reopened.add_roi(build.roi(wl, "roi_2", "dataset_a", "cal_a"), _spectra())
-    reopened.create_sample_set(build.sample_set(["roi_2"], "sample_set_2",
+    reopened.create_calibration_set(build.calibration_set(["roi_2"], "calibration_set_2",
                                                 dataset_ids=["dataset_a"]))
-    assert reopened.sample_sets["sample_set_2"].roi_ids == ["roi_2"]
+    assert reopened.calibration_sets["calibration_set_2"].roi_ids == ["roi_2"]

@@ -9,19 +9,19 @@ enginir.modeling
 
 The fixed modeling semantics of a calibration set (pixels as the data points of the fit, ROI
 groups for validation, ROI-mean reporting) are listed in
-:class:`enginir.project.SampleSet`.
+:class:`enginir.project.CalibrationSet`.
 
-.. autofunction:: enginir.modeling.build_sample_set
+.. autofunction:: enginir.modeling.build_calibration_set
 
-.. autofunction:: enginir.modeling.plan_sample_set
+.. autofunction:: enginir.modeling.plan_calibration_set
 
-.. autofunction:: enginir.modeling.fit_model_run
+.. autofunction:: enginir.modeling.fit_model
 
 .. autofunction:: enginir.modeling.stored_hyperparameters
 
-.. autofunction:: enginir.modeling.aggregate_sample_set_predictions
+.. autofunction:: enginir.modeling.aggregate_calibration_set_predictions
 
-.. autofunction:: enginir.modeling.roi_to_signal_domain
+.. autofunction:: enginir.modeling.roi_to_input_contract
 
 .. autofunction:: enginir.modeling.roi_spectrum_summaries
 
@@ -62,10 +62,10 @@ groups for validation, ROI-mean reporting) are listed in
 .. autoclass:: enginir.modeling.RoiSpectrumSummary
    :no-members:
 
-.. autoclass:: enginir.modeling.SampleSetData
+.. autoclass:: enginir.modeling.CalibrationSetData
    :members:
 
-.. autoclass:: enginir.modeling.ModelRunResult
+.. autoclass:: enginir.modeling.ModelResult
    :members:
 
 The saved ``prediction_model`` artifact holds ``coef_`` and ``intercept_`` of

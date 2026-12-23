@@ -33,7 +33,7 @@ This contract exists to prevent the `Model` workspace from regressing into:
 This contract depends on:
 
 - `viewer-workspace-ui-contract_v3.md`
-- `sample-set-model-run-contract_v3.md`
+- `calibration-set-model-contract_v3.md`
 - `dataset-reference-correction-contract_v3.md`
 
 If this contract conflicts with a looser UI convenience, scientific
@@ -44,10 +44,10 @@ interpretability wins.
 - the `Model` workspace is a diagnostics workspace, not only a fit-control form
 - one model has one primary diagnostics view and multiple secondary diagnostics
 - `Predicted vs target value` is the required primary plot after fit
-- diagnostics must render for reopened saved `ModelRun`s without refitting
+- diagnostics must render for reopened saved `ModelRecord`s without refitting
 - the diagnostics shell is model-agnostic first, with the detail plots of each model type
   layered underneath
-- ROI-grouped validation semantics from `sample-set-model-run-contract_v3.md` remain authoritative
+- ROI-grouped validation semantics from `calibration-set-model-contract_v3.md` remain authoritative
 
 ## Layout contract
 
@@ -127,7 +127,7 @@ Required v3 pages, in this order:
      the mean spectrum behind it
    Plots over wavelength leave a gap where a band selection leaves out
    bands
-3. `Components` (`sample-set-model-run-contract_v3.md` §7.4),
+3. `Components` (`calibration-set-model-contract_v3.md` §7.4),
    2 × 2, every plot naming its level:
    - **RMSECV (per ROI)** with its standard error, RMSEE (per ROI) as a
      second line, the model's number marked, and every rule's
@@ -144,7 +144,7 @@ Required v3 pages, in this order:
      level of each; noise components drawn gray
    - **per pixel**: R²X(cum) and R²Y(cum) over the drawn pixels, with a note
      that single pixels are noisy, so R²Y per pixel stays below the ROI value
-4. `Distance` (`sample-set-model-run-contract_v3.md` §7.5)
+4. `Distance` (`calibration-set-model-contract_v3.md` §7.5)
    - the calibration pixels' normalized DModX with DCrit (0.95) and the share
      above it next to the 5 % a 0.95 limit expects; bins up to the 99.5th
      percentile and the pixels above it as one overflow bar (count and
@@ -156,7 +156,7 @@ Required v3 pages, in this order:
 
 5. `Evidence` (since 2.0): is the model more than chance? Permutation test, CV-ANOVA,
    and CoeffCS and VIP with their jack-knife intervals
-   (`sample-set-model-run-contract_v3.md` §10). A button above the plots starts them in a
+   (`calibration-set-model-contract_v3.md` §10). A button above the plots starts them in a
    background job with the chosen number of permutations; nothing starts by itself and
    nothing is stored. A plot that does not exist for the model says so
 6. `Contributions` (since 1.10.2): which bands make an ROI different. Four plots, for a
@@ -290,7 +290,7 @@ Metric definitions in v3:
 
 - all primary metrics are computed from one aggregated cross-validated
   prediction per held-out ROI (arithmetic mean of that ROI's held-out pixel
-  predictions), per `sample-set-model-run-contract_v3.md`
+  predictions), per `calibration-set-model-contract_v3.md`
 - `bias = mean(y_pred - y_ref)` over those ROI-level pairs, so a positive bias
   means over-prediction; this matches the residual definition below and
   `enginir.validation.metrics.bias`
@@ -386,7 +386,7 @@ Required v3 spectral diagnostic families:
 - regression coefficients
 - loadings
 
-Stored by every model (`sample-set-model-run-contract_v3.md` §7.5):
+Stored by every model (`calibration-set-model-contract_v3.md` §7.5):
 
 - VIP (PLS)
 - selectivity ratio (PLS and PCR)
@@ -450,7 +450,7 @@ empty.
 
 ## Persistence contract
 
-Diagnostics must reopen from a persisted `ModelRun` without requiring refit.
+Diagnostics must reopen from a persisted `ModelRecord` without requiring refit.
 
 Required persisted or reconstructable information:
 
@@ -476,7 +476,7 @@ ratio, the component curve and the calibration distances.
 
 Forbidden behavior:
 
-- refitting the model just to render diagnostics for a saved `ModelRun`
+- refitting the model just to render diagnostics for a saved `ModelRecord`
 
 ## Selection and coordination
 
@@ -484,7 +484,7 @@ The `Model` workspace must coordinate with the persistent project browser and `P
 
 Required behavior:
 
-- selecting a `ModelRun` in the browser updates the diagnostics workspace
+- selecting a `ModelRecord` in the browser updates the diagnostics workspace
 - selecting a plotted ROI point should update the browser selection and `Properties` when feasible
 - browser selection remains authoritative when an explicit object is selected
 
@@ -567,7 +567,7 @@ v3 is satisfied when:
 - the `Model` workspace has a true diagnostics-first primary area
 - `Predicted vs target value` and `Residuals` are present after fit
 - PLS, PCR, O-PLS, PCA and PLS-DA all show meaningful secondary diagnostics
-- reopened `ModelRun`s render diagnostics without refit
+- reopened `ModelRecord`s render diagnostics without refit
 - ROI-grouped validation semantics remain explicit in the UI
 - fit readiness is visible before the user starts a background job
 - every diagnostic is a plot panel on the required pages and can be maximized

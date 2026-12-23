@@ -160,13 +160,13 @@ ProjectState
 ``ProjectState`` is the viewer's Qt adapter over :class:`enginir.Project`.
 It mirrors the project's collections, keyed by stable id (``datasets``,
 ``active_reference_correction_ids``, ``reference_corrections``, ``rois``, ``targets``,
-``target_assignments``, ``recipes``, ``signal_domains``, ``sample_sets``,
-``model_runs``), stores every change through the project and emits a signal
+``target_assignments``, ``recipes``, ``input_contracts``, ``calibration_sets``,
+``models``), stores every change through the project and emits a signal
 for it. ``predictions`` holds the predictions of the session in memory (the
 last three; they are never written to the project). It holds no workflow rule of its own. When one
 window writes, every other window of the process on the same project takes
 the written objects from memory (no file read) and refreshes on the next
-event-loop pass. Small edits (target values, sample labels, ROI jobs, dataset
+event-loop pass. Small edits (target values, sample labels, ROI roles, dataset
 and model names) are shown at once and written behind, in order, by the
 project's write queue (``wait_for_writes``, ``pending_writes``); a failed one
 emits ``write_failed`` after the project was read again. Large writes (storing
@@ -177,8 +177,8 @@ reads nothing from the project and takes no input (other windows do), and
 to meanwhile reads the project again before it hands its objects on.
 
 .. autoclass:: enginir.viewer.ProjectState
-   :members: new_project, open_project, reload, write_in_background, wait_for_writes, pending_writes, locate_data_file, set_dataset_wavelengths, replace_reference_correction, register_dataset, set_active_reference_correction, define_target, assign_target_to_roi, add_roi, register_recipe, register_signal_domain, create_sample_set, register_model_run, add_prediction, remove_roi
-   :exclude-members: staticMetaObject, project_loaded, datasets_changed, reference_corrections_changed, rois_changed, targets_changed, target_assignments_changed, recipes_changed, signal_domains_changed, sample_sets_changed, model_runs_changed, predictions_changed, model_fitted, active_model_changed, prediction_completed, write_finished, write_failed
+   :members: new_project, open_project, reload, write_in_background, wait_for_writes, pending_writes, locate_data_file, set_dataset_wavelengths, replace_reference_correction, register_dataset, set_active_reference_correction, define_target, assign_target_to_roi, add_roi, register_recipe, register_input_contract, create_calibration_set, register_model, add_prediction, remove_roi
+   :exclude-members: staticMetaObject, project_loaded, datasets_changed, reference_corrections_changed, rois_changed, targets_changed, target_assignments_changed, recipes_changed, input_contracts_changed, calibration_sets_changed, models_changed, predictions_changed, model_fitted, active_model_changed, prediction_completed, write_finished, write_failed
 
 EDA view
 --------
@@ -207,9 +207,9 @@ Modeling view
 .. autoclass:: enginir.viewer._modeling.NewTargetDialog
    :members: target_name, target_unit, repeats_name, validation_error
 
-.. autoclass:: enginir.viewer._modeling.FitModelRunDialog
+.. autoclass:: enginir.viewer._modeling.FitModelDialog
    :members: target_id, recipe, set_recipe, model_type, n_components, signal_unit, cv,
-      group_by, hyperparameters, fit_spec, apply_model_run, embed, section
+      group_by, hyperparameters, fit_spec, apply_model, embed, section
 
 .. autoclass:: enginir.viewer._ui_helpers.CollapsibleSection
    :members: toggled, set_expanded, set_summary

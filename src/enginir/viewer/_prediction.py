@@ -44,7 +44,7 @@ from ..prediction import (
     RoiPrediction,
     RoiPredictionSummary,
     predict_rois,
-    predict_with_model_run,
+    predict_with_model,
     preflight_prediction,
     roi_prediction_statistics,
 )
@@ -1382,7 +1382,7 @@ class PredictionView(QWidget):
         layout.addWidget(self._build_group())
 
         self.project_state.active_model_changed.connect(self._update_status)
-        self.project_state.model_runs_changed.connect(self._update_status)
+        self.project_state.models_changed.connect(self._update_status)
         self.project_state.predictions_changed.connect(self._update_status)
         self.project_state.predictions_changed.connect(self._invalidate_prediction_workspace_cache)
         self.project_state.prediction_completed.connect(self._on_prediction_completed)
@@ -1578,33 +1578,33 @@ class PredictionView(QWidget):
         """The project's models by name, each with the chain a prediction applies."""
         state = self.project_state
         choices = []
-        for model_run_id, run in state.model_runs.items():
+        for model_id, run in state.models.items():
             if run.retired_at:  # a retired model predicts nothing
                 continue
             name = run.name or f"{run.model_type} model"
-            sample_set = state.sample_sets.get(run.sample_set_id)
-            domain = state.signal_domains.get(run.signal_domain_id)
-            recipe = describe_recipe(None if sample_set is None else
-                                     state.recipes.get(sample_set.preprocessing_recipe_id))
+            calibration_set = state.calibration_sets.get(run.calibration_set_id)
+            domain = state.input_contracts.get(run.input_contract_id)
+            recipe = describe_recipe(None if calibration_set is None else
+                                     state.recipes.get(calibration_set.preprocessing_recipe_id))
             unit = "?" if domain is None else domain.required_signal_unit
             chain = (f"the dataset's reference correction → {unit} → {recipe} → {name}; "
                      f"fitted with {self._training_reference_correction(run)}")
-            choices.append(ModelChoice(model_run_id, name, chain))
+            choices.append(ModelChoice(model_id, name, chain))
         return choices
 
     def _training_reference_correction(self, run: Any) -> str:
         """The reference correction of the model's calibration ROIs, in words."""
         state = self.project_state
-        sample_set = state.sample_sets.get(run.sample_set_id)
+        calibration_set = state.calibration_sets.get(run.calibration_set_id)
         texts = {describe_reference_correction(state.reference_corrections[state.rois[roi_id].reference_correction_id])
-                 for roi_id in (sample_set.roi_ids if sample_set is not None else ())
+                 for roi_id in (calibration_set.roi_ids if calibration_set is not None else ())
                  if roi_id in state.rois
                  and state.rois[roi_id].reference_correction_id in state.reference_corrections}
         return " / ".join(sorted(texts)) or "unknown reference correction"
 
     def _default_model_id(self) -> str | None:
         active = self.project_state.active_model_name
-        if active in self.project_state.model_runs:
+        if active in self.project_state.models:
             return active
         return self.project_state.newest_model_id()
 
@@ -1614,7 +1614,7 @@ class PredictionView(QWidget):
         if self.project_state.project_path is None:
             QMessageBox.warning(self, "No project open", "Open a project before predicting.")
             return False
-        if not self.project_state.model_runs:
+        if not self.project_state.models:
             QMessageBox.information(self, "No models", "Fit a model before predicting.")
             return False
         if self.project_state.newest_model_id() is None:
@@ -1632,7 +1632,7 @@ class PredictionView(QWidget):
         state = self.project_state
         counts: dict[str, int] = {}
         for roi in state.rois.values():
-            if roi.job == "prediction":
+            if roi.role == "prediction":
                 counts[roi.dataset_id] = counts.get(roi.dataset_id, 0) + 1
         files = sorted(((dataset_id, state.data_file_full_label(dataset_id), count)
                         for dataset_id, count in counts.items()),
@@ -1642,7 +1642,7 @@ class PredictionView(QWidget):
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
         model_ids, dataset_id = dialog.model_ids, dialog.dataset_id
-        rois = [roi for roi in state.rois.values() if roi.job == "prediction"
+        rois = [roi for roi in state.rois.values() if roi.role == "prediction"
                 and (dataset_id is None or roi.dataset_id == dataset_id)]
         self._start_roi_job(model_ids, rois, scope=(
             "all datasets" if dataset_id is None else state.data_file_label(dataset_id)))
@@ -1653,15 +1653,15 @@ class PredictionView(QWidget):
         cancel_event = Event()
         self._job_cancel_event = cancel_event
         snapshot = {"datasets": dict(state.datasets), "reference_corrections": dict(state.reference_corrections),
-                    "signal_domains": dict(state.signal_domains),
-                    "recipes": dict(state.recipes), "sample_sets": dict(state.sample_sets)}
-        runs = [(state.model_runs[model_id], self._model_name(model_id))
+                    "input_contracts": dict(state.input_contracts),
+                    "recipes": dict(state.recipes), "calibration_sets": dict(state.calibration_sets)}
+        runs = [(state.models[model_id], self._model_name(model_id))
                 for model_id in model_ids]
 
         job_project = state.project
 
         def job() -> list[RoiPrediction]:
-            return [predict_rois(project_path=project_path, model_run=run, model_name=name,
+            return [predict_rois(project_path=project_path, model_record=run, model_name=name,
                                  rois=rois, cancelled=cancel_event.is_set, **snapshot)
                     for run, name in runs]
 
@@ -1680,7 +1680,7 @@ class PredictionView(QWidget):
             for prediction in predictions:
                 logger.info("Predicted {} ROI(s) of {} with model '{}' ({}); {} refused",
                             len(prediction.pixels), project_path, prediction.model_name,
-                            prediction.model_run_id, len(prediction.refused))
+                            prediction.model_id, len(prediction.refused))
 
         self._job_project_path = project_path
         self._job_project = job_project
@@ -1735,9 +1735,9 @@ class PredictionView(QWidget):
         if self._roi_predictions:
             self._recompute_roi_results()
 
-    def _model_name(self, model_run_id: str) -> str:
-        run = self.project_state.model_runs.get(model_run_id)
-        return model_run_id if run is None else (run.name or f"{run.model_type} model")
+    def _model_name(self, model_id: str) -> str:
+        run = self.project_state.models.get(model_id)
+        return model_id if run is None else (run.name or f"{run.model_type} model")
 
     def roi_results_payload(self) -> dict[str, Any]:
         """The per-ROI plot's payload: one row per ROI and model (contract, Prediction ROIs).
@@ -1766,7 +1766,7 @@ class PredictionView(QWidget):
                 rows.append({
                     "roi": row.roi_id if roi is None else roi.name, "roi_id": row.roi_id,
                     "data_file": "" if roi is None else state.data_file_label(roi.dataset_id),
-                    "model": prediction.model_name, "model_run_id": prediction.model_run_id,
+                    "model": prediction.model_name, "model_id": prediction.model_id,
                     "pixels": row.n_pixels, "removed": row.n_removed, "mean": row.mean,
                     "median": row.median, "sd": row.sd, "p05": row.p05, "p95": row.p95,
                     "mean_dmodx": row.mean_dmodx, "mean_t2": row.mean_t2,
@@ -1792,7 +1792,7 @@ class PredictionView(QWidget):
                 "exclusion_text": ("" if not rows else "all pixels kept" if level is None
                                    else f"pixels above DCrit at {level:g} excluded"),
                 "message": self._roi_note or (
-                    None if self._roi_predictions or not state.model_runs else
+                    None if self._roi_predictions or not state.models else
                     "Predict ROIs to see one result per tablet.")}
 
     def roi_summary_lines(self) -> list[str]:
@@ -1818,7 +1818,7 @@ class PredictionView(QWidget):
 
     def _rois_waiting(self) -> str:
         """Before ROI predictions: how many prediction ROIs wait, not "none"."""
-        waiting = sum(1 for roi in self.project_state.rois.values() if roi.job == "prediction")
+        waiting = sum(1 for roi in self.project_state.rois.values() if roi.role == "prediction")
         return ("no prediction ROI" if not waiting else
                 f"none predicted yet ({waiting} prediction ROI{'s' if waiting != 1 else ''})")
 
@@ -1916,7 +1916,7 @@ class PredictionView(QWidget):
         """How Predict map adds a data file (the window's Add data file dialog)."""
         self._data_file_adder = adder
 
-    def _map_check(self, model_run_id: str, dataset_id: str) -> str | None:
+    def _map_check(self, model_id: str, dataset_id: str) -> str | None:
         """Why ``dataset_id`` cannot be predicted with the model, or ``None``."""
         state = self.project_state
         dataset = state.datasets.get(dataset_id)
@@ -1926,11 +1926,11 @@ class PredictionView(QWidget):
         if state.data_file(dataset_id) is None:
             return f"{dataset.source_path} was not found (Locate file... in Explore)"
         try:
-            context = state.build_prediction_job_context(model_run_id=model_run_id)
+            context = state.build_prediction_job_context(model_id=model_id)
             # Asked on every change of the dialog, on the UI thread: the model is not read
             # (its stored artifact was checked when the project opened).
-            preflight_prediction(project_path=context.project_path, model_run=context.model_run,
-                                 signal_domain=context.signal_domain, recipe=context.recipe,
+            preflight_prediction(project_path=context.project_path, model_record=context.model_record,
+                                 input_contract=context.input_contract, recipe=context.recipe,
                                  dataset=dataset, reference_correction=reference_correction,
                                  model_registry=context.model_registry, load_model=False)
         except Exception as exc:  # every refusal is shown, not raised
@@ -1944,7 +1944,7 @@ class PredictionView(QWidget):
         state = self.project_state
         files = sorted(((dataset_id, self._map_file_label(dataset_id))
                         for dataset_id in state.datasets), key=lambda item: item[1].lower())
-        roi_files = [roi.dataset_id for roi in state.rois.values() if roi.job == "prediction"]
+        roi_files = [roi.dataset_id for roi in state.rois.values() if roi.role == "prediction"]
         adder = self._data_file_adder
         dialog = PredictMapDialog(
             self._model_choices(), files, check=self._map_check,
@@ -1958,14 +1958,14 @@ class PredictionView(QWidget):
     def _map_file_label(self, dataset_id: str) -> str:
         """A data file in the Predict map list: its full label and its prediction ROIs."""
         count = sum(1 for roi in self.project_state.rois.values()
-                    if roi.job == "prediction" and roi.dataset_id == dataset_id)
+                    if roi.role == "prediction" and roi.dataset_id == dataset_id)
         return (f"{self.project_state.data_file_full_label(dataset_id)}  —  "
                 + (f"{count} prediction ROI(s)" if count else "no prediction ROIs"))
 
-    def _start_map_job(self, model_run_id: str, dataset_id: str) -> None:
+    def _start_map_job(self, model_id: str, dataset_id: str) -> None:
         state = self.project_state
         try:
-            context = state.build_prediction_job_context(model_run_id=model_run_id)
+            context = state.build_prediction_job_context(model_id=model_id)
         except Exception as exc:
             logger.error("Prediction failed while building job context: {}", exc)
             QMessageBox.warning(self, "Prediction failed", str(exc))
@@ -1978,14 +1978,14 @@ class PredictionView(QWidget):
             QMessageBox.warning(self, "Prediction failed", "The dataset has no reference correction.")
             return
         rois = [roi for roi in state.rois.values()
-                if roi.job == "prediction" and roi.dataset_id == dataset_id]
-        name = self._model_name(model_run_id)
+                if roi.role == "prediction" and roi.dataset_id == dataset_id]
+        name = self._model_name(model_id)
         reference_warning = reference_levels_warning(
-            context.model_run, state.sample_sets, state.rois, state.reference_corrections,
+            context.model_record, state.calibration_sets, state.rois, state.reference_corrections,
             reference_correction)
         snapshot = {"datasets": dict(state.datasets), "reference_corrections": dict(state.reference_corrections),
-                    "signal_domains": dict(state.signal_domains),
-                    "recipes": dict(state.recipes), "sample_sets": dict(state.sample_sets)}
+                    "input_contracts": dict(state.input_contracts),
+                    "recipes": dict(state.recipes), "calibration_sets": dict(state.calibration_sets)}
         cancel_event = Event()
         self._job_cancel_event = cancel_event
         progress_relay = _PredictionProgressRelay(self)
@@ -1998,9 +1998,9 @@ class PredictionView(QWidget):
         def job() -> tuple[PredictionResult, RoiPrediction | None]:
             # Nothing is written: the prediction stays in memory (Result handling).
             # The runtime streams the file chunk by chunk; it is never loaded whole.
-            result = predict_with_model_run(
-                project_path=context.project_path, model_run=context.model_run,
-                signal_domain=context.signal_domain, recipe=context.recipe, dataset=dataset,
+            result = predict_with_model(
+                project_path=context.project_path, model_record=context.model_record,
+                input_contract=context.input_contract, recipe=context.recipe, dataset=dataset,
                 reference_correction=reference_correction, model_registry=context.model_registry,
                 data_path=data_path,
                 preprocessing_recipe_id=context.preprocessing_recipe_id,
@@ -2008,7 +2008,7 @@ class PredictionView(QWidget):
                 prefer_saved_model=True, reference_warning=reference_warning)
             # The ROI results come from the ROIs' stored pixels, as with Predict ROIs.
             roi_prediction = None if not rois else predict_rois(
-                project_path=context.project_path, model_run=context.model_run,
+                project_path=context.project_path, model_record=context.model_record,
                 model_name=name, rois=rois, cancelled=cancel_event.is_set, **snapshot)
             if cancel_event.is_set():  # the ROI phase stops between ROIs
                 logger.info("Prediction of {} canceled during its ROIs", data_path)
@@ -2045,7 +2045,7 @@ class PredictionView(QWidget):
             self._prediction_status.setText("Prediction: none")
             self._readiness_status.setText("Ready: fit or load a model.")
             return
-        run = self.project_state.model_runs.get(str(active_model))
+        run = self.project_state.models.get(str(active_model))
         name = active_model if run is None else (run.name or f"{run.model_type} model")
         self._prediction_status.setText(f"Ready: model {name}")
         self._readiness_status.setText("Ready: choose a dataset and run prediction.")
@@ -2062,31 +2062,31 @@ class PredictionView(QWidget):
         # The chain is the map's, or else the (first) model of the ROI results.
         # Before any prediction, the model a prediction would use ("Model: none"
         # while the project has one).
-        model_run_id = (run.model_run_id if run is not None else
-                        self._roi_predictions[0].model_run_id if self._roi_predictions else
+        model_id = (run.model_id if run is not None else
+                        self._roi_predictions[0].model_id if self._roi_predictions else
                         self._default_model_id())
-        model_run = (None if model_run_id is None
-                     else self.project_state.model_runs.get(model_run_id))
-        signal_domain = (None if model_run is None
-                         else self.project_state.signal_domains.get(model_run.signal_domain_id))
+        model_record = (None if model_id is None
+                     else self.project_state.models.get(model_id))
+        input_contract = (None if model_record is None
+                         else self.project_state.input_contracts.get(model_record.input_contract_id))
 
         target_text = "none"
-        if model_run is not None:
-            sample_set = self.project_state.sample_sets.get(model_run.sample_set_id)
-            if sample_set is not None:
-                target = self.project_state.targets.get(sample_set.target_id)
+        if model_record is not None:
+            calibration_set = self.project_state.calibration_sets.get(model_record.calibration_set_id)
+            if calibration_set is not None:
+                target = self.project_state.targets.get(calibration_set.target_id)
                 if target is not None:
                     unit = shown_unit(target.unit)
                     target_text = target.name if not unit else f"{target.name} ({unit})"
 
         model_text = "none"
         recipe_text = "-"
-        if model_run is not None:
-            model_text = self._model_name(model_run.model_run_id)
-            sample_set = self.project_state.sample_sets.get(model_run.sample_set_id)
-            if sample_set is not None:
+        if model_record is not None:
+            model_text = self._model_name(model_record.model_id)
+            calibration_set = self.project_state.calibration_sets.get(model_record.calibration_set_id)
+            if calibration_set is not None:
                 recipe_text = describe_recipe(
-                    self.project_state.recipes.get(sample_set.preprocessing_recipe_id))
+                    self.project_state.recipes.get(calibration_set.preprocessing_recipe_id))
 
         dataset_text = "none"
         reference_correction_text = "none"
@@ -2101,10 +2101,10 @@ class PredictionView(QWidget):
         format_text = "-"
         signal_text = "-"
         bands_text = "-"
-        if signal_domain is not None:
-            format_text = f"{signal_domain.input_format} | {signal_domain.source_modality}"
-            signal_text = f"{signal_domain.required_signal_unit}, {recipe_text}"
-            bands_text = str(signal_domain.n_bands)
+        if input_contract is not None:
+            format_text = f"{input_contract.input_format} | {input_contract.source_modality}"
+            signal_text = f"{input_contract.required_signal_unit}, {recipe_text}"
+            bands_text = str(input_contract.n_bands)
 
         map_shape_text = "-"
         map_range_text = "-"
@@ -2115,7 +2115,7 @@ class PredictionView(QWidget):
             warning = result.provenance.get("wavelength_warning")
             wavelengths_text = f"Warning: {warning}" if warning else "match the model"
             map_shape_text, map_range_text = self._prediction_map_summary_fields(result)
-            if model_run is not None and model_run.model_type == "PLS-DA":
+            if model_record is not None and model_record.model_type == "PLS-DA":
                 map_range_text = "classes"
             clipping_text = self._prediction_clipping_summary(result)
             diagnostics_text = self._diagnostics_summary(result)
@@ -2162,15 +2162,15 @@ class PredictionView(QWidget):
         if result is None:
             return provenance
         run = result.prediction_run
-        provenance.update(model_run_id=run.model_run_id,
-                          signal_domain_id=run.signal_domain_id,
+        provenance.update(model_id=run.model_id,
+                          input_contract_id=run.input_contract_id,
                           signal_unit=result.reference_correction.output_signal_unit,
                           correction_mode=result.reference_correction.mode,
                           data_file=result.dataset.source_path,
                           predicted_at=str(result.provenance.get("created_at", "")))
-        model_run = self.project_state.model_runs.get(run.model_run_id)
-        if model_run is not None and model_run.name:
-            provenance["model_name"] = model_run.name
+        model_record = self.project_state.models.get(run.model_id)
+        if model_record is not None and model_record.name:
+            provenance["model_name"] = model_record.name
         return provenance
 
     def workspace_visual_payload(self) -> dict[str, Any] | None:
@@ -2188,12 +2188,12 @@ class PredictionView(QWidget):
         token = (run.prediction_run_id, self._results_revision, self._display_revision)
         if self._cached_workspace_visual_token == token:
             return self._cached_workspace_visual_payload
-        model_run = self.project_state.model_runs.get(run.model_run_id)
+        model_record = self.project_state.models.get(run.model_id)
         target_unit = ""
-        if model_run is not None:
-            sample_set = self.project_state.sample_sets.get(model_run.sample_set_id)
-            if sample_set is not None:
-                target = self.project_state.targets.get(sample_set.target_id)
+        if model_record is not None:
+            calibration_set = self.project_state.calibration_sets.get(model_record.calibration_set_id)
+            if calibration_set is not None:
+                target = self.project_state.targets.get(calibration_set.target_id)
                 if target is not None:
                     target_unit = shown_unit(target.unit)
         payload: dict[str, Any] = {"target_unit": target_unit,
@@ -2203,16 +2203,16 @@ class PredictionView(QWidget):
             if key in run.artifact_refs:
                 payload[key] = run.artifact_refs[key]
         payload.update(_map_previews(result))
-        if model_run is not None and model_run.model_type == "PLS-DA":
+        if model_record is not None and model_record.model_type == "PLS-DA":
             classes = _class_layer(payload)
             if classes is not None:
                 payload["layers"] = {**payload["layers"], "Class": classes}
-        payload.update(self._map_extras(run.model_run_id, result.dataset.dataset_id))
+        payload.update(self._map_extras(run.model_id, result.dataset.dataset_id))
         self._cached_workspace_visual_token = token
         self._cached_workspace_visual_payload = payload
         return payload
 
-    def _map_extras(self, model_run_id: str, dataset_id: str) -> dict[str, Any]:
+    def _map_extras(self, model_id: str, dataset_id: str) -> dict[str, Any]:
         """Colour range (the calibration values), ROI outlines with their means, removal limit."""
         state = self.project_state
         extras: dict[str, Any] = {}
@@ -2221,7 +2221,7 @@ class PredictionView(QWidget):
             extras["flips"] = (dataset.flip_frames, dataset.flip_rows)
             if dataset.frame_size_mm:
                 extras["pixel_size"] = (dataset.frame_size_mm, dataset.row_size_mm)
-        run = state.model_runs.get(model_run_id)
+        run = state.models.get(model_id)
         if run is not None and state.project is not None:
             from .._workflow import Model
 
@@ -2230,13 +2230,13 @@ class PredictionView(QWidget):
             try:
                 fitted = Model(state.project, run).calibration_range
             except (KeyError, OSError) as exc:  # a model not (or no longer) in the file
-                logger.warning("No calibration range for model '{}': {}", model_run_id, exc)
+                logger.warning("No calibration range for model '{}': {}", model_id, exc)
                 fitted = None
             if fitted is not None:
                 extras["colour_range"] = fitted
         means: dict[str, str] = {}
         for prediction, summary in zip(self._roi_predictions, self._roi_summaries, strict=True):
-            if prediction.model_run_id == model_run_id:
+            if prediction.model_id == model_id:
                 means = {row.roi_id: (row.assigned_class or "no class") if prediction.classes
                          else f"{row.mean:.3g}" for row in summary.rois}
                 if self._exclusion_check.isChecked():
@@ -2246,7 +2246,7 @@ class PredictionView(QWidget):
         from ._project_rois import _short_names
 
         rois = [roi for roi in state.rois.values()
-                if roi.dataset_id == dataset_id and roi.job == "prediction"]
+                if roi.dataset_id == dataset_id and roi.role == "prediction"]
         short = _short_names({roi.roi_id: roi.name for roi in rois}, {})
         extras["show_roi_outlines"] = self.show_roi_outlines
         if self._dim_outside.isChecked() and rois:

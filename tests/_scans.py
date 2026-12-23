@@ -144,7 +144,7 @@ def tray_project(tmp_path, odd: str | None = None):
         first = 2 + i * TRAY_FRAMES
         dataset.add_roi(f"t{i + 1:02d}", frames=(first, first + TRAY_FRAMES - 1),
                         rows=(0, TRAY_HEIGHT - 1), values={"API": float(value)},
-                        job="prediction" if i >= 7 else "calibration")
+                        role="prediction" if i >= 7 else "calibration")
     return project, dataset, path
 
 
@@ -192,7 +192,7 @@ def every_stored_object_project(tmp_path):
     (written by the low-level service, as a script stores one). Returns the path.
     """
     from enginir import PreprocessingRecipe
-    from enginir.prediction import predict_with_model_run
+    from enginir.prediction import predict_with_model
 
     scan = scan_file(tmp_path / "scan.h5")
     save_hdf5(tmp_path / "dark.h5", np.full((2, HEIGHT, N_BANDS), 100, np.uint16),
@@ -210,12 +210,12 @@ def every_stored_object_project(tmp_path):
     corrected = project.add_dataset(scan_file(tmp_path / "corrected.h5", dtype=np.float32),
                                     unit="Absorbance")
     corrected.add_roi("p0", frames=(0, FRAMES_PER_SAMPLE - 1), rows=(0, HEIGHT - 1),
-                      values={"API": float(CONTENT[0])}, job="prediction")
+                      values={"API": float(CONTENT[0])}, role="prediction")
     ws = project.workspace
-    recipe_id = ws.sample_sets[model.record.sample_set_id].preprocessing_recipe_id
-    predict_with_model_run(
-        project_path=project.path, model_run=model.record,
-        signal_domain=ws.signal_domains[model.record.signal_domain_id],
+    recipe_id = ws.calibration_sets[model.record.calibration_set_id].preprocessing_recipe_id
+    predict_with_model(
+        project_path=project.path, model_record=model.record,
+        input_contract=ws.input_contracts[model.record.input_contract_id],
         recipe=PreprocessingRecipe.from_dict(ws.recipes[recipe_id]), dataset=dataset.record,
         reference_correction=dataset.reference_correction, model_registry={},
         data_path=scan, preprocessing_recipe_id=recipe_id,
@@ -277,5 +277,5 @@ def supplier_project(folder):
         scan.add_roi(f"T{index}", frames=(3 * index, 3 * index + 2), rows=(0, 4),
                      values={"API": float(api[index]),
                              **({"Supplier": "ABC"[supplier[index]]} if index < 18 else {})},
-                     job="calibration" if index < 18 else "prediction")
+                     role="calibration" if index < 18 else "prediction")
     return project

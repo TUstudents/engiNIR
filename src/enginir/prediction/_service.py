@@ -1,9 +1,9 @@
-"""Applying a saved model run to a dataset.
+"""Applying a saved model to a dataset.
 
-:func:`predict_with_model_run` checks that the dataset and its reference correction can
+:func:`predict_with_model` checks that the dataset and its reference correction can
 produce the spectra the model was trained on, then streams the dataset in
-chunks of frames. Every chunk is converted to the model's signal domain
-(:func:`enginir.project.transform_spectra_to_signal_domain`), preprocessed with
+chunks of frames. Every chunk is converted to the model's input contract
+(:func:`enginir.project.transform_spectra_to_input_contract`), preprocessed with
 the model's recipe and predicted. Predictions are returned as arrays and/or
 written chunk by chunk into the project file, so whole cubes never need to fit
 in memory. Results equal one-shot prediction up to float32 rounding (blocked
@@ -37,7 +37,7 @@ from ..io.project_store import (
     finalize_prediction_run_artifacts,
     has_prediction_run,
     initialize_prediction_run_artifacts,
-    load_model_run_prediction_artifact,
+    load_model_prediction_artifact,
     open_prediction_run_artifact_writer,
 )
 from ..preprocessing import PreprocessingRecipe
@@ -64,11 +64,11 @@ from ..project import (
     ReferenceCorrection,
     ReferenceCorrectionStats,
     DatasetRecord,
-    ModelRun,
+    ModelRecord,
     PredictionRun,
-    SignalDomainContract,
-    check_signal_domain_compatibility,
-    transform_spectra_to_signal_domain,
+    InputContract,
+    check_input_contract_compatibility,
+    transform_spectra_to_input_contract,
 )
 from ..project._ids import new_id, now_iso
 
@@ -162,7 +162,7 @@ class PredictionPreflight:
 
 @dataclass(slots=True)
 class PredictionResult:
-    """Outcome of :func:`predict_with_model_run`.
+    """Outcome of :func:`predict_with_model`.
 
     Attributes
     ----------
@@ -185,7 +185,7 @@ class PredictionResult:
         Limits (0.95) and summary of the applicability diagnostics
         (prediction-runtime contract).
     intervals : IntervalInputs or None
-        What the model run stores for prediction intervals (``None``
+        What the model stores for prediction intervals (``None``
         without them); see :meth:`half_width`.
     limit_args : tuple of int or None
         ``(N, K, A)`` of the model's DModX limits, as
@@ -193,7 +193,7 @@ class PredictionResult:
         :func:`~enginir.validation.dmodx_limit` and
         :func:`~enginir.validation.dmodx_level` take them.
     provenance : dict
-        Model run id and name, data file(s) with size and modification time
+        Model id and name, data file(s) with size and modification time
         (and SHA-256 on request), reference correction, clipping counts and time; the
         content of the prediction's log entry.
     """
@@ -246,8 +246,8 @@ class _InputChunk:
 def preflight_prediction(
     *,
     project_path: str,
-    model_run: ModelRun,
-    signal_domain: SignalDomainContract,
+    model_record: ModelRecord,
+    input_contract: InputContract,
     recipe: PreprocessingRecipe,
     dataset: DatasetRecord,
     reference_correction: ReferenceCorrection,
@@ -262,21 +262,21 @@ def preflight_prediction(
     """Check that a prediction can run and resolve the state shared by all chunks.
 
     Everything that can be checked without reading the data is checked here:
-    signal-domain compatibility, that the signal domain is the model run's, an
+    input contract compatibility, that the input contract is the model's, an
     in-memory predictor's recipe steps, the saved model artifact and its
     fitted preprocessing state, and that ``prediction_run_id`` is unused.
 
     Parameters
     ----------
     project_path:
-        Project file holding the model run.
-    model_run, signal_domain, recipe:
-        The model and the signal domain and preprocessing it was trained with.
+        Project file holding the model.
+    model_record, input_contract, recipe:
+        The model and the input contract and preprocessing it was trained with.
     dataset, reference_correction:
         Dataset to predict and its reference correction.
     model_registry:
         In-memory predictors by model-run id (e.g. models fitted in this
-        session); other model runs are replayed from the saved artifact.
+        session); other models are replayed from the saved artifact.
     chunk_size:
         Frames per chunk; default ``min(n_frames, 512)``.
     prediction_run_id:
@@ -291,7 +291,7 @@ def preflight_prediction(
         the session). An in-memory predictor alone gives no diagnostics.
     n_frames:
         The frames predicted, when they are a selection of the file's
-        (``loader_kwargs={"frames": ...}`` of :func:`predict_with_model_run`);
+        (``loader_kwargs={"frames": ...}`` of :func:`predict_with_model`);
         default the dataset's.
     load_model:
         ``False`` checks the inputs without reading the stored model (a
@@ -301,7 +301,7 @@ def preflight_prediction(
 
     Raises
     ------
-    SignalDomainCompatibilityError
+    InputContractCompatibilityError
         If the dataset or reference correction does not fit the model.
     ValueError
         If ``chunk_size`` is not positive, the prediction run id is taken, an
@@ -311,12 +311,12 @@ def preflight_prediction(
     KeyError
         If the saved model artifact is missing.
     """
-    if signal_domain.signal_domain_id != model_run.signal_domain_id:
+    if input_contract.input_contract_id != model_record.input_contract_id:
         log_and_raise("Input contract '{}' is not the one of model '{}' ('{}')",
-                      signal_domain.signal_domain_id, model_run.model_run_id,
-                      model_run.signal_domain_id)
-    check_signal_domain_compatibility(dataset=dataset, reference_correction=reference_correction,
-                                      signal_domain=signal_domain)
+                      input_contract.input_contract_id, model_record.model_id,
+                      model_record.input_contract_id)
+    check_input_contract_compatibility(dataset=dataset, reference_correction=reference_correction,
+                                      input_contract=input_contract)
     if prediction_run_id is not None and has_prediction_run(project_path, prediction_run_id):
         log_and_raise("Prediction run '{}' already exists in {}; use a new id",
                       prediction_run_id, project_path)
@@ -327,18 +327,18 @@ def preflight_prediction(
     chunk_size = check_integer(chunk_size, "chunk_size", minimum=1)
     n_chunks = max(1, -(-n_frames // chunk_size))
 
-    wavelengths = np.asarray(signal_domain.wavelengths, dtype=_WORKING_DTYPE)
-    steps = recipe.build_steps(wavelengths, signal_unit=signal_domain.required_signal_unit)
+    wavelengths = np.asarray(input_contract.wavelengths, dtype=_WORKING_DTYPE)
+    steps = recipe.build_steps(wavelengths, signal_unit=input_contract.required_signal_unit)
     # The model sees the recipe's output bands (fewer with sg_edges="drop" or a
     # band selection).
     model_bands = int(recipe.output_wavelengths(wavelengths).shape[0])
 
     def saved_model() -> dict[str, Any]:
-        return load_model_run_prediction_artifact(
-            project_path, model_run.model_run_id, active=True, recipe=recipe,
+        return load_model_prediction_artifact(
+            project_path, model_record.model_id, active=True, recipe=recipe,
             preprocessing_recipe_id=preprocessing_recipe_id)
 
-    predictor = None if not load_model else model_registry.get(model_run.model_run_id)
+    predictor = None if not load_model else model_registry.get(model_record.model_id)
     model_blob = None
     if load_model and predictor is None:
         model_blob = saved_model()
@@ -355,10 +355,10 @@ def preflight_prediction(
     if predictor is not None:
         if not hasattr(predictor, "predict"):
             log_and_raise("In-memory predictor of model '{}' has no predict()",
-                          model_run.model_run_id)
-        _check_recipe_aware(predictor, steps, model_run.model_run_id)
+                          model_record.model_id)
+        _check_recipe_aware(predictor, steps, model_record.model_id)
     elif model_blob is not None:
-        _check_model_blob(model_blob, model_bands, model_run.model_run_id)
+        _check_model_blob(model_blob, model_bands, model_record.model_id)
         if recipe.requires_fitting:
             steps = restore_fitted_preprocessing_steps(
                 steps, recipe=recipe, state=model_blob.get("preprocessing_state")
@@ -371,7 +371,7 @@ def preflight_prediction(
                 n_features = getattr(transformer, "n_features_in_", state_bands)
                 if n_features != state_bands:
                     log_and_raise("Saved {} state of model '{}' has {} bands, the recipe "
-                                  "needs {}", name.upper(), model_run.model_run_id, n_features,
+                                  "needs {}", name.upper(), model_record.model_id, n_features,
                                   state_bands)
     logger.info("Prediction preflight: {} chunks of {} frames, cube shape {}", n_chunks,
                 chunk_size, dataset.cube_shape)
@@ -385,12 +385,12 @@ def preflight_prediction(
         spatial_shape=(n_frames, height),
         n_rows=n_frames * height,
         projection=projection_of(model_blob),
-        wavelength_warning=wavelength_mismatch(dataset.wavelengths, signal_domain.wavelengths,
-                                               signal_domain.wavelength_tolerance_nm),
+        wavelength_warning=wavelength_mismatch(dataset.wavelengths, input_contract.wavelengths,
+                                               input_contract.wavelength_tolerance_nm),
     )
 
 
-def _check_recipe_aware(predictor: Any, steps: list[tuple[str, Any]], model_run_id: str) -> None:
+def _check_recipe_aware(predictor: Any, steps: list[tuple[str, Any]], model_id: str) -> None:
     """Reject in-memory predictors that would skip the recipe's preprocessing."""
     if not steps or getattr(predictor, "recipe_aware", False):
         return
@@ -398,11 +398,11 @@ def _check_recipe_aware(predictor: Any, steps: list[tuple[str, Any]], model_run_
     if named_steps is None:
         log_and_raise("In-memory predictor of model '{}' is not recipe-aware; use a "
                       "Pipeline or an adapter that applies the recipe's preprocessing",
-                      model_run_id, depth=2)
+                      model_id, depth=2)
     missing = [name for name, _ in steps if name not in named_steps]
     if missing:
         log_and_raise("In-memory pipeline of model '{}' lacks the recipe step(s) {}",
-                      model_run_id, missing, depth=2)
+                      model_id, missing, depth=2)
 
 
 def _is_real_axis(wavelengths: np.ndarray) -> bool:
@@ -433,20 +433,20 @@ def wavelength_mismatch(scan: np.ndarray, model: np.ndarray, tolerance_nm: float
             f"(band {worst}: {scan_axis[worst]:.6g} nm, model {model_axis[worst]:.6g} nm)")
 
 
-def _check_model_blob(blob: dict[str, Any], n_bands: int, model_run_id: str) -> None:
+def _check_model_blob(blob: dict[str, Any], n_bands: int, model_id: str) -> None:
     """Check that a saved prediction model has coefficients for ``n_bands`` bands."""
     missing = [key for key in ("coef_", "intercept_") if key not in blob]
     if missing:
-        log_and_raise("Saved prediction model of model '{}' lacks {}", model_run_id,
+        log_and_raise("Saved prediction model of model '{}' lacks {}", model_id,
                       missing, depth=2)
     coef_shape = np.shape(blob["coef_"])
     if len(coef_shape) not in (1, 2) or coef_shape[0] != n_bands:
         log_and_raise("Saved prediction model of model '{}' has coefficients of shape {} "
-                      "for {} bands", model_run_id, coef_shape, n_bands, depth=2)
+                      "for {} bands", model_id, coef_shape, n_bands, depth=2)
     for key in ("x_mean", "x_std"):  # projection data (applicability diagnostics)
         if key in blob and np.size(blob[key]) != n_bands:
             log_and_raise("Saved prediction model of model '{}' has {} of {} bands for {} "
-                          "bands", model_run_id, key, np.size(blob[key]), n_bands, depth=2)
+                          "bands", model_id, key, np.size(blob[key]), n_bands, depth=2)
 
 
 def valid_rows(raw: np.ndarray, ignore: float | None) -> tuple[np.ndarray, np.ndarray | None]:
@@ -466,11 +466,11 @@ def valid_rows(raw: np.ndarray, ignore: float | None) -> tuple[np.ndarray, np.nd
     return filled, invalid
 
 
-def predict_with_model_run(
+def predict_with_model(
     *,
     project_path: str,
-    model_run: ModelRun,
-    signal_domain: SignalDomainContract,
+    model_record: ModelRecord,
+    input_contract: InputContract,
     recipe: PreprocessingRecipe,
     dataset: DatasetRecord,
     reference_correction: ReferenceCorrection,
@@ -490,11 +490,11 @@ def predict_with_model_run(
     prefer_saved_model: bool = False,
     reference_warning: str | None = None,
 ) -> PredictionResult:
-    """Predict a whole dataset with a model run.
+    """Predict a whole dataset with a model.
 
     Parameters
     ----------
-    project_path, model_run, signal_domain, recipe, dataset, reference_correction, model_registry:
+    project_path, model_record, input_contract, recipe, dataset, reference_correction, model_registry:
         As for :func:`preflight_prediction`.
     data_path:
         Data file to read; default ``dataset.source_path``.
@@ -541,7 +541,7 @@ def predict_with_model_run(
     ------
     PredictionCancelledError
         If ``cancel_callback`` returned ``True``.
-    SignalDomainCompatibilityError, ValueError, KeyError
+    InputContractCompatibilityError, ValueError, KeyError
         See :func:`preflight_prediction`.
 
     Notes
@@ -559,8 +559,8 @@ def predict_with_model_run(
     progress.report("preflight", "Validating prediction inputs")
     preflight = preflight_prediction(
         project_path=project_path,
-        model_run=model_run,
-        signal_domain=signal_domain,
+        model_record=model_record,
+        input_contract=input_contract,
         recipe=recipe,
         dataset=dataset,
         reference_correction=reference_correction,
@@ -575,8 +575,8 @@ def predict_with_model_run(
     run_payload = {
         "dataset_id": dataset.dataset_id,
         "reference_correction_id": reference_correction.reference_correction_id,
-        "model_run_id": model_run.model_run_id,
-        "signal_domain_id": model_run.signal_domain_id,
+        "model_id": model_record.model_id,
+        "input_contract_id": model_record.input_contract_id,
         "preprocessing_recipe_id": preprocessing_recipe_id,
         "created_at": created_at or now_iso(),
     }
@@ -590,7 +590,7 @@ def predict_with_model_run(
         preflight=preflight,
         keep_arrays=return_arrays,
         base_metadata=_artifact_metadata(project_path, data_path, preflight, dataset,
-                                         model_run),
+                                         model_record),
     ) as outputs:
         chunks = _iter_input_chunks(data_path, spectral_data, dataset, loader_kwargs,
                                     preflight.chunk_size)
@@ -605,11 +605,11 @@ def predict_with_model_run(
             raw, invalid = valid_rows(chunk.raw_matrix, ignore)
             if invalid is not None:
                 invalid_pixels += int(invalid.sum())
-            signal = transform_spectra_to_signal_domain(
+            signal = transform_spectra_to_input_contract(
                 raw,
                 dataset=dataset,
                 reference_correction=reference_correction,
-                signal_domain=signal_domain,
+                input_contract=input_contract,
                 spatial_shape=chunk.spatial_shape,
                 stats=stats,
                 check_compatibility=False,
@@ -648,9 +648,9 @@ def predict_with_model_run(
     for warning in (preflight.wavelength_warning, reference_warning):
         if warning is not None:
             logger.warning("{}: {} (model {}); predicted anyway", data_path, warning,
-                           model_run.name or model_run.model_run_id)
+                           model_record.name or model_record.model_id)
     provenance = {
-        "model_run_id": model_run.model_run_id, "model_name": model_run.name,
+        "model_id": model_record.model_id, "model_name": model_record.name,
         "files": file_records(data_path, checksum=checksum),
         "reference_correction_id": reference_correction.reference_correction_id, "correction_mode": reference_correction.mode,
         "clip_low_count": stats.clip_low_count, "clip_high_count": stats.clip_high_count,
@@ -673,7 +673,7 @@ def predict_with_model_run(
         diagnostics=summary,
         provenance=provenance,
         intervals=(None if preflight.projection is None
-                   else interval_inputs(model_run.metrics, preflight.model_blob)),
+                   else interval_inputs(model_record.metrics, preflight.model_blob)),
         limit_args=(None if preflight.projection is None
                     else (int((preflight.model_blob or {}).get("n_train", 0)) or 1,
                           int(preflight.projection.x_mean.size),
@@ -1020,7 +1020,7 @@ def _artifact_metadata(
     data_path: str,
     preflight: PredictionPreflight,
     dataset: DatasetRecord,
-    model_run: ModelRun,
+    model_record: ModelRecord,
 ) -> dict[str, Any]:
     metadata: dict[str, Any] = {
         "source_path": str(data_path),
@@ -1030,13 +1030,13 @@ def _artifact_metadata(
         "n_chunks": preflight.n_chunks,
     }
     # The target names travel with the prediction model: in the replayed artifact, in the
-    # artifact_refs of a run fitted in this session, or else on disk (a hydrated model run
+    # artifact_refs of a run fitted in this session, or else on disk (a hydrated model
     # predicted with an in-memory predictor is metadata-only).
-    model = preflight.model_blob or model_run.artifact_refs.get("prediction_model")
+    model = preflight.model_blob or model_record.artifact_refs.get("prediction_model")
     if model is None:
         try:
-            model = load_model_run_prediction_artifact(project_path, model_run.model_run_id)
-        except KeyError:  # an in-memory model run that was never saved
+            model = load_model_prediction_artifact(project_path, model_record.model_id)
+        except KeyError:  # an in-memory model that was never saved
             model = {}
     target_names = model.get("target_names")
     if target_names is not None and len(target_names):
@@ -1083,7 +1083,7 @@ __all__ = [
     "PredictionResult",
     "build_dataset_ref_from_spectral_data",
     "spectral_axis_in_nm",
-    "predict_with_model_run",
+    "predict_with_model",
     "preflight_prediction",
     "wavelength_mismatch",
 ]

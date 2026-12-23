@@ -83,7 +83,7 @@ class PCR(RegressorMixin, EnginirEstimator):
         X), or ``None`` to keep that maximum.
         Default ``10``.
     x_scaling:
-        Scaling of the spectra: ``"center"`` (default, as for model runs,
+        Scaling of the spectra: ``"center"`` (default, as for models,
         sample-set-model-run contract §7), ``"uv"`` (standard deviation with
         N - 1) or ``"pareto"`` (its square root).
     algorithm:

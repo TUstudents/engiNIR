@@ -36,7 +36,7 @@ enginir wrapper:
   ``y = X @ coef_ + intercept_`` (the same contract as :class:`PCR`)
 
 ``coef_`` and ``intercept_`` are the values stored in project models
-(``model_runs/{id}/artifact_refs/prediction_model``) and replayed for
+(``models/{id}/artifact_refs/prediction_model``) and replayed for
 prediction.
 
 ``predict`` and ``transform`` work in the floating dtype of ``X``: float32

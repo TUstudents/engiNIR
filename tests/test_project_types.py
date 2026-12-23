@@ -15,11 +15,11 @@ from tests._tables import check_all
 from enginir.project import (
     ReferenceCorrection,
     DatasetRecord,
-    ModelRun,
+    ModelRecord,
     PredictionRun,
     ProjectRelationshipError,
-    SampleSet,
-    SignalDomainContract,
+    CalibrationSet,
+    InputContract,
     TargetAssignment,
     TargetDefinition,
     TrainingROI,
@@ -97,9 +97,9 @@ def valid_project_graph(wavelengths):
             )
         ],
         "recipes": {"recipe_1": {"filter": "sg_d1"}},
-        "signal_domains": {
-            "signal_domain_1": SignalDomainContract(
-                signal_domain_id="signal_domain_1",
+        "input_contracts": {
+            "input_contract_1": InputContract(
+                input_contract_id="input_contract_1",
                 input_format="eiff",
                 source_modality="nir_hsi",
                 required_signal_unit="Absorbance",
@@ -115,9 +115,9 @@ def valid_project_graph(wavelengths):
                 created_at="2026-04-02T10:04:00+00:00",
             )
         },
-        "sample_sets": {
-            "sample_set_1": SampleSet(
-                sample_set_id="sample_set_1",
+        "calibration_sets": {
+            "calibration_set_1": CalibrationSet(
+                calibration_set_id="calibration_set_1",
                 roi_ids=["roi_1"],
                 target_id="target_1",
                 observation_unit="pixel",
@@ -132,11 +132,11 @@ def valid_project_graph(wavelengths):
                 created_at="2026-04-02T10:05:00+00:00",
             )
         },
-        "model_runs": {
-            "model_run_1": ModelRun(fit_spec=FitSpec(groups=(0,)).to_dict(), 
-                model_run_id="model_run_1",
-                sample_set_id="sample_set_1",
-                signal_domain_id="signal_domain_1",
+        "models": {
+            "model_1": ModelRecord(fit_spec=FitSpec(groups=(0,)).to_dict(), 
+                model_id="model_1",
+                calibration_set_id="calibration_set_1",
+                input_contract_id="input_contract_1",
                 model_type="PLS",
                 hyperparameters={"n_components": 3},
                 cv_spec={"type": "GroupKFold", "n_splits": 5},
@@ -150,8 +150,8 @@ def valid_project_graph(wavelengths):
                 prediction_run_id="prediction_run_1",
                 dataset_id="dataset_1",
                 reference_correction_id="cal_1",
-                model_run_id="model_run_1",
-                signal_domain_id="signal_domain_1",
+                model_id="model_1",
+                input_contract_id="input_contract_1",
                 preprocessing_recipe_id="recipe_1",
                 artifact_refs={"y_pred": "/predictions/pred_1/y_pred"},
                 created_at="2026-04-02T10:07:00+00:00",
@@ -160,7 +160,7 @@ def valid_project_graph(wavelengths):
     }
 
 
-def test_validate_project_relationships_allows_stale_sample_set_rois_when_requested(
+def test_validate_project_relationships_allows_stale_calibration_set_rois_when_requested(
     valid_project_graph,
 ):
     graph = copy.deepcopy(valid_project_graph)
@@ -170,7 +170,7 @@ def test_validate_project_relationships_allows_stale_sample_set_rois_when_reques
     with pytest.raises(ProjectRelationshipError, match=r"missing roi_id\(s\) \['roi_1'\]"):
         validate_project_relationships(**graph)
 
-    validate_project_relationships(**graph, allow_stale_sample_set_rois=True)
+    validate_project_relationships(**graph, allow_stale_calibration_set_rois=True)
 
 
 def test_validate_project_relationships_checks_active_calibration_ids(valid_project_graph):
@@ -199,25 +199,25 @@ def test_a_prediction_records_the_recipe_and_input_contract_of_its_model(valid_p
     """G11: a stored prediction naming another recipe or input contract is refused."""
     graph = copy.deepcopy(valid_project_graph)
     graph["recipes"]["recipe_2"] = {"filter": "snv"}
-    graph["signal_domains"]["signal_domain_2"] = replace(
-        graph["signal_domains"]["signal_domain_1"], signal_domain_id="signal_domain_2")
+    graph["input_contracts"]["input_contract_2"] = replace(
+        graph["input_contracts"]["input_contract_1"], input_contract_id="input_contract_2")
     prediction = graph["predictions"]["prediction_run_1"]
     for field, value in (("preprocessing_recipe_id", "recipe_2"),
-                         ("signal_domain_id", "signal_domain_2")):
+                         ("input_contract_id", "input_contract_2")):
         changed = copy.deepcopy(graph)
         changed["predictions"]["prediction_run_1"] = replace(prediction, **{field: value})
         with pytest.raises(ProjectRelationshipError, match=f"{field} '{value}' differs"):
             validate_project_relationships(**changed)
 
 
-def test_validate_project_relationships_rejects_sample_set_omitting_roi_dataset(
+def test_validate_project_relationships_rejects_calibration_set_omitting_roi_dataset(
     valid_project_graph,
 ):
     graph = copy.deepcopy(valid_project_graph)
     dataset_2 = copy.deepcopy(graph["datasets"]["dataset_1"])
     dataset_2.dataset_id = "dataset_2"
     graph["datasets"]["dataset_2"] = dataset_2
-    graph["sample_sets"]["sample_set_1"].dataset_ids = ["dataset_2"]
+    graph["calibration_sets"]["calibration_set_1"].dataset_ids = ["dataset_2"]
 
     with pytest.raises(ProjectRelationshipError, match="does not list dataset_id 'dataset_1'"):
         validate_project_relationships(**graph)
@@ -462,7 +462,7 @@ def test_training_roi_requires_matching_complete_provenance(wavelengths):
         "n_pixels": 12,
         "spatial_bounds": (0, 2, 0, 3),
         "source_file": "/data/train.eiff",
-        "job": "calibration",
+        "role": "calibration",
         "created_at": "2026-04-02T10:02:00+00:00",
     }
 
@@ -478,9 +478,9 @@ def test_training_roi_requires_matching_complete_provenance(wavelengths):
     with pytest.raises(ValueError, match="provenance signal_unit"):
         TrainingROI(**payload, provenance=unsupported_signal)
 
-def test_sample_set_rejects_empty_or_repeated_membership():
-    base_sample_set = {
-        "sample_set_id": "sample_set_1",
+def test_calibration_set_rejects_empty_or_repeated_membership():
+    base_calibration_set = {
+        "calibration_set_id": "calibration_set_1",
         "roi_ids": ["roi_1"],
         "target_id": "target_1",
         "observation_unit": "pixel",
@@ -496,14 +496,14 @@ def test_sample_set_rejects_empty_or_repeated_membership():
     }
 
     with pytest.raises(ValueError, match="has no dataset_ids"):
-        SampleSet(**{**base_sample_set, "dataset_ids": []})
+        CalibrationSet(**{**base_calibration_set, "dataset_ids": []})
     with pytest.raises(ValueError, match="has no roi_ids"):
-        SampleSet(**{**base_sample_set, "roi_ids": []})
+        CalibrationSet(**{**base_calibration_set, "roi_ids": []})
     with pytest.raises(ValueError, match="lists an ROI more than once"):
-        SampleSet(**{**base_sample_set, "roi_ids": ["roi_1", "roi_1"]})
+        CalibrationSet(**{**base_calibration_set, "roi_ids": ["roi_1", "roi_1"]})
 
 
-def test_target_and_signal_domain_contract_validation(wavelengths):
+def test_target_and_input_contract_validation(wavelengths):
     for field_name, field_value, message in [
         ("value_type", "int", "value_type must be one of"),
         ("missing_value_policy", "required", "missing_value_policy must be one of"),
@@ -521,7 +521,7 @@ def test_target_and_signal_domain_contract_validation(wavelengths):
             TargetDefinition(**payload)
 
     base_signal = {
-        "signal_domain_id": "signal_domain_1",
+        "input_contract_id": "input_contract_1",
         "input_format": "eiff",
         "source_modality": "nir_hsi",
         "required_signal_unit": "Absorbance",
@@ -544,14 +544,14 @@ def test_target_and_signal_domain_contract_validation(wavelengths):
         payload = dict(base_signal)
         payload[field_name] = field_value
         with pytest.raises(ValueError, match=message):
-            SignalDomainContract(**payload)
+            InputContract(**payload)
 
     with pytest.raises(ValueError, match="wavelengths has 49 values, expected 50"):
-        SignalDomainContract(
+        InputContract(
             **{**base_signal, "wavelengths": np.linspace(900, 1700, 49, dtype=np.float32)}
         )
     with pytest.raises(ValueError, match="wavelength_tolerance_nm must be >= 0"):
-        SignalDomainContract(**{**base_signal, "wavelength_tolerance_nm": -1.0})
+        InputContract(**{**base_signal, "wavelength_tolerance_nm": -1.0})
     with pytest.raises(ValueError, match="target value must be a finite real number"):
         TargetAssignment(
             roi_id="roi_1",
@@ -561,9 +561,9 @@ def test_target_and_signal_domain_contract_validation(wavelengths):
         )
 
 
-def test_sample_set_and_model_run_contract_validation():
-    base_sample_set = {
-        "sample_set_id": "sample_set_1",
+def test_calibration_set_and_model_contract_validation():
+    base_calibration_set = {
+        "calibration_set_id": "calibration_set_1",
         "roi_ids": ["roi_1"],
         "target_id": "target_1",
         "observation_unit": "pixel",
@@ -583,16 +583,16 @@ def test_sample_set_and_model_run_contract_validation():
         ("weighting_policy", "per_roi_equal", "weighting_policy must be one of"),
         ("roi_aggregation", "median", "roi_aggregation must be one of"),
     ]:
-        payload = dict(base_sample_set)
+        payload = dict(base_calibration_set)
         payload[field_name] = field_value
         with pytest.raises(ValueError, match=message):
-            SampleSet(**payload)
+            CalibrationSet(**payload)
 
     with pytest.raises(ValueError, match="model_type must be one of"):
-        ModelRun(fit_spec=FitSpec(groups=(0,)).to_dict(), 
-            model_run_id="model_run_1",
-            sample_set_id="sample_set_1",
-            signal_domain_id="signal_domain_1",
+        ModelRecord(fit_spec=FitSpec(groups=(0,)).to_dict(), 
+            model_id="model_1",
+            calibration_set_id="calibration_set_1",
+            input_contract_id="input_contract_1",
             model_type="SIMCA",
             hyperparameters={},
             cv_spec={},
@@ -636,8 +636,8 @@ def _minimal_store(wavelengths):
                          "created_at": "2026-01-01T00:00:00.000000+00:00",
                          "updated_at": "2026-01-01T00:00:00.000000+00:00"},
         "datasets": {"dataset_1": dataset},
-        "targets": {}, "target_assignments": {}, "recipes": {}, "signal_domains": {},
-        "rois": {}, "sample_sets": {}, "model_runs": {}, "predictions": {},
+        "targets": {}, "target_assignments": {}, "recipes": {}, "input_contracts": {},
+        "rois": {}, "calibration_sets": {}, "models": {}, "predictions": {},
     }
 
 
@@ -681,30 +681,30 @@ def test_hydration_requires_an_active_calibration(wavelengths):
         hydrate_project_store(store)
 
 
-def test_signal_domain_rejects_contradictory_or_unordered_contracts(wavelengths):
+def test_input_contract_rejects_contradictory_or_unordered_contracts(wavelengths):
     base = {
-        "signal_domain_id": "sd", "input_format": "eiff", "source_modality": "nir_hsi",
+        "input_contract_id": "sd", "input_format": "eiff", "source_modality": "nir_hsi",
         "required_signal_unit": "DN", "required_correction_mode": "raw_dn",
         "requires_dark_ref": False, "requires_white_ref": False,
         "corrected_input_allowed": False, "n_bands": 50, "wavelengths": wavelengths,
         "wavelength_tolerance_nm": 0.0, "band_mapping_policy": "exact",
         "output_dtype": "float32", "created_at": "2026-04-02T10:04:00+00:00",
     }
-    SignalDomainContract(**base)
+    InputContract(**base)
     with pytest.raises(ValueError, match="reference requirements need"):
-        SignalDomainContract(**{**base, "requires_white_ref": True})
+        InputContract(**{**base, "requires_white_ref": True})
     with pytest.raises(ValueError, match="must be a bool"):
-        SignalDomainContract(**{**base, "requires_dark_ref": "false"})
+        InputContract(**{**base, "requires_dark_ref": "false"})
     shuffled = wavelengths.copy()
     shuffled[[0, 1]] = shuffled[[1, 0]]
     with pytest.raises(ValueError, match="strictly increasing or decreasing"):
-        SignalDomainContract(**{**base, "wavelengths": shuffled})
+        InputContract(**{**base, "wavelengths": shuffled})
 
 
-def test_sample_set_rejects_a_bare_string_as_roi_list():
+def test_calibration_set_rejects_a_bare_string_as_roi_list():
     with pytest.raises(ValueError, match="roi_ids must be a list of strings"):
-        SampleSet(
-            sample_set_id="s", roi_ids="roi_1", target_id="t", observation_unit="pixel",
+        CalibrationSet(
+            calibration_set_id="s", roi_ids="roi_1", target_id="t", observation_unit="pixel",
             target_level="roi", grouping_unit="roi", validation_unit="roi",
             weighting_policy="per_pixel_unweighted", reporting_level="roi",
             roi_aggregation="mean", preprocessing_recipe_id="r", dataset_ids=["d"],

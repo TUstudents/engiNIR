@@ -1,4 +1,4 @@
-"""The pixel subsample of a fit (``sample-set-model-run-contract_v3.md`` §7.1).
+"""The pixel subsample of a fit (``calibration-set-model-contract_v3.md`` §7.1).
 
 The pixels of an ROI are chosen by SHA-256 keys of the seed, the ROI's stored
 spectra and the pixel index; the ``n`` smallest keys win. Only SHA-256 is

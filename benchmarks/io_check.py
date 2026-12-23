@@ -328,7 +328,7 @@ def _project_objects(path: str, label: str, *, cached: bool) -> dict[str, Any]:
         seconds, contents = _timed(lambda: store.load_project_store(path))
     reads = f"; {opened[-1].summary()}" if opened else ""
     _row(f"{label}, cold", seconds,
-         f"{len(contents['rois'])} ROIs, {len(contents['model_runs'])} models{reads}")
+         f"{len(contents['rois'])} ROIs, {len(contents['models'])} models{reads}")
     with _files_opened_as(_Counting) as counted:  # warm: counting only
         store.load_project_store(path)
     print(f"  {'':<66}            HDF5 makes {counted[-1].summary()}", flush=True)
@@ -395,11 +395,11 @@ def check_project(project: str, other: str | None) -> None:
             seconds, _ = _timed(lambda: store.load_roi_spectra_batch(path, keys))
             _row(f"read all {len(keys)} ROIs' spectra again, {again}", seconds)
 
-        for model_id in sorted(contents["model_runs"])[:3]:  # the small read first: cold
-            seconds, _ = _timed(lambda m=model_id: store.load_model_run_artifact_refs(
+        for model_id in sorted(contents["models"])[:3]:  # the small read first: cold
+            seconds, _ = _timed(lambda m=model_id: store.load_model_artifact_refs(
                 path, m, keys=("cv_outputs",)))
             _row(f"model {model_id[:8]}: CV outputs only, cold", seconds)
-            seconds, _ = _timed(lambda m=model_id: store.load_model_run_artifact_refs(
+            seconds, _ = _timed(lambda m=model_id: store.load_model_artifact_refs(
                 path, m, keys=("cv_outputs", "diagnostics")))
             _row(f"model {model_id[:8]}: CV outputs and diagnostics (1.8.1)", seconds)
 

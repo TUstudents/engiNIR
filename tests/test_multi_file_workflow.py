@@ -595,8 +595,8 @@ def test_two_trays_with_the_same_file_name_work_by_id(qapp, tmp_path, monkeypatc
 
         # A fit uses all four ROIs; the export carries four distinct ids.
         fitted = Project.open(project.path).fit(project.target("API"), n_components=1)
-        sample_set = Project.open(project.path).workspace.sample_sets[fitted.record.sample_set_id]
-        assert sorted(sample_set.roi_ids) == sorted(r.roi_id for r in rois)
+        calibration_set = Project.open(project.path).workspace.calibration_sets[fitted.record.calibration_set_id]
+        assert sorted(calibration_set.roi_ids) == sorted(r.roi_id for r in rois)
         window._eda_view.export_csv(str(tmp_path / "rois.csv"))
         exported = load_csv(tmp_path / "rois.csv")
         assert set(exported.meta["sample_names"]) == {r.roi_id for r in rois}

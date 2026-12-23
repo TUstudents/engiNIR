@@ -15,8 +15,8 @@ from typing import Any
 import numpy as np
 
 from .._logging import get_logger
-from ..io.project_store import load_model_run_artifact_refs
-from ..project import ModelRun
+from ..io.project_store import load_model_artifact_refs
+from ..project import ModelRecord
 from ..project._models import MODEL_TYPE_NAMES
 from ._browser import correction_text
 from ._state import ProjectState
@@ -43,26 +43,26 @@ _CORRECTION_MODES = {"raw_dn": "none (raw counts)",
                      "already_corrected": "already corrected"}
 
 
-def fit_summary(model_run: ModelRun, roi_names: dict[str, str],
+def fit_summary(model_record: ModelRecord, roi_names: dict[str, str],
                 exclusion: dict[str, Any] | None = None) -> list[str]:
-    """How a model run was fitted, as lines for people (sample-set-model-run contract §7).
+    """How a model was fitted, as lines for people (sample-set-model-run contract §7).
 
     ``exclusion`` is the run's stored ``artifact_refs/exclusion`` (with its
     arrays); ROI ids are shown by name.
     """
-    spec = model_run.fit_specification
+    spec = model_record.fit_specification
     folds = _FOLD_RULES.get(spec.fold_rule, spec.fold_rule).format(n=spec.n_folds)
     lines = [f"Folds: {folds}; held out together: {_GROUPS.get(spec.group_by, spec.group_by)}"]
     lines.append("Pixels: all" if spec.pixels_per_roi is None
                  else f"Pixels: {spec.pixels_per_roi} per ROI (seed {spec.seed})")
-    hyper = model_run.hyperparameters
+    hyper = model_record.hyperparameters
     scaling = f"X {_SCALINGS.get(str(hyper.get('x_scaling')), hyper.get('x_scaling', '–'))}"
     if "y_scaling" in hyper:
         scaling += f", Y {_SCALINGS.get(str(hyper['y_scaling']), hyper['y_scaling'])}"
     lines.append(f"Scaling: {scaling}")
-    algorithm = model_run.hyperparameters.get("algorithm")
+    algorithm = model_record.hyperparameters.get("algorithm")
     lines.append(f"Algorithm: {_ALGORITHMS.get(str(algorithm), algorithm or '–')}")
-    software = model_run.software or {}
+    software = model_record.software or {}
     lines.append("Software: " + (", ".join(f"{package} {version}" for package, version
                                           in software.items()) or "not available"))
     if spec.exclusion == "none":
@@ -72,7 +72,7 @@ def fit_summary(model_run: ModelRun, roi_names: dict[str, str],
     lines.append(f"Pixel exclusion: DModX ({weighting}), level {spec.exclusion_level:g}, "
                  f"{spec.exclusion_rounds} round(s), at most "
                  f"{spec.exclusion_max_fraction:.0%} per ROI; "
-                 f"{model_run.metrics.get('n_excluded_pixels', 0)} pixels excluded")
+                 f"{model_record.metrics.get('n_excluded_pixels', 0)} pixels excluded")
     if exclusion:
         roi_ids = [str(r) for r in np.atleast_1d(exclusion.get("roi_ids", []))]
         counts = np.atleast_1d(exclusion.get("counts", [])).astype(int)
@@ -227,9 +227,9 @@ class ProjectInspector(QWidget):
             "reference_correction": self._show_reference_correction,
             "roi": self._show_roi,
             "target": self._show_target,
-            "sample_set": self._show_sample_set,
-            "signal_domain": self._show_signal_domain,
-            "model_run": self._show_model_run,
+            "calibration_set": self._show_calibration_set,
+            "input_contract": self._show_input_contract,
+            "model_record": self._show_model,
             "prediction": self._show_prediction,
         }
 
@@ -254,11 +254,11 @@ class ProjectInspector(QWidget):
             "target_assignments": lambda: [
                 f"{self._roi_name(a.roi_id)}: {self._target_name(a.target_id)} = {a.value:.4g}"
                 for a in state.target_assignments.values()],
-            "model_runs": lambda: [self._model_name(r) for r in state.model_runs.values()
+            "models": lambda: [self._model_name(r) for r in state.models.values()
                                    if not r.retired_at],
-            "retired_models": lambda: [self._model_name(r) for r in state.model_runs.values()
+            "retired_models": lambda: [self._model_name(r) for r in state.models.values()
                                        if r.retired_at],
-            "predictions": lambda: [self._model_name(p.prediction_run.model_run_id)
+            "predictions": lambda: [self._model_name(p.prediction_run.model_id)
                                     for p in state.predictions.values()],
         }
         return sorted(names[section_id](), key=natural_key) if section_id in names else None
@@ -271,8 +271,8 @@ class ProjectInspector(QWidget):
         target = self.project_state.targets.get(target_id)
         return target.name if target is not None else target_id
 
-    def _model_name(self, model: ModelRun | str) -> str:
-        run = self.project_state.model_runs.get(model) if isinstance(model, str) else model
+    def _model_name(self, model: ModelRecord | str) -> str:
+        run = self.project_state.models.get(model) if isinstance(model, str) else model
         if run is None:
             return str(model)
         return run.name or f"{run.model_type} model"
@@ -328,7 +328,7 @@ class ProjectInspector(QWidget):
             f"Bounds: {roi.spatial_bounds}",
             f"Target values: {'; '.join(values) or 'none'}",
             *([f"Excluded: {roi.excluded_reason or 'no reason given'}"]
-              if roi.job == "excluded" else []),
+              if roi.role == "excluded" else []),
         ], ("ID", roi.roi_id), ("Dataset ID", roi.dataset_id),
             ("Reference correction ID", roi.reference_correction_id))
 
@@ -347,72 +347,72 @@ class ProjectInspector(QWidget):
             f"Target values: {n_values}",
         ], ("ID", target.target_id))
 
-    def _show_sample_set(self, sample_set_id: str) -> None:
-        sample_set = self.project_state.sample_sets.get(sample_set_id)
-        if sample_set is None:
+    def _show_calibration_set(self, calibration_set_id: str) -> None:
+        calibration_set = self.project_state.calibration_sets.get(calibration_set_id)
+        if calibration_set is None:
             self.show_default()
             return
-        datasets = [self.project_state.data_file_label(d) for d in sample_set.dataset_ids]
+        datasets = [self.project_state.data_file_label(d) for d in calibration_set.dataset_ids]
         self._show("Calibration set", [
-            f"Target: {self._target_name(sample_set.target_id)}",
+            f"Target: {self._target_name(calibration_set.target_id)}",
             f"Datasets: {', '.join(datasets)}",
-            f"ROIs: {len(sample_set.roi_ids)}",
-            f"Fitted on: {_FITTED_ON.get(sample_set.observation_unit, sample_set.observation_unit)}",
-            f"Validation unit: {sample_set.validation_unit}",
-        ], ("ID", sample_set.sample_set_id), ("Recipe ID", sample_set.preprocessing_recipe_id))
+            f"ROIs: {len(calibration_set.roi_ids)}",
+            f"Fitted on: {_FITTED_ON.get(calibration_set.observation_unit, calibration_set.observation_unit)}",
+            f"Validation unit: {calibration_set.validation_unit}",
+        ], ("ID", calibration_set.calibration_set_id), ("Recipe ID", calibration_set.preprocessing_recipe_id))
 
-    def _show_signal_domain(self, signal_domain_id: str) -> None:
-        signal_domain = self.project_state.signal_domains.get(signal_domain_id)
-        if signal_domain is None:
+    def _show_input_contract(self, input_contract_id: str) -> None:
+        input_contract = self.project_state.input_contracts.get(input_contract_id)
+        if input_contract is None:
             self.show_default()
             return
-        correction = signal_domain.required_correction_mode
+        correction = input_contract.required_correction_mode
         self._show("Input contract", [
-            f"Input: {signal_domain.input_format} | {signal_domain.source_modality}",
-            f"Signal unit: {signal_domain.required_signal_unit}",
+            f"Input: {input_contract.input_format} | {input_contract.source_modality}",
+            f"Signal unit: {input_contract.required_signal_unit}",
             f"Reference correction: {_CORRECTION_MODES.get(correction, correction)}",
-            f"Requires refs: dark={signal_domain.requires_dark_ref}, "
-            f"white={signal_domain.requires_white_ref}",
-            f"Corrected input allowed: {signal_domain.corrected_input_allowed}",
-            f"Bands: {signal_domain.n_bands}",
-            f"Binning: {binning_text(signal_domain.binning)}",
-            f"Band mapping: {signal_domain.band_mapping_policy}",
-        ], ("ID", signal_domain.signal_domain_id))
+            f"Requires refs: dark={input_contract.requires_dark_ref}, "
+            f"white={input_contract.requires_white_ref}",
+            f"Corrected input allowed: {input_contract.corrected_input_allowed}",
+            f"Bands: {input_contract.n_bands}",
+            f"Binning: {binning_text(input_contract.binning)}",
+            f"Band mapping: {input_contract.band_mapping_policy}",
+        ], ("ID", input_contract.input_contract_id))
 
-    def _show_model_run(self, model_run_id: str) -> None:
-        model_run = self.project_state.model_runs.get(model_run_id)
-        if model_run is None:
+    def _show_model(self, model_id: str) -> None:
+        model_record = self.project_state.models.get(model_id)
+        if model_record is None:
             self.show_default()
             return
-        retired = ([f"Retired: {utc_time(model_run.retired_at)} "
-                    f"(engiNIR {model_run.retired_enginir})",
-                    f"Reason: {model_run.retired_reason or 'none given'}",
+        retired = ([f"Retired: {utc_time(model_record.retired_at)} "
+                    f"(engiNIR {model_record.retired_enginir})",
+                    f"Reason: {model_record.retired_reason or 'none given'}",
                     "Kept: the predictive core and the metrics; the per-pixel diagnostics "
                     "were deleted. Refit for a new model."]
-                   if model_run.retired_at else [])
-        self._show("Retired model" if model_run.retired_at else "Model", [
-            f"Name: {self._model_name(model_run)}",
+                   if model_record.retired_at else [])
+        self._show("Retired model" if model_record.retired_at else "Model", [
+            f"Name: {self._model_name(model_record)}",
             *retired,
-            f"Type: {MODEL_TYPE_NAMES[model_run.model_type]}",
-            f"Fitted: {utc_time(model_run.created_at)}",
-            f"Fitted to: {model_run.metrics.get('n_rois', '–')} ROIs, "
-            f"{model_run.metrics.get('n_pixels', '–')} pixels",
-            *fit_summary(model_run, {r: roi.name for r, roi in self.project_state.rois.items()},
-                         self._exclusion_of(model_run)),
-        ], ("ID", model_run.model_run_id), ("Calibration set ID", model_run.sample_set_id),
-            ("Input contract ID", model_run.signal_domain_id))
+            f"Type: {MODEL_TYPE_NAMES[model_record.model_type]}",
+            f"Fitted: {utc_time(model_record.created_at)}",
+            f"Fitted to: {model_record.metrics.get('n_rois', '–')} ROIs, "
+            f"{model_record.metrics.get('n_pixels', '–')} pixels",
+            *fit_summary(model_record, {r: roi.name for r, roi in self.project_state.rois.items()},
+                         self._exclusion_of(model_record)),
+        ], ("ID", model_record.model_id), ("Calibration set ID", model_record.calibration_set_id),
+            ("Input contract ID", model_record.input_contract_id))
 
-    def _exclusion_of(self, model_run: ModelRun) -> dict[str, Any] | None:
+    def _exclusion_of(self, model_record: ModelRecord) -> dict[str, Any] | None:
         """The run's stored exclusion arrays, read on demand (``None`` without exclusion)."""
         path = self.project_state.project_path
-        if model_run.fit_specification.exclusion == "none" or path is None:
+        if model_record.fit_specification.exclusion == "none" or path is None:
             return None
         try:
-            refs = load_model_run_artifact_refs(path, model_run.model_run_id,
+            refs = load_model_artifact_refs(path, model_record.model_id,
                                                 keys=("exclusion",))
         except (OSError, KeyError, ValueError) as exc:
             logger.warning("Excluded pixels of model '{}' not read: {}",
-                           model_run.model_run_id, exc)
+                           model_record.model_id, exc)
             return None
         return refs.get("exclusion")
 
@@ -431,7 +431,7 @@ class ProjectInspector(QWidget):
             f"Dataset file: {result.dataset.source_path}",
             f"Reference correction: {_CORRECTION_MODES.get(result.reference_correction.mode, result.reference_correction.mode)}"
             f" -> {result.reference_correction.output_signal_unit}",
-            f"Model: {self._model_name(run.model_run_id)}",
+            f"Model: {self._model_name(run.model_id)}",
             f"Spatial map: {map_shape}",
         ]
         if summary:
@@ -443,7 +443,7 @@ class ProjectInspector(QWidget):
                          f"above T²Crit: {share('share_above_t2crit')}")
         else:
             lines.append("DModXPS and T²PS: not available")
-        self._show("Prediction", lines, ("ID", prediction_id), ("Model ID", run.model_run_id))
+        self._show("Prediction", lines, ("ID", prediction_id), ("Model ID", run.model_id))
 
     def _show_target_assignment(self, payload: dict[str, str]) -> None:
         roi_id = str(payload.get("roi_id", ""))

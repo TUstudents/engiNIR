@@ -49,17 +49,17 @@ class Explanations(QObject):
             on_error=lambda message: on_error(message) if current() else None,
             on_finished=lambda: None)
 
-    def _model(self, project: Project, model_run_id: str) -> Model:
-        return Model(project, project.workspace.model_runs[model_run_id])
+    def _model(self, project: Project, model_id: str) -> Model:
+        return Model(project, project.workspace.models[model_id])
 
-    def explain_roi(self, model_run_id: str, roi_id: str, compared_id: str,
+    def explain_roi(self, model_id: str, roi_id: str, compared_id: str,
                     names: tuple[str, str], on_done: Callable[[ContributionView], None],
                     on_error: Callable[[str], None]) -> None:
         """The contributions of an ROI, compared with another one or (``""``) the average."""
         project = self._state.project
         if project is None:
             return
-        model, rois = self._model(project, model_run_id), project.workspace.rois
+        model, rois = self._model(project, model_id), project.workspace.rois
         roi, compared = rois[roi_id], rois[compared_id] if compared_id else None
         self._run("roi", lambda: model.explain_rois(roi, compared),
                   lambda found: on_done(self._view(model, found, names)), on_error)
@@ -71,29 +71,29 @@ class Explanations(QObject):
         project = self._state.project
         if project is None:
             return
-        model = self._model(project, result.prediction_run.model_run_id)
+        model = self._model(project, result.prediction_run.model_id)
         prediction = Prediction(model, result)
         names = (f"the pixel at frame {frame}, row {row}", AVERAGE)
         self._run("pixel", lambda: prediction.explain_pixel(frame, row),
                   lambda found: on_done(self._view(model, found, names), model.target.name),
                   on_error)
 
-    def compare(self, model_run_ids: Sequence[str], on_done: Callable[[Any], None],
+    def compare(self, model_ids: Sequence[str], on_done: Callable[[Any], None],
                 on_error: Callable[[str], None]) -> None:
         """The comparison of several models."""
         project = self._state.project
         if project is None:
             return
-        models = [self._model(project, run_id) for run_id in model_run_ids]
+        models = [self._model(project, run_id) for run_id in model_ids]
         self._run("compare", lambda: project.compare_models(models), on_done, on_error)
 
-    def test(self, model_run_id: str, n_permutations: int, on_done: Callable[[Evidence], None],
+    def test(self, model_id: str, n_permutations: int, on_done: Callable[[Evidence], None],
              on_error: Callable[[str], None]) -> None:
         """The tests of the Evidence page."""
         project = self._state.project
         if project is None:
             return
-        model = self._model(project, model_run_id)
+        model = self._model(project, model_id)
         numbers = model.record.model_type != "PLS-DA"
 
         def run() -> Evidence:

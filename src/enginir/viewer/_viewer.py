@@ -666,7 +666,7 @@ class HSIViewer(QMainWindow):
         summary_layout.setSpacing(4)
 
         self._model_card_target_value = QLabel("none")
-        self._model_card_sample_set_value = QLabel("none")
+        self._model_card_calibration_set_value = QLabel("none")
         self._model_card_model_value = QLabel("none")
         self._model_card_components_value = QLabel("-")
         self._model_card_cv_value = QLabel("-")
@@ -675,7 +675,7 @@ class HSIViewer(QMainWindow):
         self._model_card_dataset_count_value = QLabel("0")
         self._model_card_pixel_count_value = QLabel("0")
 
-        for label in (self._model_card_target_value, self._model_card_sample_set_value,
+        for label in (self._model_card_target_value, self._model_card_calibration_set_value,
                       self._model_card_model_value, self._model_card_cv_value,
                       self._model_card_signal_value):
             label.setWordWrap(True)  # long values wrap instead of being cut off
@@ -692,7 +692,7 @@ class HSIViewer(QMainWindow):
         self._model_verdict_level = ""
         summary_layout.addRow("Verdict", verdict_row)
         summary_layout.addRow("Target", self._model_card_target_value)
-        summary_layout.addRow("Calibration set", self._model_card_sample_set_value)
+        summary_layout.addRow("Calibration set", self._model_card_calibration_set_value)
         summary_layout.addRow("Model", self._model_card_model_value)
         summary_layout.addRow("Components", self._model_card_components_value)
         summary_layout.addRow("Validation", self._model_card_cv_value)
@@ -1350,7 +1350,7 @@ class HSIViewer(QMainWindow):
             summary = self._modeling_view.workspace_summary()
             self._status_label.setText(
                 f"Project: {project_label} | Model: {summary['model']} | "
-                f"Target: {summary['target']} | Calibration set: {summary['sample_set']}")
+                f"Target: {summary['target']} | Calibration set: {summary['calibration_set']}")
             return
 
         dataset_label = "none"
@@ -1405,8 +1405,8 @@ class HSIViewer(QMainWindow):
         self.project_state.target_assignments_changed.connect(
             self.schedule_workspace_content_refresh
         )
-        self.project_state.sample_sets_changed.connect(self.schedule_workspace_content_refresh)
-        self.project_state.model_runs_changed.connect(self.schedule_workspace_content_refresh)
+        self.project_state.calibration_sets_changed.connect(self.schedule_workspace_content_refresh)
+        self.project_state.models_changed.connect(self.schedule_workspace_content_refresh)
         self.project_state.predictions_changed.connect(self.schedule_workspace_content_refresh)
         self.project_state.active_model_changed.connect(self.schedule_workspace_content_refresh)
         self._modeling_view.view_state_changed.connect(self.schedule_workspace_content_refresh)
@@ -1551,12 +1551,12 @@ class HSIViewer(QMainWindow):
         if roi is None:
             QMessageBox.information(self, "Exclude ROI", "Select an ROI first, in a plot, the "
                                                          "image or the ROI table.")
-        elif roi.job == "excluded":
+        elif roi.role == "excluded":
             QMessageBox.information(self, "Exclude ROI",
                                     f"ROI '{roi.name}' is excluded already"
                                     + (f": {roi.excluded_reason}" if roi.excluded_reason else "."))
         else:
-            self.project_state.set_roi_jobs([(roi.roi_id, "excluded")])
+            self.project_state.set_roi_roles([(roi.roi_id, "excluded")])
 
     def show_audit_trail(self) -> None:
         """Project > Audit Trail...: read from the file when it is opened."""
@@ -1647,10 +1647,10 @@ class HSIViewer(QMainWindow):
                 self._project_rois.select_roi(str(payload.get("id")))
         else:
             self._canvas.select_roi(None)
-        if payload is not None and payload.get("kind") == "model_run":
-            self._modeling_view.select_model_run(payload.get("id"))
+        if payload is not None and payload.get("kind") == "model_record":
+            self._modeling_view.select_model(payload.get("id"))
         elif payload is None or payload.get("kind") != "roi":
-            self._modeling_view.select_model_run(None)
+            self._modeling_view.select_model(None)
         if payload is not None and payload.get("kind") == "prediction":
             self._prediction_view.select_prediction_run(payload.get("id"))
         elif self._prediction_page is not None:  # an unbuilt page has nothing selected
@@ -1756,22 +1756,22 @@ class HSIViewer(QMainWindow):
 
     def _explain_roi(self, roi_id: str, compared_id: str) -> None:
         """The Contributions page asks for an ROI (compared with another one, or ``""``)."""
-        widget, run = self._model_diagnostics_widget, self._modeling_view.shown_model_run()
+        widget, run = self._model_diagnostics_widget, self._modeling_view.shown_model()
         if widget is None or run is None or roi_id not in self.project_state.rois:
             return
         widget.show_problem("Reading the spectra…")
         self._explanations.explain_roi(
-            run.model_run_id, roi_id, compared_id, widget.contribution_bar.names(),
+            run.model_id, roi_id, compared_id, widget.contribution_bar.names(),
             widget.show_contributions, widget.show_problem)
 
     def _test_model(self, n_permutations: int) -> None:
         """Evidence > Test: permutation test, CV-ANOVA and jack-knife of the shown model."""
-        widget, run = self._model_diagnostics_widget, self._modeling_view.shown_model_run()
+        widget, run = self._model_diagnostics_widget, self._modeling_view.shown_model()
         if widget is None or run is None:
             return
         widget.show_evidence(None, "Fitting the model again and again…")
         widget.evidence_bar.set_busy(True)
-        self._explanations.test(run.model_run_id, n_permutations, widget.show_evidence,
+        self._explanations.test(run.model_id, n_permutations, widget.show_evidence,
                                 lambda message: widget.show_evidence(None, message))
 
     def _explain_pixel(self, frame: int, row: int) -> None:
@@ -1788,7 +1788,7 @@ class HSIViewer(QMainWindow):
         self._explanations.explain_pixel(result, frame, row, window.show_view,
                                          window.show_problem)
 
-    def compare_models(self, model_run_ids: list[str]) -> None:
+    def compare_models(self, model_ids: list[str]) -> None:
         """Models panel > Compare: the selected models on the Compare page."""
         def shown(comparison: Any) -> None:
             self.show_step("model")
@@ -1799,7 +1799,7 @@ class HSIViewer(QMainWindow):
         def failed(message: str) -> None:
             QMessageBox.information(self, "Compare models", message)
 
-        self._explanations.compare(model_run_ids, shown, failed)
+        self._explanations.compare(model_ids, shown, failed)
 
     def _choose_components(self, n_components: int) -> None:
         """A click in a component curve: that number in the Fit settings of the shown model."""
@@ -1822,7 +1822,7 @@ class HSIViewer(QMainWindow):
         model_summary = self._modeling_view.workspace_summary()
         self._model_content_title.setText(model_summary["title"])
         self._model_card_target_value.setText(model_summary["target"])
-        self._model_card_sample_set_value.setText(model_summary["sample_set"])
+        self._model_card_calibration_set_value.setText(model_summary["calibration_set"])
         self._model_card_model_value.setText(model_summary["model"])
         self._model_card_components_value.setText(model_summary["components"])
         self._model_card_cv_value.setText(model_summary["cv"])
@@ -1959,7 +1959,7 @@ class HSIViewer(QMainWindow):
                 self._model_content_title.text(),
                 [
                     f"Target: {self._model_card_target_value.text()}",
-                    f"Calibration set: {self._model_card_sample_set_value.text()}",
+                    f"Calibration set: {self._model_card_calibration_set_value.text()}",
                     f"Model: {self._model_card_model_value.text()}",
                     f"Components: {self._model_card_components_value.text()}",
                     f"Validation: {self._model_card_cv_value.text()}",
@@ -2316,7 +2316,7 @@ class HSIViewer(QMainWindow):
         state = self.project_state
         for signal in (state.project_loaded, state.datasets_changed, state.rois_changed,
                        state.targets_changed, state.target_assignments_changed,
-                       state.model_runs_changed, state.sample_sets_changed,
+                       state.models_changed, state.calibration_sets_changed,
                        state.data_files_checked, state.write_finished):
             signal.connect(self._checks_timer.start)
         self._explore_tabs.currentChanged.connect(self._sync_workflow_step)
@@ -2425,7 +2425,7 @@ class HSIViewer(QMainWindow):
         each refresh would find them new again and bring the Checks tab forward.
         """
         names = {run_id: (run.name or run_id) for run_id, run in
-                 self.project_state.model_runs.items()}
+                 self.project_state.models.items()}
         before = getattr(self, "_seen_open_checks", set())
         self._checks_panel.set_checks(checks, names)
         open_count = self._checks_panel.open_count()
@@ -2527,7 +2527,7 @@ class HSIViewer(QMainWindow):
     def _update_strip_context(self) -> None:
         """The project and the model shown, at the right end of the workflow strip."""
         path = self.project_state.project_path
-        run = None if path is None else self._modeling_view._resolved_workspace_model_run()
+        run = None if path is None else self._modeling_view._resolved_workspace_model()
         from ._modeling import model_label
 
         self._workflow.set_context("" if path is None else os.path.basename(path),
@@ -2544,8 +2544,8 @@ class HSIViewer(QMainWindow):
         """The verdict line of the Fit summary: the library's level of the model shown."""
         if not hasattr(self, "_model_verdict_value"):
             return  # the Model page is built when first shown
-        run = self._modeling_view._resolved_workspace_model_run()
-        verdict = None if run is None else self.model_verdict(run.model_run_id)
+        run = self._modeling_view._resolved_workspace_model()
+        verdict = None if run is None else self.model_verdict(run.model_id)
         self._model_verdict_level = "" if verdict is None else verdict.level
         if verdict is None:
             self._model_verdict_icon.clear()
@@ -2561,7 +2561,7 @@ class HSIViewer(QMainWindow):
         from .._workflow import Model
 
         rows = []
-        for run in self.project_state.model_runs.values():
+        for run in self.project_state.models.values():
             if run.retired_at:  # in the Project tree's Retired models, not here
                 continue
             model = Model(project, run)
@@ -2573,36 +2573,36 @@ class HSIViewer(QMainWindow):
             spec = run.fit_spec.get("folds", {}) if isinstance(run.fit_spec, dict) else {}
             validation = (f"{spec.get('rule', '')}".replace("_", " ")
                           + (f", by {spec.get('group_by')}" if spec.get("group_by") else ""))
-            rows.append({"id": run.model_run_id, "name": model.name, "type": MODEL_TYPE_NAMES[run.model_type],
+            rows.append({"id": run.model_id, "name": model.name, "type": MODEL_TYPE_NAMES[run.model_type],
                          "components": run.hyperparameters.get("n_components"),
                          "metrics": run.metrics, "validation": validation.strip(", "),
                          "verdict": verdict, "fitted": utc_time(run.created_at)})
         self._models_panel.set_models(rows)
 
-    def model_verdict(self, model_run_id: str) -> Any:
+    def model_verdict(self, model_id: str) -> Any:
         """The library's verdict of a model (for the verdict bar), or ``None``."""
         project = self.project_state.project
-        if project is None or model_run_id not in self.project_state.model_runs:
+        if project is None or model_id not in self.project_state.models:
             return None
         from .._workflow import Model
 
         try:
-            return Model(project, self.project_state.model_runs[model_run_id]).verdict()
+            return Model(project, self.project_state.models[model_id]).verdict()
         except Exception as exc:
             logger.exception("Verdict failed: {}", exc)
             return None
 
-    def select_model(self, model_run_id: str) -> None:
+    def select_model(self, model_id: str) -> None:
         """Show a model in the Model workspace."""
         self.show_step("model")
-        self._modeling_view.select_model_run(model_run_id)
+        self._modeling_view.select_model(model_id)
         self.schedule_workspace_content_refresh()
         self._refresh_context()
 
     def _show_check(self, check: Check) -> None:
         """Show what a check refers to: its model, ROI or step."""
-        if check.model_run_id:
-            self.select_model(check.model_run_id)
+        if check.model_id:
+            self.select_model(check.model_id)
         elif check.roi_ids:
             self.show_step("values")
             self._on_canvas_roi_selected(check.roi_ids[0])
@@ -2639,8 +2639,8 @@ class HSIViewer(QMainWindow):
             if form is not None and args.get("target_id"):
                 form.set_targets(self._modeling_view._target_choices(), str(args["target_id"]))
         elif action in ("fit_again", "refit"):
-            run_id = str(args["model_run_id"])
-            run = self.project_state.model_runs.get(run_id)
+            run_id = str(args["model_id"])
+            run = self.project_state.models.get(run_id)
             if run is None:
                 return
             self.select_model(run_id)
@@ -2653,7 +2653,7 @@ class HSIViewer(QMainWindow):
             if form is not None and args.get("n_components"):
                 form.set_components(int(args["n_components"]))
         elif action == "show_page":
-            self.select_model(str(args["model_run_id"]))
+            self.select_model(str(args["model_id"]))
             self._ensure_model_content_page()
             widget = self._model_diagnostics_widget
             if widget is not None and args.get("page") in widget.grid.page_names:
@@ -2834,7 +2834,7 @@ class HSIViewer(QMainWindow):
     def _hold_out_samples(self) -> None:
         """After an import with replicates: the Fit settings hold out samples together."""
         labels = [roi.sample for roi in self.project_state.rois.values()
-                  if roi.job == "calibration" and roi.sample]
+                  if roi.role == "calibration" and roi.sample]
         if len(set(labels)) == len(labels):
             return
         self._ensure_fit_settings()
@@ -3279,49 +3279,49 @@ class HSIViewer(QMainWindow):
     def _choose_model(self, title: str) -> str | None:
         """The model to act on: the one selected on the Model page, else asked for."""
         state = self.project_state
-        runs = [run for run in state.model_runs.values() if not run.retired_at]
+        runs = [run for run in state.models.values() if not run.retired_at]
         if not runs:
             QMessageBox.information(self, title, "The project has no model.")
             return None
 
-        labels = [run.name or run.model_run_id for run in runs]
-        ids = [run.model_run_id for run in runs]
-        selected = self._modeling_view.selected_model_run_id
+        labels = [run.name or run.model_id for run in runs]
+        ids = [run.model_id for run in runs]
+        selected = self._modeling_view.selected_model_id
         current = ids.index(selected) if selected in ids else 0
         # Two models of one name (two windows can each give the default name) are told
         # apart by when they were fitted.
         extras = [f"fitted {utc_time(run.created_at)}" for run in runs]
         return self._choose_id(title, "Model:", ids, labels, extras, current)
 
-    def rename_model(self, model_run_id: str | None = None) -> bool:
+    def rename_model(self, model_id: str | None = None) -> bool:
         """Model > Rename Model: give a model another name (the model is its id)."""
         from PyQt6.QtWidgets import QInputDialog
 
-        model_run_id = model_run_id or self._choose_model("Rename model")
-        if model_run_id is None:
+        model_id = model_id or self._choose_model("Rename model")
+        if model_id is None:
             return False
-        run = self.project_state.model_runs[model_run_id]
+        run = self.project_state.models[model_id]
         name, ok = QInputDialog.getText(self, "Rename model", "New name:", text=run.name or "")
         if not ok:
             return False
         try:
-            self.project_state.rename_model(model_run_id, name)
+            self.project_state.rename_model(model_id, name)
         except ValueError as exc:
             QMessageBox.warning(self, "Cannot rename model", str(exc))
             return False
         return True
 
-    def report_model(self, model_run_id: str | None = None) -> bool:
+    def report_model(self, model_id: str | None = None) -> bool:
         """Model > Model Report...: write the report in a job and open it in the browser."""
         from .._workflow import Model
 
-        run = self._modeling_view.shown_model_run()
-        model_run_id = model_run_id or (None if run is None else run.model_run_id) \
+        run = self._modeling_view.shown_model()
+        model_id = model_id or (None if run is None else run.model_id) \
             or self._choose_model("Model report")
         project = self.project_state.project
-        if model_run_id is None or project is None:
+        if model_id is None or project is None:
             return False
-        model = Model(project, self.project_state.model_runs[model_run_id])
+        model = Model(project, self.project_state.models[model_id])
         dialog = ModelReportDialog(model.name, model.record.model_type, self)
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return False
@@ -3346,14 +3346,14 @@ class HSIViewer(QMainWindow):
             on_success=done, on_error=failed, on_finished=lambda: None)
         return True
 
-    def retire_model(self, model_run_id: str | None = None) -> bool:
+    def retire_model(self, model_id: str | None = None) -> bool:
         """Model > Retire Model: the model stays as a record but predicts no more."""
         from PyQt6.QtWidgets import QInputDialog
 
-        model_run_id = model_run_id or self._choose_model("Retire model")
-        if model_run_id is None:
+        model_id = model_id or self._choose_model("Retire model")
+        if model_id is None:
             return False
-        name = self.project_state.model_runs[model_run_id].name or model_run_id
+        name = self.project_state.models[model_id].name or model_id
         reason, ok = QInputDialog.getText(
             self, "Retire model",
             f"Retire '{name}'?\n\nIt stays in the project with its metrics and predictive "
@@ -3367,7 +3367,7 @@ class HSIViewer(QMainWindow):
             QMessageBox.information(self, "Retire model", "Enter why the model is retired.")
             return False
         try:
-            self.project_state.retire_model(model_run_id, reason)
+            self.project_state.retire_model(model_id, reason)
         except ValueError as exc:
             QMessageBox.warning(self, "Cannot retire model", str(exc))
             return False
@@ -3878,18 +3878,18 @@ class HSIViewer(QMainWindow):
             return
         self._prediction_view.set_colour_limits(limits)  # the Controls dock shows them too
 
-    def _add_prediction_data_file(self, model_run_id: str) -> str | None:
+    def _add_prediction_data_file(self, model_id: str) -> str | None:
         """Add a scan for prediction with the Add data file dialog, noting the model's calibration."""
-        model_run = self.project_state.model_runs[model_run_id]
-        note = self._prediction_view._training_reference_correction(model_run)
-        domain = self.project_state.signal_domains.get(model_run.signal_domain_id)
+        model_record = self.project_state.models[model_id]
+        note = self._prediction_view._training_reference_correction(model_record)
+        domain = self.project_state.input_contracts.get(model_record.input_contract_id)
         state = self.project_state
         return self.add_data_file(trained_with=note,
                                   binning=1 if domain is None else domain.binning,
-                                  flips=calibration_orientation(model_run, state.sample_sets,
+                                  flips=calibration_orientation(model_record, state.calibration_sets,
                                                                 state.datasets),
                                   corrected_unit=calibration_file_unit(
-                                      model_run, state.sample_sets, state.rois,
+                                      model_record, state.calibration_sets, state.rois,
                                       state.reference_corrections))
 
     def _release_minimum_size(self) -> None:

@@ -303,9 +303,9 @@ def test_a_model_on_the_trimmed_axis_predicts_like_it_was_trained(tmp_path, unit
     model = project.fit("API", recipe=recipe, n_components=2)
     assert model.name.startswith("PLS 2 LV, AsLS + SG")
     blob_bands = N_BANDS - 4
-    from enginir.io import load_model_run_prediction_artifact
+    from enginir.io import load_model_prediction_artifact
 
-    blob = load_model_run_prediction_artifact(project.path, model.record.model_run_id)
+    blob = load_model_prediction_artifact(project.path, model.record.model_id)
     assert np.shape(blob["coef_"])[0] == np.size(blob["wavelengths"]) == blob_bands
     assert np.size(blob["x_mean"]) == blob_bands
     assert np.size(model.diagnostics["wavelengths"]) == blob_bands
@@ -315,12 +315,12 @@ def test_a_model_on_the_trimmed_axis_predicts_like_it_was_trained(tmp_path, unit
 
 def test_the_fit_dialog_keeps_asls_and_the_edge_handling_of_a_preset_recipe():
     from enginir.viewer._app import ensure_app
-    from enginir.viewer._modeling import FitModelRunDialog
+    from enginir.viewer._modeling import FitModelDialog
 
     ensure_app()
     preset = PreprocessingRecipe(asls=True, asls_lambda=500.0, filter="sg_d1",
                                  sg_edges="interp", snv=True)
-    dialog = FitModelRunDialog([("t", "target")], default_target_id="t", recipe=preset,
+    dialog = FitModelDialog([("t", "target")], default_target_id="t", recipe=preset,
                                default_signal_unit="Absorbance",
                                readiness=lambda _t: ("ready", True))
     assert dialog.recipe == preset

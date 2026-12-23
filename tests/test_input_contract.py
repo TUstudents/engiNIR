@@ -1,4 +1,4 @@
-"""Tests for v3 signal-domain compatibility rules."""
+"""Tests for v3 input contract compatibility rules."""
 
 from __future__ import annotations
 
@@ -9,11 +9,11 @@ from tests._tables import check_all
 
 from enginir.project import (
     ReferenceCorrectionStats,
-    SignalDomainCompatibilityError,
-    check_signal_domain_compatibility,
-    transform_spectra_to_signal_domain,
+    InputContractCompatibilityError,
+    check_input_contract_compatibility,
+    transform_spectra_to_input_contract,
 )
-from enginir.project import ReferenceCorrection, DatasetRecord, SignalDomainContract
+from enginir.project import ReferenceCorrection, DatasetRecord, InputContract
 from tests import _project_payloads as build
 
 
@@ -34,7 +34,7 @@ def _dataset(
     )
 
 
-def _signal_domain(
+def _input_contract(
     *,
     wavelengths: np.ndarray,
     input_format: str = "hdf5",
@@ -44,10 +44,10 @@ def _signal_domain(
     requires_dark_ref: bool = True,
     requires_white_ref: bool = True,
     output_dtype: str = "float32",
-) -> SignalDomainContract:
-    return build.signal_domain(
+) -> InputContract:
+    return build.input_contract(
         wavelengths,
-        signal_domain_id="signal_domain_1",
+        input_contract_id="input_contract_1",
         input_format=input_format,
         required_signal_unit="Absorbance",
         required_correction_mode="dark_white_reference",
@@ -91,20 +91,20 @@ ALREADY_CORRECTED = {"mode": "already_corrected", "output_signal_unit": "Absorba
 NO_REFS = {"requires_dark_ref": False, "requires_white_ref": False}
 
 
-def test_signal_domain_compatibility():
+def test_input_contract_compatibility():
     def check(case):
         dataset, reference_correction, domain, error = case
         """Executable contract checks: format, modality, band count and calibration mode."""
         kwargs = {
             "dataset": _dataset(**{"wavelengths": WL, **dataset}),
             "reference_correction": _calibration(**reference_correction),
-            "signal_domain": _signal_domain(**{"wavelengths": WL, **domain}),
+            "input_contract": _input_contract(**{"wavelengths": WL, **domain}),
         }
         if error is None:
-            check_signal_domain_compatibility(**kwargs)
+            check_input_contract_compatibility(**kwargs)
         else:
-            with pytest.raises(SignalDomainCompatibilityError, match=error):
-                check_signal_domain_compatibility(**kwargs)
+            with pytest.raises(InputContractCompatibilityError, match=error):
+                check_input_contract_compatibility(**kwargs)
 
     check_all([
         ({}, REFS, {}, None),
@@ -131,23 +131,23 @@ def _references(height: int, n_bands: int) -> tuple[np.ndarray, np.ndarray]:
 def test_per_sensor_references_follow_the_frame_layout():
     wavelengths = np.linspace(1000.0, 1100.0, 4)
     dataset = _dataset(wavelengths=wavelengths)  # cube_shape (2, 2, 4): height 2
-    domain = _signal_domain(wavelengths=wavelengths)
+    domain = _input_contract(wavelengths=wavelengths)
     domain.required_signal_unit = "Reflectance"
     dark, white = _references(2, 4)
     reference_correction = _calibration(output_signal_unit="Reflectance", dark_ref_data=dark,
                                white_ref_data=white)
     raw = np.full((4, 4), 5, dtype=np.uint16)  # two frames of two sensor rows
 
-    out = transform_spectra_to_signal_domain(raw, dataset=dataset, reference_correction=reference_correction,
-                                             signal_domain=domain)
+    out = transform_spectra_to_input_contract(raw, dataset=dataset, reference_correction=reference_correction,
+                                             input_contract=domain)
     np.testing.assert_allclose(out[:, 0], [0.5, 0.05, 0.5, 0.05])
 
-    with pytest.raises(SignalDomainCompatibilityError, match="spatial layout"):
-        transform_spectra_to_signal_domain(raw[:3], dataset=dataset, reference_correction=reference_correction,
-                                           signal_domain=domain)
-    with pytest.raises(SignalDomainCompatibilityError, match="per-spectrum"):
-        transform_spectra_to_signal_domain(raw[:3], dataset=dataset, reference_correction=reference_correction,
-                                           signal_domain=domain, check_compatibility=False,
+    with pytest.raises(InputContractCompatibilityError, match="spatial layout"):
+        transform_spectra_to_input_contract(raw[:3], dataset=dataset, reference_correction=reference_correction,
+                                           input_contract=domain)
+    with pytest.raises(InputContractCompatibilityError, match="per-spectrum"):
+        transform_spectra_to_input_contract(raw[:3], dataset=dataset, reference_correction=reference_correction,
+                                           input_contract=domain, check_compatibility=False,
                                            per_spectrum_references=True)
 
 
@@ -156,23 +156,23 @@ def test_compatibility_rejects_references_that_do_not_fit_the_dataset():
     dark, white = _references(3, 4)  # the dataset has height 2
     reference_correction = _calibration(dark_ref_data=dark, white_ref_data=white)
 
-    with pytest.raises(SignalDomainCompatibilityError, match="references have shape"):
-        check_signal_domain_compatibility(dataset=_dataset(wavelengths=wavelengths),
+    with pytest.raises(InputContractCompatibilityError, match="references have shape"):
+        check_input_contract_compatibility(dataset=_dataset(wavelengths=wavelengths),
                                           reference_correction=reference_correction,
-                                          signal_domain=_signal_domain(wavelengths=wavelengths))
+                                          input_contract=_input_contract(wavelengths=wavelengths))
 
 
 @pytest.mark.parametrize("wrong_id", ["dataset_id", "reference_correction_id"])
 def test_roi_conversion_requires_its_recorded_dataset_and_correction(wrong_id):
     """A later correction on the same scan must not change the signal of an old ROI."""
-    from enginir.modeling import roi_to_signal_domain
+    from enginir.modeling import roi_to_input_contract
 
     roi = build.roi(WL, **{wrong_id: "original"})
     with pytest.raises(ValueError, match="original"):
-        roi_to_signal_domain(
+        roi_to_input_contract(
             np.full((roi.n_pixels, len(WL)), 30, dtype=np.uint16),
             roi=roi, dataset=_dataset(wavelengths=WL), reference_correction=_calibration(),
-            snapshot=None, signal_domain=_signal_domain(wavelengths=WL))
+            snapshot=None, input_contract=_input_contract(wavelengths=WL))
 
 
 def test_already_corrected_reflectance_floor_is_counted():
@@ -181,9 +181,9 @@ def test_already_corrected_reflectance_floor_is_counted():
     stats = ReferenceCorrectionStats()
     raw = np.array([[0.0, -0.1, 0.5, 1.0]], dtype=np.float32)
 
-    out = transform_spectra_to_signal_domain(
+    out = transform_spectra_to_input_contract(
         raw, dataset=_dataset(wavelengths=wavelengths), reference_correction=reference_correction,
-        signal_domain=_signal_domain(wavelengths=wavelengths, corrected_input_allowed=True,
+        input_contract=_input_contract(wavelengths=wavelengths, corrected_input_allowed=True,
                                      requires_dark_ref=False, requires_white_ref=False),
         stats=stats,
     )
@@ -194,22 +194,22 @@ def test_already_corrected_reflectance_floor_is_counted():
 def test_absorbance_converts_back_to_reflectance():
     wavelengths = np.linspace(1000.0, 1100.0, 4)
     reference_correction = _calibration(mode="already_corrected", output_signal_unit="Absorbance")
-    domain = _signal_domain(wavelengths=wavelengths, corrected_input_allowed=True,
+    domain = _input_contract(wavelengths=wavelengths, corrected_input_allowed=True,
                             requires_dark_ref=False, requires_white_ref=False)
     domain.required_signal_unit = "Reflectance"
     raw = np.array([[0.0, 1.0, 2.0, 0.5]], dtype=np.float32)
 
-    out = transform_spectra_to_signal_domain(raw, dataset=_dataset(wavelengths=wavelengths),
-                                             reference_correction=reference_correction, signal_domain=domain)
+    out = transform_spectra_to_input_contract(raw, dataset=_dataset(wavelengths=wavelengths),
+                                             reference_correction=reference_correction, input_contract=domain)
     np.testing.assert_allclose(out[0], 10.0 ** -raw[0], rtol=1e-6)
 
 
-def test_signal_domain_rejects_a_unit_its_calibration_mode_cannot_produce():
+def test_input_contract_rejects_a_unit_its_calibration_mode_cannot_produce():
     wavelengths = np.linspace(1000.0, 1100.0, 4)
     with pytest.raises(ValueError, match="cannot produce 'DN'"):
-        build.signal_domain(
+        build.input_contract(
             wavelengths,
-            signal_domain_id="sd",
+            input_contract_id="sd",
             input_format="hdf5",
             required_correction_mode="dark_white_reference",
             requires_dark_ref=True,
@@ -219,12 +219,12 @@ def test_signal_domain_rejects_a_unit_its_calibration_mode_cannot_produce():
         )
 
 
-def test_signal_domain_for_training_data_follows_the_contract_writer_rules():
+def test_input_contract_for_training_data_follows_the_contract_writer_rules():
     from dataclasses import replace
 
     dataset = _dataset(wavelengths=WL, source_format="eiff")
     levels = _calibration(output_signal_unit="Reflectance")  # scalar black/white levels
-    domain = SignalDomainContract.for_training_data(dataset=dataset, reference_correction=levels,
+    domain = InputContract.for_training_data(dataset=dataset, reference_correction=levels,
                                                     required_signal_unit="Absorbance")
     assert (domain.input_format, domain.source_modality, domain.n_bands) == ("eiff", "nir_hsi", 3)
     assert domain.required_correction_mode == "dark_white_reference"
@@ -234,13 +234,13 @@ def test_signal_domain_for_training_data_follows_the_contract_writer_rules():
     np.testing.assert_array_equal(domain.wavelengths, WL)
 
     already_corrected = _calibration(mode="already_corrected", output_signal_unit="Reflectance")
-    domain = SignalDomainContract.for_training_data(dataset=dataset, reference_correction=already_corrected,
+    domain = InputContract.for_training_data(dataset=dataset, reference_correction=already_corrected,
                                                     required_signal_unit="Reflectance")
     assert domain.corrected_input_allowed
     assert not (domain.requires_dark_ref or domain.requires_white_ref)
 
     with pytest.raises(ValueError, match="belongs to dataset"):
-        SignalDomainContract.for_training_data(dataset=dataset,
+        InputContract.for_training_data(dataset=dataset,
                                                reference_correction=replace(levels, dataset_id="other"),
                                                required_signal_unit="Absorbance")
 

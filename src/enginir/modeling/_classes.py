@@ -17,10 +17,10 @@ from .._logging import get_logger
 from ..models import PLSRegression
 from ..preprocessing import PreprocessingRecipe
 from ..preprocessing._pipeline import make_model_pipeline
-from ..project import ModelRun, SampleSet, TrainingROI
+from ..project import ModelRecord, CalibrationSet, TrainingROI
 from ..project._fit_spec import FitSpec
 from ..project._ids import new_id, now_iso
-from ..project._models import SAMPLE_SET_SEMANTICS, software_versions
+from ..project._models import CALIBRATION_SET_SEMANTICS, software_versions
 from . import _gram_fit, _service
 from ._cancel import FitCancelledError, cancellable
 from ._components import default_max, rank_limit, training_diagnostics
@@ -81,33 +81,33 @@ def class_report(names: Sequence[str], true: np.ndarray, given: np.ndarray) -> C
 def fit_class_run(
     *,
     project_path: str,
-    sample_set: SampleSet,
+    calibration_set: CalibrationSet,
     classes: Sequence[str],
     datasets: dict[str, Any],
     reference_corrections: dict[str, Any],
     rois: dict[str, TrainingROI],
     target_assignments: dict[tuple[str, str], Any],
     recipes: dict[str, dict[str, Any]],
-    signal_domains: dict[str, Any],
-    signal_domain_id: str,
+    input_contracts: dict[str, Any],
+    input_contract_id: str,
     hyperparameters: Mapping[str, Any] | None = None,
     cv: int | str | None = None,
     fit_spec: FitSpec | Mapping[str, Any] | None = None,
     cancel: Callable[[], bool] | None = None,
-) -> ModelRun:
+) -> ModelRecord:
     """Cross-validate and fit a PLS-DA model.
 
     ``classes`` are the class names of the target; its values are positions in them. The
-    settings are those of :func:`~enginir.modeling.fit_model_run`, without the DModX pixel
+    settings are those of :func:`~enginir.modeling.fit_model`, without the DModX pixel
     exclusion. ``n_components="auto"`` takes the smallest number with the fewest ROIs
     given a wrong class in cross-validation.
     """
     plan = _service._plan_training(
-        sample_set=sample_set, datasets=datasets, reference_corrections=reference_corrections,
+        calibration_set=calibration_set, datasets=datasets, reference_corrections=reference_corrections,
         rois=rois, target_assignments=target_assignments, recipes=recipes,
-        signal_domains=signal_domains, signal_domain_id=signal_domain_id, cv=cv,
+        input_contracts=input_contracts, input_contract_id=input_contract_id, cv=cv,
         fit_spec=fit_spec)
-    spec, recipe, signal_domain = plan.spec, plan.recipe, plan.signal_domain
+    spec, recipe, input_contract = plan.spec, plan.recipe, plan.input_contract
     if spec.exclusion != "none":
         log_and_raise("PLS-DA is fitted without the DModX pixel exclusion")
     if spec.group_by == "target":
@@ -115,10 +115,10 @@ def fit_class_run(
                       "samples")
     params = {"x_scaling": "center", "y_scaling": "uv", "algorithm": "kernel",
               "n_components": "auto", **(hyperparameters or {})}
-    signal_unit = signal_domain.required_signal_unit
+    signal_unit = input_contract.required_signal_unit
     axis = recipe.output_wavelengths(plan.wavelengths)
-    value_of = np.array([int(target_assignments[(roi_id, sample_set.target_id)].value)
-                         for roi_id in plan.sample_set.roi_ids])
+    value_of = np.array([int(target_assignments[(roi_id, calibration_set.target_id)].value)
+                         for roi_id in plan.calibration_set.roi_ids])
     present = np.unique(value_of)
     names = [str(classes[index]) for index in present]
     y_roi = np.searchsorted(present, value_of)
@@ -140,7 +140,7 @@ def fit_class_run(
                       limit)
 
     with cancellable(cancel):
-        data, X, checksum = _service._signal_domain_matrix(
+        data, X, checksum = _service._input_contract_matrix(
             project_path, plan, target_assignments, datasets, reference_corrections,
             retain_raw=recipe.requires_fitting)
         if cancel is not None and cancel():
@@ -177,15 +177,15 @@ def fit_class_run(
             predictor, X, data.y, kept, plan.roi_index, y_divisor=1.0, with_scores=True,
             regression=False)
     warnings = _service.fold_warnings(
-        roi_ids=plan.sample_set.roi_ids, roi_index=np.arange(len(value_of)),
+        roi_ids=plan.calibration_set.roi_ids, roi_index=np.arange(len(value_of)),
         splitter=plan.splitter, X=np.zeros((len(value_of), 1)), cv_groups=groups,
-        dataset_of={r: rois[r].dataset_id for r in plan.sample_set.roi_ids},
-        value_of={r: float(v) for r, v in zip(plan.sample_set.roi_ids, value_of, strict=True)},
-        sample_of={r: rois[r].sample for r in plan.sample_set.roi_ids},
+        dataset_of={r: rois[r].dataset_id for r in plan.calibration_set.roi_ids},
+        value_of={r: float(v) for r, v in zip(plan.calibration_set.roi_ids, value_of, strict=True)},
+        sample_of={r: rois[r].sample for r in plan.calibration_set.roi_ids},
         n_groups=plan.n_fold_groups)
     if warnings:
         logger.warning("Cross-validation of calibration set '{}' is likely optimistic: {}",
-                       sample_set.sample_set_id, "; ".join(_service.fold_warning_text(warnings)))
+                       calibration_set.calibration_set_id, "; ".join(_service.fold_warning_text(warnings)))
     report = reports[n_components - 1]
     space_ss = np.asarray(estimator.x_score_ss_) * np.sum(estimator.x_loadings_ ** 2, axis=0)
     r2x = np.cumsum(space_ss) / _total_ss(projection, X, predictor, recipe)
@@ -194,13 +194,13 @@ def fit_class_run(
                    components_rule_choice=n_components, components_noise_guard="off")
     coef = np.asarray(estimator.coef_, dtype=np.float64)
     wavelengths = axis.astype(np.float32)
-    run = ModelRun(
-        model_run_id=new_id(), sample_set_id=sample_set.sample_set_id,
-        signal_domain_id=signal_domain_id, model_type="PLS-DA",
+    run = ModelRecord(
+        model_id=new_id(), calibration_set_id=calibration_set.calibration_set_id,
+        input_contract_id=input_contract_id, model_type="PLS-DA",
         hyperparameters={**params, "n_components": n_components},
         cv_spec={**scheme, "requested": plan.requested, "n_groups": plan.n_fold_groups,
                  "warnings": ",".join(warnings),
-                 **{key: SAMPLE_SET_SEMANTICS[key] for key in
+                 **{key: CALIBRATION_SET_SEMANTICS[key] for key in
                     ("grouping_unit", "validation_unit", "reporting_level", "roi_aggregation")}},
         metrics={"accuracy": report.accuracy, "balanced_accuracy": report.balanced_accuracy,
                  "n_wrong_rois": int(wrong[n_components - 1]), "n_classes": len(names),
@@ -223,7 +223,7 @@ def fit_class_run(
                 "n_wrong_rois": wrong.astype(np.int64),
                 "balanced_accuracy": np.array([r.balanced_accuracy for r in reports]),
                 "q2_cum": q2, "suggested_fewest_wrong": suggested},
-            "cv_outputs": {"roi_ids": np.asarray(plan.sample_set.roi_ids, dtype=object),
+            "cv_outputs": {"roi_ids": np.asarray(plan.calibration_set.roi_ids, dtype=object),
                            "y_true_roi": value_of.astype(np.int64),
                            "y_pred_roi": present[
                                predicted[:, :, n_components - 1].argmax(axis=1)],
@@ -232,7 +232,7 @@ def fit_class_run(
         },
         created_at=now_iso(), fit_spec=spec.to_dict(), software=software_versions())
     logger.info("Fitted PLS-DA '{}' on calibration set '{}': {} classes, {} ROIs, {} wrong in "
-                "cross-validation", run.model_run_id, sample_set.sample_set_id, len(names),
+                "cross-validation", run.model_id, calibration_set.calibration_set_id, len(names),
                 len(value_of), run.metrics["n_wrong_rois"])
     return run
 

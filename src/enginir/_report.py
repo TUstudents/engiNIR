@@ -160,7 +160,7 @@ def add_model(page: ReportPage, model: Model, *, permutations: int = 0,
                  else with_unit(model.target.name, unit)),
                 ("Classes", ", ".join(model.classes)),
                 ("Model", f"{kind}, {run.hyperparameters['n_components']} components"),
-                ("Fitted", run.created_at), ("Model id", run.model_run_id),
+                ("Fitted", run.created_at), ("Model id", run.model_id),
                 ("Project", os.path.basename(project.path)),
                 ("Project id", ws.project_meta.get("project_id")),
                 ("Report made", now_iso())])
@@ -187,7 +187,7 @@ def add_model(page: ReportPage, model: Model, *, permutations: int = 0,
                 ("Last entry", f"{entries[-1].at}, sha256 {entries[-1].hash}" if entries else ""),
                 *((f"Fitted with {name}", version)
                   for name, version in (run.software or {}).items())])
-    used = set(ws.sample_sets[run.sample_set_id].roi_ids) | {run.model_run_id}
+    used = set(ws.calibration_sets[run.calibration_set_id].roi_ids) | {run.model_id}
     rows = [(entry.number, entry.at, entry.user, f"{entry.action} {entry.kind}", entry.name,
              entry.field, "" if entry.old is None else entry.old,
              "" if entry.new is None else entry.new, entry.reason)
@@ -201,12 +201,12 @@ def _data(page: ReportPage, model: Model) -> None:
     from ._workflow import data_file_labels
 
     ws, run = model.project.workspace, model.record
-    sample_set, target = ws.sample_sets[run.sample_set_id], model.target
+    calibration_set, target = ws.calibration_sets[run.calibration_set_id], model.target
     labels = data_file_labels(ws.datasets)
-    rois = [ws.rois[roi_id] for roi_id in sample_set.roi_ids if roi_id in ws.rois]
+    rois = [ws.rois[roi_id] for roi_id in calibration_set.roi_ids if roi_id in ws.rois]
     page.section("Data")
     rows = []
-    for dataset_id in sample_set.dataset_ids:
+    for dataset_id in calibration_set.dataset_ids:
         dataset = ws.datasets[dataset_id]
         mine = [roi for roi in rois if roi.dataset_id == dataset_id]
         for correction_id in dict.fromkeys(roi.reference_correction_id for roi in mine):
@@ -237,7 +237,7 @@ def _data(page: ReportPage, model: Model) -> None:
         (roi.name, labels[roi.dataset_id], roi.sample or "", roi.n_pixels,
          *((value(true, roi.roi_id), value(predicted, roi.roi_id)) if true else ()),
          100 * float(shares[roi.roi_id]) if roi.roi_id in shares else None) for roi in rois])
-    excluded = [roi for roi in ws.rois.values() if roi.job == "excluded"]
+    excluded = [roi for roi in ws.rois.values() if roi.role == "excluded"]
     if excluded:
         page.heading("Excluded ROIs of the project")
         page.table(["ROI", "Dataset", "Reason"], [

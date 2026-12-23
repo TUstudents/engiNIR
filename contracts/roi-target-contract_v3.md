@@ -62,7 +62,7 @@ The model never points to a raw anonymous `y_value`.
 It points to:
 
 - a selected `TargetDefinition`
-- a `SampleSet` built from ROIs
+- a `CalibrationSet` built from ROIs
 
 ## Domain objects
 
@@ -82,7 +82,7 @@ Required fields:
 - `created_at`
 - `reference_correction_id`
 - `provenance`
-- `job`: `calibration`, `prediction` or `excluded` (`terminology_v3.md`, Calibration,
+- `role`: `calibration`, `prediction` or `excluded` (`terminology_v3.md`, Calibration,
   Prediction, Excluded). A `prediction` ROI marks a sample to be predicted (e.g. a
   tablet of a production tray): it never enters a calibration set, whatever
   target values it has; a value it has serves only the residual and RMSEP (per ROI) of
@@ -91,7 +91,7 @@ Required fields:
   nothing: it enters no new calibration set, is not predicted with the prediction
   ROIs and counts in no RMSEP. It is how an ROI is taken out of the work with a
   record of why; removing it would make the models fitted with it unrepeatable. Any
-  other stored value, and a missing `job`, is refused on read with a logged
+  other stored value, and a missing `role`, is refused on read with a logged
   error
 
 Optional fields:
@@ -99,7 +99,7 @@ Optional fields:
 - `sample`: label of the physical sample the ROI was taken from (e.g. the
   blend or tablet); an empty string when the ROI is its own sample (no
   label)
-- `excluded_reason`: why the ROI is excluded; stored with `job` `excluded` only,
+- `excluded_reason`: why the ROI is excluded; stored with `role` `excluded` only,
   empty when a script gave none
 
 Required invariants:
@@ -119,7 +119,7 @@ v3 rule:
 - `sample` is a mutable label like `name`: setting, changing or removing it
   never changes the ROI's identity, spectra or other fields. It only says
   which ROIs belong to one physical sample, for fold groups
-  (`sample-set-model-run-contract_v3.md` §4.1). Every writer removes
+  (`calibration-set-model-contract_v3.md` §4.1). Every writer removes
   surrounding spaces and stores an empty result as no label; labels are
   then compared as exact Unicode strings (case and inner spaces matter, no
   further normalization). Because labels that differ only in case would
@@ -128,14 +128,14 @@ v3 rule:
   fold groups it used, so later label edits do not change how it refits.
   Only `save_roi_sample` sets, changes or removes the label; re-saving an
   ROI never changes it
-- `job` is set when the ROI is created (the ROI and ROI grid dialogs,
-  `Dataset.add_roi(..., job=...)`); afterwards it is mutable like `sample`:
-  only `save_roi_job` changes it, in place;
+- `role` is set when the ROI is created (the ROI and ROI grid dialogs,
+  `Dataset.add_roi(..., role=...)`); afterwards it is mutable like `sample`:
+  only `save_roi_role` changes it, in place;
   it never changes the ROI's identity, spectra or other fields. Switching an
   ROI to `prediction` leaves stored calibration sets and models that contain
   it unchanged (they refit as they were fitted); new calibration sets leave it
   out. The same holds for `excluded`, for which the viewer asks a reason
-  (`project-schema-contract_v3.md` §8); giving the ROI another job again removes
+  (`project-schema-contract_v3.md` §8); giving the ROI another role again removes
   the reason from the ROI, and the audit trail keeps it
 - a `calibration` ROI has data in every pixel. One with pixels without data (a
   value that is not finite, or the file's `data ignore value` in every band) is
@@ -394,7 +394,7 @@ When a model is created:
 
 1. choose one `TargetDefinition`
 2. choose included ROIs
-3. filter to ROIs that have an assignment for that target and whose `job`
+3. filter to ROIs that have an assignment for that target and whose `role`
    is `calibration`
 4. build `X` from pixel-level raw ROI spectra
 5. build `Y` by repeating the selected ROI-level target assignment across those ROI pixels
@@ -403,7 +403,7 @@ When a model is created:
 v3 rule:
 
 - one model uses one selected target definition; a PCA uses none and takes every
-  calibration ROI (`sample-set-model-run-contract_v3.md` §8)
+  calibration ROI (`calibration-set-model-contract_v3.md` §8)
 - multi-target projects are allowed
 - multi-target model fitting is out of scope for v3
 - pixel-level spectral diversity is preserved in `X`
@@ -417,7 +417,7 @@ nothing (decided 2026-12-22, engiNIR 1.9.7):
 
 - one row per ROI, showing its dataset, name and pixel count
 - a "Set" column, Calibration, Prediction or Excluded, chosen from a drop-down and
-  switched in place (`save_roi_job`)
+  switched in place (`save_roi_role`)
 - the cell of a class target is a drop-down of its classes; a pasted or typed name must
   be one of them
 - a change that needs a reason asks for it once per edit or paste; without a reason
@@ -626,7 +626,7 @@ Decision:
 - v3 modeling uses pixel-level spectra with ROI-level target semantics
 - v3 validation groups pixels by `roi_id`; folds may join the ROIs
   of one physical sample (ROI `sample` label) or of one target value
-  (`sample-set-model-run-contract_v3.md` §4.1), never split an ROI
+  (`calibration-set-model-contract_v3.md` §4.1), never split an ROI
 
 Out of scope for v3:
 

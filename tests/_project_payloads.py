@@ -116,19 +116,19 @@ def assignment(roi_id: str, target_id: str = "target_1", value: float = 1.0):
     return TargetAssignment(roi_id=roi_id, target_id=target_id, value=value, assigned_at=T0)
 
 
-def signal_domain(wavelengths: Any, signal_domain_id: str = "signal_1", **fields: Any):
+def input_contract(wavelengths: Any, input_contract_id: str = "signal_1", **fields: Any):
     """The input contract of raw counts (DN) of an EIFF file."""
-    from enginir.project import SignalDomainContract
+    from enginir.project import InputContract
 
     wavelengths = np.asarray(wavelengths, dtype=np.float32)
     values: dict[str, Any] = dict(
-        signal_domain_id=signal_domain_id, input_format="eiff", source_modality="nir_hsi",
+        input_contract_id=input_contract_id, input_format="eiff", source_modality="nir_hsi",
         required_signal_unit="DN", required_correction_mode="raw_dn",
         requires_dark_ref=False, requires_white_ref=False, corrected_input_allowed=True,
         n_bands=wavelengths.size, wavelengths=wavelengths, wavelength_tolerance_nm=0.0,
         band_mapping_policy="exact", output_dtype="float32", created_at=T0)
     values.update(fields)
-    return SignalDomainContract(**values)
+    return InputContract(**values)
 
 
 def roi(wavelengths: Any, roi_id: str = "roi_1", dataset_id: str = "dataset_1",
@@ -145,31 +145,31 @@ def roi(wavelengths: Any, roi_id: str = "roi_1", dataset_id: str = "dataset_1",
     return TrainingROI(**values)
 
 
-def sample_set(roi_ids: list[str], sample_set_id: str = "sample_set_1", *,
+def calibration_set(roi_ids: list[str], calibration_set_id: str = "calibration_set_1", *,
                target_id: str = "target_1", recipe_id: str = "recipe_1",
                dataset_ids: list[str] | None = None):
-    from enginir.project import SampleSet
+    from enginir.project import CalibrationSet
 
-    return SampleSet(
-        sample_set_id=sample_set_id, roi_ids=list(roi_ids), target_id=target_id,
+    return CalibrationSet(
+        calibration_set_id=calibration_set_id, roi_ids=list(roi_ids), target_id=target_id,
         observation_unit="pixel", target_level="roi", grouping_unit="roi",
         validation_unit="roi", weighting_policy="per_pixel_unweighted", reporting_level="roi",
         roi_aggregation="mean", preprocessing_recipe_id=recipe_id,
         dataset_ids=list(dataset_ids or ["dataset_1"]), created_at=T0)
 
 
-def model_run(model_run_id: str = "model_1", sample_set_id: str = "sample_set_1",
-              signal_domain_id: str = "signal_1", **fields: Any):
-    from enginir.project import FitSpec, ModelRun
+def model_record(model_id: str = "model_1", calibration_set_id: str = "calibration_set_1",
+              input_contract_id: str = "signal_1", **fields: Any):
+    from enginir.project import FitSpec, ModelRecord
     from enginir.project._models import software_versions
 
     values: dict[str, Any] = dict(software=software_versions(), 
-        model_run_id=model_run_id, sample_set_id=sample_set_id,
-        signal_domain_id=signal_domain_id, model_type="PLS", hyperparameters={"n_components": 1},
+        model_id=model_id, calibration_set_id=calibration_set_id,
+        input_contract_id=input_contract_id, model_type="PLS", hyperparameters={"n_components": 1},
         cv_spec={"type": "GroupKFold", "n_splits": 2}, metrics={"rmsecv": 1.0},
         artifact_refs={}, created_at=T0, fit_spec=FitSpec(groups=(0,)).to_dict())
     values.update(fields)
-    return ModelRun(**values)
+    return ModelRecord(**values)
 
 
 # -- a model project written with the low-level writers ---------------------------
@@ -191,7 +191,7 @@ def write_model_project(path: str) -> None:
         save_reference_correction,
         save_dataset_ref,
         save_preprocessing_recipe,
-        save_signal_domain_contract,
+        save_input_contract,
         save_target_assignment,
         save_target_definition,
         save_training_roi,
@@ -245,9 +245,9 @@ def write_model_project(path: str) -> None:
         "recipe_msc",
         recipe_payload(msc=True, sg_edges="interp"),
     )
-    save_signal_domain_contract(
+    save_input_contract(
         path,
-        "signal_domain_1",
+        "input_contract_1",
         {
             "input_format": "hdf5",
             "source_modality": "nir_hsi",
@@ -280,7 +280,7 @@ def write_model_project(path: str) -> None:
                 "reference_correction_id": "cal_train",
                 "name": roi_id.upper(),
                 "source_file": "/data/train.h5",
-                "job": "calibration",
+                "role": "calibration",
                 "n_pixels": int(spectra.shape[0]),
                 "created_at": f"2026-04-02T10:0{4 + index}:00+00:00",
                 "spatial_bounds": (index, index, 0, 1),
@@ -321,7 +321,7 @@ def write_prediction_cube(path: str, *, wavelengths: np.ndarray) -> None:
 
 
 __all__ = [
-    "T0", "assignment", "dataset", "model_run", "prediction_model_payload",
+    "T0", "assignment", "dataset", "model_record", "prediction_model_payload",
     "projection_payload", "recipe_payload", "reference_correction", "roi",
-    "roi_provenance", "sample_set", "signal_domain", "target", "write_model_project", "write_prediction_cube",
+    "roi_provenance", "calibration_set", "input_contract", "target", "write_model_project", "write_prediction_cube",
 ]

@@ -408,7 +408,7 @@ def fitted_viewer(qapp, tmp_path):
 
     path = str(tmp_path / "layout.h5")
     write_model_project(path)
-    fit_stored_model(path, model_type="PLS", n_components=2, model_run_id="model_1")
+    fit_stored_model(path, model_type="PLS", n_components=2, model_id="model_1")
     viewer = _viewer(qapp)
     project = viewer.project_state
     project.open_project(path)
@@ -437,7 +437,7 @@ def test_export_plots_writes_every_model_plot_including_unopened_pages(fitted_vi
                            for plot_id in skipped), "nothing was asked to be explained or tested"
     assert grid.current_page == "Fit", "exporting does not switch the page"
     csv_text = (out / "model.loadings.csv").read_text(encoding="utf-8")
-    assert "# model_run_id: model_1" in csv_text
+    assert "# model_id: model_1" in csv_text
 
 
 def test_export_plots_skips_plots_without_data_and_needs_a_folder(qapp, tmp_path):
@@ -552,7 +552,7 @@ def test_a_click_in_the_component_curve_sets_the_fit_settings_and_does_not_fit(q
     window = open_project(project.path)
     try:
         window.show()
-        window.select_model(shown.record.model_run_id)
+        window.select_model(shown.record.model_id)
         form = window._modeling_view.fit_form
         widget = window._model_diagnostics_widget
         widget.grid.set_current_page("Components")
@@ -565,6 +565,6 @@ def test_a_click_in_the_component_curve_sets_the_fit_settings_and_does_not_fit(q
         assert panel._canvas.toolTip().startswith("1 component: RMSECV (per ROI)")
         panel._on_canvas_click(at)
         assert form.n_components == 1 and form.recipe.snv, "the shown model's other settings"
-        assert len(window.project_state.model_runs) == 2
+        assert len(window.project_state.models) == 2
     finally:
         window.close()

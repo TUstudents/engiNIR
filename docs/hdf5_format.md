@@ -107,10 +107,10 @@ namespaces. The groups may be empty in a newly created project.
 ├── targets/
 ├── target_assignments/
 ├── recipes/
-├── signal_domains/
+├── input_contracts/
 ├── rois/
-├── sample_sets/
-├── model_runs/
+├── calibration_sets/
+├── models/
 ├── predictions/     empty unless a script stores a prediction
 ├── transfers/       empty in 2.0; for the calibration transfers of a later version
 ├── audit_trail/     every change, with who, when, what and why (§3.10)
@@ -121,7 +121,7 @@ namespaces. The groups may be empty in a newly created project.
 Canonical v3 project files must not use root `/calibration` or root `/models`
 as their scientific source of truth. Root `/calibration` is refused. A root `/models`
 group is an extra: it is ignored with a warning; models are read exclusively
-from `/model_runs`.
+from `/models`.
 
 ### 2.2. Generic encoding rules
 
@@ -168,7 +168,7 @@ files before reading project objects:
   (checked first, before anything else is read)
 - any missing required top-level object group
 - a missing or malformed **core** field: ids and references, datasets and
-  reference corrections, ROI spectra, wavelengths, references and `job`, targets and
+  reference corrections, ROI spectra, wavelengths, references and `role`, targets and
   target values, every recipe field, input contracts, calibration sets,
   a model's `model_type`, `hyperparameters`, `fit_spec`, `software` and
   executable `prediction_model` (with its wavelengths and target names), and a stored prediction's references, `y_pred`,
@@ -186,7 +186,7 @@ shows "–" in its place. Writers still write all of it.
 Unknown extra groups, datasets, and attributes (e.g. an ROI `@y_value`) are
 warning-only when the file otherwise satisfies the format. Their contents are not
 loaded, merged, or used as aliases for missing fields. A root `/models`
-group is one example of a harmless ignored extra; `/model_runs` remains
+group is one example of a harmless ignored extra; `/models` remains
 authoritative. `/staging/` is not an extra: a stale staging group (left by
 a crash) is logged once and otherwise ignored (§3.9).
 
@@ -223,8 +223,8 @@ Explicit lazy-load helpers:
 
 - `load_roi_spectra()`, `load_roi_spectra_batch()`, `load_roi_spectra_matrix()`
 - `iter_roi_reference_spectra()`
-- `load_model_run_artifact_refs()` (optionally only selected `keys`)
-- `load_model_run_prediction_artifact()`
+- `load_model_artifact_refs()` (optionally only selected `keys`)
+- `load_model_prediction_artifact()`
 - `load_prediction_run_artifact_refs()` (optionally only selected `keys`)
 - `load_prediction_spatial_map_preview()`
 
@@ -332,9 +332,9 @@ accepted when it equals the path id and rejected when it contradicts it. An
 ├── @name                   mutable display label
 ├── @sample                 sample label (mutable; empty string: none); ROIs with equal
 │                           labels are one physical sample for fold groups
-├── @job                    calibration | prediction | excluded (mutable, save_roi_job);
+├── @role                    calibration | prediction | excluded (mutable, save_roi_role);
 │                           only calibration ROIs enter a new calibration set
-├── @excluded_reason        why ("" when not given); only with job excluded (engiNIR 2.0)
+├── @excluded_reason        why ("" when not given); only with role excluded (engiNIR 2.0)
 ├── @source_file
 ├── @n_pixels
 ├── @created_at
@@ -418,7 +418,7 @@ state before reopened-project prediction can use it.
 
 For models using MSC or EMSC, the prediction-critical model artifact stores
 that state under
-`/model_runs/{model_run_id}/artifact_refs/prediction_model/preprocessing_state/`.
+`/models/{model_id}/artifact_refs/prediction_model/preprocessing_state/`.
 MSC stores its fitted reference spectrum. EMSC stores its fitted reference,
 weights, optional interference basis, method, and polynomial order. Prediction
 restores these values without fitting on prediction data.
@@ -426,7 +426,7 @@ restores these values without fitting on prediction data.
 ### 3.6. Input contracts
 
 ```text
-/signal_domains/{signal_domain_id}/
+/input_contracts/{input_contract_id}/
 ├── @input_format
 ├── @source_modality
 ├── @required_signal_unit
@@ -449,7 +449,7 @@ the imported data is already aligned for the saved model workflow.
 ### 3.7. Calibration sets
 
 ```text
-/sample_sets/{sample_set_id}/
+/calibration_sets/{calibration_set_id}/
 ├── roi_ids
 ├── @target_id              empty for a PCA
 ├── @observation_unit       pixel
@@ -470,9 +470,9 @@ grouped and validated by ROI, then reported at ROI level using mean aggregation.
 ### 3.8. Models
 
 ```text
-/model_runs/{model_run_id}/
-├── @sample_set_id
-├── @signal_domain_id
+/models/{model_id}/
+├── @calibration_set_id
+├── @input_contract_id
 ├── @model_type             PLS | PCR | OPLS | PCA | PLS-DA
 ├── @name                   display name (mutable label; empty string: none)
 ├── hyperparameters/
@@ -518,7 +518,7 @@ Scaling of X and Y:
 
 Models of engiNIR 1 may hold `nipals` or `svd`, or none (written by 1.5); they predict
 from their stored arrays, and a refit uses `kernel` or `gram`
-(`sample-set-model-run-contract_v3.md` §7).
+(`calibration-set-model-contract_v3.md` §7).
 
 #### `cv_spec/`
 
@@ -538,7 +538,7 @@ from their stored arrays, and a refit uses `kernel` or `gram`
 
 #### `fit_spec/`
 
-What was requested (`sample-set-model-run-contract_v3.md` §7).
+What was requested (`calibration-set-model-contract_v3.md` §7).
 
 ```text
 folds/
@@ -549,7 +549,7 @@ folds/
   groups                 int64, one per ROI in sample-set roi_ids order: index of
                          its fold group in group order, as used by the fit;
                          exactly 0 .. G-1, each used (attribute, or a dataset
-                         for large sample sets)
+                         for large calibration sets)
 pixels/
   @per_roi               "all" or the number of pixels drawn per ROI
   @seed                  integer seed of the pixel subsample, 0 <= seed < 2**63
@@ -581,7 +581,7 @@ Every key is written for every model, also when it has no effect.
 
 Written by every fit and refit, from the package metadata; part of the
 model's content. A refit whose metrics differ names the versions that differ
-(`sample-set-model-run-contract_v3.md` §6).
+(`calibration-set-model-contract_v3.md` §6).
 
 #### `metrics/`
 
@@ -690,7 +690,7 @@ loadings_
 scores_
 ```
 
-All (`sample-set-model-run-contract_v3.md` §7.5; a PCA without `coef_cs`):
+All (`calibration-set-model-contract_v3.md` §7.5; a PCA without `coef_cs`):
 
 ```text
 coef_cs                  coefficients for scaled, centered X and scaled Y (CoeffCS)
@@ -775,8 +775,8 @@ flagged_roi_ids          string array, ROIs with more pixels above DCrit than ma
 /predictions/{prediction_run_id}/     a stored prediction (only when a script stores one)
 ├── @dataset_id                    core
 ├── @reference_correction_id                core
-├── @model_run_id                  core
-├── @signal_domain_id              core
+├── @model_id                  core
+├── @input_contract_id              core
 ├── @preprocessing_recipe_id       core
 ├── @created_at                    core
 └── artifact_refs/
@@ -875,15 +875,15 @@ object writers:
 - `save_dataset_record()` (`save_dataset_ref()` before 2.0)
 - `save_reference_correction()`
 - `save_training_roi()`
-- `save_roi_job()`, `save_roi_sample()` (labels, in place; `save_roi_jobs()`,
+- `save_roi_role()`, `save_roi_sample()` (labels, in place; `save_roi_roles()`,
   `save_roi_samples()` for several ROIs in one open)
 - `save_target_definition()`, `save_target_classes()`
 - `save_target_assignment()` (`save_target_assignments()` for several values
   and removals in one open)
 - `save_preprocessing_recipe()`
-- `save_signal_domain_contract()`
-- `save_sample_set()`
-- `save_model_run()`
+- `save_input_contract()`
+- `save_calibration_set()`
+- `save_model()`
 - `save_prediction_run()`
 
 For normal work, use `enginir.Project`, which creates the bookkeeping objects
@@ -918,12 +918,12 @@ Use explicit loaders for heavy arrays:
 
 ```python
 from enginir.io import (
-    load_model_run_prediction_artifact,
+    load_model_prediction_artifact,
     load_prediction_run_artifact_refs,
     load_prediction_spatial_map_preview,
 )
 
-model_blob = load_model_run_prediction_artifact("project.h5", "model_run_1")
+model_blob = load_model_prediction_artifact("project.h5", "model_1")
 preview = load_prediction_spatial_map_preview("project.h5", "prediction_run_1")
 y_pred = load_prediction_run_artifact_refs(
     "project.h5",
@@ -961,8 +961,8 @@ initialize_prediction_run_artifacts(
     {
         "dataset_id": "dataset_1",
         "reference_correction_id": "cal_1",
-        "model_run_id": "model_run_1",
-        "signal_domain_id": "signal_domain_1",
+        "model_id": "model_1",
+        "input_contract_id": "input_contract_1",
         "preprocessing_recipe_id": "recipe_1",
         "artifact_refs": {
             "source_path": "/data/predict.eiff",
@@ -1013,7 +1013,7 @@ h5dump -A -g /project_meta project.h5
 h5dump -A -g /rois/roi_1 project.h5
 
 # Show one model-run prediction artifact group
-h5dump -A -g /model_runs/model_run_1/artifact_refs/prediction_model project.h5
+h5dump -A -g /models/model_1/artifact_refs/prediction_model project.h5
 
 # Show one prediction-run output dataset
 h5dump -d /predictions/prediction_run_1/artifact_refs/y_pred project.h5

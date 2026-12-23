@@ -23,11 +23,11 @@ tray("batch 17.h5", np.full(12, 5.0))
 
 project = Project.create("tablets.h5")
 project.add_target("API content", unit="% w/w")
-for path, content, job in (("calibration.h5", calibration, "calibration"),
+for path, content, role in (("calibration.h5", calibration, "calibration"),
                            ("test.h5", test, "prediction")):
     scan = project.add_dataset(path)
     for i, value in enumerate(content):
-        scan.add_roi(f"{job} {i + 1}", frames=(5 * i, 5 * i + 4), rows=(0, 9), job=job,
+        scan.add_roi(f"{role} {i + 1}", frames=(5 * i, 5 * i + 4), rows=(0, 9), role=role,
                      values={"API content": value})
 model = project.fit("API content", recipe=PreprocessingRecipe(snv=True), n_components=2)
 

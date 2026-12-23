@@ -148,7 +148,7 @@ class Method:
         if self._model is None:
             section = self.content["model"]
             project = Project.open(self._beside(section["project"]))
-            run = project.workspace.model_runs.get(section["id"])
+            run = project.workspace.models.get(section["id"])
             if run is None:
                 log_and_raise("{} has no model with id '{}', which method '{}' names",
                               project.path, section["id"], self.title)
@@ -172,10 +172,10 @@ class Method:
         """
         model, limits = self.model, self.content["limits"]["validation"]
         ws = model.project.workspace
-        target = ws.sample_sets[model.record.sample_set_id].target_id
-        calibration = {ws.rois[r].sample for r in ws.sample_sets[
-            model.record.sample_set_id].roi_ids if r in ws.rois and ws.rois[r].sample}
-        candidates = [roi for roi in ws.rois.values() if roi.job == "prediction"
+        target = ws.calibration_sets[model.record.calibration_set_id].target_id
+        calibration = {ws.rois[r].sample for r in ws.calibration_sets[
+            model.record.calibration_set_id].roi_ids if r in ws.rois and ws.rois[r].sample}
+        candidates = [roi for roi in ws.rois.values() if roi.role == "prediction"
                       and (roi.roi_id, target) in ws.target_assignments]
         shared = [roi for roi in candidates if roi.sample in calibration]
         tested = [roi for roi in candidates if roi not in shared]
@@ -287,7 +287,7 @@ class Method:
             pixels = read_frames(scan, *cell.frames, dataset.binning)
             level = _saturation(dataset.loader_metadata, pixels.dtype)
             roi = make_roi(dataset, correction, name=cell.name, frames=cell.frames,
-                           rows=cell.rows, pixels=pixels, grid_cell=cell, job="prediction")
+                           rows=cell.rows, pixels=pixels, grid_cell=cell, role="prediction")
             built.append(roi)
             if level is not None:
                 saturated.append(float(np.mean((np.asarray(roi[1]) >= level).any(axis=1))))
@@ -296,7 +296,7 @@ class Method:
             {} if result.spatial_map is None else {"spatial_map": np.asarray(result.spatial_map)})}
         run = PredictionRun(prediction_run_id=new_id(), dataset_id=dataset.dataset_id,
                             reference_correction_id=correction.reference_correction_id,
-                            model_run_id=model.id, signal_domain_id=model.record.signal_domain_id,
+                            model_id=model.id, input_contract_id=model.record.input_contract_id,
                             preprocessing_recipe_id=result.prediction_run.preprocessing_recipe_id,
                             artifact_refs=outputs, created_at=now_iso())
         project.save_prediction_run(run)
@@ -352,8 +352,8 @@ class Method:
     def _white_change(self, result: PredictionResult) -> tuple[float | None, str]:
         """How far the white reference is from those of the calibration, in percent."""
         ws = self.model.project.workspace
-        used = {ws.rois[r].reference_correction_id for r in ws.sample_sets[
-            self.model.record.sample_set_id].roi_ids if r in ws.rois}
+        used = {ws.rois[r].reference_correction_id for r in ws.calibration_sets[
+            self.model.record.calibration_set_id].roi_ids if r in ws.rois}
         whites = [float(np.mean(np.asarray(c.white_ref_data) - np.asarray(c.dark_ref_data)))
                   for c in (ws.reference_corrections[i] for i in used)
                   if c.white_ref_data is not None and c.dark_ref_data is not None]

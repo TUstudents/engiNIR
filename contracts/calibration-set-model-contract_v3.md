@@ -55,27 +55,27 @@ The contract must therefore separate:
 
 There are two core objects:
 
-1. `SampleSet`
+1. `CalibrationSet`
    The reproducible description of how `X`, `Y`, and grouping are built.
-2. `ModelRun`
+2. `ModelRecord`
    The reproducible description of how a model was fit and validated from one calibration set.
 
 ## Domain objects
 
-## 1. SampleSet
+## 1. CalibrationSet
 
 Represents one modeling dataset built from project objects.
 
-A new calibration set takes every ROI whose `job` is `calibration`
+A new calibration set takes every ROI whose `role` is `calibration`
 (`roi-target-contract_v3.md`) and that has a value for its target; without a target
-(PCA) every calibration ROI. ROIs with the job `prediction` or `excluded` are never
+(PCA) every calibration ROI. ROIs with the role `prediction` or `excluded` are never
 calibration data. A stored calibration set keeps its `roi_ids`; refitting it uses
 them as stored, and logs a warning when one of them has since been switched
 to `prediction` or `excluded`.
 
 Required fields:
 
-- `sample_set_id`
+- `calibration_set_id`
 - `roi_ids`
 - `target_id`
 - `observation_unit`
@@ -137,14 +137,14 @@ Required invariants:
 - a persisted `dataset_ids` entry without a matching live ROI may remain when
   included ROIs were later deleted (the stale calibration-set policy)
 
-## 2. ModelRun
+## 2. ModelRecord
 
 Represents one fitted and validated model.
 
 Required fields:
 
-- `model_run_id`
-- `sample_set_id`
+- `model_id`
+- `calibration_set_id`
 - `model_type`
 - `hyperparameters`
 - `cv_spec`
@@ -1005,11 +1005,11 @@ Model fitting for a calibration set must block or warn when:
 
 ## Persistence requirements
 
-`SampleSet` and `ModelRun` must be persisted inside the project file.
+`CalibrationSet` and `ModelRecord` must be persisted inside the project file.
 
 ## Required persisted calibration-set information
 
-- `sample_set_id`
+- `calibration_set_id`
 - included `roi_ids`
 - selected `target_id`
 - `observation_unit`
@@ -1025,8 +1025,8 @@ Model fitting for a calibration set must block or warn when:
 
 ## Required persisted model information
 
-- `model_run_id`
-- `sample_set_id`
+- `model_id`
+- `calibration_set_id`
 - `model_type`
 - hyperparameters
 - CV specification (what ran: fold type, fold and group counts)
@@ -1063,8 +1063,8 @@ Stateful preprocessing persistence rules:
 v3 requires project-internal groups shaped like:
 
 ```text
-/sample_sets/{sample_set_id}/
-/model_runs/{model_run_id}/
+/calibration_sets/{calibration_set_id}/
+/models/{model_id}/
 ```
 
 Minimum expectation:

@@ -62,8 +62,8 @@ def test_o_pls_as_a_project_model_equals_pls_in_all_that_predicts(project):
     np.testing.assert_allclose(ours["dmodx"], theirs["dmodx"], rtol=1e-4)
     scores = ours["roi_scores"]
     content = [project.workspace.target_assignments[(roi_id, project.target("API").target_id)]
-               .value for roi_id in project.workspace.sample_sets[
-                   opls.record.sample_set_id].roi_ids]
+               .value for roi_id in project.workspace.calibration_sets[
+                   opls.record.calibration_set_id].roi_ids]
     assert abs(np.corrcoef(scores[:, 0], content)[0, 1]) > 0.95
     assert np.abs(np.corrcoef(scores[:, 1:].T, content)[-1, :-1]).max() < 0.05
     path = next(iter(project.datasets))
@@ -79,8 +79,8 @@ def test_a_pca_is_that_of_scikit_learn_and_maps_its_scores(project, recipe):
     model = project.fit(recipe=recipe, n_components=3)
     assert model.record.model_type == "PCA" and model.target.name == "Scores"
     assert model.verdict() is None and model.calibration_range is None
-    rois = [project.workspace.rois[i] for i in project.workspace.sample_sets[
-        model.record.sample_set_id].roi_ids]
+    rois = [project.workspace.rois[i] for i in project.workspace.calibration_sets[
+        model.record.calibration_set_id].roi_ids]
     assert len(rois) == 18, "every calibration ROI, whatever its values"
     X = np.concatenate([pixels.X for pixels in model._model_pixels(rois, {})]).astype(float)
     reference = PCA(3, svd_solver="full").fit(X)
@@ -95,7 +95,7 @@ def test_a_pca_is_that_of_scikit_learn_and_maps_its_scores(project, recipe):
                                atol=2e-4)
     if not recipe.msc:  # MSC spreads the odd peak over all bands
         assert predicted.dmodx_map[54:].min() > 2 * np.median(predicted.dmodx_map[:54])
-    assert Project.open(project.path).workspace.model_runs[model.id].model_type == "PCA"
+    assert Project.open(project.path).workspace.models[model.id].model_type == "PCA"
     assert model.refit().metrics["r2x"] == pytest.approx(model.metrics["r2x"], rel=1e-9)
     assert "model.validation" not in "".join(check.check_id for check in model.checks())
 
@@ -168,7 +168,7 @@ def test_a_permutation_refits_every_fold_as_a_fit_of_the_exchanged_values_would(
     assert q2 == pytest.approx(model.metrics["r2"], abs=1e-5), "the real values: the model's Q²"
     rng = np.random.default_rng(3)
     exchanged = inputs.values[rng.permutation(len(inputs.values))]
-    ids = project.workspace.sample_sets[model.record.sample_set_id].roi_ids
+    ids = project.workspace.calibration_sets[model.record.calibration_set_id].roi_ids
     target = project.add_target(f"exchanged {recipe.msc}", unit="%")
     for roi_id, value in zip(ids, exchanged[:, 0], strict=True):
         project.set_value(project.roi(roi_id=roi_id), target, float(value))
@@ -232,7 +232,7 @@ def test_the_jack_knife_is_that_of_the_models_without_each_fold(project, kind):
                         cv="logo")
     found = model.jack_knife()
     ws = project.workspace
-    ids = ws.sample_sets[model.record.sample_set_id].roi_ids
+    ids = ws.calibration_sets[model.record.calibration_set_id].roi_ids
     rows = [pixels.X for pixels in model._model_pixels([ws.rois[i] for i in ids], {})]
     y = model._stored_cv_outputs()["y_true_roi"]
     coefs = []

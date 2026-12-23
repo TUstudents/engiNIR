@@ -55,7 +55,7 @@ One call per step:
        ``prediction.t2_map``, ``prediction.interval_map()`` or
        ``prediction.diagnostics``
    * - Predict tablets (prediction ROIs)
-     - ``dataset.add_roi(name, ..., job="prediction")``, then
+     - ``dataset.add_roi(name, ..., role="prediction")``, then
        ``model.predict_rois()``: per-ROI statistics with the mean's prediction
        interval, RMSEP (per ROI) over ROIs with a value
    * - Do the same with every new scan
@@ -92,14 +92,14 @@ reason you give:
    project.set_value("tablet 7", "API content", 4.9, reason="assay repeated")
    with project.because("sheet of 3 March was wrong"):      # one reason for several changes
        project.set_value("tablet 8", "API content", 5.2)
-       project.set_job("tablet 9", "excluded")              # kept, but used for nothing
+       project.set_role("tablet 9", "excluded")              # kept, but used for nothing
    for entry in project.audit_trail()[-3:]:
        print(entry.at, entry.user, entry.name, entry.field, entry.old, entry.new, entry.reason)
 
 Give a reason when you change a value that a model was fitted with, exclude an ROI, remove one that
 a model used, or retire a model. The viewer insists on it; a script gets a warning in the log.
 
-ROIs marked ``job="prediction"`` (or ``project.set_job(roi, "prediction")``)
+ROIs marked ``role="prediction"`` (or ``project.set_role(roi, "prediction")``)
 are samples to predict: they never enter a fit, even with a value. A model
 predicts them from the project file alone, each ROI with its own reference correction:
 
@@ -107,7 +107,7 @@ predicts them from the project file alone, each ROI with its own reference corre
 
    tray = project.add_dataset("production_tray.eiff", black_level=128, white_level=3500)
    for i, (first, last) in enumerate([(170, 349), (564, 743), (958, 1137)]):
-       tray.add_roi(f"tablet{i + 1}", frames=(first, last), rows=(70, 179), job="prediction")
+       tray.add_roi(f"tablet{i + 1}", frames=(first, last), rows=(70, 179), role="prediction")
    result = model.predict_rois(exclude_dmodx=0.99)   # leave glare and substrate out
    for row in result.rois:
        print(project.workspace.rois[row.roi_id].name, row.mean, row.interval, row.n_removed)
@@ -364,7 +364,7 @@ same result later use the objects or their ids:
    api = project.target(target_id="91ab…")
    project.set_value(roi, api, 4.2)               # objects instead of names
    model = project.fit(api, n_components=3)
-   same = project.model(model_run_id=model.record.model_run_id)
+   same = project.model(model_id=model.record.model_id)
 
 A stored model can be fitted again on exactly its own data: ``model.refit()``
 uses its calibration set (the ROI ids), preprocessing, signal, model settings and
@@ -374,7 +374,7 @@ differing metrics are reported in the log:
 
 .. code-block:: python
 
-   again = project.model(model_run_id=model.record.model_run_id).refit()
+   again = project.model(model_id=model.record.model_id).refit()
    again.metrics["rmsecv"] == model.metrics["rmsecv"]   # True for unchanged data
 
 A model is renamed with ``model.rename("Tablets v2")`` and retired with

@@ -1,8 +1,8 @@
-"""Applying saved model runs to new datasets (headless, Qt-free).
+"""Applying saved models to new datasets (headless, Qt-free).
 
-:func:`predict_with_model_run` predicts a whole dataset chunk by chunk and can
+:func:`predict_with_model` predicts a whole dataset chunk by chunk and can
 stream the predictions into the project file; :func:`preflight_prediction`
-performs its checks without predicting. The signal-domain checks and
+performs its checks without predicting. The input contract checks and
 conversion it relies on live in :mod:`enginir.project`.
 """
 
@@ -26,7 +26,7 @@ from ._service import (
     PredictionResult,
     build_dataset_ref_from_spectral_data,
     spectral_axis_in_nm,
-    predict_with_model_run,
+    predict_with_model,
     preflight_prediction,
     wavelength_mismatch,
 )
@@ -51,7 +51,7 @@ __all__ = [
     "PredictionResult",
     "build_dataset_ref_from_spectral_data",
     "spectral_axis_in_nm",
-    "predict_with_model_run",
+    "predict_with_model",
     "preflight_prediction",
     "wavelength_mismatch",
 ]

@@ -133,7 +133,7 @@ def _load_project_startup(path: str | Path) -> _ProjectStartupPayload:
         project_path,
         len(store.get("datasets", {})),
         len(store.get("rois", {})),
-        len(store.get("model_runs", {})),
+        len(store.get("models", {})),
         len(store.get("predictions", {})),
     )
     return _ProjectStartupPayload(path=project_path, store=store)
@@ -232,7 +232,7 @@ def _registered_binning(project_path: str, store: dict[str, Any], path: str | Pa
     from .._workflow import is_data_file_of
     from ..project import hydrate_project_store
 
-    workspace = hydrate_project_store(store, allow_stale_sample_set_rois=True)
+    workspace = hydrate_project_store(store, allow_stale_calibration_set_rois=True)
     abs_path = os.path.abspath(str(path))
     # A file has one binning in a project (Project.add_dataset refuses a second one).
     return next((ref.binning for ref in workspace.datasets.values()

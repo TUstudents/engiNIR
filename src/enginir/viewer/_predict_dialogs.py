@@ -1,6 +1,6 @@
 """Predict ROIs and Predict map: dialogs and the per-ROI results plot.
 
-Prediction ROIs (ROI ``job = prediction``) are predicted from the project file
+Prediction ROIs (ROI ``role = prediction``) are predicted from the project file
 alone (:func:`enginir.prediction.predict_rois`); a map prediction predicts a
 registered data file with its own reference correction. Both dialogs name models and
 data files, show the chain the prediction applies read-only (the data file's
@@ -55,7 +55,7 @@ def _show_whole_items(combo: QComboBox) -> None:
 class ModelChoice:
     """A model offered for prediction: its id, name and the chain it applies."""
 
-    model_run_id: str
+    model_id: str
     name: str
     chain: str
 
@@ -74,10 +74,10 @@ class PredictRoisDialog(QDialog):
         self._model_list = QListWidget()
         for model in self._models:
             item = QListWidgetItem(model.name)
-            item.setData(Qt.ItemDataRole.UserRole, model.model_run_id)
+            item.setData(Qt.ItemDataRole.UserRole, model.model_id)
             item.setToolTip(wrap_tooltip(model.chain))
             item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
-            item.setCheckState(Qt.CheckState.Checked if model.model_run_id == default_model_id
+            item.setCheckState(Qt.CheckState.Checked if model.model_id == default_model_id
                                else Qt.CheckState.Unchecked)
             self._model_list.addItem(item)
         self._model_list.itemChanged.connect(self._update)
@@ -121,7 +121,7 @@ class PredictRoisDialog(QDialog):
         return None if value == ALL_FILES else str(value)
 
     def _update(self, *_args: Any) -> None:
-        chosen = [model for model in self._models if model.model_run_id in self.model_ids]
+        chosen = [model for model in self._models if model.model_id in self.model_ids]
         lines = [f"<b>{model.name}</b>: {model.chain}" for model in chosen]
         count = self._counts.get(self._file_combo.currentData() or ALL_FILES, 0)
         if not count:
@@ -144,12 +144,12 @@ class PredictMapDialog(QDialog):
                  parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setWindowTitle("Predict map")
-        self._models = {model.model_run_id: model for model in models}
+        self._models = {model.model_id: model for model in models}
         self._check, self._add_data_file, self._file_label = check, add_data_file, file_label
         form = QFormLayout(self)
         self._model_combo = QComboBox()
         for model in models:
-            self._model_combo.addItem(model.name, model.model_run_id)
+            self._model_combo.addItem(model.name, model.model_id)
         self._model_combo.setCurrentIndex(max(0, self._model_combo.findData(default_model_id)))
         self._model_combo.currentIndexChanged.connect(self._update)
         form.addRow("Model:", self._model_combo)
@@ -209,7 +209,7 @@ class PredictMapDialog(QDialog):
         if self.dataset_id is None:
             reason = "Add a dataset first."
         elif model is not None:
-            reason = self._check(model.model_run_id, self.dataset_id)
+            reason = self._check(model.model_id, self.dataset_id)
         self._reason.setText("" if reason is None else f"⚠ Cannot predict: {reason}")
         ok = self._buttons.button(QDialogButtonBox.StandardButton.Ok)
         if ok is not None:
@@ -357,7 +357,7 @@ def _table_roi_results(payload: Any) -> PlotTable:
 
     return PlotTable(
         columns=(column("roi"), column("roi_id"), column("data_file", title="dataset"),
-                 column("model"), column("model_run_id"), column("pixels"),
+                 column("model"), column("model_id"), column("pixels"),
                  column("removed", title="excluded"),
                  column("mean", unit), column("median", unit), column("sd", unit),
                  column("p05", unit), column("p95", unit), column("mean_dmodx", title="mean_dmodxps"),

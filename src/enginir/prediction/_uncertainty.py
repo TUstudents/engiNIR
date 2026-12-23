@@ -37,7 +37,7 @@ class RoiScoreStatistics:
 
 @dataclass(frozen=True)
 class IntervalInputs:
-    """What a model run stores for its prediction intervals (``None`` parts: no such interval).
+    """What a model stores for its prediction intervals (``None`` parts: no such interval).
 
     ``n_rois`` is the metric R (degrees of freedom R − A − 1); ``roi_scores``
     the statistics of the calibration ROI scores for mean intervals.
@@ -103,7 +103,7 @@ def roi_score_statistics(roi_scores: np.ndarray | None,
 
 def interval_inputs(metrics: dict[str, Any] | None, model_blob: dict[str, Any] | None,
                     roi_scores: np.ndarray | None = None) -> IntervalInputs | None:
-    """The interval inputs of a model run, or ``None`` when it has none (contract)."""
+    """The interval inputs of a model, or ``None`` when it has none (contract)."""
     metrics, blob = metrics or {}, model_blob or {}
     n_components, n_train, n_rois = (blob.get("n_components"), blob.get("n_train"),
                                      metrics.get("n_rois"))

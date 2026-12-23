@@ -73,27 +73,27 @@ TargetAssignment
 .. autoclass:: enginir.project.TargetAssignment
    :members:
 
-SignalDomainContract
+InputContract
 --------------------
 
-.. autoclass:: enginir.project.SignalDomainContract
+.. autoclass:: enginir.project.InputContract
    :members:
 
-SampleSet
+CalibrationSet
 ---------
 
-.. autoclass:: enginir.project.SampleSet
+.. autoclass:: enginir.project.CalibrationSet
    :members:
 
-``SampleSet`` fixes the modeling semantics:
+``CalibrationSet`` fixes the modeling semantics:
 ``observation_unit=pixel``, ``target_level=roi``, ``grouping_unit=roi``,
 ``validation_unit=roi``, ``weighting_policy=per_pixel_unweighted``,
 ``reporting_level=roi``, and ``roi_aggregation=mean``.
 
-ModelRun
+ModelRecord
 --------
 
-.. autoclass:: enginir.project.ModelRun
+.. autoclass:: enginir.project.ModelRecord
    :members:
 
 FitSpec
@@ -102,7 +102,7 @@ FitSpec
 .. autoclass:: enginir.project.FitSpec
    :members:
 
-The stored form and its rules are in ``sample-set-model-run-contract_v3.md``
+The stored form and its rules are in ``calibration-set-model-contract_v3.md``
 §7 and :doc:`/hdf5_format` (``fit_spec/``).
 
 PredictionRun
@@ -127,12 +127,12 @@ and logs failures before raising ``ProjectRelationshipError``.
 Input contract
 --------------
 
-.. automodule:: enginir.project._signal_domain
+.. automodule:: enginir.project._input_contract
    :no-members:
 
-.. autofunction:: enginir.project.transform_spectra_to_signal_domain
+.. autofunction:: enginir.project.transform_spectra_to_input_contract
 
-.. autofunction:: enginir.project.check_signal_domain_compatibility
+.. autofunction:: enginir.project.check_input_contract_compatibility
 
 .. autofunction:: enginir.project.check_reference_correction_compatibility
 
@@ -141,4 +141,4 @@ Input contract
 .. autoclass:: enginir.project.ReferenceCorrectionStats
    :members:
 
-.. autoexception:: enginir.project.SignalDomainCompatibilityError
+.. autoexception:: enginir.project.InputContractCompatibilityError

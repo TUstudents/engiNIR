@@ -1,7 +1,7 @@
 """Small edits are shown at once and written behind, in order (plan project-io, I5;
 viewer-workspace-ui contract, Writes).
 
-On a network drive each small edit (a value, a sample label, an ROI job, a name) opened,
+On a network drive each small edit (a value, a sample label, an ROI role, a name) opened,
 wrote and closed the project on the UI thread: the window froze about 0.8 s per edit.
 """
 

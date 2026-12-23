@@ -27,12 +27,12 @@ def project_state(tmp_path):
     return state
 
 
-def _seed_model_run(project_state):
-    project_state.model_runs["model_1"] = build.model_run(
+def _seed_model(project_state):
+    project_state.models["model_1"] = build.model_record(
         fit_spec=FitSpec().to_dict(),
-        model_run_id="model_1",
-        sample_set_id="sample_set_1",
-        signal_domain_id="signal_domain_1",
+        model_id="model_1",
+        calibration_set_id="calibration_set_1",
+        input_contract_id="input_contract_1",
         hyperparameters={},
         cv_spec={},
         metrics={},
@@ -176,8 +176,8 @@ def _session_result(run_id, spatial_map, *, dmodx=None, t2=None, diagnostics=Non
     )
     reference_correction = build.reference_correction(reference_correction_id="cal_1", dataset_id="dataset_1")
     run = PredictionRun(prediction_run_id=run_id, dataset_id="dataset_1",
-                        reference_correction_id="cal_1", model_run_id="model_1",
-                        signal_domain_id="signal_domain_1", preprocessing_recipe_id="recipe_1",
+                        reference_correction_id="cal_1", model_id="model_1",
+                        input_contract_id="input_contract_1", preprocessing_recipe_id="recipe_1",
                         artifact_refs=dict(artifact_refs or {"spatial_map_shape": (frames, height)}),
                         created_at="2026-11-07T10:00:00+00:00")
     return PredictionResult(dataset=dataset, reference_correction=reference_correction, prediction_run=run,
@@ -191,7 +191,7 @@ def test_session_predictions_are_bounded_and_the_latest_is_shown(qapp, project_s
     from enginir.viewer._prediction import PredictionView
     from enginir.viewer._state import SESSION_PREDICTIONS
 
-    _seed_model_run(project_state)
+    _seed_model(project_state)
     view = PredictionView(project_state)
     for index in range(SESSION_PREDICTIONS + 1):
         project_state.add_prediction(_session_result(
@@ -209,7 +209,7 @@ def test_session_predictions_are_bounded_and_the_latest_is_shown(qapp, project_s
 def test_prediction_summary_reports_run_metadata_and_applicability(qapp, project_state):
     from enginir.viewer._prediction import PredictionView
 
-    _seed_model_run(project_state)
+    _seed_model(project_state)
     view = PredictionView(project_state)
     refs = {"spatial_shape": (2, 3), "prediction_min": 1.0, "prediction_max": 4.0,
             "clip_low_count": 2, "clip_high_count": 3, "near_zero_denominator_count": 1}
@@ -296,8 +296,8 @@ def test_predict_map_names_the_chain_and_refuses_an_incompatible_file(
     assert [choice.name for choice in choices] == [model.name], "names, not ids"
     assert "Absorbance → SNV" in choices[0].chain and "dark/white references" in choices[0].chain
     tray_id = next(d for d in state.datasets if d != raw_id)
-    assert view._map_check(model.record.model_run_id, tray_id) is None
-    reason = view._map_check(model.record.model_run_id, raw_id)
+    assert view._map_check(model.record.model_id, tray_id) is None
+    reason = view._map_check(model.record.model_id, raw_id)
     assert reason is not None and "raw_dn" in reason
     dialog = PredictMapDialog(choices, [(tray_id, "tray"), (raw_id, "raw")],
                               check=view._map_check, default_file=raw_id)
@@ -652,7 +652,7 @@ def test_an_roi_with_some_pixels_above_dcrit_inside_the_model_is_not_ringed(qapp
         dmodx = np.where(np.arange(20) < round(20 * share), 2.0, 0.5).astype(np.float32)
         return RoiPixels(y=np.ones(20, np.float32), dmodx=dmodx, t2=np.zeros(20, np.float32))
 
-    prediction = RoiPrediction(model_run_id="m", model_name="PLS", target_id="t",
+    prediction = RoiPrediction(model_id="m", model_name="PLS", target_id="t",
                                pixels={"inside": pixels(0.1), "outside": pixels(0.5)},
                                dcrit_095=1.0, training_share_range=(0.0, 0.02, 0.3))
     view = PredictionView(ProjectState())
@@ -672,14 +672,14 @@ def test_the_map_colours_keep_the_range_the_model_was_fitted_on(qapp, fitted_tra
     fitted = model.calibration_range
     assert fitted is not None and fitted[1] < 75.0
     calibration_roi = next(roi for roi in project.workspace.rois.values()
-                           if roi.job == "calibration")
-    target_id = project.workspace.sample_sets[model.record.sample_set_id].target_id
+                           if roi.role == "calibration")
+    target_id = project.workspace.calibration_sets[model.record.calibration_set_id].target_id
     state.ask_reason = lambda change: "assay repeated"
     state.set_roi_values([(calibration_roi.roi_id, target_id, 75.0)])
     state.wait_for_writes()
     view = PredictionView(state)
     dataset_id = next(iter(project.workspace.datasets))
-    assert view._map_extras(model.record.model_run_id, dataset_id)["colour_range"] == fitted
+    assert view._map_extras(model.record.model_id, dataset_id)["colour_range"] == fitted
 
 
 def test_dim_outside_rois_gives_the_prediction_rois_as_regions(qapp, fitted_tray):
@@ -690,11 +690,11 @@ def test_dim_outside_rois_gives_the_prediction_rois_as_regions(qapp, fitted_tray
     project, model, state, _path = fitted_tray
     view = PredictionView(state)
     dataset_id = next(iter(project.workspace.datasets))
-    assert "regions" not in view._map_extras(model.record.model_run_id, dataset_id)
+    assert "regions" not in view._map_extras(model.record.model_id, dataset_id)
     view._dim_outside.setChecked(True)
-    regions = view._map_extras(model.record.model_run_id, dataset_id)["regions"]
+    regions = view._map_extras(model.record.model_id, dataset_id)["regions"]
     expected = {roi.spatial_bounds for roi in project.workspace.rois.values()
-                if roi.job == "prediction" and roi.dataset_id == dataset_id}
+                if roi.role == "prediction" and roi.dataset_id == dataset_id}
     assert set(regions) == expected and len(expected) == 3
 
 
@@ -722,21 +722,21 @@ def test_predict_starts_with_the_model_fitted_last(qapp, fitted_tray, boxes):
     fitted = {"m1": "2026-12-01T12:30:00+02:00",  # 10:30 UTC, the last one as text
               "m2": "2026-12-01T11:00:00+00:00", "m3": "2026-11-01T11:00:00+00:00"}
     state.active_model_name = None
-    state.model_runs = {run_id: replace(model.record, model_run_id=run_id, created_at=time,
+    state.models = {run_id: replace(model.record, model_id=run_id, created_at=time,
                                         name=run_id) for run_id, time in fitted.items()}
     view = PredictionView(state)
     assert view._default_model_id() == "m2"
     view._update_status()
     assert view._prediction_status.text() == "Ready: model m2"
-    state.model_runs["m2"] = replace(state.model_runs["m2"], retired_enginir="1.9.7",
+    state.models["m2"] = replace(state.models["m2"], retired_enginir="1.9.7",
                                      retired_at="2026-12-02T11:00:00+00:00")
     assert view._default_model_id() == "m1", "a retired model predicts nothing"
     state.active_model_name = "m3"
     assert view._default_model_id() == "m3", "the model chosen or fitted in this session"
     assert view._require_models()
-    state.model_runs = {run_id: replace(run, retired_enginir="1.9.7",
+    state.models = {run_id: replace(run, retired_enginir="1.9.7",
                                         retired_at="2026-12-02T11:00:00+00:00")
-                        for run_id, run in state.model_runs.items()}
+                        for run_id, run in state.models.items()}
     assert not view._require_models()
     assert boxes.information == ["Every model of the project is retired. Fit a model before "
                                  "predicting."]

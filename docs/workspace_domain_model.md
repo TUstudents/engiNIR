@@ -13,13 +13,13 @@ format is `enginir-2.0`.
 | Project | `enginir.Project` (the workflow facade) | `/project_meta/` (`project_id`, `FileSchemaVersion`) | project-schema |
 | Dataset | `DatasetRecord`; `enginir.Dataset` wraps it | `/datasets/{dataset_id}/` | project-dataset-attachment |
 | Reference correction | `ReferenceCorrection` | `/datasets/{dataset_id}/reference_corrections/{id}/` | dataset-reference-correction |
-| ROI (calibration, prediction or excluded: its `job`) | `TrainingROI` | `/rois/{roi_id}/` with its raw pixels `spectra` | roi-target |
+| ROI (calibration, prediction or excluded: its `role`) | `TrainingROI` | `/rois/{roi_id}/` with its raw pixels `spectra` | roi-target |
 | Target | `TargetDefinition` | `/targets/{target_id}/` | roi-target |
 | Target value | `TargetAssignment` | `/target_assignments/{target_id}/{roi_id}/` | roi-target |
 | Preprocessing recipe | `PreprocessingRecipe` | `/recipes/{recipe_id}/` (id from the content) | sample-set-model-run |
-| Input contract | `SignalDomainContract` | `/signal_domains/{signal_domain_id}/` | sample-set-model-run |
-| Calibration set | `SampleSet` | `/sample_sets/{sample_set_id}/` | sample-set-model-run |
-| Model | `ModelRun`; `enginir.Model` wraps it | `/model_runs/{model_run_id}/` with `artifact_refs/` | sample-set-model-run, model-workspace-diagnostics |
+| Input contract | `InputContract` | `/input_contracts/{input_contract_id}/` | sample-set-model-run |
+| Calibration set | `CalibrationSet` | `/calibration_sets/{calibration_set_id}/` | sample-set-model-run |
+| Model | `ModelRecord`; `enginir.Model` wraps it | `/models/{model_id}/` with `artifact_refs/` | sample-set-model-run, model-workspace-diagnostics |
 | Audit trail | `enginir.io._audit.AuditEntry` | `/audit_trail/` | project-schema |
 | Method, result | `enginir.Method` | `/result/` (only in the result file of a run) | method |
 | Prediction (stored) | `PredictionRun`; `enginir.StoredPrediction` | `/predictions/{prediction_run_id}/` (only when a script stores one) | prediction-runtime |
@@ -33,7 +33,7 @@ prediction map, lives in the session and is not stored.
   reference correction never moves to another dataset.
 - An ROI belongs to one dataset and keeps the reference correction that was
   active when it was drawn, its raw pixels as recorded and the dataset's
-  wavelength axis. Its `job` makes it a calibration ROI, a prediction ROI or an
+  wavelength axis. Its `role` makes it a calibration ROI, a prediction ROI or an
   excluded one;
   its `sample` label groups ROIs of one physical sample.
 - A target value pairs an ROI with a target: a number, or a class of the target's list.
@@ -63,7 +63,7 @@ From an empty project to a prediction; the viewer calls the same rules.
 Each step validates first and then writes, in dependency order: a failed step
 stores nothing, and no stored object refers to a missing one. In the viewer,
 `ProjectState` calls `Project.save_*` and emits a signal (`rois_changed`,
-`model_runs_changed`, ...) after each change.
+`models_changed`, ...) after each change.
 
 ## Loading
 
@@ -73,7 +73,7 @@ stores nothing, and no stored object refers to a missing one. In the viewer,
   objects and checks their relationships, without Qt. `Project.open()` does
   both.
 - Heavy arrays load when needed: a model's artifacts on first use
-  (`load_model_run_artifact_refs`), ROI pixels for a fit or the Project ROIs
+  (`load_model_artifact_refs`), ROI pixels for a fit or the Project ROIs
   tiles.
 - Raw ROI pixels stay in their stored dtype (uint16 counts, or float32 for
   corrected data); working arrays are float32. Arrays are stored with Blosc

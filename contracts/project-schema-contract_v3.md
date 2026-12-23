@@ -36,7 +36,7 @@ workspace, not just a loose container of ROI blobs and model artifacts.
   - `dataset-reference-correction-contract_v3.md`
   - `project-dataset-attachment-contract_v3.md`
   - `roi-target-contract_v3.md`
-  - `sample-set-model-run-contract_v3.md`
+  - `calibration-set-model-contract_v3.md`
   - `prediction-runtime-contract_v3.md`
 
 ## Problem this contract solves
@@ -92,9 +92,9 @@ The following are first-class persisted objects:
 - `TargetDefinition`
 - `TargetAssignment`
 - `PreprocessingRecipe`
-- `SignalDomainContract`
-- `SampleSet`
-- `ModelRun`
+- `InputContract`
+- `CalibrationSet`
+- `ModelRecord`
 - `PredictionRun`
 
 These objects are persisted independently and connected by ids.
@@ -173,9 +173,9 @@ Examples:
 - `roi_id`
 - `target_id`
 - `recipe_id`
-- `signal_domain_id`
-- `sample_set_id`
-- `model_run_id`
+- `input_contract_id`
+- `calibration_set_id`
+- `model_id`
 - `prediction_run_id`
 
 Required invariant:
@@ -316,7 +316,7 @@ scientific content. Writers enforce, per object:
 
 - a copy into another project (`Project.copy_model`, 1.8.6) keeps each object's
   id; an object the target has already is the same object when its attributes
-  are equal, but for labels and locations (names, sample labels, ROI jobs, a
+  are equal, but for labels and locations (names, sample labels, ROI roles, a
   dataset's paths, label, display orientation, wavelength table and active
   reference correction, a
   model's retirement), and its arrays have the same shapes and dtypes (pixels
@@ -327,15 +327,15 @@ scientific content. Writers enforce, per object:
   no-op and always allowed
 - re-saving an existing id with changed content is rejected with a logged
   error, except for the mutable label fields (`TrainingROI.name`,
-  `TargetDefinition.name`, `ModelRun.name`), which may change freely without
-  affecting identity; an empty `ModelRun.name` means no name
+  `TargetDefinition.name`, `ModelRecord.name`), which may change freely without
+  affecting identity; an empty `ModelRecord.name` means no name
 - `TrainingROI.sample` (an empty string means no label) is also a label, but
   it is set, changed or cleared only by its own writer (`save_roi_sample`), in place; re-saving an
   ROI never changes or removes it (a re-save whose `sample` differs from the
   stored one is changed content)
-- `TrainingROI.job` (`calibration` | `prediction` | `excluded`) is set when the
-  ROI is created; afterwards only `save_roi_job` changes it, in place; a re-save
-  whose `job` differs from the stored one is changed content. `excluded_reason`
+- `TrainingROI.role` (`calibration` | `prediction` | `excluded`) is set when the
+  ROI is created; afterwards only `save_roi_role` changes it, in place; a re-save
+  whose `role` differs from the stored one is changed content. `excluded_reason`
   is stored with `excluded` and removed with it (engiNIR 2.0)
 - changed scientific content requires a new id
 
@@ -460,11 +460,11 @@ v3 identity rule:
 
 ### Calibration-set relationships
 
-- `SampleSet.roi_ids -> TrainingROI.roi_id[]`
-- `SampleSet.target_id -> TargetDefinition.target_id`; empty for the calibration set
+- `CalibrationSet.roi_ids -> TrainingROI.roi_id[]`
+- `CalibrationSet.target_id -> TargetDefinition.target_id`; empty for the calibration set
   of a PCA, which has no target (engiNIR 2.0)
-- `SampleSet.preprocessing_recipe_id -> PreprocessingRecipe.recipe_id`
-- `SampleSet.dataset_ids -> DatasetRecord.dataset_id[]`
+- `CalibrationSet.preprocessing_recipe_id -> PreprocessingRecipe.recipe_id`
+- `CalibrationSet.dataset_ids -> DatasetRecord.dataset_id[]`
 
 v3 coverage invariant:
 
@@ -474,11 +474,11 @@ v3 coverage invariant:
 
 ### Model relationships
 
-- `ModelRun.sample_set_id -> SampleSet.sample_set_id`
-- `ModelRun.signal_domain_id -> SignalDomainContract.signal_domain_id`
-- `ModelRun.fit_spec/folds/groups` has one entry per ROI of its calibration set's
+- `ModelRecord.calibration_set_id -> CalibrationSet.calibration_set_id`
+- `ModelRecord.input_contract_id -> InputContract.input_contract_id`
+- `ModelRecord.fit_spec/folds/groups` has one entry per ROI of its calibration set's
   `roi_ids`, and its values are well-formed fold-group indices
-  (`sample-set-model-run-contract_v3.md` §7); a run that breaks this is
+  (`calibration-set-model-contract_v3.md` §7); a run that breaks this is
   rejected when the project is read
 
 v3 note:
@@ -489,8 +489,8 @@ v3 note:
 
 - `PredictionRun.dataset_id -> DatasetRecord.dataset_id`
 - `PredictionRun.reference_correction_id -> ReferenceCorrection.reference_correction_id`
-- `PredictionRun.model_run_id -> ModelRun.model_run_id`
-- `PredictionRun.signal_domain_id -> SignalDomainContract.signal_domain_id`
+- `PredictionRun.model_id -> ModelRecord.model_id`
+- `PredictionRun.input_contract_id -> InputContract.input_contract_id`
 - `PredictionRun.preprocessing_recipe_id -> PreprocessingRecipe.recipe_id`
 - a prediction run's input contract equals its model's, and its recipe equals
   the recipe of the model's calibration set; a run naming another one is
@@ -507,10 +507,10 @@ v3 requires these top-level groups:
   targets/
   target_assignments/
   recipes/
-  signal_domains/
+  input_contracts/
   rois/
-  sample_sets/
-  model_runs/
+  calibration_sets/
+  models/
   predictions/
   transfers/
   audit_trail/
@@ -613,8 +613,8 @@ project.h5
 |   +-- @reference_correction_id
 |   +-- @name
 |   +-- @sample              optional sample label (mutable)
-|   +-- @job                 calibration | prediction | excluded (mutable, save_roi_job)
-|   +-- @excluded_reason     stored only with job excluded
+|   +-- @role                 calibration | prediction | excluded (mutable, save_roi_role)
+|   +-- @excluded_reason     stored only with role excluded
 |   +-- @source_file
 |   +-- @n_pixels
 |   +-- @created_at
@@ -650,10 +650,10 @@ project.h5
 |   +-- @sg_edges, @asls, @asls_lambda, @asls_p, @asls_iterations (Object identity rules §4)
 |   +-- bands_keep, bands_exclude (float64 (n, 2) datasets, n ≥ 0, Object identity rules §4)
 |
-+-- /signal_domains/{signal_domain_id}/
++-- /input_contracts/{input_contract_id}/
 |   +-- input-contract fields / attrs
 |
-+-- /sample_sets/{sample_set_id}/
++-- /calibration_sets/{calibration_set_id}/
 |   +-- @target_id
 |   +-- @observation_unit
 |   +-- @target_level
@@ -667,9 +667,9 @@ project.h5
 |   +-- dataset_ids
 |   +-- @created_at
 |
-+-- /model_runs/{model_run_id}/
-|   +-- @sample_set_id
-|   +-- @signal_domain_id
++-- /models/{model_id}/
+|   +-- @calibration_set_id
+|   +-- @input_contract_id
 |   +-- @model_type
 |   +-- @name                optional display name
 |   +-- hyperparameters
@@ -686,8 +686,8 @@ project.h5
 +-- /predictions/{prediction_run_id}/
     +-- @dataset_id
     +-- @reference_correction_id
-    +-- @model_run_id
-    +-- @signal_domain_id
+    +-- @model_id
+    +-- @input_contract_id
     +-- @preprocessing_recipe_id
     +-- @created_at
     +-- /artifact_refs/
@@ -840,7 +840,7 @@ Every change of a project is recorded in the file, with who, when, what and why
   then, `field`, `old`, `new`, `reason`, and `hash`
 - recorded: the project's creation and conversion; datasets added and removed,
   their data file, active reference correction, wavelength table and camera;
-  ROIs added, removed or made again, their job, name and
+  ROIs added, removed or made again, their role, name and
   sample label; targets, their classes and every target value; models added, renamed, retired; stored
   predictions; a method's result; objects copied from another project, with the
   id of that project
@@ -959,7 +959,7 @@ malformed:
 - every id and every reference between objects
 - datasets and their reference corrections (with `active_reference_correction_id`)
 - ROIs: spectra, wavelengths, `spatial_bounds`, `n_pixels`, reference
-  snapshots, `job`, `dataset_id`, `reference_correction_id`; the bounds hold
+  snapshots, `role`, `dataset_id`, `reference_correction_id`; the bounds hold
   exactly `n_pixels` pixels (an ROI is a rectangle of its dataset's binned
   cube), and an ROI whose reference correction has reference spectra has its
   `reference_spectra` (decided 2026-12-01)
@@ -1003,17 +1003,17 @@ Extra-field tolerance covers additions, never older files. In particular:
 - a missing core field is refused; nothing is filled from a default. A model
   without `hyperparameters/algorithm` was written before engiNIR 1.6; it is
   shown as such and predicts from its stored arrays
-  (`sample-set-model-run-contract_v3.md` §7)
+  (`calibration-set-model-contract_v3.md` §7)
 - objects are never transformed during project open
 - writes emit only the current format and do not preserve unknown extras
 - warning messages identify the project location and extra field names; repeated
   validation of the same location should be coalesced to avoid log flooding
 
 This policy allows harmless additions such as a root `/models` group to
-coexist with the current graph while keeping `/model_runs` exclusively
+coexist with the current graph while keeping `/models` exclusively
 authoritative.
 
-The executable model of a ModelRun is stored exclusively in
+The executable model of a ModelRecord is stored exclusively in
 `artifact_refs/prediction_model`. When the referenced recipe enables `MSC` or
 `EMSC`, the payload must contain the required `preprocessing_state`. It is
 core: the reader refuses a project whose model lacks it, and prediction
@@ -1083,11 +1083,11 @@ Resolved for v3:
 - `fit_spec` persists what was requested: fold rule and fold groups (with
   the group index of every ROI as used), pixel subsample (count, seed,
   checksum) and DModX exclusion
-  (`sample-set-model-run-contract_v3.md` §7); every model has it
+  (`calibration-set-model-contract_v3.md` §7); every model has it
 - scaling of X and Y is a constructor argument of the backend and lives in
   `hyperparameters` (`x_scaling`, and `y_scaling` for PLS)
 - `software` persists the versions of engiNIR, numpy, scipy and
-  scikit-learn that fitted the model (`sample-set-model-run-contract_v3.md`
+  scikit-learn that fitted the model (`calibration-set-model-contract_v3.md`
   §7)
 - `metrics` persists ROI-aggregated primary metrics and `pixel_*`-prefixed
   secondary per-pixel diagnostics
@@ -1102,7 +1102,7 @@ Resolved for v3:
   idempotent re-saves and label-only changes overwrite in place; changed
   scientific content requires a new id
 - reference correction replacement, target-assignment value updates, the
-  ROI `job` and `sample` labels, and prediction staging are the documented
+  ROI `role` and `sample` labels, and prediction staging are the documented
   in-place exceptions
 - an ROI's `sample` label is a label-only change: it is set, changed or
   removed in place by `save_roi_sample`, never the ROI's other content
@@ -1138,7 +1138,7 @@ from the earlier formats.
 
 #### New in format `enginir-2.0`
 
-The groups `/audit_trail` and `/transfers`, the job `excluded`, class targets,
+The groups `/audit_trail` and `/transfers`, the role `excluded`, class targets,
 calibration sets without a target, the model types `OPLS`, `PCA` and `PLS-DA`, a
 dataset's `sensor_name` and the optional group `/result`. Nothing was renamed or
 removed, so the conversion of an `enginir-1.7` project changes no value.

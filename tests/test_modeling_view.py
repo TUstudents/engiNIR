@@ -204,11 +204,11 @@ def _fake_fit(captured: list[dict[str, object]], *, fail: bool = False):
         if fail:
             raise RuntimeError("fit exploded")
         return types.SimpleNamespace(
-            model_run=build.model_run(
-                fit_spec=FitSpec(groups=tuple(range(len(kwargs['sample_set'].roi_ids)))).to_dict(),
-                model_run_id=f'model_{len(captured)}',
-                sample_set_id=kwargs['sample_set'].sample_set_id,
-                signal_domain_id=kwargs['signal_domain_id'],
+            model_record=build.model_record(
+                fit_spec=FitSpec(groups=tuple(range(len(kwargs['calibration_set'].roi_ids)))).to_dict(),
+                model_id=f'model_{len(captured)}',
+                calibration_set_id=kwargs['calibration_set'].calibration_set_id,
+                input_contract_id=kwargs['input_contract_id'],
                 hyperparameters={'n_components': 1},
                 cv_spec={},
                 metrics={'rmsecv': 1.23},
@@ -221,14 +221,14 @@ def _fake_fit(captured: list[dict[str, object]], *, fail: bool = False):
 
 
 def test_fit_dialog_starts_from_the_preview_and_explains_readiness(qapp, state_and_project):
-    from enginir.viewer._modeling import FitModelRunDialog, ModelingView
+    from enginir.viewer._modeling import FitModelDialog, ModelingView
 
     state, project = state_and_project
     _labelled_rois(state, project, unlabelled=1)
     project.define_target(build.target(target_id="target_2", name="fat", unit="%"))
     state.set_preprocess_snv(True)
     view = ModelingView(state, project)
-    dialog = FitModelRunDialog([("target_1", "moisture"), ("target_2", "fat")],
+    dialog = FitModelDialog([("target_1", "moisture"), ("target_2", "fat")],
                                default_target_id="target_1", recipe=state.recipe,
                                default_signal_unit="Reflectance",
                                readiness=view.fit_readiness)
@@ -245,10 +245,10 @@ def test_fit_dialog_starts_from_the_preview_and_explains_readiness(qapp, state_a
     assert not ok.isEnabled()
 
 
-def test_a_fit_stores_its_sample_set_and_a_refit_reuses_it(qapp, state_and_project, monkeypatch):
+def test_a_fit_stores_its_calibration_set_and_a_refit_reuses_it(qapp, state_and_project, monkeypatch):
     from enginir import PreprocessingRecipe
     from enginir._workflow import recipe_id_for
-    from enginir.viewer._modeling import FitModelRunDialog, ModelingView
+    from enginir.viewer._modeling import FitModelDialog, ModelingView
 
     state, project = state_and_project
     _labelled_rois(state, project)
@@ -259,39 +259,39 @@ def test_a_fit_stores_its_sample_set_and_a_refit_reuses_it(qapp, state_and_proje
         self.set_recipe(chosen["recipe"])
         return QDialog.DialogCode.Accepted
 
-    monkeypatch.setattr(FitModelRunDialog, "exec", fake_exec)
+    monkeypatch.setattr(FitModelDialog, "exec", fake_exec)
     captured: list[dict[str, object]] = []
-    monkeypatch.setattr("enginir.modeling.fit_model_run", _fake_fit(captured))
+    monkeypatch.setattr("enginir.modeling.fit_model", _fake_fit(captured))
 
     view = ModelingView(state, project)
     view._selected_target_id = "target_1"
     view.fit_model_btn_clicked()
-    wait_until(qapp, lambda: "model_1" in project.model_runs)
-    (sample_set,) = project.sample_sets.values()
-    assert sample_set.roi_ids == ["roi_1", "roi_2"] and sample_set.target_id == "target_1"
-    assert sample_set.preprocessing_recipe_id == recipe_id_for(state.recipe)
+    wait_until(qapp, lambda: "model_1" in project.models)
+    (calibration_set,) = project.calibration_sets.values()
+    assert calibration_set.roi_ids == ["roi_1", "roi_2"] and calibration_set.target_id == "target_1"
+    assert calibration_set.preprocessing_recipe_id == recipe_id_for(state.recipe)
     assert captured[0]["cv"] == "auto" and captured[0]["fit_spec"] is None
     assert captured[0]["hyperparameters"] == {"n_components": 6, "x_scaling": "center",
                                               "y_scaling": "uv"}
-    named = project.model_runs["model_1"].name or "PLS model"
+    named = project.models["model_1"].name or "PLS model"
     assert view._service_status.label.text() == f"Service: model {named}", "a name, not an id"
 
     wait_until(qapp, lambda: view._job_thread is None)
-    view.fit_model_btn_clicked()  # the same choices: the same sample set
-    wait_until(qapp, lambda: "model_2" in project.model_runs)
-    assert list(project.sample_sets) == [sample_set.sample_set_id]
-    assert project.model_runs["model_2"].sample_set_id == sample_set.sample_set_id
-    assert len(project.signal_domains) == 1
-    assert project.model_runs["model_2"].signal_domain_id \
-        == project.model_runs["model_1"].signal_domain_id
+    view.fit_model_btn_clicked()  # the same choices: the same calibration set
+    wait_until(qapp, lambda: "model_2" in project.models)
+    assert list(project.calibration_sets) == [calibration_set.calibration_set_id]
+    assert project.models["model_2"].calibration_set_id == calibration_set.calibration_set_id
+    assert len(project.input_contracts) == 1
+    assert project.models["model_2"].input_contract_id \
+        == project.models["model_1"].input_contract_id
 
     wait_until(qapp, lambda: view._job_thread is None)
-    chosen["recipe"] = PreprocessingRecipe(snv=True)  # another preprocessing: a new sample set
+    chosen["recipe"] = PreprocessingRecipe(snv=True)  # another preprocessing: a new calibration set
     view.fit_model_btn_clicked()
-    wait_until(qapp, lambda: "model_3" in project.model_runs)
+    wait_until(qapp, lambda: "model_3" in project.models)
     snv_id = recipe_id_for(PreprocessingRecipe(snv=True))
-    assert len(project.sample_sets) == 2 and snv_id in project.recipes
-    assert project.sample_sets[project.model_runs["model_3"].sample_set_id] \
+    assert len(project.calibration_sets) == 2 and snv_id in project.recipes
+    assert project.calibration_sets[project.models["model_3"].calibration_set_id] \
         .preprocessing_recipe_id == snv_id
     assert snv_id in captured[2]["recipes"]  # the fit was trained with the chosen recipe
 
@@ -299,7 +299,7 @@ def test_a_fit_stores_its_sample_set_and_a_refit_reuses_it(qapp, state_and_proje
 def test_holding_out_samples_together_reaches_the_fit_as_its_fold_groups(
         qapp, state_and_project, monkeypatch):
     """"Hold out together: Sample label" with "Leave one out" fits with group_by sample."""
-    from enginir.viewer._modeling import FitModelRunDialog, ModelingView
+    from enginir.viewer._modeling import FitModelDialog, ModelingView
 
     state, project = state_and_project
     _labelled_rois(state, project)
@@ -310,20 +310,20 @@ def test_holding_out_samples_together_reaches_the_fit_as_its_fold_groups(
         self._group_by_combo.setCurrentIndex(self._group_by_combo.findData("sample"))
         return QDialog.DialogCode.Accepted
 
-    monkeypatch.setattr(FitModelRunDialog, "exec", fake_exec)
+    monkeypatch.setattr(FitModelDialog, "exec", fake_exec)
     captured: list[dict[str, object]] = []
-    monkeypatch.setattr("enginir.modeling.fit_model_run", _fake_fit(captured))
+    monkeypatch.setattr("enginir.modeling.fit_model", _fake_fit(captured))
     view = ModelingView(state, project)
     view._selected_target_id = "target_1"
     view.fit_model_btn_clicked()
-    wait_until(qapp, lambda: "model_1" in project.model_runs)
+    wait_until(qapp, lambda: "model_1" in project.models)
     spec = captured[0]["fit_spec"]
     assert captured[0]["cv"] is None
     assert (spec.group_by, spec.fold_rule) == ("sample", "leave_one_group_out")
 
 
 def test_the_inspector_summarises_how_a_run_was_fitted(tmp_path):
-    from enginir.io.project_store import load_model_run_artifact_refs
+    from enginir.io.project_store import load_model_artifact_refs
     from enginir.viewer._inspector import fit_summary
     from tests._scans import project_with_an_odd_pixel
 
@@ -332,7 +332,7 @@ def test_the_inspector_summarises_how_a_run_was_fitted(tmp_path):
         "pixels": {"per_roi": 10, "seed": 3},
         "exclusion": {"method": "dmodx", "formula": "dmodx-2", "level": 0.51,
                       "max_fraction": 0.1}})
-    exclusion = load_model_run_artifact_refs(project.path, model.record.model_run_id,
+    exclusion = load_model_artifact_refs(project.path, model.record.model_id,
                                              keys=("exclusion",))["exclusion"]
     names = {roi_id: roi.name for roi_id, roi in project.workspace.rois.items()}
     lines = fit_summary(model.record, names, exclusion)
@@ -356,15 +356,15 @@ def test_the_inspector_summarises_how_a_run_was_fitted(tmp_path):
 
 
 def test_a_failed_fit_stores_nothing(qapp, state_and_project, monkeypatch, boxes):
-    from enginir.viewer._modeling import FitModelRunDialog, ModelingView
+    from enginir.viewer._modeling import FitModelDialog, ModelingView
 
     state, project = state_and_project
     _labelled_rois(state, project)
     warnings = boxes.warning
     state.set_y_unit("Reflectance")
-    monkeypatch.setattr(FitModelRunDialog, "exec", lambda self: QDialog.DialogCode.Accepted)
+    monkeypatch.setattr(FitModelDialog, "exec", lambda self: QDialog.DialogCode.Accepted)
     captured: list[dict[str, object]] = []
-    monkeypatch.setattr("enginir.modeling.fit_model_run", _fake_fit(captured, fail=True))
+    monkeypatch.setattr("enginir.modeling.fit_model", _fake_fit(captured, fail=True))
     recipes_before = set(project.recipes)
 
     view = ModelingView(state, project)
@@ -372,13 +372,13 @@ def test_a_failed_fit_stores_nothing(qapp, state_and_project, monkeypatch, boxes
     wait_until(qapp, lambda: bool(warnings))
 
     assert captured and "fit exploded" in warnings[0]
-    assert project.sample_sets == {} and set(project.recipes) == recipes_before
-    assert project.model_runs == {}
+    assert project.calibration_sets == {} and set(project.recipes) == recipes_before
+    assert project.models == {}
 
 
 def test_fit_model_group_validation_guard(qapp, state_and_project, monkeypatch, boxes):
     """Cross-validation needs 2 ROIs; 7 folds over fewer ROIs hold out one ROI each."""
-    from enginir.viewer._modeling import FitModelRunDialog, ModelingView
+    from enginir.viewer._modeling import FitModelDialog, ModelingView
 
     state, project = state_and_project
     _labelled_rois(state, project, values=(3.2,))
@@ -388,9 +388,9 @@ def test_fit_model_group_validation_guard(qapp, state_and_project, monkeypatch, 
         self._cv_combo.setCurrentIndex(self._cv_combo.findData(7))
         return QDialog.DialogCode.Accepted
 
-    monkeypatch.setattr(FitModelRunDialog, "exec", fake_exec)
+    monkeypatch.setattr(FitModelDialog, "exec", fake_exec)
     monkeypatch.setattr(
-        "enginir.modeling.fit_model_run",
+        "enginir.modeling.fit_model",
         lambda **kwargs: (_ for _ in ()).throw(AssertionError("should not fit")),
     )
 
@@ -400,11 +400,11 @@ def test_fit_model_group_validation_guard(qapp, state_and_project, monkeypatch, 
     assert warnings == [
         "Cross-validation requires at least 2 ROIs in the selected calibration set, it has 1."
     ]
-    assert project.sample_sets == {}, "a refused fit writes nothing"
+    assert project.calibration_sets == {}, "a refused fit writes nothing"
 
 
 @pytest.mark.parametrize("model_type", ["PLS", "PCR"])
-def test_reopened_model_run_renders_every_diagnostic_and_selects_rois(qapp, tmp_path,
+def test_reopened_model_renders_every_diagnostic_and_selects_rois(qapp, tmp_path,
                                                                       model_type):
     """G15: a saved PLS/PCR run reopens with all plots drawn and clickable ROI points."""
     from enginir.viewer._model_diagnostics import ModelDiagnosticsWidget
@@ -416,7 +416,7 @@ def test_reopened_model_run_renders_every_diagnostic_and_selects_rois(qapp, tmp_
 
     path = str(tmp_path / "diagnostics.h5")
     write_model_project(path)
-    fit_stored_model(path, model_type=model_type, n_components=2, model_run_id="run")
+    fit_stored_model(path, model_type=model_type, n_components=2, model_id="run")
 
     reopened = ProjectState()
     reopened.open_project(path)
@@ -466,17 +466,17 @@ def test_reopened_model_run_renders_every_diagnostic_and_selects_rois(qapp, tmp_
 
 def test_fit_again_presets_the_dialog_from_the_selected_model(tmp_path):
     """Every choice of a stored model comes back in the dialog, so OK refits it unchanged."""
-    from enginir.viewer._modeling import FitModelRunDialog
+    from enginir.viewer._modeling import FitModelDialog
     from tests._scans import project_with_an_odd_pixel
 
     ensure_app()
     project = project_with_an_odd_pixel(tmp_path)
     model = project.fit("API", n_components=3, x_scaling="pareto", cv="logo", fit_spec=None)
-    dialog = FitModelRunDialog([("t", "API")], default_target_id="t",
+    dialog = FitModelDialog([("t", "API")], default_target_id="t",
                                recipe=__import__("enginir").PreprocessingRecipe(),
                                default_signal_unit="Absorbance",
                                readiness=lambda _t: ("", True))
-    dialog.apply_model_run(model.record)
+    dialog.apply_model(model.record)
     assert dialog.n_components == 3 and dialog.model_type == "PLS"
     assert dialog.hyperparameters == {"n_components": 3, "x_scaling": "pareto",
                                       "y_scaling": "uv"}
@@ -484,13 +484,13 @@ def test_fit_again_presets_the_dialog_from_the_selected_model(tmp_path):
     # A model of engiNIR 1 fitted by NIPALS is fitted again by the current algorithm.
     old = replace(model.record, hyperparameters={**model.record.hyperparameters,
                                                  "algorithm": "nipals"})
-    dialog.apply_model_run(old)
+    dialog.apply_model(old)
     assert "algorithm" not in dialog.hyperparameters or \
         dialog.hyperparameters["algorithm"] == "kernel"
 
     excluded = project.fit("API", n_components=2, fit_spec={
         "pixels": {"per_roi": 6, "seed": 4}, "exclusion": {"method": "dmodx", "rounds": 2}})
-    dialog.apply_model_run(excluded.record)
+    dialog.apply_model(excluded.record)
     spec = dialog.fit_spec
     assert (spec.pixels_per_roi, spec.seed, spec.exclusion, spec.exclusion_rounds) == (
         6, 4, "dmodx", 2)
@@ -503,7 +503,7 @@ def test_the_summary_names_the_model_and_its_validation_and_the_check_logs_no_er
     domain used to be logged by its constructor)."""
     from loguru import logger
 
-    from enginir.viewer._modeling import FitModelRunDialog, ModelingView, describe_cv
+    from enginir.viewer._modeling import FitModelDialog, ModelingView, describe_cv
 
     state, project = state_and_project
     _labelled_rois(state, project)
@@ -512,22 +512,22 @@ def test_the_summary_names_the_model_and_its_validation_and_the_check_logs_no_er
         self._signal_unit_combo.setCurrentIndex(self._signal_unit_combo.findText("Reflectance"))
         return QDialog.DialogCode.Accepted
 
-    monkeypatch.setattr(FitModelRunDialog, "exec", fake_exec)
+    monkeypatch.setattr(FitModelDialog, "exec", fake_exec)
     captured: list[dict[str, object]] = []
-    monkeypatch.setattr("enginir.modeling.fit_model_run", _fake_fit(captured))
+    monkeypatch.setattr("enginir.modeling.fit_model", _fake_fit(captured))
     view = ModelingView(state, project)
     view._selected_target_id = "target_1"
     view.fit_model_btn_clicked()
-    wait_until(qapp, lambda: "model_1" in project.model_runs)
+    wait_until(qapp, lambda: "model_1" in project.models)
     wait_until(qapp, lambda: view._job_thread is None)
-    run = project.model_runs["model_1"]
+    run = project.models["model_1"]
     run.cv_spec = {"type": "RoundRobinGroups", "n_splits": 2, "n_groups": 2,
                    "grouping_unit": "roi"}
     view._invalidate_diagnostics_cache()
     summary = view.workspace_summary()
     assert summary["cv"] == "2 folds, round-robin over 2 samples"
     assert "model_1" not in summary["model"] + summary["readiness"]
-    assert summary["sample_set"] == "2 ROIs"
+    assert summary["calibration_set"] == "2 ROIs"
     assert describe_cv({"cv": 5}) == "5" and describe_cv({}) == "-"
 
     errors: list[str] = []
@@ -539,9 +539,9 @@ def test_the_summary_names_the_model_and_its_validation_and_the_check_logs_no_er
     finally:
         logger.remove(sink)
     assert errors == []
-    sample_set = next(iter(project.sample_sets.values()))
-    assert "choose Reflectance or Absorbance" in (view._validate_signal_domain_preflight(
-        sample_set=sample_set, required_signal_unit="DN") or "")
+    calibration_set = next(iter(project.calibration_sets.values()))
+    assert "choose Reflectance or Absorbance" in (view._validate_input_contract_preflight(
+        calibration_set=calibration_set, required_signal_unit="DN") or "")
 
 
 def test_few_reference_levels_get_one_bar_each_and_unit_1_is_not_printed():
@@ -684,7 +684,7 @@ def test_the_components_page_explains_each_rule_and_the_guard():
 
 
 def test_the_fit_dialog_offers_the_guard_and_warns_about_the_folds(qapp):
-    from enginir.viewer._modeling import FitModelRunDialog
+    from enginir.viewer._modeling import FitModelDialog
 
     seen: list[tuple] = []
 
@@ -692,7 +692,7 @@ def test_the_fit_dialog_offers_the_guard_and_warns_about_the_folds(qapp):
         seen.append((target_id, spec, cv))
         return ["the ROIs of one dataset share one value"]
 
-    dlg = FitModelRunDialog([("t1", "Layer")], default_target_id="t1",
+    dlg = FitModelDialog([("t1", "Layer")], default_target_id="t1",
                             recipe=__import__("enginir").PreprocessingRecipe(),
                             default_signal_unit="Absorbance",
                             readiness=lambda _t: ("Ready.", True), fold_warner=warner)
@@ -746,7 +746,7 @@ def test_fit_again_presets_the_models_signal_unit_and_its_full_seed(
         qapp, state_and_project, monkeypatch):
     """Fit Again repeats the model's signal unit, not Explore's (B1), and keeps a seed above
     2**31 - 1 (B2): the dialog must not change what the refit draws."""
-    from enginir.viewer._modeling import FitModelRunDialog, ModelingView
+    from enginir.viewer._modeling import FitModelDialog, ModelingView
 
     state, project = state_and_project
     _labelled_rois(state, project)
@@ -756,12 +756,12 @@ def test_fit_again_presets_the_models_signal_unit_and_its_full_seed(
         self._signal_unit_combo.setCurrentIndex(self._signal_unit_combo.findText("Reflectance"))
         return QDialog.DialogCode.Accepted
 
-    monkeypatch.setattr(FitModelRunDialog, "exec", fit_on_reflectance)
-    monkeypatch.setattr("enginir.modeling.fit_model_run", _fake_fit([]))
+    monkeypatch.setattr(FitModelDialog, "exec", fit_on_reflectance)
+    monkeypatch.setattr("enginir.modeling.fit_model", _fake_fit([]))
     view = ModelingView(state, project)
     view._selected_target_id = "target_1"
     view.fit_model_btn_clicked()
-    wait_until(qapp, lambda: "model_1" in project.model_runs)
+    wait_until(qapp, lambda: "model_1" in project.models)
     wait_until(qapp, lambda: view._job_thread is None)
     assert state.y_unit != "Reflectance", "Explore shows another signal"
 
@@ -769,13 +769,13 @@ def test_fit_again_presets_the_models_signal_unit_and_its_full_seed(
         seen["signal_unit"] = self.signal_unit
         return QDialog.DialogCode.Rejected
 
-    monkeypatch.setattr(FitModelRunDialog, "exec", look)
-    monkeypatch.setattr(view, "_resolved_workspace_model_run",
-                        lambda: project.model_runs["model_1"])
+    monkeypatch.setattr(FitModelDialog, "exec", look)
+    monkeypatch.setattr(view, "_resolved_workspace_model",
+                        lambda: project.models["model_1"])
     view.fit_again_btn_clicked()
     assert seen["signal_unit"] == "Reflectance"
 
-    dialog = FitModelRunDialog([("t", "API")], default_target_id="t",
+    dialog = FitModelDialog([("t", "API")], default_target_id="t",
                                recipe=__import__("enginir").PreprocessingRecipe(),
                                default_signal_unit="DN", readiness=lambda _t: ("", True))
     dialog._draw_check.setChecked(True)
@@ -830,13 +830,13 @@ def test_an_roi_edit_does_not_read_the_shown_models_results_again(qapp, edited_w
     view = window._modeling_view
     assert view.workspace_diagnostics_payload() is not None
     reads: list[str] = []
-    real = _modeling.load_model_run_artifact_refs
+    real = _modeling.load_model_artifact_refs
 
-    def counting(path, model_run_id, keys=None):
-        reads.append(model_run_id)
-        return real(path, model_run_id, keys)
+    def counting(path, model_id, keys=None):
+        reads.append(model_id)
+        return real(path, model_id, keys)
 
-    monkeypatch.setattr(_modeling, "load_model_run_artifact_refs", counting)
+    monkeypatch.setattr(_modeling, "load_model_artifact_refs", counting)
     state = window.project_state
     state.set_roi_samples([(sorted(state.rois)[0], "S1")])
     for step in ("values", "model"):
@@ -845,7 +845,7 @@ def test_an_roi_edit_does_not_read_the_shown_models_results_again(qapp, edited_w
     assert view.workspace_diagnostics_payload() is not None
     assert reads == [], "an ROI edit read the model's stored results again"
 
-    run_id = next(iter(state.model_runs))
+    run_id = next(iter(state.models))
     state.rename_model(run_id, "Renamed model")  # while the edit's reads run (P7)
     qapp.processEvents()
     assert view.workspace_diagnostics_payload() is not None
@@ -866,7 +866,7 @@ def test_asking_whether_a_fit_is_possible_logs_nothing(qapp, edited_window):
     assert messages == []
 
     def edit():
-        roi_id = next(r.roi_id for r in state.rois.values() if r.job == "calibration")
+        roi_id = next(r.roi_id for r in state.rois.values() if r.role == "calibration")
         state.set_roi_values([(roi_id, target_id, 2.5)])
         for _ in range(20):
             qapp.processEvents()
@@ -874,16 +874,16 @@ def test_asking_whether_a_fit_is_possible_logs_nothing(qapp, edited_window):
 
     (text, ready), messages = warnings_during(edit)
     assert "The model uses 1 ROIs" in text
-    assert not [m for m in messages if "plan_sample_set" in m or "Skipping" in m], messages
+    assert not [m for m in messages if "plan_calibration_set" in m or "Skipping" in m], messages
 
 
 def test_the_fit_follows_the_rule_of_project_fit_in_every_unit(qapp, tmp_path):
-    """Review of 1.9.1: the viewer built the fit's signal domain from its first ROI with its
+    """Review of 1.9.1: the viewer built the fit's input contract from its first ROI with its
     own unit rule. ROIs of a reflectance and an absorbance reference correction: the viewer
     fitted them in the unit chosen, Project.fit (no unit then) refused them. One rule now,
     and Project.fit takes the unit too."""
-    from enginir._workflow import recipe_id_for, resolve_sample_set
-    from enginir._workflow import training_signal_domain_problem
+    from enginir._workflow import recipe_id_for, resolve_calibration_set
+    from enginir._workflow import training_input_contract_problem
     from enginir.preprocessing import PreprocessingRecipe
     from enginir.viewer._modeling import ModelingView
     from enginir.viewer._state import ProjectState, ViewerState
@@ -901,15 +901,15 @@ def test_the_fit_follows_the_rule_of_project_fit_in_every_unit(qapp, tmp_path):
     state.open_project(str(project.path))
     cube = np.zeros((3, HEIGHT, N_BANDS), np.uint16)
     view = ModelingView(ViewerState(cube, np.linspace(1000, 1600, N_BANDS), {}), state)
-    sample_set, _new = resolve_sample_set(
+    calibration_set, _new = resolve_calibration_set(
         rois=state.rois, target_assignments=state.target_assignments,
         target_id=next(iter(state.targets)), recipe_id=recipe_id_for(PreprocessingRecipe()),
-        sample_sets=state.sample_sets)
+        calibration_sets=state.calibration_sets)
     for unit in ("Absorbance", "Reflectance", "DN"):
-        library = training_signal_domain_problem(sample_set, state.rois, state.datasets,
+        library = training_input_contract_problem(calibration_set, state.rois, state.datasets,
                                                  state.reference_corrections, unit)
-        assert view._validate_signal_domain_preflight(
-            sample_set=sample_set, required_signal_unit=unit) == library
+        assert view._validate_input_contract_preflight(
+            calibration_set=calibration_set, required_signal_unit=unit) == library
         assert (library is None) == (unit != "DN")
 
 
@@ -917,13 +917,13 @@ def test_the_settings_of_a_scripted_model_are_shown_and_fitted_unchanged(tmp_pat
     """The form's own limits changed them without a word: level 0.8 to 0.9, a share of 70 %
     to 50 %, Detrend order 5 to 3; Fit Model then fitted another model."""
     from enginir import PreprocessingRecipe
-    from enginir.viewer._modeling import FitModelRunDialog
+    from enginir.viewer._modeling import FitModelDialog
     from tests._scans import project_with_an_odd_pixel
 
     ensure_app()
     project = project_with_an_odd_pixel(tmp_path)
     record = project.fit("API", n_components=2).record
-    dialog = FitModelRunDialog([("t", "API")], default_target_id="t",
+    dialog = FitModelDialog([("t", "API")], default_target_id="t",
                                recipe=PreprocessingRecipe(),
                                default_signal_unit="Absorbance",
                                readiness=lambda _t: ("", True), smallest_roi=lambda _t: 50)
@@ -932,7 +932,7 @@ def test_the_settings_of_a_scripted_model_are_shown_and_fitted_unchanged(tmp_pat
              for level, share, pixels in ((0.8, 0.7, None), (0.9999, 0.155, 80),
                                           (0.95, 0.07, 40), (0.501, 0.995, None))]
     for spec in specs:
-        dialog.apply_model_run(replace(record, fit_spec=spec.to_dict(), hyperparameters={
+        dialog.apply_model(replace(record, fit_spec=spec.to_dict(), hyperparameters={
             **record.hyperparameters, "n_components": 150}))
         assert dialog.fit_spec == spec
         assert dialog.n_components == 150
@@ -962,10 +962,10 @@ def test_the_settings_of_a_scripted_model_are_shown_and_fitted_unchanged(tmp_pat
 
 def test_auto_says_which_folds_it_makes_for_the_calibration_set(qapp):
     from enginir import PreprocessingRecipe
-    from enginir.viewer._modeling import FitModelRunDialog
+    from enginir.viewer._modeling import FitModelDialog
 
     groups = {"roi": 12, "sample": 7, "target": 4}
-    dlg = FitModelRunDialog([("t1", "Layer")], default_target_id="t1",
+    dlg = FitModelDialog([("t1", "Layer")], default_target_id="t1",
                             recipe=PreprocessingRecipe(), default_signal_unit="Absorbance",
                             readiness=lambda _t: ("Ready.", True),
                             fold_counter=lambda _t, group_by: groups[group_by])

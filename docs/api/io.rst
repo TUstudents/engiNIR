@@ -218,7 +218,7 @@ Saving objects
 
 .. autofunction:: enginir.io.project_store.save_preprocessing_recipe
 
-.. autofunction:: enginir.io.project_store.save_signal_domain_contract
+.. autofunction:: enginir.io.project_store.save_input_contract
 
 .. autofunction:: enginir.io.project_store.save_training_roi
 
@@ -226,13 +226,13 @@ Saving objects
 
 .. autofunction:: enginir.io.project_store.save_roi_samples
 
-.. autofunction:: enginir.io.project_store.save_roi_job
+.. autofunction:: enginir.io.project_store.save_roi_role
 
-.. autofunction:: enginir.io.project_store.save_roi_jobs
+.. autofunction:: enginir.io.project_store.save_roi_roles
 
-.. autofunction:: enginir.io.project_store.save_sample_set
+.. autofunction:: enginir.io.project_store.save_calibration_set
 
-.. autofunction:: enginir.io.project_store.save_model_run
+.. autofunction:: enginir.io.project_store.save_model
 
 .. autofunction:: enginir.io.project_store.save_prediction_run
 
@@ -282,9 +282,9 @@ Loading arrays on demand
 
 .. autofunction:: enginir.io.project_store.iter_roi_reference_spectra
 
-.. autofunction:: enginir.io.project_store.load_model_run_artifact_refs
+.. autofunction:: enginir.io.project_store.load_model_artifact_refs
 
-.. autofunction:: enginir.io.project_store.load_model_run_prediction_artifact
+.. autofunction:: enginir.io.project_store.load_model_prediction_artifact
 
 .. autofunction:: enginir.io.project_store.load_prediction_run_artifact_refs
 

@@ -14,7 +14,7 @@ from unittest.mock import patch
 
 from enginir.io import SpectralData, load_hdf5, save_hdf5
 from enginir.io.project_store import (
-    load_model_run_prediction_artifact,
+    load_model_prediction_artifact,
     load_project_store,
     save_prediction_run,
 )
@@ -22,7 +22,7 @@ from enginir.prediction import (
     PredictionCancelledError,
     PredictionProgressEvent,
     build_dataset_ref_from_spectral_data,
-    predict_with_model_run,
+    predict_with_model,
     preflight_prediction,
 )
 from enginir.preprocessing import PreprocessingRecipe
@@ -30,7 +30,7 @@ from enginir.project import FitSpec
 from enginir.project import (
     ReferenceCorrection,
     PredictionRun,
-    transform_spectra_to_signal_domain,
+    transform_spectra_to_input_contract,
 )
 from tests._sessions import CoreSession
 
@@ -42,18 +42,18 @@ from tests import _project_payloads as build
 def _fit_model(project_path: str) -> CoreSession:
     state = CoreSession()
     state.open_project(project_path)
-    sample_set = state.build_sample_set(
+    calibration_set = state.build_calibration_set(
         target_id="target_moisture",
         preprocessing_recipe_id="recipe_none",
-        sample_set_id="sample_set_1",
+        calibration_set_id="calibration_set_1",
     )
-    state.fit_model_run(
-        sample_set_id=sample_set.sample_set.sample_set_id,
-        signal_domain_id="signal_domain_1",
+    state.fit_model(
+        calibration_set_id=calibration_set.calibration_set.calibration_set_id,
+        input_contract_id="input_contract_1",
         model_type="PLS",
         hyperparameters={"n_components": 1},
         cv="logo",
-        model_run_id="model_run_1",
+        model_id="model_1",
     )
     return state
 
@@ -84,22 +84,22 @@ def test_prediction_dataset_source_path_accepts_equivalent_slash_styles(tmp_path
 
 
 def _fit_model_with_recipe(
-    project_path: str, *, recipe_id: str, model_run_id: str
+    project_path: str, *, recipe_id: str, model_id: str
 ) -> CoreSession:
     state = CoreSession()
     state.open_project(project_path)
-    sample_set = state.build_sample_set(
+    calibration_set = state.build_calibration_set(
         target_id="target_moisture",
         preprocessing_recipe_id=recipe_id,
-        sample_set_id=f"sample_set_{recipe_id}",
+        calibration_set_id=f"calibration_set_{recipe_id}",
     )
-    state.fit_model_run(
-        sample_set_id=sample_set.sample_set.sample_set_id,
-        signal_domain_id="signal_domain_1",
+    state.fit_model(
+        calibration_set_id=calibration_set.calibration_set.calibration_set_id,
+        input_contract_id="input_contract_1",
         model_type="PLS",
         hyperparameters={"n_components": 1},
         cv="logo",
-        model_run_id=model_run_id,
+        model_id=model_id,
     )
     return state
 
@@ -134,7 +134,7 @@ def test_predict_dataset_reuses_dataset_local_calibration_defaults_after_reopen(
     )
 
     in_memory_result = state.predict_dataset(
-        model_run_id="model_run_1",
+        model_id="model_1",
         data_path=pred_path,
         prediction_run_id="prediction_run_in_memory",
     )
@@ -142,7 +142,7 @@ def test_predict_dataset_reuses_dataset_local_calibration_defaults_after_reopen(
     reopened = CoreSession()
     reopened.open_project(project_path)
     result = reopened.predict_dataset(
-        model_run_id="model_run_1",
+        model_id="model_1",
         data_path=pred_path,
         prediction_run_id="prediction_run_1",
     )
@@ -168,8 +168,8 @@ def test_reopened_prediction_run_lazily_loads_spatial_map_and_preserves_model_li
         prediction_run_id="prediction_run_1",
         dataset_id="dataset_train",
         reference_correction_id="cal_train",
-        model_run_id="model_run_1",
-        signal_domain_id="signal_domain_1",
+        model_id="model_1",
+        input_contract_id="input_contract_1",
         preprocessing_recipe_id="recipe_none",
         artifact_refs={
             "y_pred": np.array([0.2, 0.4, 0.6, 0.8], dtype=np.float32),
@@ -185,8 +185,8 @@ def test_reopened_prediction_run_lazily_loads_spatial_map_and_preserves_model_li
 
     reopened = Project.open(project_path)
     prediction = reopened.predictions["prediction_run_1"]
-    assert prediction.record.model_run_id == "model_run_1"
-    assert reopened.workspace.model_runs[prediction.record.model_run_id].model_type == "PLS"
+    assert prediction.record.model_id == "model_1"
+    assert reopened.workspace.models[prediction.record.model_id].model_type == "PLS"
     assert "y_pred" not in prediction.record.artifact_refs
     assert "spatial_map" not in prediction.record.artifact_refs
     np.testing.assert_allclose(prediction.y_pred,
@@ -208,8 +208,8 @@ def test_a_saved_prediction_has_its_map_whether_y_pred_is_an_attribute_or_a_data
     y_pred = np.arange(n_pixels, dtype=np.float32)
     run = PredictionRun(
         prediction_run_id="prediction_run_1", dataset_id="dataset_train",
-        reference_correction_id="cal_train", model_run_id="model_run_1",
-        signal_domain_id="signal_domain_1", preprocessing_recipe_id="recipe_none",
+        reference_correction_id="cal_train", model_id="model_1",
+        input_contract_id="input_contract_1", preprocessing_recipe_id="recipe_none",
         artifact_refs={"y_pred": y_pred, "spatial_map_shape": (n_pixels // 4, 4)},
         created_at="2026-04-02T10:05:30+00:00")
     payload = run.to_dict()
@@ -235,7 +235,7 @@ def test_predict_dataset_requires_explicit_calibration_when_defaults_absent(tmp_
 
     with pytest.raises(ValueError, match="explicit reference correction required"):
         state.predict_dataset(
-            model_run_id="model_run_1",
+            model_id="model_1",
             data_path=pred_path,
             prediction_run_id="prediction_run_missing_cal",
         )
@@ -252,7 +252,7 @@ def test_predict_dataset_allows_different_wavelength_metadata(tmp_path):
     )
 
     result = state.predict_dataset(
-        model_run_id="model_run_1",
+        model_id="model_1",
         data_path=pred_path,
         reference_correction=build.reference_correction(
             reference_correction_id="cal_different_wl",
@@ -283,7 +283,7 @@ def test_reopened_stateful_preprocessing_replays_persisted_training_state(tmp_pa
     project_path = str(tmp_path / "predict_reopened_msc.h5")
     write_model_project(project_path)
     fitted = _fit_model_with_recipe(
-        project_path, recipe_id="recipe_msc", model_run_id="model_run_msc"
+        project_path, recipe_id="recipe_msc", model_id="model_msc"
     )
 
     in_memory_path = str(tmp_path / "prediction_in_memory_msc.h5")
@@ -292,15 +292,15 @@ def test_reopened_stateful_preprocessing_replays_persisted_training_state(tmp_pa
     write_prediction_cube(in_memory_path, wavelengths=wavelengths)
     write_prediction_cube(reopened_path, wavelengths=wavelengths)
     # the fitted pipeline itself (an in-memory predictor), not the saved model
-    context = fitted.build_prediction_job_context(model_run_id="model_run_msc")
+    context = fitted.build_prediction_job_context(model_id="model_msc")
     data = load_hdf5(in_memory_path)
     dataset = build_dataset_ref_from_spectral_data(data_path=in_memory_path, spectral_data=data,
                                                    dataset_id="dataset_msc_in_memory")
     reference_correction = dataclasses.replace(_msc_prediction_calibration("cal_msc_in_memory"),
                                       dataset_id=dataset.dataset_id)
-    in_memory = predict_with_model_run(
-        project_path=project_path, model_run=context.model_run,
-        signal_domain=context.signal_domain, recipe=context.recipe, dataset=dataset,
+    in_memory = predict_with_model(
+        project_path=project_path, model_record=context.model_record,
+        input_contract=context.input_contract, recipe=context.recipe, dataset=dataset,
         reference_correction=reference_correction, model_registry=context.model_registry, spectral_data=data,
         preprocessing_recipe_id=context.preprocessing_recipe_id)
     assert in_memory.dmodx is None, "an in-memory predictor alone gives no diagnostics"
@@ -308,17 +308,17 @@ def test_reopened_stateful_preprocessing_replays_persisted_training_state(tmp_pa
     reopened = CoreSession()
     reopened.open_project(project_path)
     replayed = reopened.predict_dataset(
-        model_run_id="model_run_msc",
+        model_id="model_msc",
         data_path=reopened_path,
         reference_correction=_msc_prediction_calibration("cal_msc_reopened"),
         prediction_run_id="prediction_run_msc_reopened",
     )
 
     np.testing.assert_allclose(replayed.y_pred, in_memory.y_pred, rtol=1e-5, atol=1e-6)
-    saved_model = load_model_run_prediction_artifact(project_path, "model_run_msc")
+    saved_model = load_model_prediction_artifact(project_path, "model_msc")
     np.testing.assert_array_equal(
         saved_model["preprocessing_state"]["msc"]["reference"],
-        fitted.model_registry["model_run_msc"].named_steps["msc"].reference_,
+        fitted.model_registry["model_msc"].named_steps["msc"].reference_,
     )
 
 
@@ -328,10 +328,10 @@ def test_a_model_without_its_msc_state_is_refused_when_the_project_is_read(tmp_p
     project_path = str(tmp_path / "missing_msc_state.h5")
     write_model_project(project_path)
     _fit_model_with_recipe(
-        project_path, recipe_id="recipe_msc", model_run_id="model_run_msc"
+        project_path, recipe_id="recipe_msc", model_id="model_msc"
     )
     with h5py.File(project_path, "a") as handle:
-        del handle["model_runs/model_run_msc/artifact_refs/prediction_model/preprocessing_state"]
+        del handle["models/model_msc/artifact_refs/prediction_model/preprocessing_state"]
 
     with pytest.raises(ValueError, match="no preprocessing_state"):
         CoreSession().open_project(project_path)
@@ -342,21 +342,21 @@ def test_saved_prediction_rejects_a_foreign_correction_or_recipe_before_io(tmp_p
     """Same band count, different signal. A wrong recipe id would also spoil the stored graph."""
     project_path = str(tmp_path / "predict_contract.h5")
     write_model_project(project_path)
-    state = _fit_model_with_recipe(project_path, recipe_id="recipe_msc", model_run_id="model")
-    context = state.build_prediction_job_context(model_run_id="model")
+    state = _fit_model_with_recipe(project_path, recipe_id="recipe_msc", model_id="model")
+    context = state.build_prediction_job_context(model_id="model")
     correction = context.reference_corrections["cal_train"]
     if mismatch == "dataset":
         correction = dataclasses.replace(correction, dataset_id="other_scan", white_level=60.0)
     events = []
     with pytest.raises(ValueError, match="other_scan" if mismatch == "dataset" else "recipe_msc"):
-        predict_with_model_run(
-            project_path=project_path, model_run=context.model_run,
-            signal_domain=context.signal_domain, dataset=context.datasets["dataset_train"],
+        predict_with_model(
+            project_path=project_path, model_record=context.model_record,
+            input_contract=context.input_contract, dataset=context.datasets["dataset_train"],
             reference_correction=correction, model_registry={},
             recipe=PreprocessingRecipe() if mismatch == "recipe" else context.recipe,
             preprocessing_recipe_id="recipe_none" if mismatch == "recipe_id" else "recipe_msc",
             spectral_data=SpectralData(X=np.arange(48, dtype=np.uint16).reshape(4, 4, 3),
-                                       wavelengths=context.signal_domain.wavelengths, meta={}),
+                                       wavelengths=context.input_contract.wavelengths, meta={}),
             progress_callback=events.append, persist_artifacts=True)
     assert [event.phase for event in events] == ["preflight"]
     assert not load_project_store(project_path)["predictions"]
@@ -372,9 +372,9 @@ def test_reopened_stateful_preprocessing_rejects_malformed_training_state(
     project_path = str(tmp_path / "predict_missing_msc_state.h5")
     write_model_project(project_path)
     _fit_model_with_recipe(
-        project_path, recipe_id="recipe_msc", model_run_id="model_run_msc"
+        project_path, recipe_id="recipe_msc", model_id="model_msc"
     )
-    state_path = "model_runs/model_run_msc/artifact_refs/prediction_model/preprocessing_state"
+    state_path = "models/model_msc/artifact_refs/prediction_model/preprocessing_state"
     with h5py.File(project_path, "a") as handle:
         if damage == "delete":
             del handle[state_path]
@@ -393,7 +393,7 @@ def test_reopened_stateful_preprocessing_rejects_malformed_training_state(
     calibrations_before = set(reopened.reference_corrections)
     with pytest.raises(ValueError, match=match):
         reopened.predict_dataset(
-            model_run_id="model_run_msc",
+            model_id="model_msc",
             data_path=pred_path,
             reference_correction=_msc_prediction_calibration("cal_msc_missing_state"),
             prediction_run_id="prediction_run_msc",
@@ -438,7 +438,7 @@ def test_predict_dataset_ignores_changed_wavelength_metadata_for_existing_datase
     )
 
     result = state.predict_dataset(
-        model_run_id="model_run_1",
+        model_id="model_1",
         data_path=pred_path,
         prediction_run_id="prediction_run_stale_dataset",
     )
@@ -451,7 +451,7 @@ def test_hdf5_prediction_reuses_source_and_artifact_file_handles(tmp_path):
     source_path = str(tmp_path / "prediction_handle_reuse_source.h5")
     write_model_project(project_path)
     state = _fit_model(project_path)
-    context = state.build_prediction_job_context(model_run_id="model_run_1")
+    context = state.build_prediction_job_context(model_id="model_1")
     save_hdf5(
         source_path,
         np.arange(18, dtype=np.uint16).reshape(3, 2, 3),
@@ -480,14 +480,14 @@ def test_hdf5_prediction_reuses_source_and_artifact_file_handles(tmp_path):
     def opens(chunk_size: int) -> tuple[int, int]:
         """How often the project and the source file are opened by one persisted prediction."""
         with patch("enginir.io.project_store.h5py.File", wraps=h5py.File) as mocked_file:
-            predict_with_model_run(
+            predict_with_model(
                 project_path=project_path,
-                model_run=context.model_run,
-                signal_domain=context.signal_domain,
+                model_record=context.model_record,
+                input_contract=context.input_contract,
                 recipe=context.recipe,
                 dataset=dataset,
                 reference_correction=reference_correction,
-                model_registry={context.model_run.model_run_id: _DummyPredictor()},
+                model_registry={context.model_record.model_id: _DummyPredictor()},
                 data_path=source_path,
                 spectral_data=metadata,
                 preprocessing_recipe_id=context.preprocessing_recipe_id,
@@ -505,11 +505,11 @@ def test_hdf5_prediction_reuses_source_and_artifact_file_handles(tmp_path):
     assert opens(chunk_size=2)[1] == 1
 
 
-def test_predict_with_model_run_cancels_between_chunks_and_discards_artifacts(tmp_path):
+def test_predict_with_model_cancels_between_chunks_and_discards_artifacts(tmp_path):
     project_path = str(tmp_path / "predict_cancel.h5")
     write_model_project(project_path)
     state = _fit_model(project_path)
-    context = state.build_prediction_job_context(model_run_id="model_run_1")
+    context = state.build_prediction_job_context(model_id="model_1")
     spectral_data = SpectralData(
         X=np.ones((2, 2, 3), dtype=np.float32) * 10.0,
         wavelengths=np.array([1000.0, 1100.0, 1200.0], dtype=np.float32),
@@ -539,14 +539,14 @@ def test_predict_with_model_run_cancels_between_chunks_and_discards_artifacts(tm
         return any(event.phase == "predicting" and event.completed >= 1 for event in events)
 
     with pytest.raises(PredictionCancelledError, match="canceled"):
-        predict_with_model_run(
+        predict_with_model(
             project_path=context.project_path,
-            model_run=context.model_run,
-            signal_domain=context.signal_domain,
+            model_record=context.model_record,
+            input_contract=context.input_contract,
             recipe=context.recipe,
             dataset=dataset,
             reference_correction=reference_correction,
-            model_registry={context.model_run.model_run_id: _DummyPredictor()},
+            model_registry={context.model_record.model_id: _DummyPredictor()},
             spectral_data=spectral_data,
             preprocessing_recipe_id=context.preprocessing_recipe_id,
             prediction_run_id="prediction_run_cancelled",
@@ -562,13 +562,13 @@ def test_predict_with_model_run_cancels_between_chunks_and_discards_artifacts(tm
     assert "prediction_run_cancelled" not in reopened.predictions
 
 
-def test_predict_with_model_run_rejects_bare_predictor_when_recipe_would_be_skipped(
+def test_predict_with_model_rejects_bare_predictor_when_recipe_would_be_skipped(
     tmp_path
 ):
     project_path = str(tmp_path / "predict_bare_estimator.h5")
     write_model_project(project_path)
     state = _fit_model(project_path)
-    context = state.build_prediction_job_context(model_run_id="model_run_1")
+    context = state.build_prediction_job_context(model_id="model_1")
     spectral_data = SpectralData(
         X=np.ones((2, 2, 3), dtype=np.float32),
         wavelengths=np.array([1000.0, 1100.0, 1200.0], dtype=np.float32),
@@ -592,14 +592,14 @@ def test_predict_with_model_run_rejects_bare_predictor_when_recipe_would_be_skip
             return np.sum(X, axis=1, dtype=np.float32)
 
     with pytest.raises(ValueError, match="not recipe-aware"):
-        predict_with_model_run(
+        predict_with_model(
             project_path=context.project_path,
-            model_run=context.model_run,
-            signal_domain=context.signal_domain,
+            model_record=context.model_record,
+            input_contract=context.input_contract,
             recipe=PreprocessingRecipe(snv=True),
             dataset=dataset,
             reference_correction=reference_correction,
-            model_registry={context.model_run.model_run_id: _BareEstimator()},
+            model_registry={context.model_record.model_id: _BareEstimator()},
             spectral_data=spectral_data,
             preprocessing_recipe_id="recipe_snv",
         )
@@ -640,7 +640,7 @@ def test_explicit_prediction_calibration_reuses_matching_dataset_calibration():
     assert is_new is False
 
 
-def test_transform_spectra_to_signal_domain_rejects_invalid_raw_spectra():
+def test_transform_spectra_to_input_contract_rejects_invalid_raw_spectra():
     def check(case):
         raw_spectra, match = case
         wavelengths = np.array([1000.0, 1100.0, 1200.0], dtype=np.float32)
@@ -656,20 +656,20 @@ def test_transform_spectra_to_signal_domain_rejects_invalid_raw_spectra():
             reference_correction_id="cal_invalid_raw",
             dataset_id=dataset.dataset_id,
         )
-        signal_domain = build.signal_domain(
+        input_contract = build.input_contract(
             wavelengths,
-            signal_domain_id="signal_domain_invalid_raw",
+            input_contract_id="input_contract_invalid_raw",
             input_format="hdf5",
             corrected_input_allowed=False,
             n_bands=3,
         )
 
         with pytest.raises(ValueError, match=match):
-            transform_spectra_to_signal_domain(
+            transform_spectra_to_input_contract(
                 raw_spectra,
                 dataset=dataset,
                 reference_correction=reference_correction,
-                signal_domain=signal_domain,
+                input_contract=input_contract,
             )
 
     check_all([
@@ -695,7 +695,7 @@ def _second_review_setup(tmp_path, name: str, X: np.ndarray, **calibration_kwarg
     project_path = str(tmp_path / f"{name}.h5")
     write_model_project(project_path)
     state = _fit_model(project_path)
-    context = state.build_prediction_job_context(model_run_id="model_run_1")
+    context = state.build_prediction_job_context(model_id="model_1")
     spectral_data = SpectralData(X=X, wavelengths=np.array([1000.0, 1100.0, 1200.0]),
                                  meta={"source_modality": "nir_hsi"})
     dataset = build_dataset_ref_from_spectral_data(
@@ -743,11 +743,11 @@ def test_a_stored_prediction_does_not_hold_the_project_while_it_runs(tmp_path):
             reader.join(3.0)
             reads.append(not reader.is_alive())
 
-    result = predict_with_model_run(
-        project_path=context.project_path, model_run=context.model_run,
-        signal_domain=context.signal_domain, recipe=context.recipe, dataset=dataset,
+    result = predict_with_model(
+        project_path=context.project_path, model_record=context.model_record,
+        input_contract=context.input_contract, recipe=context.recipe, dataset=dataset,
         reference_correction=reference_correction,
-        model_registry={context.model_run.model_run_id: _SumPredictor()},
+        model_registry={context.model_record.model_id: _SumPredictor()},
         spectral_data=spectral_data, preprocessing_recipe_id=context.preprocessing_recipe_id,
         prediction_run_id="prediction_held", persist_artifacts=True, chunk_size=1,
         progress_callback=read_meanwhile, return_arrays=True)
@@ -764,16 +764,16 @@ def test_prediction_never_replaces_an_existing_run(tmp_path):
     X = np.ones((2, 2, 3), dtype=np.float32) * 10.0
     context, spectral_data, dataset, reference_correction = _second_review_setup(tmp_path, "reuse", X)
     kwargs = dict(
-        project_path=context.project_path, model_run=context.model_run,
-        signal_domain=context.signal_domain, recipe=context.recipe, dataset=dataset,
-        reference_correction=reference_correction, model_registry={context.model_run.model_run_id: _SumPredictor()},
+        project_path=context.project_path, model_record=context.model_record,
+        input_contract=context.input_contract, recipe=context.recipe, dataset=dataset,
+        reference_correction=reference_correction, model_registry={context.model_record.model_id: _SumPredictor()},
         spectral_data=spectral_data, preprocessing_recipe_id=context.preprocessing_recipe_id,
         prediction_run_id="prediction_once", persist_artifacts=True,
     )
-    predict_with_model_run(**kwargs)
+    predict_with_model(**kwargs)
 
     with pytest.raises(ValueError, match="already exists"):
-        predict_with_model_run(**kwargs)
+        predict_with_model(**kwargs)
     from enginir.io.project_store import load_prediction_run_artifact_refs
 
     refs = load_prediction_run_artifact_refs(context.project_path, "prediction_once",
@@ -790,11 +790,11 @@ def test_preflight_rejects_a_pipeline_without_the_recipe_steps(tmp_path):
                                predict=_SumPredictor().predict)
 
     with pytest.raises(ValueError, match=r"lacks the recipe step\(s\) \['snv'\]"):
-        predict_with_model_run(
-            project_path=context.project_path, model_run=context.model_run,
-            signal_domain=context.signal_domain, recipe=PreprocessingRecipe(snv=True),
+        predict_with_model(
+            project_path=context.project_path, model_record=context.model_record,
+            input_contract=context.input_contract, recipe=PreprocessingRecipe(snv=True),
             dataset=dataset, reference_correction=reference_correction,
-            model_registry={context.model_run.model_run_id: pipeline},
+            model_registry={context.model_record.model_id: pipeline},
             spectral_data=spectral_data, preprocessing_recipe_id="recipe_snv",
         )
 
@@ -807,10 +807,10 @@ def test_progress_text_calls_the_reference_correction_by_its_name(tmp_path):
     X = np.ones((2, 2, 3), dtype=np.float32) * 10.0
     context, spectral_data, dataset, reference_correction = _second_review_setup(tmp_path, "words", X)
     events: list[PredictionProgressEvent] = []
-    predict_with_model_run(
-        project_path=context.project_path, model_run=context.model_run,
-        signal_domain=context.signal_domain, recipe=context.recipe, dataset=dataset,
-        reference_correction=reference_correction, model_registry={context.model_run.model_run_id: _SumPredictor()},
+    predict_with_model(
+        project_path=context.project_path, model_record=context.model_record,
+        input_contract=context.input_contract, recipe=context.recipe, dataset=dataset,
+        reference_correction=reference_correction, model_registry={context.model_record.model_id: _SumPredictor()},
         spectral_data=spectral_data, preprocessing_recipe_id=context.preprocessing_recipe_id,
         chunk_size=1, progress_callback=events.append,
     )
@@ -831,11 +831,11 @@ def test_flat_spectra_with_per_sensor_references_chunk_like_one_shot(tmp_path):
                         meta=spectral_data.meta)
 
     def predict(data, chunk_size):
-        return predict_with_model_run(
-            project_path=context.project_path, model_run=context.model_run,
-            signal_domain=context.signal_domain, recipe=context.recipe, dataset=dataset,
+        return predict_with_model(
+            project_path=context.project_path, model_record=context.model_record,
+            input_contract=context.input_contract, recipe=context.recipe, dataset=dataset,
             reference_correction=reference_correction,
-            model_registry={context.model_run.model_run_id: _SumPredictor()},
+            model_registry={context.model_record.model_id: _SumPredictor()},
             spectral_data=data, preprocessing_recipe_id=context.preprocessing_recipe_id,
             chunk_size=chunk_size,
         ).y_pred
@@ -844,10 +844,10 @@ def test_flat_spectra_with_per_sensor_references_chunk_like_one_shot(tmp_path):
 
 
 def _predict_kwargs(context, spectral_data, dataset, reference_correction, predictor, **overrides):
-    return {"project_path": context.project_path, "model_run": context.model_run,
-            "signal_domain": context.signal_domain, "recipe": context.recipe, "dataset": dataset,
+    return {"project_path": context.project_path, "model_record": context.model_record,
+            "input_contract": context.input_contract, "recipe": context.recipe, "dataset": dataset,
             "reference_correction": reference_correction,
-            "model_registry": {context.model_run.model_run_id: predictor},
+            "model_registry": {context.model_record.model_id: predictor},
             "spectral_data": spectral_data,
             "preprocessing_recipe_id": context.preprocessing_recipe_id, **overrides}
 
@@ -861,7 +861,7 @@ def test_multi_output_predictions_store_their_output_axis(tmp_path):
 
     X = np.full((3, 2, 3), 10.0, dtype=np.float32)
     context, spectral_data, dataset, reference_correction = _second_review_setup(tmp_path, "multi", X)
-    result = predict_with_model_run(**_predict_kwargs(
+    result = predict_with_model(**_predict_kwargs(
         context, spectral_data, dataset, reference_correction, _TwoOutputs(),
         prediction_run_id="prediction_multi", persist_artifacts=True))
 
@@ -872,16 +872,16 @@ def test_multi_output_predictions_store_their_output_axis(tmp_path):
     assert "output_index" not in stored  # no output is chosen for the user
 
 
-def test_preflight_rejects_a_signal_domain_of_another_model_run(tmp_path):
+def test_preflight_rejects_a_input_contract_of_another_model(tmp_path):
     from dataclasses import replace
 
     X = np.full((2, 2, 3), 10.0, dtype=np.float32)
     context, spectral_data, dataset, reference_correction = _second_review_setup(tmp_path, "foreign", X)
-    foreign = replace(context.signal_domain, signal_domain_id="signal_domain_other")
+    foreign = replace(context.input_contract, input_contract_id="input_contract_other")
     with pytest.raises(ValueError, match="is not the one of model"):
-        predict_with_model_run(**_predict_kwargs(
+        predict_with_model(**_predict_kwargs(
             context, spectral_data, dataset, reference_correction, _SumPredictor(),
-            signal_domain=foreign))
+            input_contract=foreign))
 
 
 def test_input_shorter_than_the_dataset_fails_and_leaves_no_run(tmp_path):
@@ -889,7 +889,7 @@ def test_input_shorter_than_the_dataset_fails_and_leaves_no_run(tmp_path):
     context, spectral_data, dataset, reference_correction = _second_review_setup(tmp_path, "short", X)
     short = SpectralData(X[:2], spectral_data.wavelengths, spectral_data.meta)
     with pytest.raises(ValueError, match="produced 4 spectra, expected 6"):
-        predict_with_model_run(**_predict_kwargs(
+        predict_with_model(**_predict_kwargs(
             context, short, dataset, reference_correction, _SumPredictor(),
             prediction_run_id="prediction_short", persist_artifacts=True))
     from enginir.io.project_store import has_prediction_run
@@ -910,7 +910,7 @@ def test_image_files_stream_into_the_same_prediction_as_in_memory_data(tmp_path,
     project_path = str(tmp_path / "stream.h5")
     write_model_project(project_path)
     context = _fit_model(project_path).build_prediction_job_context(
-        model_run_id="model_run_1")
+        model_id="model_1")
     wavelengths = np.array([1000.0, 1100.0, 1200.0], dtype=np.float32)
     cube = np.random.default_rng(3).integers(10, 190, size=(7, 3, 3)).astype(np.uint16)
     path = tmp_path / name
@@ -925,13 +925,13 @@ def test_image_files_stream_into_the_same_prediction_as_in_memory_data(tmp_path,
     dataset = build_dataset_ref_from_spectral_data(data_path=str(path), spectral_data=selected,
                                                    source_modality="nir_hsi")
     reference_correction = _scalar_reflectance_calibration(dataset.dataset_id)
-    signal_domain = dataclasses.replace(context.signal_domain,
+    input_contract = dataclasses.replace(context.input_contract,
                                         input_format=dataset.source_format)
 
     def predict(spectral_data, run_id):
-        return predict_with_model_run(
-            project_path=context.project_path, model_run=context.model_run,
-            signal_domain=signal_domain, recipe=context.recipe, dataset=dataset,
+        return predict_with_model(
+            project_path=context.project_path, model_record=context.model_record,
+            input_contract=input_contract, recipe=context.recipe, dataset=dataset,
             reference_correction=reference_correction, model_registry={}, spectral_data=spectral_data,
             loader_kwargs=loader_kwargs,
             preprocessing_recipe_id=context.preprocessing_recipe_id,
@@ -959,7 +959,7 @@ def test_a_frame_selection_of_a_registered_dataset_predicts_those_frames(tmp_pat
     """G16 with the registered dataset's record, which describes the whole file: the
     preflight expected every frame ("Prediction produced 24 spectra, expected 72")."""
     from enginir import Project
-    from enginir.prediction import predict_with_model_run
+    from enginir.prediction import predict_with_model
     from tests._scans import FRAMES_PER_SAMPLE, HEIGHT, N_SAMPLES, scan_file
 
     project = Project.create(tmp_path / "project.h5")
@@ -978,7 +978,7 @@ def test_a_frame_selection_of_a_registered_dataset_predicts_those_frames(tmp_pat
         white_level=None, wavelength_table=None)
 
     def selected(frames, **kwargs):
-        return predict_with_model_run(**common, data_path=path, preprocessing_recipe_id=recipe_id,
+        return predict_with_model(**common, data_path=path, preprocessing_recipe_id=recipe_id,
                                       loader_kwargs={"frames": frames}, **kwargs)
 
     np.testing.assert_allclose(selected(slice(1, 4)).spatial_map, whole.map[1:4], rtol=1e-5)
@@ -1008,18 +1008,18 @@ def test_preflight_prediction_uses_memory_budgeted_default_frame_chunks(tmp_path
             reference_correction_id="cal_raw",
             dataset_id=dataset.dataset_id,
         )
-        signal_domain = build.signal_domain(
+        input_contract = build.input_contract(
             wavelengths,
-            signal_domain_id="signal_domain_raw",
+            input_contract_id="input_contract_raw",
             input_format="hdf5",
             corrected_input_allowed=False,
             n_bands=n_bands,
         )
-        model_run = build.model_run(
+        model_record = build.model_record(
             fit_spec=FitSpec().to_dict(),
-            model_run_id="model_large",
-            sample_set_id="sample_large",
-            signal_domain_id=signal_domain.signal_domain_id,
+            model_id="model_large",
+            calibration_set_id="sample_large",
+            input_contract_id=input_contract.input_contract_id,
             hyperparameters={},
             cv_spec={},
             metrics={},
@@ -1027,12 +1027,12 @@ def test_preflight_prediction_uses_memory_budgeted_default_frame_chunks(tmp_path
         )
         return preflight_prediction(
             project_path=str(tmp_path / "unused.h5"),
-            model_run=model_run,
-            signal_domain=signal_domain,
+            model_record=model_record,
+            input_contract=input_contract,
             recipe=PreprocessingRecipe(),
             dataset=dataset,
             reference_correction=reference_correction,
-            model_registry={model_run.model_run_id: _DummyPredictor()},
+            model_registry={model_record.model_id: _DummyPredictor()},
         )
 
     typical = _preflight((3490, 312, 220))
@@ -1058,18 +1058,18 @@ def test_preflight_prediction_rejects_invalid_chunk_size(tmp_path):
         n_bands=3,
     )
     reference_correction = build.reference_correction(reference_correction_id="cal_chunk", dataset_id=dataset.dataset_id)
-    signal_domain = build.signal_domain(
+    input_contract = build.input_contract(
         wavelengths,
-        signal_domain_id="signal_domain_chunk",
+        input_contract_id="input_contract_chunk",
         input_format="hdf5",
         corrected_input_allowed=False,
         n_bands=3,
     )
-    model_run = build.model_run(
+    model_record = build.model_record(
         fit_spec=FitSpec().to_dict(),
-        model_run_id="model_chunk",
-        sample_set_id="sample_chunk",
-        signal_domain_id=signal_domain.signal_domain_id,
+        model_id="model_chunk",
+        calibration_set_id="sample_chunk",
+        input_contract_id=input_contract.input_contract_id,
         hyperparameters={},
         cv_spec={},
         metrics={},
@@ -1079,12 +1079,12 @@ def test_preflight_prediction_rejects_invalid_chunk_size(tmp_path):
     with pytest.raises(ValueError, match="chunk_size"):
         preflight_prediction(
             project_path=str(tmp_path / "unused.h5"),
-            model_run=model_run,
-            signal_domain=signal_domain,
+            model_record=model_record,
+            input_contract=input_contract,
             recipe=PreprocessingRecipe(),
             dataset=dataset,
             reference_correction=reference_correction,
-            model_registry={model_run.model_run_id: _DummyPredictor()},
+            model_registry={model_record.model_id: _DummyPredictor()},
             chunk_size=0,
         )
 
@@ -1116,19 +1116,19 @@ def test_training_and_prediction_use_identical_signal_conversion(tmp_path):
     project_path = str(tmp_path / "identity.h5")
     write_model_project(project_path)
     state = _fit_model(project_path)
-    context = state.build_prediction_job_context(model_run_id="model_run_1")
+    context = state.build_prediction_job_context(model_id="model_1")
     roi = next(iter(state.rois.values()))
     raw = roi.load_spectra(project_path)
     reference_correction = state.reference_corrections[roi.reference_correction_id]
     dataset = state.datasets[roi.dataset_id]
 
-    training = transform_spectra_to_signal_domain(
-        raw, dataset=dataset, reference_correction=reference_correction, signal_domain=context.signal_domain
+    training = transform_spectra_to_input_contract(
+        raw, dataset=dataset, reference_correction=reference_correction, input_contract=context.input_contract
     )
     chunks = [
-        transform_spectra_to_signal_domain(
+        transform_spectra_to_input_contract(
             raw[i:i + 1], dataset=dataset, reference_correction=reference_correction,
-            signal_domain=context.signal_domain, check_compatibility=False,
+            input_contract=context.input_contract, check_compatibility=False,
         )
         for i in range(raw.shape[0])
     ]

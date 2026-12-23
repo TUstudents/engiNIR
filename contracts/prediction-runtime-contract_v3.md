@@ -30,7 +30,7 @@ This contract complements:
   - dataset-local reference correction ownership
   - input-contract compatibility
   - prediction dataset reuse and override rules
-- `sample-set-model-run-contract_v3.md`
+- `calibration-set-model-contract_v3.md`
   - model input-contract and preprocessing semantics
 - `project-schema-contract_v3.md`
   - persisted prediction-run layout and disk-backed artifact rules
@@ -110,7 +110,7 @@ Required behavior:
   adapter
 - saved-artifact prediction must apply the input contract and saved
   preprocessing recipe exactly once before estimator inference
-- the executable model is read only from the ModelRun's
+- the executable model is read only from the ModelRecord's
   `artifact_refs/prediction_model`; runtime must not discover models by
   scanning an extra root `/models` group
 - saved-artifact prediction for `MSC` or `EMSC` must reconstruct those fitted
@@ -328,7 +328,7 @@ Required behavior:
   every count, share and statistic, and is counted in the provenance as
   `invalid_input_pixels` (logged once); the other pixels are predicted as if it
   were absent. An ROI with no valid pixel is refused with its name. A
-  calibration ROI has no such pixel (ROI/target contract, `job`); a fit
+  calibration ROI has no such pixel (ROI/target contract, `role`); a fit
   refuses one that has, with its name (decided 2026-12-02, review; the name
   since 1.9.7)
 - a pixel whose every band holds the file's `data ignore value` (ENVI header,
@@ -399,7 +399,7 @@ Forbidden behavior:
 
 Every model stores projection data (`prediction_model`:
 `x_mean`, `x_std`, `rotations`, `loadings`, `score_variances`, `s0`,
-`n_train`, `n_components`; `sample-set-model-run-contract_v3.md` §7.5), so
+`n_train`, `n_components`; `calibration-set-model-contract_v3.md` §7.5), so
 every predicted pixel also
 gets, from its preprocessed spectrum x (K bands after preprocessing, A
 components, N kept calibration pixels, i.e. after DModX exclusion):
@@ -420,7 +420,7 @@ components, N kept calibration pixels, i.e. after DModX exclusion):
   modeling-power weighting
 - limits from the calibration data at 0.95 (SIMCA's default): T²Crit =
   A(N − 1)/(N − A) · F(0.95; A, N − A) and DCrit
-  (`sample-set-model-run-contract_v3.md` §7.2), stored with the model as
+  (`calibration-set-model-contract_v3.md` §7.2), stored with the model as
   `t2_crit_095`, `dcrit_095`
 - summary over the scan: pixels above each limit (count, share), and the
   mean prediction of the pixels within both limits and of the others
@@ -428,7 +428,7 @@ components, N kept calibration pixels, i.e. after DModX exclusion):
 - pixels with a non-finite statistic are left out of the counts, shares and
   means; shares use the finite pixels as denominator
 - `t2_crit_095` is NaN when N − A < 1, and `s0`/`dcrit_095` when K − A < 1
-  or N − A₀ − A < 1 (as in `sample-set-model-run-contract_v3.md` §7.5); an
+  or N − A₀ − A < 1 (as in `calibration-set-model-contract_v3.md` §7.5); an
   undefined (NaN) limit means no pixel is counted above it.
   `score_variances` may be NaN (a component without variance), and then
   T²PS is NaN; with `s0` below `1e-10` DModXPS is not computed (NaN)
@@ -473,7 +473,7 @@ kind, and says so):
 - *R* the metric `n_rois`, the calibration ROIs
 - s for pixels: the metric `pixel_rmsee`, √(RSS / (N − A − 1)) over the
   fitted pixels; s for means: the metric `rmsee`, √(RSS / (R − A − 1)) over
-  the ROI means of the fitted values (`sample-set-model-run-contract_v3.md`
+  the ROI means of the fitted values (`calibration-set-model-contract_v3.md`
   §5, §7.5). RMSEE (per ROI and per pixel) is a fit error, as in ASTM E1655; the coverage metrics
   (§5 of that contract) say how well it holds on held-out data. A run whose
   ROI means are not all fitted (R′ < R, e.g. every pixel of a ROI excluded
@@ -559,10 +559,10 @@ output, through the same chunked pass, input contract and diagnostics as every m
 
 ## Prediction ROIs
 
-ROIs whose `job` is `prediction` (`roi-target-contract_v3.md`) mark the
+ROIs whose `role` is `prediction` (`roi-target-contract_v3.md`) mark the
 samples to predict (tablets on a tray). A prediction of them reads only the
 project file: each ROI's stored pixels are converted with the ROI's own
-reference correction and stored references by `roi_to_signal_domain` (as model
+reference correction and stored references by `roi_to_input_contract` (as model
 fitting does; never another dataset's references), checked and preprocessed
 by the same preflight and recipe steps as a scan, predicted, and given
 DModXPS and T²PS per pixel. Several models may predict the same ROIs; the
@@ -657,7 +657,7 @@ reference frames, never the pixels (except the smallest ROI's pixels of a
 registered dataset whose file is at another than its stored path, see above),
 and writes nothing; a retired model
 refuses every file. The public reading surface of a model and a scan is
-`Model.id` (the model run id), `Model.input_contract` (a copy of the input
+`Model.id` (the model id), `Model.input_contract` (a copy of the input
 contract: band count, axis, unit, correction mode, binning),
 `enginir.read_header` and `enginir.read_frames` (with the model's binning, a
 scan's pixels are the prediction map's pixels, so a layout is drawn on them).
@@ -702,7 +702,7 @@ Required behavior:
 - the caller writes the scan's `DatasetRecord` and its `ReferenceCorrection` first
   (dependency order; `project-schema-contract_v3.md` referential
   integrity), e.g. with `Project.add_dataset`, then calls
-  `predict_with_model_run(..., persist_artifacts=True)`; a run whose
+  `predict_with_model(..., persist_artifacts=True)`; a run whose
   dataset or reference correction is missing makes the project fail to open
   (relationship validation)
 

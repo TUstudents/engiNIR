@@ -174,7 +174,7 @@ def test_training_roi_selection_requires_project_and_attached_dataset(qapp, tmp_
     assert project.rois == {}
 
 
-def test_delete_roi_button_warns_when_roi_is_used_by_sample_set(
+def test_delete_roi_button_warns_when_roi_is_used_by_calibration_set(
     qapp,
     state_and_project,
     tmp_path,
@@ -203,18 +203,18 @@ def test_delete_roi_button_warns_when_roi_is_used_by_sample_set(
         ),
         np.zeros((2, state.wavelengths.shape[0]), dtype=np.uint16),
     )
-    project.sample_sets["sample_set_1"] = build.sample_set(
+    project.calibration_sets["calibration_set_1"] = build.calibration_set(
         ['roi_a'],
-        sample_set_id="sample_set_1",
+        calibration_set_id="calibration_set_1",
         target_id="target_1",
         dataset_ids=['dataset_1'],
         recipe_id="recipe_1",
     )
-    project.model_runs["model_run_1"] = build.model_run(
+    project.models["model_1"] = build.model_record(
         fit_spec=FitSpec().to_dict(),
-        model_run_id="model_run_1",
-        sample_set_id="sample_set_1",
-        signal_domain_id="signal_domain_1",
+        model_id="model_1",
+        calibration_set_id="calibration_set_1",
+        input_contract_id="input_contract_1",
         hyperparameters={'n_components': 2},
         cv_spec={'type': 'GroupKFold', 'n_splits': 2},
         metrics={'rmsecv': 1.0},
@@ -233,7 +233,7 @@ def test_delete_roi_button_warns_when_roi_is_used_by_sample_set(
 
     message = captured["message"]
     assert "used by 1 calibration set and by the model 'PLS model'" in message
-    assert "sample_set_1" not in message and "model_run_1" not in message, "names, not ids"
+    assert "calibration_set_1" not in message and "model_1" not in message, "names, not ids"
     assert "still predict, but cannot be refitted" in message
     assert "roi_a" not in project.rois
 
@@ -530,7 +530,7 @@ def test_model_diagnostics_show_empty_states_in_the_plots(qapp):
     widget = ModelDiagnosticsWidget()
     widget.resize(900, 600)
     widget.show()
-    widget.clear(empty_reason="Build a sample set before fitting.")
+    widget.clear(empty_reason="Build a calibration set before fitting.")
     for page in widget.grid.page_names:
         widget.grid.set_current_page(page)
         qapp.processEvents()
@@ -539,7 +539,7 @@ def test_model_diagnostics_show_empty_states_in_the_plots(qapp):
         "model.coefficients", "model.loadings")}
     for plot_id, panel in panels.items():
         assert panel is not None
-        assert "Build a sample set before fitting." in texts(panel.figure.axes[0]), plot_id
+        assert "Build a calibration set before fitting." in texts(panel.figure.axes[0]), plot_id
 
     widget.grid.set_current_page("Fit")
     payload = {"y_true_roi": [1.0, 2.0, 3.0], "y_pred_roi": [1.1, 1.9, 3.2],
@@ -549,7 +549,7 @@ def test_model_diagnostics_show_empty_states_in_the_plots(qapp):
     pred = panels["model.pred_vs_ref"]
     scores = panels["model.scores"]
     assert pred is not None and scores is not None
-    assert "Build a sample set before fitting." not in texts(pred.figure.axes[0])
+    assert "Build a calibration set before fitting." not in texts(pred.figure.axes[0])
     assert "No latent scores diagnostics yet." in texts(scores.figure.axes[0])
     assert scores.export_reason(), "a placeholder cannot be exported"
 

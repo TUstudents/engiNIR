@@ -1,6 +1,6 @@
 """Canceling a fit between its folds (viewer-workspace-ui contract, Window lifetime).
 
-:func:`~enginir.modeling.fit_model_run` takes a plain ``cancel`` callable and
+:func:`~enginir.modeling.fit_model` takes a plain ``cancel`` callable and
 polls it between its steps. Inside a step the folds of the cross-validation
 run in estimators that scikit-learn clones (a callable holding a lock cannot
 be copied), so the fit makes its ``cancel`` visible to the fold loops of its

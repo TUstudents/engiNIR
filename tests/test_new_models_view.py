@@ -36,14 +36,14 @@ def _fit(qapp, window, kind, target=None):
         ids = {t.name: t.target_id for t in window.project_state.targets.values()}
         form._target_combo.setCurrentIndex(form._target_combo.findData(ids[target]))
     form._model_type_combo.setCurrentIndex(form._model_type_combo.findData(kind))
-    known = set(window.project_state.model_runs)
+    known = set(window.project_state.models)
     window._modeling_view.fit_model_btn_clicked()
-    wait_until(qapp, lambda: set(window.project_state.model_runs) - known)
+    wait_until(qapp, lambda: set(window.project_state.models) - known)
     wait_for_writes(qapp, window.project_state)
-    (run_id,) = set(window.project_state.model_runs) - known
+    (run_id,) = set(window.project_state.models) - known
     window.select_model(run_id)
     window._refresh_model_workspace_content()
-    return window.project_state.model_runs[run_id]
+    return window.project_state.models[run_id]
 
 
 def test_the_model_types_follow_the_target(qapp, window):
@@ -76,7 +76,7 @@ def test_a_pca_fitted_in_the_window_shows_scores_and_no_error(qapp, window):
     assert len(scores.columns[0].values) == 18
     assert window._model_verdict_value.text() == "–"
     assert "R²X" in " ".join(window._model_metric_rows)
-    window._explanations.explain_roi(run.model_run_id, next(iter(window.project_state.rois)), "",
+    window._explanations.explain_roi(run.model_id, next(iter(window.project_state.rois)), "",
                                      ("a", "b"), window._model_diagnostics_widget.
                                      show_contributions, pytest.fail)
     wait_for_jobs(qapp)
@@ -92,7 +92,7 @@ def test_a_pls_da_fitted_in_the_window_shows_its_classes_on_the_map(qapp, window
     assert "Balanced accuracy" in " ".join(window._model_metric_rows)
     dataset_id = next(iter(window.project_state.datasets))
     window.show_step("predict")
-    window._prediction_view._start_map_job(run.model_run_id, dataset_id)
+    window._prediction_view._start_map_job(run.model_id, dataset_id)
     wait_until(qapp, lambda: window.project_state.predictions)
     wait_for_jobs(qapp)
     window._refresh_prediction_workspace_content()

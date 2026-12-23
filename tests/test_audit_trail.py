@@ -35,7 +35,7 @@ def test_every_change_is_recorded_with_its_old_and_new_value(project):
         ("removed", "target value", "s0", "API", 9.25, None, "")]
     with project.because("two halves of one tablet"):
         project.set_sample("s1", "tablet 1")
-    project.set_job("s2", "prediction")
+    project.set_role("s2", "prediction")
     assert _last(project, 2) == [
         ("changed", "ROI", "s1", "sample label", "", "tablet 1", "two halves of one tablet"),
         ("changed", "ROI", "s2", "set", "calibration", "prediction", "")]
@@ -62,10 +62,10 @@ def test_a_script_may_leave_out_the_reason_and_is_warned(project):
     assert not any("without a reason" in text for text in said)
     assert _last(project) == [("changed", "target value", "s0", "API", 1.5, 2.5,
                                "assay repeated")]
-    project.set_job("s2", "excluded")
+    project.set_role("s2", "excluded")
     model.retire()
     reopened = Project.open(project.path)
-    assert reopened.roi("s2").job == "excluded" and reopened.roi("s2").excluded_reason == ""
+    assert reopened.roi("s2").role == "excluded" and reopened.roi("s2").excluded_reason == ""
     assert reopened.verify_audit_trail() == ""
 
 
@@ -101,14 +101,14 @@ def test_a_changed_or_missing_entry_is_found(project, tamper, problem):
 
 def test_an_excluded_roi_is_in_no_fit_and_in_no_error(project):
     everything = project.fit("API", n_components=1)
-    project.set_job("s1", "excluded", reason="broken tablet")
+    project.set_role("s1", "excluded", reason="broken tablet")
     model = project.fit("API", n_components=1)
     assert model.metrics["n_rois"] == everything.metrics["n_rois"] - 1
     reopened = Project.open(project.path)
     assert reopened.roi("s1").excluded_reason == "broken tablet"
-    project.set_job("s2", "prediction")
+    project.set_role("s2", "prediction")
     assert [r.roi_id for r in model.predict_rois().rois] == [project.roi("s2").roi_id]
-    project.set_job("s1", "calibration")
+    project.set_role("s1", "calibration")
     assert Project.open(project.path).roi("s1").excluded_reason is None
     everything.refit()  # its calibration set still has every ROI
 
@@ -134,7 +134,7 @@ def test_the_viewer_asks_why_and_shows_the_trail(qapp, project, monkeypatch, tmp
         window._on_canvas_roi_selected(project.roi("s1").roi_id)
         window.exclude_selected_roi()
         state.wait_for_writes()
-        assert state.rois[project.roi("s1").roi_id].job == "excluded" and not answers
+        assert state.rois[project.roi("s1").roi_id].role == "excluded" and not answers
 
         shown = []
         monkeypatch.setattr(AuditTrailDialog, "exec", lambda self: shown.append(self))

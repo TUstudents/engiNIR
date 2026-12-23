@@ -5,7 +5,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 from enginir import PreprocessingRecipe
-from enginir.modeling import fit_model_run
+from enginir.modeling import fit_model
 from enginir.models import PCR, PLSRegression
 from enginir.models._gram import GramStats, blas_thread_count
 from tests._reference_models import sklearn_pcr, sklearn_pls
@@ -36,11 +36,11 @@ def _both(project, monkeypatch, *, model="PLS", recipe=None, n_components=3, fit
     ws = project.workspace
 
     def run():
-        return fit_model_run(
-            project_path=project.path, sample_set=ws.sample_sets[first.record.sample_set_id],
+        return fit_model(
+            project_path=project.path, calibration_set=ws.calibration_sets[first.record.calibration_set_id],
             datasets=ws.datasets, reference_corrections=ws.reference_corrections, rois=ws.rois,
             target_assignments=ws.target_assignments, recipes=ws.recipes,
-            signal_domains=ws.signal_domains, signal_domain_id=first.record.signal_domain_id,
+            input_contracts=ws.input_contracts, input_contract_id=first.record.input_contract_id,
             model_type=model, hyperparameters={"n_components": n_components},
             fit_spec=first.record.fit_specification.to_dict())
 
@@ -73,7 +73,7 @@ def _assert_equal_mapping(ours, reference, where, tolerance) -> None:
 
 
 def _assert_equal_runs(ours, reference, *, model_tol, cv_tol):
-    a, b = ours.model_run, reference.model_run
+    a, b = ours.model_record, reference.model_record
     assert a.hyperparameters["n_components"] == b.hyperparameters["n_components"]
     assert a.cv_spec["type"] == b.cv_spec["type"] and a.cv_spec["n_splits"] == b.cv_spec["n_splits"]
     assert a.cv_spec["warnings"] == b.cv_spec["warnings"]
@@ -114,17 +114,17 @@ def test_pls_on_statistics_equals_the_pipeline(tmp_path, monkeypatch, fit_spec, 
                                                n_components):
     ours, reference = _both(_project(tmp_path), monkeypatch, recipe=recipe,
                             n_components=n_components, fit_spec=fit_spec)
-    assert ours.model_run.hyperparameters["algorithm"] == "kernel"
+    assert ours.model_record.hyperparameters["algorithm"] == "kernel"
     _assert_equal_runs(ours, reference, model_tol=1e-8, cv_tol=1e-5)
     if fit_spec and "exclusion" in fit_spec:
-        assert ours.model_run.metrics["n_excluded_pixels"] >= 1
+        assert ours.model_record.metrics["n_excluded_pixels"] >= 1
 
 
 @pytest.mark.parametrize("fit_spec", [None, {"exclusion": {"method": "dmodx"}}])
 def test_pcr_on_statistics_equals_the_pipeline(tmp_path, monkeypatch, fit_spec):
     ours, reference = _both(_project(tmp_path), monkeypatch, model="PCR", n_components=4,
                             fit_spec=fit_spec)
-    assert ours.model_run.hyperparameters["algorithm"] == "gram"
+    assert ours.model_record.hyperparameters["algorithm"] == "gram"
     _assert_equal_runs(ours, reference, model_tol=1e-4, cv_tol=1e-4)
 
 

@@ -43,7 +43,7 @@ def test_a_model_is_renamed_and_an_empty_or_taken_name_is_refused(tray):
     first = project.fit("API", n_components=2, cv=3)
     second = project.fit("API", n_components=3, cv=3)
     first.rename("  Tablets v2  ")
-    assert Project.open(project.path).model(model_run_id=first.record.model_run_id).name \
+    assert Project.open(project.path).model(model_id=first.record.model_id).name \
         == "Tablets v2"
     before = _digest(project.path)
     for name in ("", "   ", "Tablets v2"):
@@ -96,19 +96,19 @@ def test_retiring_removes_only_the_per_pixel_diagnostics_and_stops_predicting(tr
     project, _scan, path = tray
     retired = project.fit("API", n_components=2, cv=3)
     active = project.fit("API", n_components=3, cv=3)
-    runs = {model.record.model_run_id: model for model in (retired, active)}
+    runs = {model.record.model_id: model for model in (retired, active)}
     before = _contents(project.path)
     retired.retire("superseded")
 
     after = _contents(project.path)
-    rid, aid = retired.record.model_run_id, active.record.model_run_id
-    per_pixel = {f"model_runs/{rid}/artifact_refs/diagnostics/{name}{suffix}"
+    rid, aid = retired.record.model_id, active.record.model_id
+    per_pixel = {f"models/{rid}/artifact_refs/diagnostics/{name}{suffix}"
                  for name in ("x_scores_", "t2", "dmodx") for suffix in ("", "@attrs")}
     assert per_pixel <= set(before) and not per_pixel & set(after)
     changed = {key for key in set(before) | set(after) if before.get(key) != after.get(key)}
-    assert changed == per_pixel | {f"model_runs/{rid}@attrs", "project_meta@attrs",
+    assert changed == per_pixel | {f"models/{rid}@attrs", "project_meta@attrs",
                                    "audit_trail@attrs", "audit_trail/entries"}, changed
-    assert not any(key.startswith(f"model_runs/{aid}") and before[key] != after.get(key)
+    assert not any(key.startswith(f"models/{aid}") and before[key] != after.get(key)
                    for key in before), "the other model is unchanged"
 
     reopened = Project.open(project.path)

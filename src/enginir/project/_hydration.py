@@ -15,10 +15,10 @@ from enginir.preprocessing import PreprocessingRecipe
 from ._models import (
     ReferenceCorrection,
     DatasetRecord,
-    ModelRun,
+    ModelRecord,
     PredictionRun,
-    SampleSet,
-    SignalDomainContract,
+    CalibrationSet,
+    InputContract,
     TargetAssignment,
     TargetDefinition,
     TrainingROI,
@@ -55,7 +55,7 @@ class ProjectWorkspace:
     project_meta : dict
         ``project_id``, ``FileSchemaVersion``, ``FileCreator``, ``FileWriter``,
         ``created_at`` and ``updated_at``.
-    datasets, reference_corrections, rois, targets, signal_domains, sample_sets, model_runs,
+    datasets, reference_corrections, rois, targets, input_contracts, calibration_sets, models,
     predictions : dict
         Typed objects keyed by their id.
     active_reference_correction_ids : dict
@@ -74,16 +74,16 @@ class ProjectWorkspace:
     targets: dict[str, TargetDefinition]
     target_assignments: dict[tuple[str, str], TargetAssignment]
     recipes: dict[str, dict[str, Any]]
-    signal_domains: dict[str, SignalDomainContract]
-    sample_sets: dict[str, SampleSet]
-    model_runs: dict[str, ModelRun]
+    input_contracts: dict[str, InputContract]
+    calibration_sets: dict[str, CalibrationSet]
+    models: dict[str, ModelRecord]
     predictions: dict[str, PredictionRun]
 
 
 def hydrate_project_store(
     store: dict[str, Any],
     *,
-    allow_stale_sample_set_rois: bool = True,
+    allow_stale_calibration_set_rois: bool = True,
 ) -> ProjectWorkspace:
     """Validate a raw project store and build the typed workspace.
 
@@ -91,9 +91,9 @@ def hydrate_project_store(
     ----------
     store:
         Result of :func:`enginir.io.load_project_store`.
-    allow_stale_sample_set_rois:
-        If ``True`` (default), sample sets may reference deleted ROIs (with a
-        warning), so that their model runs stay usable for prediction.
+    allow_stale_calibration_set_rois:
+        If ``True`` (default), calibration sets may reference deleted ROIs (with a
+        warning), so that their models stay usable for prediction.
 
     Returns
     -------
@@ -166,16 +166,16 @@ def hydrate_project_store(
         .to_dict()
         for recipe_id, payload in store.get("recipes", {}).items()
     }
-    signal_domains = _build_all(SignalDomainContract, "signal_domains", "signal_domain_id", store,
+    input_contracts = _build_all(InputContract, "input_contracts", "input_contract_id", store,
                                 optional=("binning",))
-    sample_sets = _build_all(SampleSet, "sample_sets", "sample_set_id", store)
+    calibration_sets = _build_all(CalibrationSet, "calibration_sets", "calibration_set_id", store)
     # cv_spec and metrics are display data: tolerated when missing
     # (project-schema contract, Core and display data).
-    model_runs = _build_all(ModelRun, "model_runs", "model_run_id", store,
+    models = _build_all(ModelRecord, "models", "model_id", store,
                             optional=("name",) + _MODEL_DISPLAY_FIELDS + _RETIREMENT_FIELDS)
     predictions = _build_all(PredictionRun, "predictions", "prediction_run_id", store)
 
-    _check_executable_models(model_runs, sample_sets, recipes)
+    _check_executable_models(models, calibration_sets, recipes)
     validate_project_relationships(
         datasets=datasets,
         reference_corrections=reference_corrections,
@@ -184,14 +184,14 @@ def hydrate_project_store(
         target_assignments=target_assignments.values(),
         active_reference_correction_ids=active_reference_correction_ids,
         recipes=recipes,
-        signal_domains=signal_domains,
-        sample_sets=sample_sets,
-        model_runs=model_runs,
+        input_contracts=input_contracts,
+        calibration_sets=calibration_sets,
+        models=models,
         predictions=predictions,
-        allow_stale_sample_set_rois=allow_stale_sample_set_rois,
+        allow_stale_calibration_set_rois=allow_stale_calibration_set_rois,
     )
     logger.info("Hydrated project: {} datasets, {} ROIs, {} models, {} predictions",
-                len(datasets), len(rois), len(model_runs), len(predictions))
+                len(datasets), len(rois), len(models), len(predictions))
     return ProjectWorkspace(
         project_meta=project_meta,
         datasets=datasets,
@@ -201,30 +201,30 @@ def hydrate_project_store(
         targets=targets,
         target_assignments=target_assignments,
         recipes=recipes,
-        signal_domains=signal_domains,
-        sample_sets=sample_sets,
-        model_runs=model_runs,
+        input_contracts=input_contracts,
+        calibration_sets=calibration_sets,
+        models=models,
         predictions=predictions,
     )
 
 
-def _check_executable_models(model_runs: dict[str, ModelRun], sample_sets: dict[str, SampleSet],
+def _check_executable_models(models: dict[str, ModelRecord], calibration_sets: dict[str, CalibrationSet],
                              recipes: dict[str, dict[str, Any]]) -> None:
     """Every model has its executable model, with the MSC/EMSC state its recipe needs.
 
     Core of the format (project-schema contract, Core and display data). The
     arrays are read lazily; prediction preflight checks them when they load.
     """
-    for run_id, run in model_runs.items():
-        location = f"/model_runs/{run_id}/artifact_refs/prediction_model"
+    for run_id, run in models.items():
+        location = f"/models/{run_id}/artifact_refs/prediction_model"
         model = run.artifact_refs.get("prediction_model")
         if not isinstance(model, dict):
             log_and_raise("{} is missing: the model cannot be used", location)
         missing = [key for key in ("model_type", "n_components") if key not in model]
         if missing:
             log_and_raise("{} is missing required field(s): {}", location, missing)
-        sample_set = sample_sets.get(run.sample_set_id)
-        recipe = None if sample_set is None else recipes.get(sample_set.preprocessing_recipe_id)
+        calibration_set = calibration_sets.get(run.calibration_set_id)
+        recipe = None if calibration_set is None else recipes.get(calibration_set.preprocessing_recipe_id)
         steps = [step for step in ("msc", "emsc") if recipe and recipe.get(step)]
         state = model.get("preprocessing_state")
         if steps and not isinstance(state, dict):
@@ -346,9 +346,9 @@ _WRITABLE_MODELS: dict[str, type] = {
     "TargetDefinition": TargetDefinition,
     "TargetAssignment": TargetAssignment,
     "TrainingROI": TrainingROI,
-    "SignalDomainContract": SignalDomainContract,
-    "SampleSet": SampleSet,
-    "ModelRun": ModelRun,
+    "InputContract": InputContract,
+    "CalibrationSet": CalibrationSet,
+    "ModelRecord": ModelRecord,
     "PredictionRun": PredictionRun,
 }
 _WRITE_OPTIONS: dict[str, dict[str, Any]] = {
@@ -359,8 +359,8 @@ _WRITE_OPTIONS: dict[str, dict[str, Any]] = {
     "TrainingROI": {"ignored": {"spectra", "reference_spectra"},
                     "optional": ("sample", "excluded_reason")},
     "TargetDefinition": {"optional": ("classes",)},
-    "ModelRun": {"optional": ("name", *_RETIREMENT_FIELDS)},
-    "SignalDomainContract": {"optional": ("binning",)},
+    "ModelRecord": {"optional": ("name", *_RETIREMENT_FIELDS)},
+    "InputContract": {"optional": ("binning",)},
 }
 
 

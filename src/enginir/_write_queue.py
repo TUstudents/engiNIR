@@ -1,7 +1,7 @@
 """Small project edits written in order on one background thread.
 
 On a network drive every write of a small edit (a target value, a sample label,
-an ROI job, a name) opens, writes and closes the project file: about 0.8 s on
+an ROI role, a name) opens, writes and closes the project file: about 0.8 s on
 the user's share, during which a window that wrote it on its own thread froze.
 :class:`Project` validates the edit and updates its objects at once and hands
 the file write to a :class:`WriteQueue`, which writes the edits in order.

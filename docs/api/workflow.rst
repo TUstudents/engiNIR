@@ -136,15 +136,15 @@ in the viewer follow the same rules.
 
 .. autofunction:: enginir._workflow.make_roi
 
-.. autofunction:: enginir._workflow.resolve_sample_set
+.. autofunction:: enginir._workflow.resolve_calibration_set
 
-.. autofunction:: enginir._workflow.preview_sample_set
+.. autofunction:: enginir._workflow.preview_calibration_set
 
-.. autofunction:: enginir._workflow.resolve_signal_domain
+.. autofunction:: enginir._workflow.resolve_input_contract
 
-.. autofunction:: enginir._workflow.training_signal_domain
+.. autofunction:: enginir._workflow.training_input_contract
 
-.. autofunction:: enginir._workflow.training_signal_domain_problem
+.. autofunction:: enginir._workflow.training_input_contract_problem
 
 .. autofunction:: enginir._workflow.signal_unit_problem
 

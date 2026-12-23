@@ -187,7 +187,7 @@ def file_records(path: str, *, checksum: bool = False) -> list[dict[str, Any]]:
 
 def log_prediction(provenance: dict[str, Any], summary: dict[str, Any] | None) -> None:
     """The one log entry of a prediction (prediction-runtime contract, Result handling)."""
-    logger.info("Prediction with model '{}' ({}) of {}: {}", provenance.get("model_run_id"),
+    logger.info("Prediction with model '{}' ({}) of {}: {}", provenance.get("model_id"),
                 provenance.get("model_name"), provenance.get("files"),
                 summary if summary is not None else "no applicability diagnostics")
 

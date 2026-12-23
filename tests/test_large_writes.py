@@ -231,10 +231,10 @@ def test_a_drawn_roi_without_data_in_a_pixel_says_so(qapp, tmp_path, monkeypatch
     save_hdf5(str(tmp_path / "s.h5"), cube, np.linspace(1000, 1600, 10))
     project = Project.create(tmp_path / "p.h5")
     scan = project.add_dataset(tmp_path / "s.h5", unit="Reflectance")
-    job = ["calibration"]
+    role = ["calibration"]
     monkeypatch.setattr(eda.NewROIDialog, "exec", lambda self: QDialog.DialogCode.Accepted)
     monkeypatch.setattr(eda.NewROIDialog, "roi_name", property(lambda self: "edge"))
-    monkeypatch.setattr(eda.NewROIDialog, "job", property(lambda self: job[0]))
+    monkeypatch.setattr(eda.NewROIDialog, "role", property(lambda self: role[0]))
     window = open_project(project.path)
     window.show_dataset(scan.record.dataset_id)
     window.wait_for_data_file()
@@ -244,7 +244,7 @@ def test_a_drawn_roi_without_data_in_a_pixel_says_so(qapp, tmp_path, monkeypatch
     assert "ROI 'edge' has 1 of 9 pixels without data" in str(boxes.warning[0])
     assert state.rois == {}
 
-    job[0] = "prediction"
+    role[0] = "prediction"
     window._eda_view.on_training_roi_selected(8, 10, 1, 3)
     wait_for_writes(qapp, state)
     (roi,) = state.rois.values()

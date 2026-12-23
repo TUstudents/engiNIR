@@ -147,7 +147,7 @@ must never be used to create:
 - `DatasetRecord`
 - `ReferenceCorrection`
 - `TrainingROI`
-- `SampleSet` built from current viewer data
+- `CalibrationSet` built from current viewer data
 
 ## ViewerDatasetContext
 
@@ -580,7 +580,7 @@ Required behavior:
 
 - show a clear warning/error dialog
 - do not persist partial objects before validation completes
-- do not leave orphan `DatasetRecord`, `ReferenceCorrection`, `SignalDomainContract`, or `PreprocessingRecipe` objects behind on failure
+- do not leave orphan `DatasetRecord`, `ReferenceCorrection`, `InputContract`, or `PreprocessingRecipe` objects behind on failure
 
 Orphan definition for this rule:
 

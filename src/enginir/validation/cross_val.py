@@ -35,8 +35,8 @@ class RoundRobinGroups:
 
     *k* = min(``n_splits``, number of groups), so with fewer groups than
     ``n_splits`` every fold holds out one group. With groups labelled by their
-    position in a sample set, the ROI at position *i* is held out in fold
-    *i* mod *k*, the rule of ``sample-set-model-run-contract_v3.md`` §4 and
+    position in a calibration set, the ROI at position *i* is held out in fold
+    *i* mod *k*, the rule of ``calibration-set-model-contract_v3.md`` §4 and
     SIMCA's "assign every Nth observation to the same group" applied to
     groups.
 

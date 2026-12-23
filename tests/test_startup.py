@@ -102,7 +102,7 @@ _PROJECT_FILE_WORK = textwrap.dedent("""
     from enginir.project import hydrate_project_store
     path = sys.argv[1]
     contents = store.load_project_store(path)
-    hydrate_project_store(contents)  # every object checked, the model run's fit spec too
+    hydrate_project_store(contents)  # every object checked, the model's fit spec too
     roi_id = sorted(contents["rois"])[0]
     key = f"/rois/{roi_id}/spectra"
     spectra = store.load_roi_spectra_batch(path, [key])[key]

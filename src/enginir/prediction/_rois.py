@@ -1,8 +1,8 @@
 """Predicting prediction ROIs from the project file (prediction-runtime contract, Prediction ROIs).
 
-:func:`predict_rois` predicts the stored pixels of ROIs with one model run:
+:func:`predict_rois` predicts the stored pixels of ROIs with one model:
 each ROI is converted with its own reference correction and stored references as model
-fitting does (:func:`enginir.modeling.roi_to_signal_domain`), checked and
+fitting does (:func:`enginir.modeling.roi_to_input_contract`), checked and
 preprocessed by the same preflight and recipe steps as a scan
 (:func:`~enginir.prediction.preflight_prediction`), and predicted with
 DModXPS and T²PS per pixel. :func:`roi_prediction_statistics` summarises the
@@ -26,18 +26,18 @@ from ..io._no_data import ignore_value
 from ..io.project_store import (
     _roi_batches,
     iter_roi_reference_spectra,
-    load_model_run_artifact_refs,
-    load_model_run_diagnostics,
+    load_model_artifact_refs,
+    load_model_diagnostics,
     load_roi_spectra_batch,
 )
 from ..preprocessing import PreprocessingRecipe
 from ..project import (
     ReferenceCorrection,
     DatasetRecord,
-    ModelRun,
-    SampleSet,
-    SignalDomainCompatibilityError,
-    SignalDomainContract,
+    ModelRecord,
+    CalibrationSet,
+    InputContractCompatibilityError,
+    InputContract,
     TargetAssignment,
     TrainingROI,
 )
@@ -88,7 +88,7 @@ class RoiPrediction:
     (``None`` without them).
     """
 
-    model_run_id: str
+    model_id: str
     model_name: str
     target_id: str
     pixels: dict[str, RoiPixels] = field(default_factory=dict)
@@ -121,7 +121,7 @@ class RoiStatistics:
     """Statistics of one ROI's pixels predicted by one model (contract, Prediction ROIs)."""
 
     roi_id: str
-    model_run_id: str
+    model_id: str
     n_pixels: int
     n_removed: int
     mean: float
@@ -152,7 +152,7 @@ class RoiStatistics:
 class RoiPredictionSummary:
     """Per-ROI statistics of one model, and RMSEP and bias over the ROIs with a value."""
 
-    model_run_id: str
+    model_id: str
     model_name: str
     exclusion: float | None
     rois: tuple[RoiStatistics, ...]
@@ -195,40 +195,40 @@ class ModelPixels:
 def model_pixels(
     *,
     project_path: str,
-    model_run: ModelRun,
+    model_record: ModelRecord,
     model_name: str,
     rois: Sequence[TrainingROI],
     datasets: Mapping[str, DatasetRecord],
     reference_corrections: Mapping[str, ReferenceCorrection],
-    signal_domains: Mapping[str, SignalDomainContract],
+    input_contracts: Mapping[str, InputContract],
     recipes: Mapping[str, dict[str, Any]],
-    sample_sets: Mapping[str, SampleSet],
+    calibration_sets: Mapping[str, CalibrationSet],
     refused: dict[str, str],
     incompatible: set[str],
     wavelength_warnings: dict[str, str],
     cancelled: Callable[[], bool] = lambda: False,
 ) -> Iterator[ModelPixels]:
-    """The stored pixels of ``rois``, one ROI after the other, ready for ``model_run``.
+    """The stored pixels of ``rois``, one ROI after the other, ready for ``model_record``.
 
     Each ROI uses its own reference correction and stored references. ``refused``
     receives the ROIs that do not fit the model with the reason (``incompatible`` those
     whose signal or bands do not), ``wavelength_warnings`` a warning per dataset.
     """
-    from ..modeling import roi_to_signal_domain  # modeling imports prediction
+    from ..modeling import roi_to_input_contract  # modeling imports prediction
 
-    if model_run.signal_domain_id not in signal_domains:
+    if model_record.input_contract_id not in input_contracts:
         log_and_raise("Model '{}' has an unknown input contract '{}'",
-                      model_run.model_run_id, model_run.signal_domain_id)
-    domain = signal_domains[model_run.signal_domain_id]
-    sample_set = sample_sets[model_run.sample_set_id]
-    recipe = PreprocessingRecipe.from_dict(recipes[sample_set.preprocessing_recipe_id])
+                      model_record.model_id, model_record.input_contract_id)
+    domain = input_contracts[model_record.input_contract_id]
+    calibration_set = calibration_sets[model_record.calibration_set_id]
+    recipe = PreprocessingRecipe.from_dict(recipes[calibration_set.preprocessing_recipe_id])
     preflights: dict[tuple[str, str], Any] = {}
     for roi, raw, snapshot in _roi_inputs(project_path, rois, cancelled):
         key = (roi.dataset_id, roi.reference_correction_id)
         try:
             if key not in preflights:
                 preflights[key] = preflight_prediction(
-                    project_path=project_path, model_run=model_run, signal_domain=domain,
+                    project_path=project_path, model_record=model_record, input_contract=domain,
                     recipe=recipe, dataset=datasets[roi.dataset_id],
                     reference_correction=reference_corrections[roi.reference_correction_id], model_registry={})
                 warning = preflights[key].wavelength_warning
@@ -244,13 +244,13 @@ def model_pixels(
             if invalid is not None and invalid.all():
                 log_and_raise("ROI '{}' has no valid pixel: every one holds a value that is "
                               "not finite or the file's data ignore value", roi.name)
-            signal = roi_to_signal_domain(
+            signal = roi_to_input_contract(
                 raw, roi=roi, dataset=datasets[roi.dataset_id],
                 reference_correction=reference_corrections[roi.reference_correction_id], snapshot=snapshot,
-                signal_domain=domain)
+                input_contract=domain)
         except (ValueError, KeyError) as exc:
             refused[roi.roi_id] = str(exc)
-            if isinstance(exc, SignalDomainCompatibilityError):
+            if isinstance(exc, InputContractCompatibilityError):
                 incompatible.add(roi.roi_id)
             logger.warning("ROI '{}' not predicted with model '{}': {}", roi.name, model_name,
                            exc)
@@ -265,30 +265,30 @@ def model_pixels(
 def predict_rois(
     *,
     project_path: str,
-    model_run: ModelRun,
+    model_record: ModelRecord,
     model_name: str,
     rois: Sequence[TrainingROI],
     datasets: Mapping[str, DatasetRecord],
     reference_corrections: Mapping[str, ReferenceCorrection],
-    signal_domains: Mapping[str, SignalDomainContract],
+    input_contracts: Mapping[str, InputContract],
     recipes: Mapping[str, dict[str, Any]],
-    sample_sets: Mapping[str, SampleSet],
+    calibration_sets: Mapping[str, CalibrationSet],
     cancelled: Callable[[], bool] = lambda: False,
 ) -> RoiPrediction:
-    """Predict the stored pixels of ``rois`` with ``model_run`` (contract, Prediction ROIs).
+    """Predict the stored pixels of ``rois`` with ``model_record`` (contract, Prediction ROIs).
 
     Each ROI uses its own reference correction and stored references; an ROI that does
     not fit the model is refused with the reason, the others are predicted.
     The saved model is used (with its projection data, so the pixels get
     DModXPS and T²PS). Nothing is written to the project.
     """
-    sample_set = sample_sets[model_run.sample_set_id]
-    training = _training_diagnostics(project_path, model_run)
-    result = _empty_prediction(model_run, model_name, sample_set.target_id, training)
+    calibration_set = calibration_sets[model_record.calibration_set_id]
+    training = _training_diagnostics(project_path, model_record)
+    result = _empty_prediction(model_record, model_name, calibration_set.target_id, training)
     for pixels in model_pixels(
-            project_path=project_path, model_run=model_run, model_name=model_name, rois=rois,
+            project_path=project_path, model_record=model_record, model_name=model_name, rois=rois,
             datasets=datasets, reference_corrections=reference_corrections,
-            signal_domains=signal_domains, recipes=recipes, sample_sets=sample_sets,
+            input_contracts=input_contracts, recipes=recipes, calibration_sets=calibration_sets,
             refused=result.refused, incompatible=result.incompatible,
             wavelength_warnings=result.wavelength_warnings, cancelled=cancelled):
         roi, X, invalid, preflight = pixels.roi, pixels.X, pixels.invalid, pixels.preflight
@@ -304,7 +304,7 @@ def predict_rois(
             result.limit_args = (int((preflight.model_blob or {}).get("n_train", 0)) or 1,
                                  int(projection.x_mean.size), projection.n_components)
             result.dcrit_095, result.t2_crit_095 = projection.dcrit, projection.t2_crit
-            _set_classes(result, model_run, preflight.model_blob)
+            _set_classes(result, model_record, preflight.model_blob)
         else:
             t2 = dmodx = np.full(y.shape, np.nan, dtype=np.float32)
             scores = None
@@ -318,7 +318,7 @@ def predict_rois(
             if scores is not None:
                 scores[invalid] = np.nan
         if preflight.projection is not None and result.intervals is None:
-            result.intervals = interval_inputs(model_run.metrics, preflight.model_blob,
+            result.intervals = interval_inputs(model_record.metrics, preflight.model_blob,
                                                training.get("roi_scores"))
         result.pixels[roi.roi_id] = RoiPixels(y=y, dmodx=np.asarray(dmodx, np.float32),
                                               t2=np.asarray(t2, np.float32), scores=scores,
@@ -331,7 +331,7 @@ def predict_rois(
 def layout_roi_prediction(
     *,
     project_path: str,
-    model_run: ModelRun,
+    model_record: ModelRecord,
     model_name: str,
     target_id: str,
     layout: Sequence[Any],
@@ -365,7 +365,7 @@ def layout_roi_prediction(
     missing = np.broadcast_to(np.float32(np.nan), (n_frames, height))
     dmodx = missing if dmodx_map is None else np.asarray(dmodx_map, dtype=np.float32)
     t2 = missing if t2_map is None else np.asarray(t2_map, dtype=np.float32)
-    result = scan_roi_prediction(project_path=project_path, model_run=model_run,
+    result = scan_roi_prediction(project_path=project_path, model_record=model_record,
                                  model_name=model_name, target_id=target_id, intervals=intervals)
     for cell, name in zip(cells, names):
         f0, f1 = (int(v) for v in cell.frames)
@@ -382,27 +382,27 @@ def layout_roi_prediction(
     return result
 
 
-def scan_roi_prediction(*, project_path: str, model_run: ModelRun, model_name: str,
+def scan_roi_prediction(*, project_path: str, model_record: ModelRecord, model_name: str,
                         target_id: str, intervals: IntervalInputs | None) -> RoiPrediction:
     """A scan prediction's :class:`RoiPrediction` without pixels yet: the model's exclusion
     setting, its DModX limits and interval inputs (read from the project, not the scan)."""
-    blob = load_model_run_artifact_refs(project_path, model_run.model_run_id,
+    blob = load_model_artifact_refs(project_path, model_record.model_id,
                                         keys=("prediction_model",)).get("prediction_model")
     projection = projection_of(blob if isinstance(blob, dict) else None)
-    result = _empty_prediction(model_run, model_name, target_id,
-                               _training_diagnostics(project_path, model_run))
+    result = _empty_prediction(model_record, model_name, target_id,
+                               _training_diagnostics(project_path, model_record))
     if projection is not None:
         result.limit_args = (int((blob or {}).get("n_train", 0)) or 1,
                              int(projection.x_mean.size), projection.n_components)
         result.dcrit_095, result.t2_crit_095 = projection.dcrit, projection.t2_crit
         result.intervals = intervals
-    _set_classes(result, model_run, blob if isinstance(blob, dict) else None)
+    _set_classes(result, model_record, blob if isinstance(blob, dict) else None)
     return result
 
 
-def _set_classes(result: RoiPrediction, model_run: ModelRun,
+def _set_classes(result: RoiPrediction, model_record: ModelRecord,
                  blob: Mapping[str, Any] | None) -> None:
-    if model_run.model_type == "PLS-DA" and blob is not None and not result.classes:
+    if model_record.model_type == "PLS-DA" and blob is not None and not result.classes:
         result.classes = tuple(str(n) for n in np.asarray(blob["target_names"]).reshape(-1))
         result.class_positions = tuple(int(p) for p in
                                        np.asarray(blob["class_positions"]).reshape(-1))
@@ -427,19 +427,19 @@ def pixel_classes(outputs: np.ndarray, outside: np.ndarray) -> np.ndarray:
     return np.where(valid, np.nan_to_num(values, nan=-np.inf).argmax(axis=-1), -1)
 
 
-def _training_diagnostics(project_path: str, model_run: ModelRun) -> dict[str, Any]:
+def _training_diagnostics(project_path: str, model_record: ModelRecord) -> dict[str, Any]:
     """The per-ROI calibration diagnostics an ROI prediction uses (empty when the model has
     none); not the per-pixel arrays of the group, which grow with the calibration pixels."""
-    return load_model_run_diagnostics(project_path, model_run.model_run_id,
+    return load_model_diagnostics(project_path, model_record.model_id,
                                       ("roi_share_above_dcrit", "roi_scores"))
 
 
-def _empty_prediction(model_run: ModelRun, model_name: str, target_id: str,
+def _empty_prediction(model_record: ModelRecord, model_name: str, target_id: str,
                       training: Mapping[str, Any]) -> RoiPrediction:
     """A :class:`RoiPrediction` with the model's exclusion and calibration shares, no pixels yet."""
-    spec = model_run.fit_specification
+    spec = model_record.fit_specification
     return RoiPrediction(
-        model_run_id=model_run.model_run_id, model_name=model_name, target_id=target_id,
+        model_id=model_record.model_id, model_name=model_name, target_id=target_id,
         default_exclusion=(float(spec.exclusion_level) if spec.exclusion == "dmodx" else None),
         training_share_range=_share_percentiles(training.get("roi_share_above_dcrit")))
 
@@ -527,7 +527,7 @@ def roi_prediction_statistics(
         rows.append(RoiStatistics(
             assigned_class=given, reference_class=known, share_outside=share_outside,
             class_shares=shares,
-            roi_id=roi_id, model_run_id=prediction.model_run_id, n_pixels=n_valid,
+            roi_id=roi_id, model_id=prediction.model_id, n_pixels=n_valid,
             n_removed=int(removed.sum()), mean=mean,
             median=float(np.median(values)) if values.size else float("nan"),
             sd=float(values.std(ddof=1)) if values.size > 1 else float("nan"),
@@ -544,7 +544,7 @@ def roi_prediction_statistics(
                 prediction.intervals, level=DEFAULT_LEVEL)))
     residuals = np.array([row.residual for row in rows if row.residual is not None])
     return RoiPredictionSummary(
-        model_run_id=prediction.model_run_id, model_name=prediction.model_name,
+        model_id=prediction.model_id, model_name=prediction.model_name,
         exclusion=exclude_dmodx if limit is not None else None, rois=tuple(rows),
         rmsep=float(np.sqrt(np.mean(residuals ** 2))) if residuals.size else None,
         bias=float(np.mean(residuals)) if residuals.size else None,
