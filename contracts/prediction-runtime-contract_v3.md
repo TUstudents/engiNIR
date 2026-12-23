@@ -135,17 +135,17 @@ Required behavior:
   import/load sanity checks
 - prediction runtime must not repeatedly compare full wavelength axes once the
   dataset has been accepted into the project, apart from the wavelength warning (G18): preflight compares the scan's wavelength axis
-with the model's (the input contract's) once; when both are real axes (not
-empty and not the band-index fallback 0, 1, …, n − 1 that loaders use for
-files without wavelengths) and differ by more than
-`max(wavelength_tolerance_nm, 1e-6)` nm at any band, prediction logs a
+with the model's (the input contract's) once; when neither is band numbers and
+they differ by more than `max(wavelength_tolerance_nm, 1e-6)` at any band, or are of
+kinds that do not compare (a Raman shift and wavelengths), prediction logs a
 warning with the largest difference and records it in the result
 (`provenance["wavelength_warning"]`; the viewer shows it in the Predict
-summary). It never refuses or changes the prediction
+summary). A scan in nm and a model in cm⁻¹ with the same bands do not differ
+(`project-schema-contract_v3.md`, Spectral axes). It never refuses or changes the prediction
 - a scan that is not registered and stores band numbers only (e.g. a
   Kestreleye `stream_hsi.h5`) gets a wavelength table given to the
   prediction, else the model's own axis (the input contract's) when that is
-  a real axis and the band counts match; logged, recorded as the in-memory
+  in nm and the band counts match; logged, recorded as the in-memory
   dataset's `wavelength_table`, and read without the "no wavelengths" warning.
   This is metadata only: compatibility (the band count) is checked as for
   any scan (decided 2026-11-23)

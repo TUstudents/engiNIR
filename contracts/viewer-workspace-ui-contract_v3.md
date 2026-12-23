@@ -725,15 +725,15 @@ Required controls:
   the Project ROIs spectra are drawn on the recipe's output axis
 - band selection (engiNIR 1.4): the Fit settings have **Keep**
   and **Exclude** band ranges (`project-schema-contract_v3.md`, Object identity rules §4) as
-  editable text (`1100-1350, 1500-2300`, in nm, or band numbers without
-  wavelengths) and a **Select on Plot...** dialog (also Model > **Select Bands on
+  editable text (`1100-1350, 1500-2300`), in the unit of the calibration ROIs' axis (nm,
+  cm⁻¹, or band numbers without either), and a **Select on Plot...** dialog (also Model > **Select Bands on
   Plot...**): the mean spectrum of the
   calibration set's ROIs on the recipe's axis after Savitzky-Golay, with the
   selected model's VIP (PLS) or coefficients as a guide when one is
   selected, where dragged regions become keep or exclude ranges. The mean
   spectrum is that of the calibration ROIs the fit would use, never of
   prediction ROIs. The
-  common NIR water bands (1400-1500 and 1900-2000 nm) are offered as
+  common NIR water bands (1400-1500 and 1900-2000 nm, in the unit of the ranges) are offered as
   suggestions and added to Exclude only when clicked, never automatically.
   **Load Model Settings** keeps the stored ranges. In the Explore preview,
   unselected bands are missing (blank) like dropped Savitzky-Golay edges

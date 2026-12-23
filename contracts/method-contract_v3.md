@@ -96,6 +96,9 @@ trail, and the group `/result`:
 | `@files` | JSON: the scan's files with size, time and SHA-256 |
 | `rois/` | one array per column, a row per ROI: `name`, `roi_id`, `mean`, `interval`, `sd`, `median`, `p05`, `p95`, `n_pixels`, `n_removed`, `mean_dmodx`, `mean_t2`, `share_outside`, `assigned_class` |
 
+- the ROIs, target values and names of the file can be changed like in every project (decided
+  2026-12-23); the table in `/result` stays as the run wrote it, and the audit trail records
+  the change
 - `/result` is written once (`save_result`). Other programs may add members to it; engiNIR
   ignores the ones it does not know
 - `Project.result` gives the group; `Project.checks()` says that the project is a result

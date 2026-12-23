@@ -185,7 +185,7 @@ draws again and reports a different sample.
 
 Fitting reads the stored spectra in batches. It reads every pixel to
 compute each ROI's SHA-256 digest, then converts only the selected pixels
-and their matching white and dark reference pixels. A smaller sample reduces the size of
+with the white and dark references of their sensor rows. A smaller sample reduces the size of
 the calibration matrix. The largest ROI must still fit in memory. Choose
 enough pixels to leave at least two in the calibration part of every fold.
 

@@ -19,7 +19,7 @@ from ._common import (
 )
 from ._gram import CHUNK_ROWS, GramStats, PLSFactors, blas_threads, kernel_pls
 
-#: The algorithms of :class:`PLSRegression` (sample-set-model-run contract §7).
+#: The algorithms of :class:`PLSRegression` (calibration-set-model contract §7).
 PLS_ALGORITHMS = ("kernel",)
 
 logger = get_logger(__name__)
@@ -42,7 +42,7 @@ class PLSRegression(RegressorMixin, EnginirEstimator):
         Scaling of X and of Y: ``"center"`` (mean-centered), ``"uv"`` (also
         divided by the standard deviation, N - 1) or ``"pareto"`` (divided by
         its square root). Defaults ``x_scaling="center"``, ``y_scaling="uv"``,
-        as for models (sample-set-model-run contract §7). For one target,
+        as for models (calibration-set-model contract §7). For one target,
         the Y scaling does not change the predictions or the coefficients in
         raw units.
     algorithm:

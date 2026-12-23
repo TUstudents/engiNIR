@@ -1,4 +1,4 @@
-"""Component curve and calibration diagnostics (sample-set-model-run contract §5, §7.4, §7.5).
+"""Component curve and calibration diagnostics (calibration-set-model contract §5, §7.4, §7.5).
 
 The component curve shows, for 1 … A_max components, how cross-validated
 prediction (RMSECV, Q²) and fit (R²Y, R²X) change; the rules of

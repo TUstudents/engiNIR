@@ -22,10 +22,12 @@ For image formats ``X`` has shape ``(lines, samples, n_wavelengths)`` (ENVI) or
 
 ``load_spectra`` returns the axis in the file's unit: nm for the imaging
 formats, often wavenumbers (``meta["x_units"] == "cm-1"``) for JCAMP-DX, SPA
-and SPC files. A project stores every axis in nm: a dataset added to a
-project, and a file shown in the viewer, has a wavenumber axis converted to
-10⁷ / ν nm and a micrometer axis to nm, in the file's band order
-(:func:`enginir.prediction.spectral_axis_in_nm`).
+and SPC files. A project keeps the axis as the file gives it, with its unit
+(:class:`enginir.io.SpectralAxis`): a file in cm⁻¹ is stored, plotted and exported in
+cm⁻¹, and the band ranges of its models are in cm⁻¹. Only micrometers become nm. A scan
+in nm fits a model in cm⁻¹ when both have the same bands, and the other way round.
+Projects converted from engiNIR 1 keep the nm that engiNIR 1 stored; to work in cm⁻¹,
+add the files to a new project.
 
 The writers keep the unit. ``save_hdf5`` and ``save_envi`` take it from the
 ``meta["x_units"]`` you pass (nm without it), ``save_csv`` from ``x_units=``. An
@@ -371,9 +373,9 @@ command that converts it into a new file:
    enginir-migrate "tablets.h5" "tablets (enginir-2.0).h5"
 
 or, from Python, :func:`enginir.io.migrate_project`. This works for projects of engiNIR 1.5.1 to
-1.10. The conversion adds the audit trail, whose first entry says when the project was converted;
-in a project older than 1.7 it also renames what the file called "calibration" and meant the
-reference correction (:doc:`/hdf5_format`). Every dataset, ROI, value,
+1.10. The conversion writes the project in the new layout (:doc:`/hdf5_format` lists what is
+stored differently) and begins the audit trail with an entry that says so. The file is usually
+smaller afterwards. Every dataset, ROI, value,
 model and id is kept, and the converted model predicts exactly as before.
 engiNIR 1 cannot open the new file. The original file is never changed. Keep the new file in the same folder,
 so that its data files are found next to it.

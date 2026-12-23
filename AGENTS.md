@@ -45,7 +45,7 @@ bands)`).
 
 | Package | Contents |
 |---|---|
-| `enginir.Project` (`_workflow.py`) | the workflow facade: datasets, targets, ROIs, `fit`, `predict`, addressed by name; plus the shared rules `resolve_dataset`, `make_reference_correction`, `resolve_reference_correction`, `resolve_prediction_reference_correction`, `reference_levels_warning`, `make_roi`, `resolve_calibration_set`, `preview_calibration_set`, `resolve_input_contract`, `recipe_id_for` |
+| `enginir.Project` (`_workflow.py`) | the workflow facade: datasets, targets, ROIs, `fit`, `predict`, addressed by name; plus the shared rules `resolve_dataset`, `make_reference_correction`, `resolve_reference_correction`, `resolve_prediction_reference_correction`, `reference_levels_warning`, `make_roi`, `resolve_calibration_set`, `preview_calibration_set`, `resolve_input_contract`, `recipe_for_fit`, `recipe_id_for` |
 | `io/` | file readers (`load_spectra` dispatches by extension; every loader returns `SpectralData`), project store (`project_store.py`, groups in `_hdf5_groups.py`) |
 | `project/` | typed project objects, hydration, relationship validation, signal conversion |
 | `preprocessing/` | SNV, MSC, EMSC, Savitzky-Golay, Detrend, Smoother; `PreprocessingRecipe` |
@@ -55,6 +55,7 @@ bands)`).
 | `visualization/` | matplotlib plots |
 | `viewer/` | PyQt6 + pyqtgraph viewer; see `docs/viewer_architecture.md` |
 | `_guidance.py` | `Project.checks()`, `Model.checks()`, `Model.verdict()`: what a project needs next, as data (checks with fixes, verdict levels); the viewer shows them and judges nothing itself |
+| `_axis.py` | `SpectralAxis`: the values of a spectral axis with their unit (nm, cm⁻¹, Raman shift, band numbers), its label and the only comparison of two axes |
 | `_checks.py`, `_logging.py` | validators with `log_and_raise`; Loguru setup |
 | `_write_queue.py`, `_local_cache.py` | small edits written behind, one queue per project file (writes and object reads wait for it); the local cache of network projects' ROI pixels (with `io/_roi_cache.py`, `io/_drives.py`, `io/_backups.py`) |
 
@@ -99,7 +100,8 @@ These are contract decisions; do not change them without a contract change.
   viewer logs to `~/.enginir/enginir.log` (or `$ENGINIR_LOG_FILE`).
 - No `assert` in production code (removed by `python -O`).
 - Division guards use `_EPS = 1e-10` with a `logger.warning`.
-- Compare wavelength axes with `np.allclose(..., atol=1e-6, rtol=0.0)`.
+- Compare spectral axes with `SpectralAxis.same_as` (`record.axis`), never by their
+  numbers: one may be in nm, the other in cm⁻¹.
 - Do not cast classification labels to float; detect classifiers with
   `is_classifier`.
 - PLS `coef_` is `(n_bands,)` or `(n_bands, n_targets)` (transposed from

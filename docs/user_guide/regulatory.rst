@@ -28,14 +28,17 @@ What engiNIR guarantees
   version and time that wrote them. A refit is a new model; the original is
   never changed. Raw ROI spectra are stored as recorded
   (:doc:`../hdf5_format`).
-- **Changes are recorded.** Every project holds an audit trail: who (the account name of the
-  computer), what, when, the old and the new value, and the reason. In the viewer, changing a
+- **Damage is found.** Every array of a project has a checksum. When a bit of it changed in
+  storage or transfer, reading it gives an error, not a wrong number.
+- **Changes are recorded.** Every project holds an audit trail: who (the account name and
+  the computer), what, when, the old and the new value, and the reason. In the viewer, changing a
   value a model was fitted with, excluding an ROI and retiring a model need a reason; a script
   can leave it out, and the entry then shows none. The entries are linked, so a
   changed or removed one is found.
 
-What the audit trail cannot do: whoever may write the project file can also write a new trail
-that fits together. Keep projects where access is controlled and versions are kept.
+What this cannot do: another program that writes to a project file leaves no entry in the
+audit trail, and gives what it writes a valid checksum. engiNIR does not notice such a change.
+Whoever may write the file can also write a new trail that fits together. Keep projects where access is controlled and versions are kept.
 
 Guidelines and evidence
 -----------------------
@@ -68,14 +71,15 @@ Guidelines and evidence
        calibration set and input contract; method files with version and state
    * - Data integrity
      - FDA data integrity guidance (ALCOA+)
-     - Raw data as recorded, stable ids, writer version and timestamps, the audit trail, and a
+     - Raw data as recorded, stable ids, writer version and timestamps, checksums, the audit
+       trail, and a
        log file of the work done (:doc:`logging`)
 
 Not covered
 -----------
 
 - The access controls of 21 CFR Part 11: user accounts and electronic signatures. The name in
-  the audit trail is the account name of the computer.
+  the audit trail is the account name of the operating system, with the name of the computer.
 - Computerized system validation of your installation (for example under
   GAMP 5).
 - The protection of project, method and result files against changes: that is the task of

@@ -2430,7 +2430,7 @@ class Model:
         ``suggested_f_test``, ``suggested_q2_lookahead``); from engiNIR 1.4 also
         ``r2y_cum_roi``, ``rmsee_roi``, ``noise``, ``dw_weights`` and
         ``structure_ceiling``. ``None`` for a model fitted before engiNIR 1.3
-        (sample-set-model-run contract §7.4).
+        (calibration-set-model contract §7.4).
         """
         refs = store.load_model_artifact_refs(self.project.path, self.record.model_id,
                                                   keys=("component_curve",))
@@ -2441,7 +2441,7 @@ class Model:
         """Pixels left out of the final model by DModX exclusion, per ROI id.
 
         Indices into each ROI's stored spectra; empty without exclusion
-        (sample-set-model-run contract §7.2).
+        (calibration-set-model contract §7.2).
         """
         refs = store.load_model_artifact_refs(self.project.path, self.record.model_id,
                                                   keys=("exclusion",))
@@ -2633,7 +2633,7 @@ class Model:
     def _warn_on_group_drift(self, spec: FitSpec, calibration_set: CalibrationSet) -> None:
         """Warn when current sample labels or values would group the ROIs differently.
 
-        The refit keeps the stored groups (sample-set-model-run contract §6).
+        The refit keeps the stored groups (calibration-set-model contract §6).
         """
         if not spec.groups:
             return

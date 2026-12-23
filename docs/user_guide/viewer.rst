@@ -162,7 +162,7 @@ reference corrections; the file on disk is not touched and can be added
 again, e.g. with another binning. A dataset that ROIs, a calibration set or
 a stored prediction refer to is not removed; the message names them.
 
-**Project > Audit Trail...** lists every change of the project: when, by which account, what it
+**Project > Audit Trail...** lists every change of the project: when, by which account on which computer, what it
 was before and after, and why. The filter finds an ROI, a user or a word of a reason;
 **Export...** writes the list to Excel or CSV. engiNIR asks for a reason when you change or remove a
 target value that a model was fitted with, exclude an ROI, remove an ROI that a model used, or
@@ -860,7 +860,7 @@ white references recorded once. From an empty project to a model:
    Defaults** (rows, columns, ROI size, spacing). **Add ROI Grid** then
    shows the grid on the tray; correct the origin if the tray sits elsewhere,
    click empty positions, and **OK**. Every cell becomes an ROI named after the file and its position,
-   e.g. ``tray01-B04``, with its raw pixels and reference pixels.
+   e.g. ``tray01-B04``, with its raw pixels and the references of its rows.
 4. **Add the next trays.** Repeat **Add Dataset...** and choose **Same
    references as** the first tray for the rest of the session, then draw their
    grids. The dataset list in the image header switches between the trays;

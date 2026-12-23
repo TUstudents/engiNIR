@@ -142,7 +142,12 @@ Required invariants:
 - `FileSchemaVersion` names the format, not the software: it changes only
   when a field becomes required, is removed or changes meaning. A new
   optional field does not change it (Schema validation and extra-field
+  policy). Every engiNIR 2.x writes `enginir-2.0`; what a later 2.x adds that an
+  earlier one would misread is named in `required_features` (Compatibility
   policy)
+- `/project_meta/required_features/` names what a reader must know to read the
+  project: one attribute per feature, its value the engiNIR version that brought
+  it. It is empty in 2.0
 - the compression of an array (gzip, Blosc) is the writer's choice and not
   part of the format; a reader decodes every compression engiNIR has
   written and registers the filters it needs itself (`hdf5plugin`). engiNIR
@@ -235,9 +240,10 @@ recipes have equal content and ids:
   `asls_iterations` to int, before the id is computed, so `10000` and
   `10000.0` give the same recipe and id.
 - `bands_keep`, `bands_exclude`: lists of inclusive `[low, high]` ranges on
-  the recipe's axis after the Savitzky-Golay step (wavelengths in nm; for
-  data without wavelengths, the band numbers of the dataset, i.e. the
-  input index 0 … K − 1, so dropping edges does not renumber). A band is
+  the recipe's axis after the Savitzky-Golay step, in the unit `bands_unit`
+  (wavelengths, wavenumbers, or for data with neither the band numbers of the
+  dataset, i.e. the input index 0 … K − 1, so dropping edges does not renumber).
+  A band is
   selected when it lies in a keep range (or the keep list is empty) and in
   no exclude range. λ is the axis value as stored (float32 for an input
   contract) converted to float64; a band lies in a range when
@@ -250,6 +256,12 @@ recipes have equal content and ids:
   separate), values finite and float. Stored as float64 datasets of shape
   (n, 2); an empty list is a dataset of shape (0, 2). Empty lists select
   every band.
+- `bands_unit`: the unit of the ranges (Spectral axes). A fit stores the unit of its
+  input contract's axis and converts ranges given in nm for spectra in cm⁻¹ and the
+  other way round (`PreprocessingRecipe.in_unit`); ranges in a unit that does not
+  convert are refused. An empty string without ranges, and in a converted project for
+  ranges no model was fitted with (engiNIR 2.0). It counts for the id only with ranges,
+  so a recipe without them keeps the id of engiNIR 1.x
 
 Reading: a recipe missing any field is refused with a logged error, and so
 is an `sg_edges` value other than `drop` or `interp`. Writers store every
@@ -351,8 +363,9 @@ Explicit exceptions, each already governed by its own contract rule:
 - prediction staging: `initialize`/`write`/`finalize`/`discard` mutate the
   staged group under `/staging/` (§7); a finalized run in `/predictions` and
   the one-shot prediction writer are immutable like other objects
-- `DatasetRecord.source_path` and `relative_path`: the path is a location, not
-  identity. Both may be updated after `Locate File...` has verified the
+- `DatasetRecord.source_path` and `relative_path`, and with them the size and time of
+  the file (`source_size_bytes`, `source_modified_at`): the path is a location, not
+  identity. They may be updated after `Locate File...` has verified the
   file against the dataset and against the stored raw pixels of its ROIs
   (`project-dataset-attachment-contract_v3.md`, Missing and moved files)
 - `DatasetRecord.flip_frames`, `flip_rows`: how a dataset is shown (frames
@@ -378,7 +391,7 @@ Explicit exceptions, each already governed by its own contract rule:
   value is its position in the list (engiNIR 2.0)
 - the wavelength axis of a dataset whose file stores no wavelengths, and of
   its ROIs: `Dataset.set_wavelengths` replaces band numbers 0 … n − 1 with
-  the wavelengths of a wavelength table and records the table's name and id
+  the wavelengths of a wavelength table in nm and records the table's name and id
   on the dataset (`wavelength_table`, `wavelength_table_id`). Only band
   numbers are replaced, all of the dataset's ROIs together, and pixels,
   values and every other field stay. Models keep the axis of their input
@@ -522,7 +535,8 @@ Required invariants:
   empty unless a script stores a prediction (Open questions §1); `/transfers`
   is empty in 2.0, room for the calibration transfers of 2.1
 - one optional group, `/result/`, exists in the result file of a method run
-  only (`method-contract_v3.md`); it is written once and never changed
+  only (`method-contract_v3.md`); it is written once and never changed. The file is
+  otherwise a project like any other: it can be changed, and its audit trail records it
 - one optional top-level group, `/staging/`, holds staged prediction writes
   that are not finalized yet (§7); it is not an extra field
 
@@ -581,10 +595,13 @@ project.h5
 |   +-- @FileWriter          "engiNIR <version>"
 |   +-- @created_at
 |   +-- @updated_at
+|   +-- /required_features/  @{feature} = the engiNIR version that brought it (empty in 2.0)
 |
 +-- /datasets/{dataset_id}/
 |   +-- @source_path
 |   +-- @relative_path       (display data; "" when not computable)
+|   +-- @source_size_bytes   (size and modification time of the file when it was added or
+|   +-- @source_modified_at   located, UTC; absent when not known)
 |   +-- @label               (display data; the user's short name, "" for none)
 |   +-- @wavelength_table    (display data; the wavelength table's name, "" for none)
 |   +-- @wavelength_table_id (display data; its content id, "" for none)
@@ -596,15 +613,18 @@ project.h5
 |   +-- @n_bands
 |   +-- @import_timestamp
 |   +-- wavelengths
+|   +-- @wavelength_unit     nm | cm-1 | raman_shift | band_index | unknown (Spectral axes)
+|   +-- @wavelength_unit_in_file  (display data; what the file calls its unit)
 |   +-- /loader_metadata/
 |   +-- /reference_corrections/{reference_correction_id}/
 |       +-- @mode
 |       +-- @output_signal_unit
 |       +-- @black_level
 |       +-- @white_level
-|       +-- @dark_ref_source
-|       +-- @white_ref_source
-|       +-- dark_ref_data
+|       +-- /dark_ref_source/    link to the file: @path, @relative_path, @first_frame,
+|       |                          @last_frame, @note, @size_bytes, @modified_at
+|       +-- /white_ref_source/   the same
+|       +-- dark_ref_data        averaged over the frames, (rows, bands) or (bands,)
 |       +-- white_ref_data
 |       +-- @created_at
 |
@@ -620,9 +640,10 @@ project.h5
 |   +-- @created_at
 |   +-- @spatial_bounds
 |   +-- wavelengths
+|   +-- @wavelength_unit
 |   +-- spectra
 |   +-- /reference_spectra/
-|       +-- dark
+|       +-- dark             one spectrum per sensor row of the ROI, (rows, bands)
 |       +-- white
 |   +-- /provenance/
 |
@@ -649,6 +670,7 @@ project.h5
 |   +-- @detrend_order
 |   +-- @sg_edges, @asls, @asls_lambda, @asls_p, @asls_iterations (Object identity rules §4)
 |   +-- bands_keep, bands_exclude (float64 (n, 2) datasets, n ≥ 0, Object identity rules §4)
+|   +-- @bands_unit          ("" without ranges)
 |
 +-- /input_contracts/{input_contract_id}/
 |   +-- input-contract fields / attrs
@@ -711,6 +733,7 @@ project.h5
 
 /audit_trail/                  (§8)
     +-- entries                one JSON text per change, only appended
+    +-- hashes                 its SHA-256, 64 characters per entry
     +-- @last_hash
 
 /staging/{prediction_run_id}/  (optional; a staged prediction write, §7)
@@ -834,10 +857,11 @@ Every change of a project is recorded in the file, with who, when, what and why
 
 - one entry per change, appended by the write that makes the change, so both are
   stored or neither; a change to the same value is none
-- an entry holds: `number` (from 1), `at` (UTC), `user` (the account name of the
-  computer), `enginir`, `action` (`created`, `added`, `changed`, `removed`,
+- an entry holds: `number` (from 1), `at` (UTC), `user` (the account name),
+  `computer` (its name in the network), `enginir`, `action` (`created`, `added`, `changed`, `removed`,
   `retired`, `converted`), `kind` and `object_id` of the object with its `name`
-  then, `field`, `old`, `new`, `reason`, and `hash`
+  then, `field`, `old`, `new` and `reason`. A later engiNIR may add fields: a reader
+  passes over the ones it does not know
 - recorded: the project's creation and conversion; datasets added and removed,
   their data file, active reference correction, wavelength table and camera;
   ROIs added, removed or made again, their role, name and
@@ -856,8 +880,8 @@ Every change of a project is recorded in the file, with who, when, what and why
   and the log warns (decided 2026-12-23). Any other change may have a reason. Which
   changes these are is the library's rule (`value_change_needing_reason`,
   `removal_needing_reason`), not the viewer's
-- `hash` is the SHA-256 of the entry and the hash of the entry before;
-  `@last_hash` repeats the last one. `Project.verify_audit_trail` names the first
+- `hashes` holds for each entry the SHA-256 of the hash before (64 zeros for the
+  first) followed by the entry's text as stored; `@last_hash` repeats the last one. `Project.verify_audit_trail` names the first
   entry that was changed, moved or removed. Who can write the file can also write
   a new chain: protecting the file is the task of the storage, and engiNIR says so
   (`docs/user_guide/regulatory.rst`)
@@ -881,10 +905,15 @@ Persist as datasets:
 - fitted numeric artifacts
 - prediction vectors/maps/previews
 
-A numeric vector of up to 16 values (`MAX_ATTRIBUTE_VECTOR`), such as the
-wavelengths of a 12-band camera or the `y_pred` of a small prediction, is
-stored as an attribute of its group instead. Every reader and every writer
-that updates a vector in place accepts both forms (decided 2026-12-01).
+A field is stored one way, whatever its length (decided 2026-12-23): the vectors whose
+length is given by what they are (`FIXED_VECTORS`: the cube, map and source shapes and
+`spatial_bounds`) are attributes, every other array is a dataset, also one with a single
+value or none. (`enginir-1.7` stored vectors of up to 16 values as attributes.)
+
+Every numeric dataset has a Fletcher-32 checksum per chunk (decided 2026-12-23), so HDF5
+refuses to read an array of which a bit was damaged. Text lists and attributes have none.
+The checksum is not a signature: a value written by another program has a valid one, and
+engiNIR keeps no hash of the content.
 
 v3 hydration rule:
 
@@ -917,6 +946,31 @@ v3 requirement:
 
 - structure must be reconstructable without relying on implicit Python objects or pickled state
 
+## Spectral axes
+
+Decided 2026-12-23 (engiNIR 2.0).
+
+- every stored axis (`wavelengths` of a dataset, an ROI, an input contract, a model's
+  `prediction_model` and `diagnostics`) has its unit beside it, `wavelength_unit`:
+
+  | Value | The axis |
+  |---|---|
+  | `nm` | wavelengths. Other lengths (µm, mm, Å) are converted when the file is read |
+  | `cm-1` | wavenumbers, as the file gives them; not converted to nm |
+  | `raman_shift` | cm⁻¹ from the laser line; never compared with wavenumbers |
+  | `band_index` | the band numbers 0 … n − 1 of a file with neither |
+  | `unknown` | the numbers of a file in any other unit |
+
+- a dataset keeps the file's own name for its unit in `wavelength_unit_in_file`
+- values are float32, in the band order of the file; an axis may run downwards
+- axes are compared by `SpectralAxis.same_as` only: of one unit within 10⁻⁶, in nm and in
+  cm⁻¹ as wavelengths within the rounding of float32 (3 · 10⁻⁷ of the value). A file in
+  cm⁻¹ and one in nm with the same bands have the same axis: they can be one calibration
+  set, and a model predicts either. An `unknown` axis is compared by its numbers
+- an input contract, and with it a model and its band ranges, has the unit of the first
+  calibration ROI
+- plots, readouts and exports show an axis in its own unit
+
 ## Schema validation and extra-field policy
 
 The reader reads only the format `enginir-2.0` (Compatibility policy).
@@ -925,7 +979,9 @@ Required read behavior:
 
 1. scan the project structure before hydrating scientific objects
 2. require `FileSchemaVersion = "enginir-2.0"`; refuse any other value, or
-   its absence, before reading anything else
+   its absence, before reading anything else. Then refuse a project whose
+   `required_features` name one that this engiNIR does not know, naming the engiNIR
+   version it needs
 3. require every top-level group and every core field (Core and display
    data, below)
 4. validate enum, shape, dtype, identity, and relationship invariants of the
@@ -958,7 +1014,7 @@ malformed:
 - `/project_meta` (Object identity rules §1)
 - every id and every reference between objects
 - datasets and their reference corrections (with `active_reference_correction_id`)
-- ROIs: spectra, wavelengths, `spatial_bounds`, `n_pixels`, reference
+- ROIs: spectra, wavelengths and their unit, `spatial_bounds`, `n_pixels`, reference
   snapshots, `role`, `dataset_id`, `reference_correction_id`; the bounds hold
   exactly `n_pixels` pixels (an ROI is a rectangle of its dataset's binned
   cube), and an ROI whose reference correction has reference spectra has its
@@ -969,11 +1025,10 @@ malformed:
 - calibration sets
 - models: `model_type`, `hyperparameters`, `fit_spec`, `software`, and the
   executable model in `artifact_refs/prediction_model` (coefficients,
-  intercept, wavelengths, target names, projection data with the limits at
+  intercept, wavelengths and their unit, target names, projection data with the limits at
   SIMCA's 0.95 level `dcrit_095` and `t2_crit_095`, and the MSC/EMSC state its
   recipe needs, per step; `dcrit_099` and `t2_crit_099` are display data);
-  the members are checked by name when the project opens (a short vector may
-  be an attribute), and their shapes by shape alone: the per-band vectors,
+  the members are checked by name when the project opens, and their shapes by shape alone: the per-band vectors,
   the coefficients and the projection have one band count, the projection and
   `score_variances` one component count (decided 2026-12-01). The arrays are
   read when the model is used
@@ -984,7 +1039,7 @@ malformed:
 **Display data:** metrics, the component curve, the calibration
 diagnostics, shares above the limits, coverage, `cv_spec` and `cv_outputs`,
 the telemetry of stored predictions, and a dataset's `relative_path`, `label`,
-`wavelength_table` and `wavelength_table_id`. A missing or malformed display
+`wavelength_table`, `wavelength_table_id` and `wavelength_unit_in_file`. A missing or malformed display
 value never stops a project from opening: the reader logs it, and the
 viewer shows "–" (or "not available") in its place and never fails on it.
 
@@ -1009,9 +1064,8 @@ Extra-field tolerance covers additions, never older files. In particular:
 - warning messages identify the project location and extra field names; repeated
   validation of the same location should be coalesced to avoid log flooding
 
-This policy allows harmless additions such as a root `/models` group to
-coexist with the current graph while keeping `/models` exclusively
-authoritative.
+A later engiNIR 2.x may add groups and fields: one that an earlier 2.x can pass over
+without a wrong result needs nothing else; any other is named in `required_features`.
 
 The executable model of a ModelRecord is stored exclusively in
 `artifact_refs/prediction_model`. When the referenced recipe enables `MSC` or
@@ -1114,8 +1168,13 @@ Decided for engiNIR 1.5 (2026-11-12): the reader is not backward
 compatible. Decided for engiNIR 1.7 (2026-11-18) and kept in 2.0: a conversion
 from the earlier formats.
 
-- engiNIR 2.0 reads and writes only the format `enginir-2.0`
-  (`FileSchemaVersion`); a file with any other value, or without the field,
+- engiNIR 2.0 reads and writes only the format `enginir-2.0`, and every later
+  engiNIR 2.x reads every project of an earlier 2.x directly; a later major version
+  converts it (decided 2026-12-23). The tests keep one project per release
+- in the other direction, an engiNIR 2.x opens a project of a later 2.x unless the
+  project needs a feature it does not know (`required_features`): then the message says
+  "needs engiNIR X.Y or later"
+- the format is named by `FileSchemaVersion`; a file with any other value, or without the field,
   is refused before anything else is read, with one logged message naming
   the file's format and, when present, its `FileWriter`
 - the reader has no reading rule for fields of earlier formats and repairs
@@ -1124,12 +1183,12 @@ from the earlier formats.
   to 1.6.1) is converted by the
   command `enginir-migrate SOURCE TARGET` (`enginir.io.migrate_project`),
   and the refusal message of such a file names the command. The conversion
-  writes a new file and never changes the source; it adds the groups of
-  `enginir-2.0` with one `converted` entry in the audit trail (§8), first renames
-  in an `enginir-1.5` project the stored names of the reference correction
-  (Renamed in format `enginir-1.7`, below), sets `FileSchemaVersion` and `FileWriter`, and keeps
-  `project_id`, `FileCreator`, `created_at` and every object id and value;
-  it ends by reading the new file with the reader and removes it if that
+  writes every object into a new file in the layout of `enginir-2.0` (New in format
+  `enginir-2.0`, below), after an `enginir-1.5` project was brought to the names of
+  `enginir-1.7`, and never changes the source; the audit trail begins with one
+  `converted` entry (§8). It keeps `project_id`, `FileCreator`, `created_at` and every
+  object id, value and array; staged predictions and groups engiNIR never read are left
+  out with a warning. It ends by reading the new file with the reader and removes it if that
   fails. The viewer offers the conversion when such a project is opened, with a new
   name next to the old file, which stays as it is
 - a project of any earlier format must be created again
@@ -1140,8 +1199,34 @@ from the earlier formats.
 
 The groups `/audit_trail` and `/transfers`, the role `excluded`, class targets,
 calibration sets without a target, the model types `OPLS`, `PCA` and `PLS-DA`, a
-dataset's `sensor_name` and the optional group `/result`. Nothing was renamed or
-removed, so the conversion of an `enginir-1.7` project changes no value.
+dataset's `sensor_name`, the optional group `/result`, `required_features`, checksums, the
+unit of every spectral axis, and the size and time of linked files.
+
+Renamed, in the file and in Python (decided 2026-12-23), because each now has the name
+the viewer and the guides use (`terminology_v3.md`):
+
+| `enginir-1.7` | `enginir-2.0` |
+|---|---|
+| `/sample_sets/`, `sample_set_id` | `/calibration_sets/`, `calibration_set_id` |
+| `/signal_domains/`, `signal_domain_id` | `/input_contracts/`, `input_contract_id` |
+| `/model_runs/`, `model_run_id` | `/models/`, `model_id` |
+| ROI `@job` | `@role` |
+
+Stored differently:
+
+- `reference_spectra` of an ROI: one spectrum per sensor row, where 1.x stored one per
+  pixel. A reference is averaged over its frames, so all pixels of a row have the same
+  one. The conversion compares them first and stops when they differ
+- the source of a dark or white reference: a link with path and frames, where 1.x stored
+  the text `<path> frames <first>-<last>`. The conversion takes the text apart; size and
+  time of the file are not known then
+- vectors of up to 16 values: datasets, no longer attributes
+
+The conversion takes the unit of an axis from the dataset's metadata: `nm` for a file
+1.x converted, `cm-1` for an ENVI file whose wavenumbers a dataset kept (added before
+engiNIR 1.9.7), `band_index` for band numbers. ROIs, input contracts and models get that of
+the dataset with the same axis, `unknown` when there is none. Axes stored in nm stay in nm,
+so models and their band ranges are unchanged.
 
 #### Renamed in format `enginir-1.7`
 
@@ -1163,7 +1248,7 @@ The limits change level (decided 2026-11-19):
 `enginir-1.7` uses SIMCA's 0.95 level. The conversion adds `dcrit_095` and
 `t2_crit_095` to every model's `prediction_model` and `diagnostics`,
 computed from its `n_train`, band count and components with the fit's
-formulas (sample-set-model-run contract §7.2, §7.5), and renames the per-ROI
+formulas (`calibration-set-model-contract_v3.md` §7.2, §7.5), and renames the per-ROI
 shares `roi_share_above_dcrit` and `roi_share_above_t2crit` (taken at 0.99)
 to `roi_share_above_dcrit_099` and `roi_share_above_t2crit_099`. Projects
 written by 1.7.0rc1 or rc2 lack the 0.95 limits and are refused; they are
@@ -1174,7 +1259,9 @@ not converted. Nothing else changes.
 This contract is implemented correctly when:
 
 - the project file declares `FileSchemaVersion = "enginir-2.0"`, `FileCreator`
-  and `FileWriter`, and older files are refused up front
+  and `FileWriter`; older files, and later ones that need more than this engiNIR knows,
+  are refused up front with what to do
+- every array has a checksum, every spectral axis its unit
 - dataset identity and reference correction live inside the project file
 - persisted ROIs are keyed by stable `roi_id`
 - targets and target assignments are first-class persisted objects

@@ -109,7 +109,7 @@ Required invariants:
 - every ROI references exactly one applied reference correction context
 - `n_pixels` must match the stored spectra shape
 - `len(wavelengths)` must match the spectra band dimension
-- if the reference correction context uses full-sensor dark/white reference arrays, the ROI must persist ROI-local dark/white reference snapshots with the same `(n_pixels, n_bands)` shape and flattened pixel order as the raw ROI spectra
+- if the reference correction context uses full-sensor dark/white reference arrays, the ROI must persist its own dark and white references: one averaged spectrum per sensor row of the ROI, `(rows, n_bands)`, in the order of the rows. Pixel `i` of the raw spectra, stored frame by frame, belongs to row `i mod rows` (decided 2026-12-23, engiNIR 2.0; one per pixel before)
 - ROI identity is stable inside the project and must not depend only on its display name
 
 v3 rule:
@@ -145,7 +145,7 @@ v3 rule:
   (`prediction-runtime-contract_v3.md`). The switch reads the ROI's pixels only
   when its file can have them: corrected data, or a file with an ignore value
   (decided 2026-12-22, engiNIR 1.9.7)
-- raw ROI spectra remain the scientific truth; ROI-local reference snapshots preserve the sensor-row reference correction context needed to transform those raw spectra reproducibly
+- raw ROI spectra remain the scientific truth; the ROI's own references preserve the sensor-row reference correction context needed to transform those raw spectra reproducibly
 - ROI spectra persist in their source dtype: uint16 for Raw counts (DN) sources,
   float32 for already corrected floating sources; float spectra must never be
   truncated to integers, and already corrected ROIs carry no dark/white reference
@@ -549,7 +549,7 @@ v3 requires project-internal groups shaped like:
 ```text
 /rois/{roi_id}/
   /reference_spectra/
-    dark
+    dark      (rows, n_bands)
     white
 /targets/{target_id}/
 /target_assignments/{target_id}/{roi_id}

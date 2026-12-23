@@ -1038,7 +1038,7 @@ class CalibrationSet(SerializableModel):
         self.created_at = _timestamp(self.created_at, "created_at")
 
 
-#: The packages whose versions a model records (sample-set-model-run contract §7).
+#: The packages whose versions a model records (calibration-set-model contract §7).
 SOFTWARE_PACKAGES = ("enginir", "numpy", "scipy", "scikit-learn")
 
 

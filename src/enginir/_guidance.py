@@ -497,7 +497,7 @@ def _roi_outcomes(model: Model, roi_ids: tuple[str, ...]
 
 
 def _validation_checks(model: Model) -> list[Check]:
-    """The fold warnings (sample-set-model-run contract §7.4) as checks: the stored ones,
+    """The fold warnings (calibration-set-model contract §7.4) as checks: the stored ones,
     and whether the folds split a sample by the labels of today."""
     from .modeling._service import fold_warning_text, samples_split_by_folds
 

@@ -85,7 +85,7 @@ same quantity), and the words it replaces.
   *samples* is never used: it collides with Sample.
 
 **Band**
-: One spectral channel, with its wavelength (nm) when known.
+: One spectral channel, with its wavelength (nm) or wavenumber (cm⁻¹) when known.
 : Elsewhere: SIMCA *X variable*; The Unscrambler *variable*.
 : Replaces: "variable" for a band ("latent variable" stays).
 
@@ -218,7 +218,7 @@ same quantity), and the words it replaces.
   preprocessing recipe, that one model was fitted on.
 : Elsewhere: SIMCA *workset*; USP <1039> and The Unscrambler *calibration
   set*.
-: Replaces: "calibration set" in user-visible text.
+: Replaces: "sample set" (its name in files and Python until engiNIR 1.10).
 
 **Calibration range**
 : The range (minimum to maximum) of the target values in the calibration
@@ -239,14 +239,14 @@ same quantity), and the words it replaces.
 **Model**
 : One fitted model with its id, never overwritten; its name describes it
   ("PLS 7 LV, SNV").
-: Replaces: "model" in user-visible text.
+: Replaces: "model run" (its name in files and Python until engiNIR 1.10).
 
 **Input contract**
 : What a dataset must provide for a model to predict it: input format,
   signal unit, and the reference correction it requires (dark/white
   references or detector levels). Shown under its model. The band axis is
   not part of it: a differing wavelength axis only warns (G18).
-: Replaces: "input contract" in user-visible text.
+: Replaces: "signal domain" (its name in files and Python until engiNIR 1.10).
 
 **O-PLS**, **PCA**, **PLS-DA** (engiNIR 2.0)
 : Model types: *O-PLS* is a PLS turned so that one component predicts and the others,
@@ -422,10 +422,16 @@ Renamed in 1.5.0:
 
 Renamed in 1.5.x (format `enginir-1.5`, no reading of earlier files):
 
-- ROI `use` → `role` (`TrainingROI.role`, `add_roi(role=...)`, `set_role`,
-  `save_roi_role`).
+- ROI `use` → `job` (`TrainingROI.job`, `add_roi(job=...)`, `set_job`), which is `role`
+  from 2.0.
 - `Prediction.uncertainty_map(level)` → `Prediction.interval_map(level)`
   (breaking: the old name is removed).
+
+Renamed in 2.0 (format `enginir-2.0`), in the file and in Python, so that each has the name
+people read: `sample_sets` → `calibration_sets` (`SampleSet` → `CalibrationSet`),
+`signal_domains` → `input_contracts` (`SignalDomainContract` → `InputContract`),
+`model_runs` → `models` (`ModelRun` → `ModelRecord`) with their ids, and an ROI's `job` →
+`role` (`add_roi(role=...)`, `set_role`). "Set" in the viewer is the role.
 
 ## Words not used in user-visible text
 
@@ -435,9 +441,9 @@ Renamed in 1.5.x (format `enginir-1.5`, no reading of earlier files):
 | data set (two words) | Dataset |
 | calibration (for dark/white correction) | Reference correction |
 | training (any meaning) | calibration, Calibration set |
-| calibration set | Calibration set |
-| model | Model |
-| input contract | Input contract |
+| sample set | Calibration set |
+| model run | Model |
+| signal domain | Input contract |
 | normalisation / normalization (as the SNV group) | Scatter correction |
 | filtering (as the SG group) | Smoothing and derivatives |
 | uncertainty (for the interval) | Prediction interval |

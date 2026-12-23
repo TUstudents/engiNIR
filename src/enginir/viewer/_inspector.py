@@ -34,7 +34,7 @@ _GROUPS = {"roi": "each ROI", "sample": "ROIs with the same Sample label",
 _SCALINGS = {"center": "center", "uv": "unit variance", "pareto": "Pareto"}
 #: What a calibration set was fitted on (terminology contract, Pixel: "Fitted on: ...").
 _FITTED_ON = {"pixel": "pixels", "roi_mean": "ROI means"}
-#: The stored algorithm of a model (sample-set-model-run contract §7), for people.
+#: The stored algorithm of a model (calibration-set-model contract §7), for people.
 _ALGORITHMS = {"kernel": "kernel PLS (from XᵀX)", "nipals": "NIPALS",
                "gram": "PCA from XᵀX", "svd": "PCA by full SVD"}
 #: Reference correction modes as people say them (terminology contract, Reference correction).
@@ -45,7 +45,7 @@ _CORRECTION_MODES = {"raw_dn": "none (raw counts)",
 
 def fit_summary(model_record: ModelRecord, roi_names: dict[str, str],
                 exclusion: dict[str, Any] | None = None) -> list[str]:
-    """How a model was fitted, as lines for people (sample-set-model-run contract §7).
+    """How a model was fitted, as lines for people (calibration-set-model contract §7).
 
     ``exclusion`` is the run's stored ``artifact_refs/exclusion`` (with its
     arrays); ROI ids are shown by name.

@@ -11,7 +11,7 @@ from enginir._logging import get_logger
 
 logger = get_logger(__name__)
 
-#: Scaling methods of X and Y (sample-set-model-run contract §7); every one centres.
+#: Scaling methods of X and Y (calibration-set-model contract §7); every one centres.
 SCALINGS = ("center", "uv", "pareto")
 _EPS = 1e-10
 
@@ -72,7 +72,7 @@ def check_scaling(value: Any, name: str) -> str:
 
 
 def resolve_scalings(x_scaling: str, y_scaling: str) -> tuple[str, str]:
-    """The checked X and Y scaling of an estimator (sample-set-model-run contract §7)."""
+    """The checked X and Y scaling of an estimator (calibration-set-model contract §7)."""
     return check_scaling(x_scaling, "x_scaling"), check_scaling(y_scaling, "y_scaling")
 
 

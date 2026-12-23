@@ -8,13 +8,18 @@ open in it.
 
 Records and routine work: every project has an audit trail, targets can be classes, PCA, O-PLS
 and PLS-DA are project models, three tests show whether a model is more than chance, and a method
-file runs a finished model on new scans from the command line. New file format `enginir-2.0`.
+file runs a finished model on new scans from the command line. The new file format `enginir-2.0`
+is made to last: every engiNIR 2 will read the projects of every earlier engiNIR 2.
 
 **Please check**
 
 - **Projects of engiNIR 1 are converted into a copy** when you open them in the viewer, or by
   `enginir-migrate OLD NEW`. The original is not changed. engiNIR 1 cannot open the copy, so
-  update every computer that uses the project.
+  update every computer that uses the project. The models predict as before.
+- **Files in wavenumbers stay in cm⁻¹.** engiNIR 1 converted them to nm. Plots, exports and the
+  band ranges of a model are then in cm⁻¹. Converted projects keep their nm.
+- **Scripts need the new names** below: the project file and Python now use the names of the
+  viewer.
 - **The viewer asks for a reason** when you change or remove a target value that a model was
   fitted with, exclude an ROI, remove an ROI that a model used, or retire a model. Scripts run as
   before; `reason=` or `with project.because(...)` gives theirs, and without one the log warns.
@@ -43,11 +48,34 @@ file runs a finished model on new scans from the command line. New file format `
   `enginir run method.toml scan.eiff` predicts a scan and writes a result file
   (`enginir.Method`).
 - The camera of a dataset (`Dataset.set_camera`).
+- **Damage to a project file is found:** every array has a checksum, and reading a damaged one
+  gives an error instead of a wrong number.
+- **A changed data file is named** (Checks): the project keeps the size and time of each
+  dataset's file and of its reference files.
+- `enginir.io.SpectralAxis`, a spectral axis with its unit, and `bands_unit` in a recipe.
 - Guide pages "Methods for routine work" and "Coming from SIMCA".
 
 ### Changed
 
-- `save_dataset_ref` is now `save_dataset_record`; the old name still works.
+- **New names,** in the file and in Python:
+
+  | engiNIR 1 | engiNIR 2 |
+  |---|---|
+  | `sample_sets`, `sample_set_id`, `SampleSet` | `calibration_sets`, `calibration_set_id`, `CalibrationSet` |
+  | `signal_domains`, `signal_domain_id`, `SignalDomainContract` | `input_contracts`, `input_contract_id`, `InputContract` |
+  | `model_runs`, `model_run_id`, `ModelRun` | `models`, `model_id`, `ModelRecord` |
+  | ROI `job`, `add_roi(job=)`, `set_job` | `role`, `add_roi(role=)`, `set_role` |
+  | `transform_spectra_to_signal_domain`, `resolve_sample_set`, `resolve_signal_domain` | `transform_spectra_to_input_contract`, `resolve_calibration_set`, `resolve_input_contract` |
+  | `fit_model_run`, `predict_with_model_run` | `fit_model`, `predict_with_model` |
+  | `spectral_axis_in_nm`, `wavelength_mismatch` | `enginir.io.project_axis`, `SpectralAxis.mismatch` |
+
+  Other names change in the same way. `save_dataset_ref` is now `save_dataset_record`; that old
+  name still works.
+- **Project files are smaller:** an ROI keeps one dark and one white spectrum per sensor row, not
+  per pixel.
+- The source of a reference (`ReferenceCorrection.dark_ref_source`) is a `FileLink` with path,
+  frames, size and time, not a text; `str()` gives the text.
+- An audit entry names the computer too.
 
 ### Fixed
 

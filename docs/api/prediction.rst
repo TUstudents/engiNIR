@@ -16,10 +16,6 @@ Running predictions
 
 .. autofunction:: enginir.prediction.build_dataset_ref_from_spectral_data
 
-.. autofunction:: enginir.prediction.spectral_axis_in_nm
-
-.. autofunction:: enginir.prediction.wavelength_mismatch
-
 .. autodata:: enginir.prediction.DEFAULT_CHUNK_SIZE
 
 Prediction ROIs

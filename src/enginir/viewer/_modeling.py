@@ -898,7 +898,7 @@ class FitModelDialog(QDialog):
         self._update_fitting()
 
     def _fitting_rows(self, form: QFormLayout) -> None:
-        """Pixel subsample, scaling and DModX exclusion (sample-set-model-run contract §7)."""
+        """Pixel subsample, scaling and DModX exclusion (calibration-set-model contract §7)."""
         self._draw_check = QCheckBox("Same number from every ROI")
         self._draw_check.setToolTip(wrap_tooltip("Draw this many pixels from each ROI, so every ROI has "
                                     "the same weight; at most the smallest ROI's pixel count."))
@@ -2880,7 +2880,7 @@ class ModelingView(QWidget):
     @staticmethod
     def _validate_cv_preflight(*, n_roi_groups: int, cv: int | str) -> str | None:
         # Round-robin folds over fewer ROIs than requested folds hold out one
-        # ROI each (sample-set-model-run contract §4); only 2 ROIs are needed.
+        # ROI each (calibration-set-model contract §4); only 2 ROIs are needed.
         if n_roi_groups < 2:
             return ("Cross-validation requires at least 2 ROIs in the selected calibration set, "
                     f"it has {n_roi_groups}.")

@@ -30,7 +30,7 @@ from ._gram import (
 
 logger = get_logger(__name__)
 
-#: The algorithms of :class:`PCR` (sample-set-model-run contract §7).
+#: The algorithms of :class:`PCR` (calibration-set-model contract §7).
 PCR_ALGORITHMS = ("gram",)
 
 
@@ -84,7 +84,7 @@ class PCR(RegressorMixin, EnginirEstimator):
         Default ``10``.
     x_scaling:
         Scaling of the spectra: ``"center"`` (default, as for models,
-        sample-set-model-run contract §7), ``"uv"`` (standard deviation with
+        calibration-set-model contract §7), ``"uv"`` (standard deviation with
         N - 1) or ``"pareto"`` (its square root).
     algorithm:
         ``"gram"``, the only one (engiNIR 1 also had ``"svd"``): the eigendecomposition of

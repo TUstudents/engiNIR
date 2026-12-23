@@ -154,11 +154,6 @@ load_wavelength_table
 
 .. autofunction:: enginir.io.wavelength_tables.load_wavelength_table
 
-is_band_numbers
-~~~~~~~~~~~~~~~
-
-.. autofunction:: enginir.io.wavelength_tables.is_band_numbers
-
 user_table_folder
 ~~~~~~~~~~~~~~~~~
 
@@ -169,6 +164,25 @@ WavelengthTable
 
 .. autoclass:: enginir.io.wavelength_tables.WavelengthTable
    :members:
+
+Spectral axes
+-------------
+
+.. automodule:: enginir._axis
+   :no-members:
+
+.. autoclass:: enginir.io.SpectralAxis
+   :members: name, symbol, label, table_unit, in_nm, nearest, same_as, mismatch
+
+project_axis
+~~~~~~~~~~~~
+
+.. autofunction:: enginir.io.project_axis
+
+is_band_numbers
+~~~~~~~~~~~~~~~
+
+.. autofunction:: enginir.io.is_band_numbers
 
 Project files
 -------------

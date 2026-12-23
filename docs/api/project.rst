@@ -51,6 +51,12 @@ ReferenceCorrection
 reference correction. For ``dark_white_reference`` this means exactly one of:
 embedded dark/white arrays or scalar black/white levels.
 
+FileLink
+--------
+
+.. autoclass:: enginir.project.FileLink
+   :members: frames
+
 TrainingROI
 -----------
 
@@ -74,13 +80,13 @@ TargetAssignment
    :members:
 
 InputContract
---------------------
+-------------
 
 .. autoclass:: enginir.project.InputContract
    :members:
 
 CalibrationSet
----------
+--------------
 
 .. autoclass:: enginir.project.CalibrationSet
    :members:
@@ -91,7 +97,7 @@ CalibrationSet
 ``reporting_level=roi``, and ``roi_aggregation=mean``.
 
 ModelRecord
---------
+-----------
 
 .. autoclass:: enginir.project.ModelRecord
    :members:

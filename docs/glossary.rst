@@ -31,7 +31,7 @@ Data
       rows here, not :term:`samples <sample>`).
 
    Band
-      One spectral channel, with its wavelength in nm when known.
+      One spectral channel, with its wavelength (nm) or wavenumber (cm⁻¹) when known.
       Elsewhere: SIMCA *X variable*, The Unscrambler *variable*.
 
    Pixel

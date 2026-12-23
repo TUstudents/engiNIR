@@ -266,7 +266,7 @@ def dmodx(residuals: np.ndarray, n_components: int, *, centred: bool = True,
           weights: np.ndarray | None = None) -> tuple[np.ndarray, float]:
     """Normalised distance to the model in X (DModX) of every observation, and s0.
 
-    Definition ``dmodx-1`` (sample-set-model-run contract §7.2, SIMCA 18):
+    Definition ``dmodx-1`` (calibration-set-model contract §7.2, SIMCA 18):
     with *N* observations, *K* variables, *A* components and *A0* = 1 for
     centred X (else 0),
 

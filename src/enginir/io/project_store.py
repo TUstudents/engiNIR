@@ -15,11 +15,12 @@ Group                                                  Object
 ``/targets/{target_id}``                               target definition
 ``/target_assignments/{target_id}/{roi_id}``           target value of one ROI
 ``/recipes/{recipe_id}``                               preprocessing recipe
-``/input_contracts/{input_contract_id}``                 input contract
+``/input_contracts/{input_contract_id}``               input contract
 ``/rois/{roi_id}``                                     ROI metadata and spectra
-``/calibration_sets/{calibration_set_id}``                       calibration set
-``/models/{model_id}``                         model and artifacts
+``/calibration_sets/{calibration_set_id}``             calibration set
+``/models/{model_id}``                                 model and artifacts
 ``/predictions/{prediction_run_id}``                   prediction run and maps
+``/audit_trail``                                       every change
 =====================================================  ================================
 
 Stable ids are immutable: saving an existing id with different content is
