@@ -2442,7 +2442,7 @@ class Model:
         values by more than chance (as SIMCA; Eriksson, Trygg and Wold 2008).
 
         From the stored cross-validation. Samples count, never pixels: with folds by
-        sample, the ROIs of a sample are one. SIMCA counts observations, so its *p* is
+        sample, the ROIs of a sample with the same value are one. SIMCA counts observations, so its *p* is
         smaller for the same data.
         """
         self._require_numbers("CV-ANOVA")

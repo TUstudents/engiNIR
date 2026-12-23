@@ -295,6 +295,7 @@ viewer's Model step):
    bands.coef_cs, bands.coef_half
 
 All of them count **samples**. The pixels of a sample share one reference value, so 10 000
-pixels of 12 tablets are 12 observations. With few samples the tests are weak: they can
+pixels of 12 tablets are 12 observations. A tablet measured after each printed layer has a value
+per layer and counts once for each. With few samples the tests are weak: they can
 show that a model is not chance, never that it is good enough. That is what independent
 samples are for (:doc:`method`).

@@ -210,6 +210,22 @@ def test_cv_anova_counts_samples_with_two_degrees_of_freedom_per_component():
     assert found.f == pytest.approx(expected) and found.p == pytest.approx(f.sf(expected, 4, 5))
 
 
+def test_a_sample_in_several_states_counts_once_per_value(tmp_path):
+    """Tablets after each printed layer: averaged per tablet, their values are all the same, and
+    exchanging those made every model look better than chance."""
+    project = supplier_project(tmp_path)
+    for index in range(18):
+        project.set_sample(f"T{index}", f"tablet {index % 6}")
+    project.add_target("noise")
+    for index in range(18):
+        project.set_value(f"T{index}", "noise", float(index // 6))  # one of each per tablet
+    by_sample = {"folds": {"group_by": "sample", "rule": "leave_one_group_out"}}
+    model = project.fit("noise", recipe=PreprocessingRecipe(snv=True), n_components=2,
+                        fit_spec=by_sample)
+    assert model.cv_anova().n_samples == 18
+    assert model.permutation_test(40).p > 0.05
+
+
 @pytest.mark.parametrize("kind", ["PLS", "O-PLS", "PCR"])
 def test_the_jack_knife_is_that_of_the_models_without_each_fold(project, kind):
     model = project.fit("API", model=kind, recipe=PreprocessingRecipe(snv=True), n_components=2,

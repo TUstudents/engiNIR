@@ -103,8 +103,8 @@ class JackKnife:
 def cv_anova(y_true: np.ndarray, y_pred: np.ndarray, groups: np.ndarray, n_components: int
              ) -> CvAnova:
     """CV-ANOVA from the target values and cross-validated predictions per ROI; the ROIs of
-    a sample (fold group) count as one, by their means."""
-    groups = np.unique(np.asarray(groups), return_inverse=True)[1]
+    a sample (fold group) with one value count as one, by their means."""
+    groups = _units(groups, np.asarray(y_true, dtype=np.float64)[:, None])
     counts = np.bincount(groups).astype(np.float64)
     true, pred = (np.bincount(groups, weights=np.asarray(v, dtype=np.float64)) / counts
                   for v in (y_true, y_pred))
@@ -119,6 +119,14 @@ def cv_anova(y_true: np.ndarray, y_pred: np.ndarray, groups: np.ndarray, n_compo
         logger.warning("CV-ANOVA needs more than {} samples for {} components, got {}",
                        2 * n_components + 1, n_components, len(true))
     return CvAnova(len(true), n_components, total, press, df_regression, df_residual, f, p)
+
+
+def _units(groups: np.ndarray, values: np.ndarray) -> np.ndarray:
+    """The observation each ROI belongs to: the ROIs of one sample (fold group) with the same
+    value are one. A sample measured in several states, such as a tablet after each printed
+    layer, has one observation per state."""
+    rows = np.column_stack([np.unique(np.asarray(groups), return_inverse=True)[1], values])
+    return np.unique(rows, axis=0, return_inverse=True)[1].reshape(-1)
 
 
 @dataclass
@@ -197,15 +205,14 @@ def permutation_test(*, n_permutations: int = 100, seed: int = 0,
     with cancellable(cancel):
         inputs = _inputs(**project)
         real = inputs.values
-        groups = np.unique(inputs.groups, return_inverse=True)[1]
-        counts = np.bincount(groups).astype(np.float64)
-        by_group = np.stack([np.bincount(groups, weights=column) / counts for column in real.T], 1)
+        units = _units(inputs.groups, real)
+        by_unit = real[np.unique(units, return_index=True)[1]]
         r2, q2 = _r2_q2(inputs, real)
         rng = np.random.default_rng(seed)
         found = np.empty((n_permutations, 3))
         for index in range(n_permutations):
             stop_if_cancelled("the permutation test")
-            values = by_group[rng.permutation(len(by_group))][groups]
+            values = by_unit[rng.permutation(len(by_unit))][units]
             found[index] = (*_r2_q2(inputs, values), _resemblance(values, real))
             if progress is not None:
                 progress(index + 1, n_permutations)

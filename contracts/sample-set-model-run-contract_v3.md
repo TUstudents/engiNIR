@@ -931,17 +931,19 @@ stored spectra (`Model.permutation_test`, `cv_anova`, `jack_knife`; viewer: Evid
 page; the report). A PCA has none.
 
 They count **samples** (fold groups, §4.1), not pixels or ROIs, because the ROIs of a sample
-and the pixels of an ROI share one reference value. A DModX pixel exclusion of the
+and the pixels of an ROI share one reference value. A sample with several values, such as a
+tablet after each printed layer, counts once per value: the ROIs of one fold group with the
+same value are one observation. A DModX pixel exclusion of the
 model is not repeated.
 
 - **Permutation test** (PLS, PCR, O-PLS, PLS-DA): the reference values are exchanged
-  between the samples *n* times (100 by default, seeded), and each time the model with the
+  between these observations *n* times (100 by default, seeded), and each time the model with the
   same number of components is fitted and cross-validated with the same folds. Reported: R²Y and
   Q² per ROI of every permutation and of the model, computed the same way; the
   correlation of the exchanged with the real values; the intercepts of the lines through
   the model's point; p = (1 + the number of permutations with a Q² at least as large) /
   (1 + *n*)
-- **CV-ANOVA** (PLS, PCR, O-PLS; Eriksson, Trygg and Wold 2008): with *N* samples, *SS* the
+- **CV-ANOVA** (PLS, PCR, O-PLS; Eriksson, Trygg and Wold 2008): with *N* observations, *SS* the
   sum of squares of their values around the mean and PRESS that of their
   cross-validated errors, F = ((SS − PRESS)/2A) / (PRESS/(N − 1 − 2A)), with 2A and
   N − 1 − 2A degrees of freedom; undefined below 1, with a warning
