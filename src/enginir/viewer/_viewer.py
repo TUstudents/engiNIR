@@ -88,6 +88,7 @@ from ._modeling import ModelingView, NewROIDialog, TargetSelectionDialog
 from ._predict_dialogs import ROI_RESULTS
 from ._prediction import PREDICTION_HISTOGRAM, PredictionMapWidget, PredictionView
 from ._windows import keep_open
+from ._table_import import ImportValuesDialog
 from ._state import (
     DEFAULT_SOURCE_MODALITY,
     ProjectState,
@@ -953,6 +954,7 @@ class HSIViewer(QMainWindow):
         self._roi_table = RoiTableWidget(self.project_state)
         self._roi_table.roi_selected.connect(self._on_canvas_roi_selected)
         self._roi_table.new_target_requested.connect(self.new_target)
+        self._roi_table.import_requested.connect(self.import_values)
         self._roi_table_dock = QDockWidget("ROI table", self)
         self._roi_table_dock.setObjectName("RoiTableDock")
         self._roi_table_dock.setWidget(self._roi_table)
@@ -2679,7 +2681,8 @@ class HSIViewer(QMainWindow):
             {dataset_id: reference_correction for dataset_id in state.datasets
              if (reference_correction := state.active_reference_correction(dataset_id)) is not None},
             trained_with=trained_with, binning=binning, flips=flips,
-            corrected_unit=corrected_unit, parent=self)
+            corrected_unit=corrected_unit, parent=self,
+            targets=None if trained_with is not None else list(state.targets.values()))
         if dialog.exec() != QDialog.DialogCode.Accepted or dialog.request is None:
             return None
         request = dialog.request
@@ -2689,8 +2692,59 @@ class HSIViewer(QMainWindow):
             logger.error("Cannot add dataset {}: {}", path, exc)
             QMessageBox.critical(self, "Cannot add dataset", str(exc))
             return None
-        self.show_data_file(dataset_id)
+        rows = request.rows
+        if rows is None:
+            self.show_data_file(dataset_id)
+            return dataset_id
+
+        def made(_count: Any) -> None:
+            self._hold_out_samples()
+            self.show_data_file(dataset_id)
+
+        def failed(message: str) -> None:
+            QMessageBox.critical(self, "The dataset was added without ROIs", message)
+            self.show_data_file(dataset_id)
+
+        state.write_in_background(
+            window=self, text="Making ROIs of the rows…",
+            write=lambda: state.add_rois_from_rows(dataset_id, rows),
+            on_done=made, on_error=failed)
         return dataset_id
+
+    def _hold_out_samples(self) -> None:
+        """After an import with replicates: the Fit settings hold out samples together."""
+        labels = [roi.sample for roi in self.project_state.rois.values()
+                  if roi.job == "calibration" and roi.sample]
+        if len(set(labels)) == len(labels):
+            return
+        self._ensure_fit_settings()
+        form = self._modeling_view.fit_form
+        if form is not None and form.group_by == "roi":
+            form._group_by_combo.setCurrentIndex(form._group_by_combo.findData("sample"))
+
+    def import_values(self) -> None:
+        """ROI table > Import Values...: target values and sample labels from a table."""
+        state = self.project_state
+        if state.project is None:
+            return
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Import values", preferences_store.start_folder("dataset"),
+            "Tables (*.xlsx *.csv)")
+        if not path:
+            return
+        dialog = ImportValuesDialog(state, path, parent=self)
+        if dialog.exec() != QDialog.DialogCode.Accepted or dialog.found is None:
+            return
+        found, several = dialog.found, dialog.several()
+
+        def failed(message: str) -> None:
+            QMessageBox.critical(self, "No value was imported", message)
+
+        state.write_in_background(
+            window=self, text="Saving the values…",
+            write=lambda: state.apply_values(found, several),
+            on_done=lambda _count: self._hold_out_samples(),
+            on_error=failed)
 
     def add_rois_on(self, action: str, dataset_id: str | None = None) -> None:
         """Add ROI (``"add_roi"``) or Add ROI Grid (``"add_roi_grid"``) from anywhere.

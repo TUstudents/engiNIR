@@ -201,7 +201,7 @@ class ValueImport:
 
 
 def match_values(project: Project, path: str | os.PathLike[str], *, by: str | None = None,
-                 match: str | None = None, dataset: str | None = None,
+                 match: str | None = None, dataset: str | bool | None = None,
                  values: Mapping[str, str | tuple[str, str]] | None = None,
                  sample: str | bool | None = None, sheet: str | int = 0,
                  table: ValueTable | None = None,
@@ -216,7 +216,8 @@ def match_values(project: Project, path: str | os.PathLike[str], *, by: str | No
         log_and_raise("by must be one of {}, got {!r}", MATCH_BY, by)
     keyed: str = match if match is not None else \
         guessed["match"] if by == guessed["by"] else table.headers[0]
-    dataset = guessed["dataset"] if dataset is None and by == "name" else dataset
+    dataset = None if by != "name" else guessed["dataset"] if dataset is None else \
+        dataset or None
     targets: dict[str, str | tuple[str, str]] = {}
     for header, target in (values.items() if values is not None else target_columns(
             table, list(ws.targets.values())).items()):
@@ -239,7 +240,7 @@ def match_values(project: Project, path: str | os.PathLike[str], *, by: str | No
     if label_header is not None:
         columns[None] = [text or None for text in table.text(label_header)]
     keys = table.text(keyed)
-    files = table.text(dataset) if dataset is not None else [""] * len(keys)
+    files = table.text(str(dataset)) if dataset is not None else [""] * len(keys)
 
     rows_of: dict[tuple[str, str], list[int]] = {}
     for row, key in enumerate(zip(keys, files, strict=True)):

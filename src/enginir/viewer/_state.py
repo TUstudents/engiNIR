@@ -9,7 +9,7 @@ from __future__ import annotations
 import os
 import threading
 import weakref
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any
@@ -40,6 +40,7 @@ from ..preprocessing.recipe import SG_FILTERS
 from ..prediction import (PredictionResult, RoiPredictionSummary, spectral_axis_in_nm)
 from .._checks import log_and_raise
 from .._logging import get_logger
+from .._tables import ValueImport
 from .._write_queue import WriteQueue, write_queue
 from ..io._backups import back_up_before_write, keep_backups, needs_backup
 from ..io._no_data import ignore_value, ignored_pixels
@@ -625,6 +626,26 @@ class ProjectState(QObject):
         logger.info("Added {} ROIs", len(rois))
         self._emit(self.rois_changed)
         self._emit(self.saved, f"{len(rois)} ROIs saved to project")
+
+    def add_rois_from_rows(self, dataset_id: str, rows: Mapping[str, Any]) -> int:
+        """Make the rows of a table ROIs (:meth:`enginir.Dataset.add_rois_from_rows`)."""
+        project = self._require_project("add_rois_from_rows")
+        rois = Dataset(project, project.workspace.datasets[dataset_id]).add_rois_from_rows(**rows)
+        self._written()
+        for signal in (self.targets_changed, self.rois_changed, self.target_assignments_changed):
+            self._emit(signal)
+        self._emit(self.saved, f"{len(rois)} ROIs saved to project")
+        return len(rois)
+
+    def apply_values(self, found: ValueImport, several: Sequence[str]) -> int:
+        """Write the matches of a table of values (:meth:`enginir.Project.import_values`)."""
+        self._require_project("apply_values")
+        count = found.apply(several=several)
+        self._written()
+        for signal in (self.targets_changed, self.rois_changed, self.target_assignments_changed):
+            self._emit(signal)
+        self._emit(self.saved, f"{count} values saved to project")
+        return count
 
     def register_recipe(self, recipe_id: str, recipe_dict: dict[str, Any]) -> None:
         """Persist a preprocessing recipe."""

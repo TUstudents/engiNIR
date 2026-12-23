@@ -182,3 +182,51 @@ def test_a_failed_batch_leaves_the_project_as_it_was(tmp_path, monkeypatch):
     assert _values(Project.open(project.path)) == {ids[0]: 1.0, ids[1]: 2.0}
     assert {roi["sample"] for roi in after["rois"].values()} == {""}
     assert _values(project) == {ids[0]: 1.0, ids[1]: 2.0} and found.apply() == 12
+
+
+def test_the_viewer_adds_a_table_with_its_rois_and_reads_the_edited_roi_table_back(
+        qapp, tmp_path, monkeypatch):
+    from PyQt6.QtWidgets import QDialog, QFileDialog
+
+    from enginir.viewer import open_project
+    from enginir.viewer._data_files import AddDataFileDialog
+    from enginir.viewer._table_import import ImportValuesDialog
+    from tests._qt import wait_for_writes
+
+    def accept(dialog):
+        dialog._accept()
+        return QDialog.DialogCode(dialog.result())
+
+    monkeypatch.setattr(AddDataFileDialog, "exec", accept)
+    monkeypatch.setattr(ImportValuesDialog, "exec", lambda _self: QDialog.DialogCode.Accepted)
+    project = _project(tmp_path)
+    window = open_project(project.path)
+    try:
+        state = window.project_state
+        window.add_data_file(str(_write(tmp_path / "t.xlsx", _rows(),
+                                        ["Tablet", "Batch", "API (%)", *AXIS.tolist()])))
+        wait_for_writes(qapp, state)
+        assert len(state.rois) == 12 and [t.name for t in state.targets.values()] == ["API"]
+        assert window._modeling_view.fit_form.group_by == "sample", "replicates stay together"
+
+        exported = tmp_path / "rois.xlsx"
+        window._roi_table.export_table(str(exported))
+        book = openpyxl.load_workbook(exported)
+        sheet = book["Data"]
+        header = [cell.value for cell in sheet[1]]
+        sheet.cell(row=3, column=header.index("API (%)") + 1).value = 7.5
+        sheet.cell(row=5, column=header.index("Sample") + 1).value = "other"
+        changed = [sheet.cell(row=row, column=1).value for row in (3, 5)]
+        book.save(exported)
+        before = {key: a.value for key, a in state.target_assignments.items()}
+        monkeypatch.setattr(QFileDialog, "getOpenFileName",
+                            lambda *_a, **_k: (str(exported), ""))
+        window.import_values()
+        wait_for_writes(qapp, state)
+        after = {key: a.value for key, a in state.target_assignments.items()}
+        assert {key[0]: value for key, value in after.items() if before.get(key) != value} == {
+            changed[0]: 7.5}
+        assert [roi_id for roi_id, roi in state.rois.items() if roi.sample == "other"] == [
+            changed[1]]
+    finally:
+        window.close()

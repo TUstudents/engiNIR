@@ -19,7 +19,7 @@ levels. The answer is a :class:`DataFileRequest`, whose
 from __future__ import annotations
 
 import os
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Any, NamedTuple
 
@@ -43,6 +43,7 @@ from PyQt6.QtWidgets import (
     QLineEdit,
     QListWidget,
     QListWidgetItem,
+    QMessageBox,
     QPushButton,
     QRadioButton,
     QSpinBox,
@@ -51,6 +52,7 @@ from PyQt6.QtWidgets import (
 )
 
 from .._logging import get_logger
+from .._tables import row_columns
 from .._workflow import (
     _HEADER_FORMATS,
     data_file_labels,
@@ -62,9 +64,10 @@ from .._workflow import (
 )
 from ..io import BINNING_FACTORS, file_format, load_spectra
 from ..io import is_band_numbers, user_table_folder, wavelength_tables
-from ..project import ReferenceCorrection, DatasetRecord
+from ..project import DatasetRecord, ReferenceCorrection, TargetDefinition
 from ._preferences import load as load_preferences
 from ._preferences import start_folder
+from ._table_import import RowsGroup
 from ._theme import GUIDE_COLOR, panel_colors, secondary_text_style
 from ._ui_helpers import DATA_FILE_FILTER, spectral_axis_label, style_axes, wrap_tooltip
 
@@ -98,6 +101,8 @@ class DataFileRequest:
     #: How the dataset is shown: frames right to left, rows bottom to top.
     flip_frames: bool = False
     flip_rows: bool = False
+    #: Keyword arguments for :meth:`enginir.Dataset.add_rois_from_rows`; ``None``: no ROIs.
+    rows: Mapping[str, Any] | None = None
 
     def reference_kwargs(self) -> dict[str, Any]:
         """Keyword arguments for :meth:`enginir.Dataset.replace_reference_correction`."""
@@ -304,6 +309,7 @@ class AddDataFileDialog(QDialog):
         flips: tuple[bool, bool] | None = None,
         corrected_unit: str | None = None,
         replacing: ReferenceCorrection | None = None,
+        targets: Sequence[TargetDefinition] | None = None,
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle("Add dataset" if replacing is None else "Reference correction")
@@ -469,6 +475,13 @@ class AddDataFileDialog(QDialog):
             note.setStyleSheet(secondary_text_style())
             layout.addWidget(note)
 
+        #: For a table with names (``targets`` given: ROIs can be made); else ``None``.
+        self._rows: RowsGroup | None = None
+        if targets is not None and header.meta.get("format") == "csv":
+            columns = row_columns(self._path)
+            if columns.headers:
+                self._rows = RowsGroup(columns, targets)
+                layout.addWidget(self._rows)
         self._check = QLabel("")
         self._check.setWordWrap(True)
         self._check.setStyleSheet(secondary_text_style())
@@ -758,6 +771,8 @@ class AddDataFileDialog(QDialog):
             request = replace(request, binning=int(self._binning.currentData()))
         request = replace(request, flip_frames=self._flips[1].isChecked(),
                           flip_rows=self._flips[2].isChecked())
+        if self._rows is not None:
+            request = replace(request, rows=self._rows.request())
         table = None if self._wavelengths is None else self._wavelengths.currentData()
         return replace(request, wavelength_table=table) if table else request
 
@@ -765,7 +780,14 @@ class AddDataFileDialog(QDialog):
         self._check_timer.stop()
         if not self.check_references():
             return
-        self.request = self.build_request()
+        try:
+            if self._rows is not None and self._rows.isChecked() \
+                    and (preview := self._rows.preview()).startswith("⚠"):
+                raise ValueError(preview.removeprefix("⚠ "))
+            self.request = self.build_request()
+        except ValueError as exc:
+            QMessageBox.warning(self, "Add dataset", str(exc))
+            return
         self.accept()
 
 

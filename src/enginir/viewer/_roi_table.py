@@ -538,6 +538,8 @@ class RoiTableWidget(QWidget):
     roi_selected = pyqtSignal(str)
     #: The user asked for a new target (the window defines it and selects its column).
     new_target_requested = pyqtSignal()
+    #: The user wants to read values from a file (the window asks for it).
+    import_requested = pyqtSignal()
 
     def __init__(self, project_state: ProjectState, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -590,6 +592,13 @@ class RoiTableWidget(QWidget):
         filters.addWidget(self._missing)
         filters.addWidget(self._missing_target)
         filters.addWidget(self._new_target)
+        self._import = QPushButton("Import Values...")
+        self._import.setToolTip(wrap_tooltip(
+            "Target values and sample labels from an Excel or CSV table. Shows what "
+            "changes before anything is written; an exported ROI table can be filled in "
+            "and read back."))
+        self._import.clicked.connect(self.import_requested.emit)
+        filters.addWidget(self._import)
         self._export = QPushButton("Export...")
         self._export.setToolTip(wrap_tooltip("The rows and columns shown here, as an Excel "
                                              "workbook or CSV"))
@@ -663,6 +672,7 @@ class RoiTableWidget(QWidget):
         self._missing.setEnabled(has_targets)
         self._missing_target.setEnabled(has_targets)
         self._new_target.setEnabled(state.project_path is not None)
+        self._import.setEnabled(bool(state.rois))
         self._on_filter_changed()
 
     def _on_filter_changed(self, *_args: Any) -> None:

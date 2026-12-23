@@ -44,6 +44,7 @@ from .io import project_store as store
 from .io import SpectralData, WavelengthTable, is_band_numbers, wavelength_table
 from .io import wavelength_table as _wavelength_table  # where a parameter has its name
 from .io import hdf5_io  # through the package (see above)
+from .io._value_table import ValueTable
 from .modeling import (
     BandProposal,
     fit_model_run,
@@ -1023,9 +1024,10 @@ class Project:
         return {ws.rois[roi_id].name: reason for roi_id, reason in skipped.items()}
 
     def import_values(self, path: str | os.PathLike[str], *, by: str | None = None,
-                      match: str | None = None, dataset: str | None = None,
+                      match: str | None = None, dataset: str | bool | None = None,
                       values: Mapping[str, str | tuple[str, str]] | None = None,
-                      sample: str | bool | None = None, sheet: str | int = 0) -> ValueImport:
+                      sample: str | bool | None = None, sheet: str | int = 0,
+                      table: ValueTable | None = None) -> ValueImport:
         """Match a table of target values (``.csv``, ``.xlsx``) with the ROIs; writes nothing.
 
         The result says what would change; its :meth:`~enginir._tables.ValueImport.apply`
@@ -1046,7 +1048,8 @@ class Project:
             ``Name``, else the first column.
         dataset:
             Header of a column with the dataset (its name, file name or path), which
-            tells ROIs of the same name apart; by default ``Dataset`` when there is one.
+            tells ROIs of the same name apart; by default ``Dataset`` when there is one,
+            ``False`` for none.
         values:
             ``{header: target}`` of the columns to read: a target's name or id, or
             ``(name, unit)`` for a new target. By default every column named like a
@@ -1056,6 +1059,8 @@ class Project:
             ``False`` leaves the labels alone.
         sheet:
             Worksheet of an Excel file, by name or number.
+        table:
+            The table of ``path`` when it was read already; nothing is read then.
 
         Returns
         -------
@@ -1069,7 +1074,7 @@ class Project:
         >>> found.apply(several=True)   # replicates: every ROI of a name gets the value
         """
         return match_values(self, path, by=by, match=match, dataset=dataset, values=values,
-                            sample=sample, sheet=sheet, write=self._write_import)
+                            sample=sample, sheet=sheet, table=table, write=self._write_import)
 
     def _write_import(self, found: ValueImport, changes: Sequence[ValueChange]) -> int:
         """Store the chosen changes of a value import, with its new targets, in one write."""
