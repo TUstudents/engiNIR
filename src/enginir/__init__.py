@@ -23,7 +23,8 @@ if TYPE_CHECKING:  # the names below load on first use (PEP 562), see __getattr_
     from ._grid import GridCell, roi_grid
     from ._workflow import Project, read_frames, read_header
     from .io import load_spectra
-    from .models import LDAClassifier, PCR, PLSRegression, SIMCA
+    from ._method import Method
+    from .models import LDAClassifier, OPLSRegression, PCR, PLSRegression, SIMCA
     from .preprocessing import (Detrend, EMSC, MSC, PreprocessingRecipe, SNV, SavitzkyGolay,
                                 Smoother)
     from .validation import cross_validate, kennard_stone, metrics_report
@@ -34,9 +35,11 @@ if TYPE_CHECKING:  # the names below load on first use (PEP 562), see __getattr_
 _LAZY = {
     **{name: "._grid" for name in ("GridCell", "roi_grid")},
     **{name: "._workflow" for name in ("Project", "read_frames", "read_header")},
+    "Method": "._method",
     "false_color_image": "._false_color",
     "load_spectra": ".io",
-    **{name: ".models" for name in ("LDAClassifier", "PCR", "PLSRegression", "SIMCA")},
+    **{name: ".models" for name in ("LDAClassifier", "OPLSRegression", "PCR", "PLSRegression",
+                                     "SIMCA")},
     **{name: ".preprocessing" for name in ("Detrend", "EMSC", "MSC", "PreprocessingRecipe",
                                            "SNV", "SavitzkyGolay", "Smoother")},
     **{name: ".validation" for name in ("cross_validate", "kennard_stone", "metrics_report")},
@@ -65,6 +68,7 @@ __all__ = [
     "__version__",
     # Project workflow
     "Project",
+    "Method",
     "GridCell",
     "roi_grid",
     "read_header",
@@ -85,6 +89,7 @@ __all__ = [
     "Smoother",
     # Models
     "PLSRegression",
+    "OPLSRegression",
     "PCR",
     "SIMCA",
     "LDAClassifier",

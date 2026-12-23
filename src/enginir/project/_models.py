@@ -259,6 +259,9 @@ class DatasetRecord(SerializableModel):
         Size of a pixel of the dataset along the scan (from frame to frame) and across
         it (from row to row), so that images show true proportions and mm; 0 when not
         known. Display data, a mutable label like the flips (engiNIR 1.10.1).
+    sensor_name : str
+        The camera the file is from, as the file or the user says; ``""`` when not known. A
+        mutable label, stored only when set (engiNIR 2.0).
     """
 
     dataset_id: str
@@ -279,6 +282,7 @@ class DatasetRecord(SerializableModel):
     flip_rows: bool = False
     frame_size_mm: float = 0.0
     row_size_mm: float = 0.0
+    sensor_name: str = ""
 
     def __post_init__(self) -> None:
         self.dataset_id = _text(self.dataset_id, "dataset_id")
@@ -289,6 +293,7 @@ class DatasetRecord(SerializableModel):
         self.flip_rows = False if self.flip_rows is None else _flag(self.flip_rows, "flip_rows")
         self.frame_size_mm, self.row_size_mm = pixel_size(self.frame_size_mm, self.row_size_mm)
         self.source_path = _text(self.source_path, "source_path")
+        self.sensor_name = _text(self.sensor_name or "", "sensor_name", required=False)
         # Display data: None (not stored) is "not defined", an empty string.
         self.relative_path = ("" if self.relative_path is None
                               else _text(self.relative_path, "relative_path", required=False))
@@ -320,7 +325,7 @@ class DatasetRecord(SerializableModel):
         payload = SerializableModel.to_dict(self)
         if self.binning == 1:
             payload["binning"] = None
-        for key in ("flip_frames", "flip_rows", "frame_size_mm", "row_size_mm"):
+        for key in ("flip_frames", "flip_rows", "frame_size_mm", "row_size_mm", "sensor_name"):
             if not payload[key]:
                 payload[key] = None
         return payload

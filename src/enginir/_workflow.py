@@ -797,7 +797,7 @@ class Project:
         if dataset.dataset_id not in self.workspace.datasets and not dataset.relative_path:
             dataset = replace(dataset, relative_path=relative_data_path(self.path,
                                                                         dataset.source_path))
-        store.save_dataset_ref(self.path, dataset.dataset_id, dataset.to_dict())
+        store.save_dataset_record(self.path, dataset.dataset_id, dataset.to_dict())
         self.workspace.datasets[dataset.dataset_id] = dataset
 
     def save_reference_correction(self, reference_correction: ReferenceCorrection) -> None:
@@ -1070,7 +1070,7 @@ class Project:
         wait_for_queued_writes(self.path)  # this project's last small edits are in the file
         store.copy_project_objects(
             self.path, target,
-            {"targets": [sample_set.target_id],
+            {"targets": [sample_set.target_id] if sample_set.target_id else [],
              "recipes": [sample_set.preprocessing_recipe_id],
              "signal_domains": [run.signal_domain_id],
              "datasets": list(sample_set.dataset_ids), "rois": roi_ids,
@@ -1830,6 +1830,14 @@ class Dataset:
         self.record = replace(self.record, flip_frames=bool(flip_frames),
                               flip_rows=bool(flip_rows))
         ws.datasets[self.record.dataset_id] = self.record
+        return self
+
+    def set_camera(self, name: str) -> Dataset:
+        """Name the camera this file is from (``""`` removes it); a method accepts scans of the
+        cameras it names."""
+        store.save_dataset_sensor(self.project.path, self.record.dataset_id, str(name).strip())
+        self.record = replace(self.record, sensor_name=str(name).strip())
+        self.project.workspace.datasets[self.record.dataset_id] = self.record
         return self
 
     def set_pixel_size(self, *, frame_mm: float | None, row_mm: float | None) -> Dataset:

@@ -301,7 +301,7 @@ def load_project_store(
 # ---------------------------------------------------------------------------
 
 
-def save_dataset_ref(
+def save_dataset_record(
     path: PathLike, dataset_id: str, dataset_dict: dict[str, Any], compression: str = PROJECT_COMPRESSION
 ) -> None:
     """Save a dataset reference to ``/datasets/{dataset_id}``."""
@@ -310,9 +310,13 @@ def save_dataset_ref(
                  child_members=frozenset({"reference_corrections", "active_reference_correction_id"}))
 
 
-#: How a dataset is shown, its orientation and pixel size: labels, not content
+#: The name until engiNIR 1.10.
+save_dataset_ref = save_dataset_record
+
+#: How a dataset is shown, its orientation and pixel size, and its camera: labels, not content
 #: (project-schema contract §5).
-_DATASET_DISPLAY = frozenset({"flip_frames", "flip_rows", "frame_size_mm", "row_size_mm"})
+_DATASET_DISPLAY = frozenset({"flip_frames", "flip_rows", "frame_size_mm", "row_size_mm",
+                              "sensor_name"})
 
 
 def save_reference_correction(
@@ -1472,6 +1476,40 @@ def has_prediction_run(path: PathLike, prediction_run_id: str) -> bool:
 # ---------------------------------------------------------------------------
 
 
+def save_dataset_sensor(path: PathLike, dataset_id: str, sensor_name: str) -> None:
+    """Name the camera of a stored dataset; ``""`` removes the name."""
+    with _open_project(path, writable=True) as f:
+        group = _object_group(f, "datasets", dataset_id)
+        _audit.note("changed", "dataset", dataset_id, name=_dataset_name(group), field="camera",
+                    old=group.attrs.get("sensor_name", ""), new=str(sensor_name))
+        if sensor_name:
+            group.attrs["sensor_name"] = str(sensor_name)
+        elif "sensor_name" in group.attrs:
+            del group.attrs["sensor_name"]
+    logger.info("Dataset '{}' is from camera '{}' in {}", dataset_id, sensor_name, path)
+
+
+def save_result(path: PathLike, payload: dict[str, Any],
+                compression: str = PROJECT_COMPRESSION) -> None:
+    """Write the group ``result`` of a method run (method contract); once per file."""
+    with _open_project(path, writable=True) as f:
+        if RESULT_GROUP in f:
+            log_and_raise("{} has a result already; it is never changed", path)
+        with replacement_group(f, RESULT_GROUP) as group:
+            write_mapping(group, payload, compression)
+        _audit.note("added", "result", decode(f["project_meta"].attrs["project_id"]),
+                    name=payload.get("method_name"), field="status", new=payload.get("status"))
+    logger.info("Saved the result of method '{}' to {}", payload.get("method_name"), path)
+
+
+def load_result(path: PathLike) -> dict[str, Any] | None:
+    """The group ``result`` of a file written by a method run, ``None`` without one. Members
+    other programs added are returned too; engiNIR does not use them."""
+    with _open_project(path) as f:
+        group = f.get(RESULT_GROUP)
+        return read_mapping(group) if isinstance(group, h5py.Group) else None
+
+
 def load_audit_trail(path: PathLike) -> tuple[list[_audit.AuditEntry], str]:
     """The audit trail, oldest entry first, and why it does not hold together (``""``: it does)."""
     with _open_project(path) as f:
@@ -2269,6 +2307,7 @@ __all__ = [
     "load_prediction_run_artifact_refs",
     "load_prediction_spatial_map_preview",
     "load_project_store",
+    "load_result",
     "load_roi_band_images",
     "load_roi_spectra",
     "load_roi_spectra_batch",
@@ -2283,7 +2322,10 @@ __all__ = [
     "retire_model_run",
     "save_dataset_label",
     "save_dataset_orientation",
+    "save_dataset_record",
     "save_dataset_ref",
+    "save_dataset_sensor",
+    "save_result",
     "save_model_run",
     "save_model_run_name",
     "save_prediction_run",

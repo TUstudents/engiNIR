@@ -36,7 +36,8 @@ _PROJECT_META_FIELDS = ("project_id", "FileSchemaVersion", "FileCreator", "FileW
 _RETIREMENT_FIELDS = ("retired_at", "retired_reason", "retired_enginir")
 _MODEL_DISPLAY_FIELDS = ("cv_spec", "metrics")
 #: Display data of a dataset: tolerated when missing or malformed (schema contract).
-_DATASET_DISPLAY_FIELDS = ("relative_path", "label", "wavelength_table", "wavelength_table_id")
+_DATASET_DISPLAY_FIELDS = ("relative_path", "label", "wavelength_table", "wavelength_table_id",
+                           "sensor_name")
 #: A dataset's display orientation (engiNIR 1.9): missing or malformed read as not flipped.
 _DATASET_FLIPS = ("flip_frames", "flip_rows")
 #: A dataset's pixel size (engiNIR 1.10.1): missing or malformed read as not known.

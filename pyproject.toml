@@ -50,6 +50,8 @@ DOI = "https://doi.org/10.5281/zenodo.23235907"
 enginir-viewer-console = "enginir.viewer.__main__:main"
 # Converts a project of engiNIR 1.5.1 to 1.10 (formats enginir-1.5 and 1.7) into the current format.
 enginir-migrate = "enginir.io._migrate:main"
+# Validates a method file and runs it on scans.
+enginir = "enginir._cli:main"
 
 [project.gui-scripts]
 # On Windows a launcher without a console window; elsewhere a normal script.
