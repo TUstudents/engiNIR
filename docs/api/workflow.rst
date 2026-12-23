@@ -79,8 +79,6 @@ Audit trail
 .. autoclass:: enginir.io._audit.AuditEntry
    :no-members:
 
-.. autoexception:: enginir.ReasonRequiredError
-
 Fits that are not stored yet
 ----------------------------
 

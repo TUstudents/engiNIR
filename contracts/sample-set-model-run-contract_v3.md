@@ -446,10 +446,10 @@ Decided 2026-11-22 (engiNIR 1.7.7):
 
 - `Model.rename(name)` changes the model's name, a mutable label; an empty name
   or another model's name (active or retired) is refused, nothing written
-- `Model.retire(reason)` keeps the model as a record that predicts no more
+- `Model.retire(reason=None)` keeps the model as a record that predicts no more
   (project-schema contract §5, the retiring exception): its per-pixel
   diagnostics are deleted, its predictive core, metrics and every object it
-  refers to stay; the reason (required from 2.0, `project-schema-contract_v3.md` §8)
+  refers to stay; the reason (`project-schema-contract_v3.md` §8)
   is stored with the date and the engiNIR version. A retired model stays retired
 - `Project.models` lists the active models, `Project.retired_models` the
   retired ones; `Project.model(...)` finds either. A retired model is not

@@ -30,7 +30,7 @@ The same thing by another name
      - With a target value they give the RMSEP.
    * - Excluded observation
      - Excluded ROI
-     - Needs a reason.
+     - The viewer asks for the reason.
    * - Observation ID
      - Sample label
      - ROIs with one label are one sample.

@@ -327,7 +327,8 @@ class ProjectInspector(QWidget):
             f"Pixels: {roi.n_pixels}",
             f"Bounds: {roi.spatial_bounds}",
             f"Target values: {'; '.join(values) or 'none'}",
-            *([f"Excluded: {roi.excluded_reason}"] if roi.excluded_reason else []),
+            *([f"Excluded: {roi.excluded_reason or 'no reason given'}"]
+              if roi.job == "excluded" else []),
         ], ("ID", roi.roi_id), ("Dataset ID", roi.dataset_id),
             ("Reference correction ID", roi.reference_correction_id))
 

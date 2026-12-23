@@ -738,13 +738,11 @@ def save_roi_jobs(path: PathLike, changes: Iterable[tuple[str, str]],
     """Set the jobs of several stored ROIs (``(roi_id, job)``), opening the file once.
 
     Every job and ROI is checked before anything is written (see :func:`save_roi_job`).
-    ``excluded_reason`` is stored with the ROIs that become ``"excluded"`` and needed for them.
+    ``excluded_reason`` is stored with the ROIs that become ``"excluded"``.
     """
     from enginir.project._models import check_roi_job  # enginir.project imports this module
 
     items = [(str(roi_id), check_roi_job(job)) for roi_id, job in changes]
-    if any(job == "excluded" for _roi_id, job in items) and not excluded_reason:
-        log_and_raise("Excluding an ROI needs a reason")
     _set_roi_attributes(path, "job", items, excluded_reason)
     for roi_id, job in items:
         logger.info("Set the job of ROI '{}' to {!r} in {}", roi_id, job, path)

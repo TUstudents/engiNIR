@@ -1553,7 +1553,8 @@ class HSIViewer(QMainWindow):
                                                          "image or the ROI table.")
         elif roi.job == "excluded":
             QMessageBox.information(self, "Exclude ROI",
-                                    f"ROI '{roi.name}' is excluded already: {roi.excluded_reason}")
+                                    f"ROI '{roi.name}' is excluded already"
+                                    + (f": {roi.excluded_reason}" if roi.excluded_reason else "."))
         else:
             self.project_state.set_roi_jobs([(roi.roi_id, "excluded")])
 

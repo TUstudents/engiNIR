@@ -11,13 +11,12 @@ file runs a finished model on new scans from the command line. New file format `
 - **Projects of engiNIR 1 are converted into a copy** when you open them in the viewer, or by
   `enginir-migrate OLD NEW`. The original is not changed. engiNIR 1 cannot open the copy, so
   update every computer that uses the project.
-- **Some changes need a reason:** changing or removing a target value that a model was fitted
-  with, excluding an ROI, removing an ROI that a model used, retiring a model. The viewer asks.
-  Scripts that do this need `reason=` or `with project.because(...)`, else the change is refused.
+- **The viewer asks for a reason** when you change or remove a target value that a model was
+  fitted with, exclude an ROI, remove an ROI that a model used, or retire a model. Scripts run as
+  before; `reason=` or `with project.because(...)` gives theirs, and without one the log warns.
 - **NIPALS and the full SVD are gone.** Models fitted with them predict as before; a refit uses
   the kernel engine and compares the metrics. `algorithm="nipals"` and `"svd"` are refused. A PCR
   has only as many components as the spectra support.
-- `model.retire()` without a reason is refused.
 
 ### Added
 

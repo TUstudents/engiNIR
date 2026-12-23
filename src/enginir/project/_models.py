@@ -527,7 +527,8 @@ class TrainingROI(SerializableModel):
         out of everything; neither enters a calibration set (roi-target contract,
         ``job``).
     excluded_reason : str or None
-        Why the ROI is excluded; ``None``, and then not stored, for the other jobs.
+        Why the ROI is excluded, ``""`` when nobody said; ``None``, and then not stored, for
+        the other jobs.
     """
 
     roi_id: str
@@ -548,12 +549,11 @@ class TrainingROI(SerializableModel):
         self.roi_id = _text(self.roi_id, "roi_id")
         self.sample = sample_label(self.sample)
         self.job = check_roi_job(self.job)
-        self.excluded_reason = _text(self.excluded_reason or "", "excluded_reason",
-                                     required=False) or None
-        if (self.job == "excluded") != bool(self.excluded_reason):
-            log_and_raise("ROI '{}': an excluded ROI needs excluded_reason, and only an excluded "
-                          "one has it (job {!r}, reason {!r})", self.roi_id, self.job,
-                          self.excluded_reason)
+        reason = _text(self.excluded_reason or "", "excluded_reason", required=False)
+        if self.job != "excluded" and reason:
+            log_and_raise("ROI '{}': only an excluded ROI has an excluded_reason (job {!r}, "
+                          "reason {!r})", self.roi_id, self.job, reason)
+        self.excluded_reason = reason if self.job == "excluded" else None
         self.dataset_id = _text(self.dataset_id, "dataset_id")
         self.reference_correction_id = _text(self.reference_correction_id, "reference_correction_id")
         self.name = _text(self.name, "name")

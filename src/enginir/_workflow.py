@@ -49,7 +49,7 @@ from .io import project_store as store
 from .io import SpectralData, WavelengthTable, is_band_numbers, wavelength_table
 from .io import wavelength_table as _wavelength_table  # where a parameter has its name
 from .io import hdf5_io  # through the package (see above)
-from .io._audit import AuditEntry, ReasonRequiredError
+from .io._audit import AuditEntry
 from .io._value_table import ValueTable
 from .modeling import (
     BandProposal,
@@ -126,7 +126,7 @@ from .prediction._rois import (
 logger = get_logger(__name__)
 
 __all__ = ["DEFAULT_BLACK_LEVEL", "DEFAULT_WHITE_LEVEL", "Dataset", "GridCell", "Model",
-           "Prediction", "Project", "ReasonRequiredError", "StoredPrediction", "calibration_file_unit", "calibration_orientation",
+           "Prediction", "Project", "StoredPrediction", "calibration_file_unit", "calibration_orientation",
            "check_data_file_location", "data_file_labels",
            "file_wavelengths", "is_data_file_of", "keeps_wavenumbers",
            "make_reference_correction", "make_roi", "read_frames", "read_header",
@@ -229,9 +229,9 @@ class Project:
     def because(reason: str) -> ContextManager[None]:
         """Within the block, every change is recorded in the audit trail with ``reason``.
 
-        Changing a target value that a model was fitted with, excluding an ROI, removing one
-        that a model used and retiring a model need a reason: here, or as their
-        ``reason=``.
+        Give one when you change a target value that a model was fitted with, exclude an ROI,
+        remove one that a model used or retire a model: here, or as their ``reason=``. The
+        viewer insists on it; a script is only warned in the log.
 
         Examples
         --------
@@ -242,12 +242,12 @@ class Project:
 
     @staticmethod
     def _reason_for(reason: str | None, change: str) -> str:
-        """The reason given for ``change``, here or by :meth:`because`; refused without one."""
+        """The reason given for ``change``, here or by :meth:`because`; ``""`` without one, with
+        a warning (project-schema contract §8)."""
         text = " ".join(str(reason or "").split()) or _audit.current_reason()
         if not text:
-            log_and_raise("{} needs a reason for the audit trail: give reason=, or use "
-                          "project.because(...)", change, error=_audit.ReasonRequiredError,
-                          depth=2)
+            logger.warning("{} is recorded without a reason in the audit trail: give reason=, or "
+                           "use project.because(...)", change)
         return text
 
     def _models_with_value(self, roi_id: str, target_id: str | None = None) -> list[str]:
@@ -551,7 +551,8 @@ class Project:
 
         A prediction ROI is a sample to predict (``model.predict_rois()``), an excluded
         one is left out of models and of the RMSEP; neither enters a calibration set,
-        whatever target values it has. Excluding needs a ``reason``, stored with the ROI.
+        whatever target values it has. ``reason`` says why an ROI is excluded and is stored
+        with it.
         """
         self.save_roi_jobs([(self._roi_of(roi).roi_id, job)], reason=reason)
 
@@ -561,7 +562,7 @@ class Project:
 
         For a target with classes, ``value`` is the name of one.
 
-        Changing or removing a value that a model was fitted with needs a ``reason``.
+        ``reason`` goes to the audit trail; give one when a model was fitted with the value.
 
         ``roi`` and ``target`` are names or the objects themselves
         (reproducible: e.g. ``project.roi(roi_id=...)``).
@@ -857,7 +858,7 @@ class Project:
         """Store several reference values and delete others (``remove``: ``(roi_id,
         target_id)`` pairs) in one write; all are validated before any is written.
 
-        Changing or removing a value that a model was fitted with needs a ``reason``."""
+        ``reason`` goes to the audit trail; give one when a model was fitted with a value."""
         assignments = list(assignments)
         removed = [(str(roi_id), str(target_id)) for roi_id, target_id in remove]
         if assignments:
@@ -939,8 +940,8 @@ class Project:
     def save_roi_jobs(self, changes: Sequence[tuple[str, str]], *,
                       reason: str | None = None) -> None:
         """Set the jobs of several stored ROIs (``(roi_id, job)``) in one write; all are
-        checked before any is written. Excluding needs a ``reason``. An ROI with pixels without data cannot become a
-        calibration ROI; its pixels are read only when its file can have such pixels."""
+        checked before any is written. ``reason`` is stored with excluded ROIs. An ROI with pixels
+        without data cannot become a calibration ROI; its pixels are read only when its file can have such pixels."""
         ws = self.workspace
         excluding = [roi_id for roi_id, job in changes if job == "excluded"]
         if excluding:
@@ -1168,7 +1169,7 @@ class Project:
         """Delete an ROI and its reference values; return the sample sets still listing it.
 
         Model runs of those sample sets stay usable for prediction, but the
-        sample sets can no longer be refitted; removing such an ROI needs a ``reason``.
+        sample sets can no longer be refitted; give a ``reason`` then.
         Excluding it (:meth:`set_job`) keeps the models refittable.
         """
         change = self.removal_needing_reason(roi_id)
@@ -2275,7 +2276,7 @@ class Model:
         predictive core stay; its per-pixel diagnostics (the scores, T² and
         DModX of every calibration pixel, most of a model's size) are deleted.
         A retired model stays retired: :meth:`refit` gives the same model again,
-        with its diagnostics, as a new model. ``reason`` is required; it is
+        with its diagnostics, as a new model. ``reason`` is
         stored with the date and the engiNIR version. The file shrinks only
         with :meth:`Project.compact`.
         """

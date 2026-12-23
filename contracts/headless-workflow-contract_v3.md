@@ -177,9 +177,9 @@ and writes nothing they would reject.
   score, T², DModX or the predicted value; `project.compare_models(models)` gives two to
   five models of one target side by side (`model-workspace-diagnostics-contract_v3.md`).
   Both write nothing
-- a change that needs a reason (`project-schema-contract_v3.md` §8) takes `reason=` or
-  runs inside `with project.because(reason):`; without one it raises
-  `ReasonRequiredError` and writes nothing. `project.audit_trail()` lists the entries,
+- a change to which a reason belongs (`project-schema-contract_v3.md` §8) takes `reason=` or
+  runs inside `with project.because(reason):`; without one it is made with a warning in
+  the log. `project.audit_trail()` lists the entries,
   `project.verify_audit_trail()` says why the trail does not hold together (empty: it
   does)
 - `model.classes`, `model.class_report()` and `prediction.class_map()` for a PLS-DA;
@@ -215,7 +215,7 @@ and writes nothing they would reject.
   `exclude_dmodx` a level, `False` for none, `None` the model's own
   setting. `roi_prediction_statistics(...)` recalculates them for another
   exclusion without predicting again. `project.set_job(roi, job)` marks an
-  ROI (by id: `project.save_roi_job(roi_id, job)`; `"excluded"` needs a reason);
+  ROI (by id: `project.save_roi_job(roi_id, job)`; `"excluded"` takes a `reason`);
   `scan.add_roi(..., job="prediction")` creates one
 - read access: `project.datasets`, `project.rois`, `project.targets`,
   `project.models`, `project.predictions`, keyed by name (datasets by path,

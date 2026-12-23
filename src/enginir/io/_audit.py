@@ -143,10 +143,6 @@ def account_name() -> str:
         return "unknown"
 
 
-class ReasonRequiredError(ValueError):
-    """A change that needs a reason was asked for without one; nothing was written."""
-
-
 def _hash(entry: dict[str, Any], previous: str) -> str:
     content = {key: value for key, value in entry.items() if key != "hash"}
     text = json.dumps(content, sort_keys=True, ensure_ascii=False, allow_nan=True)
@@ -204,5 +200,5 @@ def verify(entries: list[AuditEntry], last_hash: str) -> str:
     return ""
 
 
-__all__ = ["GROUP", "AuditEntry", "ReasonRequiredError", "account_name", "append", "because", "current_reason",
+__all__ = ["GROUP", "AuditEntry", "account_name", "append", "because", "current_reason",
            "journal", "note", "read", "verify"]

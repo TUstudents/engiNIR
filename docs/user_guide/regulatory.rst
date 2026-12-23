@@ -29,8 +29,9 @@ What engiNIR guarantees
   never changed. Raw ROI spectra are stored as recorded
   (:doc:`../hdf5_format`).
 - **Changes are recorded.** Every project holds an audit trail: who (the account name of the
-  computer), what, when, the old and the new value, and the reason. Changing a value a model was
-  fitted with, excluding an ROI and retiring a model need a reason. The entries are linked, so a
+  computer), what, when, the old and the new value, and the reason. In the viewer, changing a
+  value a model was fitted with, excluding an ROI and retiring a model need a reason; a script
+  can leave it out, and the entry then shows none. The entries are linked, so a
   changed or removed one is found.
 
 What the audit trail cannot do: whoever may write the project file can also write a new trail

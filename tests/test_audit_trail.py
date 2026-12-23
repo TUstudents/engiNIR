@@ -7,8 +7,7 @@ import numpy as np
 import pytest
 
 from enginir import Project
-from enginir._workflow import ReasonRequiredError
-from tests._scans import labelled_project
+from tests._scans import labelled_project, warnings_during
 
 
 @pytest.fixture()
@@ -52,22 +51,22 @@ def test_every_change_is_recorded_with_its_old_and_new_value(project):
     assert Project.open(project.path).verify_audit_trail() == ""
 
 
-def test_what_a_model_used_changes_only_with_a_reason(project):
+def test_a_script_may_leave_out_the_reason_and_is_warned(project):
     project.set_value("s0", "API", 1.5)  # no model yet
     model = project.fit("API", n_components=1)
-    count, stored = len(project.audit_trail()), dict(project.workspace.target_assignments)
-    for change in (lambda: project.set_value("s0", "API", 2.5),
-                   lambda: project.set_value("s0", "API", None),
-                   lambda: project.set_job("s1", "excluded"),
-                   lambda: project.remove_roi(project.roi("s1").roi_id),
-                   lambda: model.retire()):
-        with pytest.raises(ReasonRequiredError, match="needs a reason"):
-            change()
-    assert len(project.audit_trail()) == count, "a refused change writes nothing"
-    assert project.workspace.target_assignments == stored
-    project.set_value("s0", "API", 2.5, reason="  assay\nrepeated ")
+    _none, said = warnings_during(lambda: project.set_value("s1", "API", 2.4))
+    assert any("without a reason" in text for text in said)
+    assert _last(project)[0][-1] == ""
+    _none, said = warnings_during(
+        lambda: project.set_value("s0", "API", 2.5, reason="  assay\nrepeated "))
+    assert not any("without a reason" in text for text in said)
     assert _last(project) == [("changed", "target value", "s0", "API", 1.5, 2.5,
                                "assay repeated")]
+    project.set_job("s2", "excluded")
+    model.retire()
+    reopened = Project.open(project.path)
+    assert reopened.roi("s2").job == "excluded" and reopened.roi("s2").excluded_reason == ""
+    assert reopened.verify_audit_trail() == ""
 
 
 def test_a_failed_write_leaves_no_entry(project, monkeypatch):

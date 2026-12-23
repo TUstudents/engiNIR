@@ -241,7 +241,7 @@ def _data(page: ReportPage, model: Model) -> None:
     if excluded:
         page.heading("Excluded ROIs of the project")
         page.table(["ROI", "Dataset", "Reason"], [
-            (roi.name, labels[roi.dataset_id], roi.excluded_reason) for roi in excluded])
+            (roi.name, labels[roi.dataset_id], roi.excluded_reason or "not given") for roi in excluded])
 
 
 def correction_text(correction: Any) -> str:

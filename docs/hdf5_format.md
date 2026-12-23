@@ -334,7 +334,7 @@ accepted when it equals the path id and rejected when it contradicts it. An
 │                           labels are one physical sample for fold groups
 ├── @job                    calibration | prediction | excluded (mutable, save_roi_job);
 │                           only calibration ROIs enter a new calibration set
-├── @excluded_reason        why; only with job excluded (engiNIR 2.0)
+├── @excluded_reason        why ("" when not given); only with job excluded (engiNIR 2.0)
 ├── @source_file
 ├── @n_pixels
 ├── @created_at
@@ -487,7 +487,7 @@ grouped and validated by ROI, then reported at ROI level using mean aggregation.
 │   └── exclusion/          empty arrays without DModX exclusion
 ├── @created_at
 ├── @retired_at             only on a retired model (engiNIR 1.7.7): when,
-├── @retired_reason         why ("" in models retired before 2.0 without one)
+├── @retired_reason         why ("" when none was given)
 └── @retired_enginir        and by which engiNIR version
 ```
 

@@ -84,8 +84,8 @@ dark="dark.eiff")`` corrects the dataset together with all its ROIs, as long as 
 uses them.
 
 ``project.set_value(roi, target, value)`` sets or replaces a target value;
-``value=None`` removes it. A value that a model was fitted with changes only with a reason, which
-the project's audit trail records with the old and the new value:
+``value=None`` removes it. The project's audit trail records the old and the new value, and the
+reason you give:
 
 .. code-block:: python
 
@@ -96,8 +96,8 @@ the project's audit trail records with the old and the new value:
    for entry in project.audit_trail()[-3:]:
        print(entry.at, entry.user, entry.name, entry.field, entry.old, entry.new, entry.reason)
 
-Without a reason the change is refused (:class:`enginir.ReasonRequiredError`). The same holds for
-excluding an ROI, removing one that a model used, and retiring a model.
+Give a reason when you change a value that a model was fitted with, exclude an ROI, remove one that
+a model used, or retire a model. The viewer insists on it; a script gets a warning in the log.
 
 ROIs marked ``job="prediction"`` (or ``project.set_job(roi, "prediction")``)
 are samples to predict: they never enter a fit, even with a value. A model

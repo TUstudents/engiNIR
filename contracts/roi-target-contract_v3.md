@@ -100,7 +100,7 @@ Optional fields:
   blend or tablet); an empty string when the ROI is its own sample (no
   label)
 - `excluded_reason`: why the ROI is excluded; stored with `job` `excluded` only,
-  and then never empty
+  empty when a script gave none
 
 Required invariants:
 
@@ -134,7 +134,7 @@ v3 rule:
   it never changes the ROI's identity, spectra or other fields. Switching an
   ROI to `prediction` leaves stored calibration sets and models that contain
   it unchanged (they refit as they were fitted); new calibration sets leave it
-  out. The same holds for `excluded`, which needs a reason
+  out. The same holds for `excluded`, for which the viewer asks a reason
   (`project-schema-contract_v3.md` §8); giving the ROI another job again removes
   the reason from the ROI, and the audit trail keeps it
 - a `calibration` ROI has data in every pixel. One with pixels without data (a
@@ -652,5 +652,5 @@ This contract is implemented correctly when:
 - the sample label can be set, changed and removed in the ROI table and by
   script without changing the ROI's identity, spectra or other fields
 - an ROI grid is written completely or not at all
-- an excluded ROI has a reason and enters no new calibration set, prediction or RMSEP
+- an excluded ROI enters no new calibration set, prediction or RMSEP
 - a class target stores positions, shows names and never loses or moves a class

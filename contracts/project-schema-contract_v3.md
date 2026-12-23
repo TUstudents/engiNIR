@@ -389,7 +389,7 @@ Explicit exceptions, each already governed by its own contract rule:
 - **retiring a model** (decided 2026-11-22, engiNIR 1.7.7; direction ICH Q14:
   a model is a record and is never removed) is the one change of a stored
   model's content. `Model.retire(reason)` sets `retired_at`, `retired_reason`
-  (required from 2.0, §8; empty in older models) and `retired_enginir` and, in the same write, deletes the
+  (§8; may be empty) and `retired_enginir` and, in the same write, deletes the
   model's per-pixel diagnostics: the training scores (`x_scores_` for PLS,
   `scores_` for PCR), `t2` and `dmodx` of every calibration pixel under
   `artifact_refs/diagnostics`, named, never chosen by their length. The
@@ -848,12 +848,14 @@ Every change of a project is recorded in the file, with who, when, what and why
   corrections of their own, which never change and are named by the model, ROI or
   dataset that is recorded; and what changes no result: a dataset's label,
   display orientation and pixel size, compacting, and `/staging/`
-- **a reason is required** to change or remove a target value that a stored model,
-  active or retired, was fitted with, to exclude an ROI, to remove an ROI a
-  model was fitted with, and to retire a model. Without one the change is refused
-  (`ReasonRequiredError`) before anything is written. A script gives `reason=` or
-  works inside `Project.because(reason)`; the viewer asks. Any other change may
-  have a reason
+- **a reason belongs** to changing or removing a target value that a stored model,
+  active or retired, was fitted with, to excluding an ROI, to removing an ROI a
+  model was fitted with, and to retiring a model. The viewer asks for it and changes
+  nothing without one. A script gives `reason=` or works inside
+  `Project.because(reason)`; without one the change is made, the entry's reason is empty
+  and the log warns (decided 2026-12-23). Any other change may have a reason. Which
+  changes these are is the library's rule (`value_change_needing_reason`,
+  `removal_needing_reason`), not the viewer's
 - `hash` is the SHA-256 of the entry and the hash of the entry before;
   `@last_hash` repeats the last one. `Project.verify_audit_trail` names the first
   entry that was changed, moved or removed. Who can write the file can also write
