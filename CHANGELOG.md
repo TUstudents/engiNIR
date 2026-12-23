@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.10.2 (unreleased)
+## 1.10.2 (2026-12-23)
 
 Tables from the laboratory, and answers to "why": rows become ROIs, target values come
 from a file, contribution plots show which bands make an ROI or a pixel different, and
