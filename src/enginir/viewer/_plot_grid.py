@@ -156,6 +156,8 @@ class PlotGrid(QWidget):
     """The plot pages of one workspace, as sub-tabs (one page: no tab bar)."""
 
     roi_selected = pyqtSignal(str)
+    #: A number of components was clicked in a component curve.
+    components_chosen = pyqtSignal(int)
     #: A plot was maximized (its id) or restored (``None``).
     maximized_changed = pyqtSignal(object)
 
@@ -300,6 +302,7 @@ class PlotGrid(QWidget):
         for panel in widget.panels.values():
             if isinstance(panel, PlotPanel):
                 panel.roi_selected.connect(self.roi_selected.emit)
+                panel.components_chosen.connect(self.components_chosen.emit)
         widget.maximized_changed.connect(self.maximized_changed.emit)
         self._built[page.name] = widget
         self._feed(widget)

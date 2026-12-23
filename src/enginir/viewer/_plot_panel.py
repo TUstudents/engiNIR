@@ -205,10 +205,22 @@ class RoiPoints:
     roi_ids: tuple[str, ...]
 
 
+@dataclass(frozen=True)
+class ComponentPoints:
+    """Points of one axes that stand for a number of components: a click chooses it, the
+    cursor shows ``labels``."""
+
+    ax: Axes
+    x: np.ndarray
+    y: np.ndarray
+    labels: tuple[str, ...]
+
+
 #: Draws a payload into an empty figure with the given colors. It returns the
-#: clickable ROI points, if any. It must not set axes titles: the panel header
+#: clickable points, if any. It must not set axes titles: the panel header
 #: shows the title.
-RenderFn = Callable[[Figure, Any, Mapping[str, str]], Sequence[RoiPoints] | None]
+RenderFn = Callable[[Figure, Any, Mapping[str, str]],
+                    Sequence[RoiPoints | ComponentPoints] | None]
 
 
 @dataclass(frozen=True)
@@ -585,6 +597,8 @@ class PlotPanel(PlotFrame):
     roi_selected = pyqtSignal(str)
     #: The ROI point under the cursor (its id), or ``""`` when there is none.
     roi_hovered = pyqtSignal(str)
+    #: The number of components of the point that was clicked.
+    components_chosen = pyqtSignal(int)
 
     def __init__(self, spec: PlotSpec, parent: QWidget | None = None) -> None:
         self.spec = spec
@@ -593,7 +607,7 @@ class PlotPanel(PlotFrame):
         self._rendered: tuple[int, str] | None = None
         self._pending = True
         self._layout_size: tuple[int, int] | None = None
-        self._roi_points: list[RoiPoints] = []
+        self._points: list[RoiPoints | ComponentPoints] = []
         self._table: PlotTable | None = None
 
         self._fig = Figure(figsize=(6, 4), facecolor=panel_colors()["bg"])
@@ -664,7 +678,7 @@ class PlotPanel(PlotFrame):
         new_content = self._rendered is None or self._rendered[0] != id(self._payload)
         self._fig.clear()
         self._fig.set_facecolor(colors["bg"])
-        self._roi_points = list(self._draw(self._fig, colors))
+        self._points = list(self._draw(self._fig, colors))
         size = (int(self._canvas.width()), int(self._canvas.height()))
         if new_content or size != self._layout_size:
             _tight_layout(self._fig)
@@ -680,7 +694,8 @@ class PlotPanel(PlotFrame):
             _tight_layout(self._fig)
             self._layout_size = size
 
-    def _draw(self, fig: Figure, colors: Mapping[str, str]) -> Sequence[RoiPoints]:
+    def _draw(self, fig: Figure, colors: Mapping[str, str]
+              ) -> Sequence[RoiPoints | ComponentPoints]:
         if self._payload is None:
             ax = fig.add_subplot(111)
             style_axes(ax, colors)
@@ -714,30 +729,43 @@ class PlotPanel(PlotFrame):
         return fig
 
     # ------------------------------------------------------------------
-    # ROI picking
+    # Picking points
     # ------------------------------------------------------------------
 
-    def _roi_at(self, event: Any) -> str:
-        """The id of the ROI point within the pick radius of a mouse event, or ``""``."""
+    def _point_at(self, event: Any) -> tuple[RoiPoints | ComponentPoints, int] | None:
+        """The clickable point within the pick radius of a mouse event."""
         if event.x is None or event.y is None:
-            return ""
-        for points in self._roi_points:
+            return None
+        for points in self._points:
             if event.inaxes is not points.ax or points.x.size == 0:
                 continue
             positions = points.ax.transData.transform(np.column_stack([points.x, points.y]))
             distances = np.linalg.norm(positions - np.array([event.x, event.y]), axis=1)
             nearest = int(np.nanargmin(distances)) if np.isfinite(distances).any() else -1
             if nearest >= 0 and distances[nearest] <= _PICK_RADIUS_PX:
-                return points.roi_ids[nearest]
-        return ""
+                return points, nearest
+        return None
 
     def _on_canvas_click(self, event: Any) -> None:
-        roi_id = self._roi_at(event)
-        if roi_id:
-            self.roi_selected.emit(roi_id)
+        found = self._point_at(event)
+        if found is None:
+            return
+        points, index = found
+        if isinstance(points, RoiPoints):
+            self.roi_selected.emit(points.roi_ids[index])
+        else:
+            self.components_chosen.emit(int(points.x[index]))
 
     def _on_canvas_motion(self, event: Any) -> None:
-        roi_id = self._roi_at(event)
+        found = self._point_at(event)
+        label = found[0].labels[found[1]] if found is not None \
+            and isinstance(found[0], ComponentPoints) else ""
+        if label != self._canvas.toolTip():
+            self._canvas.setToolTip(label)
+            self._canvas.setCursor(Qt.CursorShape.PointingHandCursor if label
+                                   else Qt.CursorShape.ArrowCursor)
+        roi_id = found[0].roi_ids[found[1]] if found is not None \
+            and isinstance(found[0], RoiPoints) else ""
         if roi_id != self._hovered_roi:
             self._hovered_roi = roi_id
             self.roi_hovered.emit(roi_id)
@@ -785,6 +813,7 @@ __all__ = [
     "PlotSource",
     "PlotSpec",
     "PlotTable",
+    "ComponentPoints",
     "RoiPoints",
     "draw_placeholder",
     "print_copy",

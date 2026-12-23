@@ -1548,6 +1548,17 @@ class ModelingView(QWidget):
         self._fitted_run_id = model_run.model_run_id
         self._update_fit_changed_mark()
 
+    def choose_components(self, n_components: int) -> None:
+        """Put ``n_components`` into the Fit settings of the shown model, without fitting.
+
+        Settings that belong to another model are replaced by those of the shown one;
+        changes already made to its own settings stay.
+        """
+        model_run = self._resolved_workspace_model_run()
+        if model_run is not None and self._fitted_run_id != model_run.model_run_id:
+            self.load_model_settings(model_run)
+        self.embed_fit_settings().set_components(n_components)
+
     def _on_project_loaded_for_form(self, *_args: Any) -> None:
         self._fitted_key = None
         self._fitted_run_id = None

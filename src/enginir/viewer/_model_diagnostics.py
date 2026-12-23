@@ -21,11 +21,19 @@ from scipy.stats import f as f_distribution
 from PyQt6.QtCore import pyqtSignal
 from PyQt6.QtWidgets import QVBoxLayout, QWidget
 
+from .._guidance import figure_text
 from ..validation import bias, r2_score, rmsecv
 from ..validation.outliers import LIMIT_LEVEL
 from ._plot_grid import PlotGrid, PlotPage, PlotSlot
 from ._plot_help import MODEL_PLOT_HELP
-from ._plot_panel import PlotColumn, PlotSpec, PlotTable, RoiPoints, draw_placeholder
+from ._plot_panel import (
+    ComponentPoints,
+    PlotColumn,
+    PlotSpec,
+    PlotTable,
+    RoiPoints,
+    draw_placeholder,
+)
 from ._plot_registry import PLOT_SPECS, WORKSPACE_PAGES, register_pages, register_plot
 from ._theme import GUIDE_COLOR, value_colormap
 from ._ui_helpers import is_band_index_axis, legend_above, style_axes
@@ -487,12 +495,23 @@ def _subscript(number: int) -> str:
     return str(number).translate(str.maketrans("0123456789", "₀₁₂₃₄₅₆₇₈₉"))
 
 
-def _render_components(fig: Figure, payload: Any, colors: Mapping[str, str]) -> None:
+def _component_points(ax: Any, a: np.ndarray, values: np.ndarray, name: str,
+                      payload: Any) -> list[ComponentPoints]:
+    """The points of a component curve: a click puts the number into the Fit settings."""
+    unit = _unit(payload) if name.startswith("RMSECV") else ""
+    labels = tuple(f"{n} component{'s' if n > 1 else ''}: {name} {figure_text(value)}"
+                   f"{f' {unit}' if unit not in ('', '1') else ''}. Click to use "
+                   f"{n} in the Fit settings." for n, value in zip(a, values, strict=True))
+    return [ComponentPoints(ax, a, values, labels)]
+
+
+def _render_components(fig: Figure, payload: Any, colors: Mapping[str, str]
+                       ) -> Sequence[ComponentPoints] | None:
     ax = _axes(fig, colors)
     curve = _curve(payload)
     if curve is None:
         draw_placeholder(ax, _NO_CURVE, colors)
-        return
+        return None
     a = np.arange(1, curve["rmsecv"].size + 1)
     ax.errorbar(a, curve["rmsecv"], yerr=curve.get("rmsecv_se"), color=colors["accent"],
                 marker="o", markersize=4, linewidth=1.2, capsize=3, label="RMSECV (per ROI) ± SE")
@@ -517,6 +536,7 @@ def _render_components(fig: Figure, payload: Any, colors: Mapping[str, str]) -> 
     ax.set_xticks(a)
     legend_above(ax, colors)
     _label(ax, "Number of components", f"Error per ROI{_suffix(_unit(payload))}", colors)
+    return _component_points(ax, a, curve["rmsecv"], "RMSECV (per ROI)", payload)
 
 
 def _headroom(ax: Any, curve: Mapping[str, Any], n_lines: int, fig: Figure) -> None:
@@ -562,12 +582,13 @@ def _table_r2_q2(payload: Any) -> PlotTable:
                      metadata={"level": "per ROI (ROI means)"})
 
 
-def _render_r2_q2(fig: Figure, payload: Any, colors: Mapping[str, str]) -> None:
+def _render_r2_q2(fig: Figure, payload: Any, colors: Mapping[str, str]
+                  ) -> Sequence[ComponentPoints] | None:
     ax = _axes(fig, colors)
     curve = _curve(payload)
     if curve is None:
         draw_placeholder(ax, _NO_CURVE, colors)
-        return
+        return None
     a = np.arange(1, curve["rmsecv"].size + 1)
     r2y, q2 = curve.get("r2y_cum_roi"), curve.get("q2_cum")
     if r2y is not None:
@@ -581,6 +602,7 @@ def _render_r2_q2(fig: Figure, payload: Any, colors: Mapping[str, str]) -> None:
     ax.set_xticks(a)
     legend_above(ax, colors, ncols=3)
     _label(ax, "Number of components", "Fraction, per ROI", colors)
+    return None if q2 is None else _component_points(ax, a, q2, "Q²(cum)", payload)
 
 
 def _per_component(payload: Mapping[str, Any]) -> dict[str, np.ndarray] | None:
@@ -1069,11 +1091,14 @@ class ModelDiagnosticsWidget(QWidget):
     """Primary diagnostics surface for the Model workspace: the `Fit` and `Spectral` pages."""
 
     roi_selected = pyqtSignal(str)
+    #: A number of components was clicked in a component curve.
+    components_chosen = pyqtSignal(int)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.grid = PlotGrid(WORKSPACE_PAGES[_WORKSPACE], PLOT_SPECS)
         self.grid.roi_selected.connect(self.roi_selected.emit)
+        self.grid.components_chosen.connect(self.components_chosen.emit)
         self._payload: Any = None
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)

@@ -21,6 +21,7 @@ from typing import Any, NamedTuple
 import numpy as np
 
 from ._checks import log_and_raise
+from ._contributions import Contribution, Explanation, explain, explained_share
 from ._grid import GridCell, roi_grid
 from ._guidance import Check, Verdict, model_checks, model_verdict, project_checks
 from ._image_maps import Band, BandArea, PcaScore, Similarity, scan_image
@@ -88,12 +89,17 @@ from .project._data_paths import (
 )
 from .project._ids import new_id, now_iso
 from .project._models import check_roi_job, sample_label
+from .prediction._diagnostics import projection_of
+from .prediction._service import _preprocess_chunk as preprocess_chunk
+from .prediction._service import valid_rows
 from .prediction._rois import (
+    ModelPixels,
     RoiPrediction,
     RoiPredictionSummary,
     excluded_mask,
     exclusion_level,
     exclusion_limit,
+    model_pixels,
     predict_rois,
     roi_prediction_statistics,
     scan_roi_prediction,
@@ -152,6 +158,9 @@ class Project:
         #: A stored model run never changes (retiring it removes per-pixel diagnostics
         #: only), so nothing invalidates an entry.
         self._cv_outputs: dict[str, dict[str, Any]] = {}
+        #: Per model run: the share of each band it explains (``Model.contributions``), read
+        #: from the calibration spectra once.
+        self._explained: dict[str, np.ndarray] = {}
         #: While :meth:`writing_behind` runs: the queue that writes small edits to the file.
         self._write_behind: WriteQueue | None = None
         self._reload(store_contents)
@@ -2422,6 +2431,129 @@ class Model:
         logger.info("File {} can be predicted with model '{}'", _native_path(path), self.name)
         return None
 
+    def contributions(self, roi: str | TrainingROI, of: str = "score", *, component: int = 1,
+                      compared_with: str | TrainingROI | None = None) -> Contribution:
+        """Which bands make an ROI different: its contribution plot, as in SIMCA.
+
+        The ROI's mean spectrum, with the model's preprocessing, is compared with the
+        average of the calibration or with another ROI, band by band and in the model's
+        scaled units; each difference is weighted by what counts for ``of``.
+
+        Parameters
+        ----------
+        roi:
+            Name or object, any ROI of the project whose spectra fit the model.
+        of:
+            ``"score"`` (of ``component``), ``"t2"``, ``"dmodx"`` or ``"prediction"``. DModX
+            weighs the residual of the ROI, whatever it is compared with, and needs
+            the calibration spectra, read once per session.
+        component:
+            The component of a score, from 1.
+        compared_with:
+            Another ROI; ``None`` is the average of the calibration.
+
+        Returns
+        -------
+        Contribution
+            ``wavelengths``, ``values`` and what they are made of.
+
+        Examples
+        --------
+        >>> why = model.contributions("tablet 7", of="dmodx")                 # doctest: +SKIP
+        >>> why.wavelengths[abs(why.values).argmax()]   # the band that fits worst
+        """
+        project = self.project
+        rois = [project._roi_of(roi), *([] if compared_with is None
+                                        else [project._roi_of(compared_with)])]
+        return self.explain_rois(rois[0], None if len(rois) == 1 else rois[1],
+                                 dmodx=of == "dmodx").contribution(of, component)
+
+    def explain_rois(self, roi: TrainingROI, compared_with: TrainingROI | None = None, *,
+                     dmodx: bool = True) -> Explanation:
+        """The ROI and what it is compared with, for every kind of :meth:`contributions`
+        without reading the spectra again. ``dmodx=False`` leaves out what only DModX needs."""
+        return self._explain(self._roi_mean(roi), None if compared_with is None
+                             else self._roi_mean(compared_with), dmodx=dmodx)
+
+    def _roi_mean(self, roi: TrainingROI) -> np.ndarray:
+        """The mean of an ROI's spectra as the model takes them."""
+        refused: dict[str, str] = {}
+        for pixels in self._model_pixels([roi], refused):
+            valid = pixels.X if pixels.invalid is None else pixels.X[~pixels.invalid]
+            return valid.mean(axis=0, dtype=np.float64)
+        log_and_raise("ROI '{}' cannot be explained: {}", roi.name, refused[roi.roi_id])
+
+    def _file_spectrum(self, path: str, dataset: DatasetRecord,
+                       reference_correction: ReferenceCorrection, frame: int,
+                       row: int) -> np.ndarray:
+        """One pixel of a data file as the model takes it."""
+        ws, run = self.project.workspace, self.record
+        domain = ws.signal_domains[run.signal_domain_id]
+        raw = read_frames(path, frame, frame, dataset.binning)
+        if raw.shape[1:] != tuple(dataset.cube_shape[1:]):
+            log_and_raise("{} has frames of shape {}, the prediction {}: it was changed", path,
+                          raw.shape[1:], tuple(dataset.cube_shape[1:]))
+        flat, invalid = valid_rows(raw.reshape(-1, raw.shape[-1]),
+                                   ignore_value(dataset.loader_metadata))
+        if invalid is not None and invalid[row]:
+            log_and_raise("The pixel at frame {}, row {} has no data", frame, row)
+        preflight = preflight_prediction(
+            project_path=self.project.path, model_run=run, signal_domain=domain,
+            recipe=self.recipe, dataset=dataset, reference_correction=reference_correction,
+            model_registry={})
+        signal = transform_spectra_to_signal_domain(
+            flat, dataset=dataset, reference_correction=reference_correction,
+            signal_domain=domain, spatial_shape=(1, dataset.cube_shape[1]),
+            check_compatibility=False, valid_rows=None if invalid is None else ~invalid)
+        return np.asarray(preprocess_chunk(signal, preflight)[row], dtype=np.float64)
+
+    def _explain(self, spectrum: np.ndarray, compared: np.ndarray | None, *,
+                 dmodx: bool) -> Explanation:
+        blob = store.load_model_run_prediction_artifact(self.project.path,
+                                                        self.record.model_run_id)
+        projection = projection_of(blob)
+        if projection is None:
+            log_and_raise("Model '{}' has no projection data (fitted before engiNIR 1.3); refit "
+                          "it for contributions", self.name)
+        axis = np.asarray(blob["wavelengths"], dtype=np.float64).reshape(-1)
+        if axis.size != projection.x_mean.size:
+            axis = self.recipe.output_wavelengths(axis)
+        return explain(blob, projection, axis, spectrum, compared,
+                       self._explained_share(projection) if dmodx else None)
+
+    def _explained_share(self, projection: Any) -> np.ndarray | None:
+        """The share of each band the model explains; ``None`` when a calibration ROI is gone."""
+        project, run_id = self.project, self.record.model_run_id
+        if run_id in project._explained:
+            return project._explained[run_id]
+        ws = project.workspace
+        if project.missing_rois(self.record.sample_set_id):
+            return None
+        rois = [ws.rois[roi_id] for roi_id in ws.sample_sets[self.record.sample_set_id].roi_ids]
+        excluded, refused = self.excluded_pixels, dict[str, str]()
+
+        def fitted() -> Iterator[np.ndarray]:
+            for pixels in self._model_pixels(rois, refused):
+                kept = np.ones(len(pixels.X), dtype=bool)
+                kept[excluded.get(pixels.roi.roi_id, np.empty(0, dtype=np.int64))] = False
+                yield pixels.X[kept if pixels.invalid is None else kept & ~pixels.invalid]
+
+        share = explained_share(projection, fitted())
+        if refused:
+            log_and_raise("The calibration spectra of '{}' cannot be read again: {}", self.name,
+                          next(iter(refused.values())))
+        project._explained[run_id] = share
+        return share
+
+    def _model_pixels(self, rois: Sequence[TrainingROI], refused: dict[str, str]
+                      ) -> Iterator[ModelPixels]:
+        ws = self.project.workspace
+        return model_pixels(
+            project_path=self.project.path, model_run=self.record, model_name=self.name,
+            rois=rois, datasets=ws.datasets, reference_corrections=ws.reference_corrections,
+            signal_domains=ws.signal_domains, recipes=ws.recipes, sample_sets=ws.sample_sets,
+            refused=refused, incompatible=set(), wavelength_warnings={})
+
     def _prediction_inputs(self, path: str | os.PathLike[str], *, dark, white, dark_frames,
                            white_frames, black_level, white_level, wavelength_table,
                            unit=None) -> tuple[dict[str, Any], str, str | None]:
@@ -2527,6 +2659,28 @@ class Prediction:
     def t2_map(self) -> np.ndarray | None:
         """T²PS per pixel as an image, or ``None`` without projection data."""
         return self.result.diagnostic_map(self.result.t2)
+
+    def contributions(self, frame: int, row: int, of: str = "score", *, component: int = 1,
+                      compared_with: str | TrainingROI | None = None) -> Contribution:
+        """Which bands make a pixel of the map different: :meth:`Model.contributions` for the
+        spectrum at ``frame`` and ``row`` of the predicted file, which is read again."""
+        return self.explain_pixel(frame, row, None if compared_with is None else
+                                  self.model.project._roi_of(compared_with),
+                                  dmodx=of == "dmodx").contribution(of, component)
+
+    def explain_pixel(self, frame: int, row: int, compared_with: TrainingROI | None = None, *,
+                      dmodx: bool = True) -> Explanation:
+        """As :meth:`Model.explain_rois`, for one pixel of the map."""
+        dataset, model = self.result.dataset, self.model
+        n_frames, height = dataset.cube_shape[:2]
+        if not (0 <= frame < n_frames and 0 <= row < height):
+            log_and_raise("The map has frames 0..{} and rows 0..{}; got frame {}, row {}",
+                          n_frames - 1, height - 1, frame, row)
+        path = model.project.data_file(dataset.dataset_id) or dataset.source_path
+        spectrum = model._file_spectrum(path, dataset, self.result.reference_correction, frame,
+                                        row)
+        compared = None if compared_with is None else model._roi_mean(compared_with)
+        return model._explain(spectrum, compared, dmodx=dmodx)
 
     @property
     def limit_args(self) -> tuple[int, int, int] | None:

@@ -492,3 +492,35 @@ def test_layout_settings_tolerate_a_damaged_file():
 # -- Long plot titles ------------------------------------------------------------------
 
 
+
+
+def test_a_click_in_the_component_curve_sets_the_fit_settings_and_does_not_fit(qapp, tmp_path):
+    from types import SimpleNamespace
+
+    from enginir import PreprocessingRecipe
+    from enginir.viewer import open_project
+    from tests._scans import labelled_project
+
+    project, _dataset = labelled_project(tmp_path)
+    project.fit("API", n_components=2, name="first")
+    shown = project.fit("API", n_components=3, name="second",
+                        recipe=PreprocessingRecipe(snv=True))
+    window = open_project(project.path)
+    try:
+        window.show()
+        window.select_model(shown.record.model_run_id)
+        form = window._modeling_view.fit_form
+        widget = window._model_diagnostics_widget
+        widget.grid.set_current_page("Components")
+        panel = widget.grid.panel("model.components")
+        qapp.processEvents()
+        points = panel._points[0]
+        x, y = points.ax.transData.transform((points.x[0], points.y[0]))
+        at = SimpleNamespace(x=x, y=y, inaxes=points.ax)
+        panel._on_canvas_motion(at)
+        assert panel._canvas.toolTip().startswith("1 component: RMSECV (per ROI)")
+        panel._on_canvas_click(at)
+        assert form.n_components == 1 and form.recipe.snv, "the shown model's other settings"
+        assert len(window.project_state.model_runs) == 2
+    finally:
+        window.close()

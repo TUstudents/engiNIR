@@ -13,6 +13,7 @@ from typing import Any
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
     QAbstractItemView,
+    QCheckBox,
     QComboBox,
     QDialog,
     QDialogButtonBox,
@@ -232,6 +233,9 @@ class ImportValuesDialog(QDialog):
         self._summary = QLabel("")
         self._summary.setWordWrap(True)
         layout.addWidget(self._summary)
+        self._tick_all = QCheckBox("Give the value to every ROI of the same name")
+        self._tick_all.toggled.connect(self._tick_several)
+        layout.addWidget(self._tick_all)
         self._changes = QTableWidget(0, 4)
         self._changes.setHorizontalHeaderLabels(["ROI", "Value", "Stored", "New"])
         self._changes.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
@@ -323,8 +327,8 @@ class ImportValuesDialog(QDialog):
                 self._add_row(f"{name}: {len({c.roi_id for c in changes})} ROIs", changes, name)
             self._summary.setText(
                 f"{len(found.changes)} value(s) change, {found.unchanged} are stored already."
-                + (" Tick a name that belongs to several ROIs to give all of them its value."
-                   if found.several else ""))
+                + (f" {len(found.several)} name(s) belong to several ROIs; tick those whose "
+                   "ROIs all get the value." if found.several else ""))
             for names, text in ((found.unmatched, "Without an ROI"),
                                 (found.contradicting, "Several rows with different values")):
                 if names:
@@ -332,7 +336,8 @@ class ImportValuesDialog(QDialog):
                                     + (f" and {len(names) - 12} more" if len(names) > 12 else ""))
         self._left_out.setText("\n".join(left_out))
         self._changes.blockSignals(False)
-        self._update_button()
+        self._tick_all.setVisible(found is not None and bool(found.several))
+        self._tick_several(self._tick_all.isChecked())
 
     def _add_row(self, roi: str, changes: Sequence[ValueChange], several: str | None) -> None:
         row = self._changes.rowCount()
@@ -354,6 +359,16 @@ class ImportValuesDialog(QDialog):
                 font.setBold(True)  # it replaces a stored value
                 item.setFont(font)
             self._changes.setItem(row, column, item)
+
+    def _tick_several(self, ticked: bool) -> None:
+        state = Qt.CheckState.Checked if ticked else Qt.CheckState.Unchecked
+        self._changes.blockSignals(True)
+        for row in range(self._changes.rowCount()):
+            item = self._changes.item(row, 0)
+            if item is not None and item.data(Qt.ItemDataRole.UserRole):
+                item.setCheckState(state)
+        self._changes.blockSignals(False)
+        self._update_button()
 
     def _roi_text(self, change: ValueChange) -> str:
         roi = self._state.rois[change.roi_id]

@@ -608,6 +608,7 @@ class HSIViewer(QMainWindow):
         self._apply_plot_help()
         if self._model_diagnostics_widget is not None:
             self._model_diagnostics_widget.roi_selected.connect(self._on_canvas_roi_selected)
+            self._model_diagnostics_widget.components_chosen.connect(self._choose_components)
             grid = self._model_diagnostics_widget.grid
             saved = layout_settings.load_maximized().get("Model")
             if saved in grid.plot_ids:
@@ -1705,6 +1706,14 @@ class HSIViewer(QMainWindow):
             height = max(height, int(_ROI_TABLE_HEIGHT_SHARE * self.height()))
             front = self._roi_table_dock
         self.resizeDocks([front], [height], Qt.Orientation.Vertical)
+
+    def _choose_components(self, n_components: int) -> None:
+        """A click in a component curve: that number in the Fit settings of the shown model."""
+        self._ensure_fit_settings()
+        self._modeling_view.choose_components(n_components)
+        _require_qt_object(self.statusBar(), "main status bar").showMessage(
+            f"{n_components} component{'s' if n_components > 1 else ''} in the Fit settings; "
+            "press Fit Model to fit")
 
     def _refresh_model_workspace_content(self) -> None:
         self._ensure_model_content_page()

@@ -43,7 +43,13 @@ from ..project import (
 )
 from ..validation.outliers import dmodx_limit
 from ._diagnostics import chunk_diagnostics, projection_of
-from ._service import _predict_chunk, _preprocess_chunk, preflight_prediction, valid_rows
+from ._service import (
+    PredictionPreflight,
+    _predict_chunk,
+    _preprocess_chunk,
+    preflight_prediction,
+    valid_rows,
+)
 from ._uncertainty import DEFAULT_LEVEL, IntervalInputs, interval_inputs, mean_half_width
 
 logger = get_logger(__name__)
@@ -160,6 +166,88 @@ def _roi_inputs(project_path: str, rois: Sequence[TrainingROI], cancelled: Calla
         del stored, snapshots
 
 
+@dataclass(frozen=True)
+class ModelPixels:
+    """The pixels of one ROI as the model takes them: in its signal, with its recipe."""
+
+    roi: TrainingROI
+    #: Preprocessed spectra ``(n_pixels, n_model_bands)``.
+    X: np.ndarray
+    #: Pixels without data (their rows in ``X`` mean nothing); ``None``: all are valid.
+    invalid: np.ndarray | None
+    preflight: PredictionPreflight
+
+
+def model_pixels(
+    *,
+    project_path: str,
+    model_run: ModelRun,
+    model_name: str,
+    rois: Sequence[TrainingROI],
+    datasets: Mapping[str, DatasetRecord],
+    reference_corrections: Mapping[str, ReferenceCorrection],
+    signal_domains: Mapping[str, SignalDomainContract],
+    recipes: Mapping[str, dict[str, Any]],
+    sample_sets: Mapping[str, SampleSet],
+    refused: dict[str, str],
+    incompatible: set[str],
+    wavelength_warnings: dict[str, str],
+    cancelled: Callable[[], bool] = lambda: False,
+) -> Iterator[ModelPixels]:
+    """The stored pixels of ``rois``, one ROI after the other, ready for ``model_run``.
+
+    Each ROI uses its own reference correction and stored references. ``refused``
+    receives the ROIs that do not fit the model with the reason (``incompatible`` those
+    whose signal or bands do not), ``wavelength_warnings`` a warning per dataset.
+    """
+    from ..modeling import roi_to_signal_domain  # modeling imports prediction
+
+    if model_run.signal_domain_id not in signal_domains:
+        log_and_raise("Model '{}' has an unknown input contract '{}'",
+                      model_run.model_run_id, model_run.signal_domain_id)
+    domain = signal_domains[model_run.signal_domain_id]
+    sample_set = sample_sets[model_run.sample_set_id]
+    recipe = PreprocessingRecipe.from_dict(recipes[sample_set.preprocessing_recipe_id])
+    preflights: dict[tuple[str, str], Any] = {}
+    for roi, raw, snapshot in _roi_inputs(project_path, rois, cancelled):
+        key = (roi.dataset_id, roi.reference_correction_id)
+        try:
+            if key not in preflights:
+                preflights[key] = preflight_prediction(
+                    project_path=project_path, model_run=model_run, signal_domain=domain,
+                    recipe=recipe, dataset=datasets[roi.dataset_id],
+                    reference_correction=reference_corrections[roi.reference_correction_id], model_registry={})
+                warning = preflights[key].wavelength_warning
+                if warning and roi.dataset_id not in wavelength_warnings:
+                    wavelength_warnings[roi.dataset_id] = str(warning)
+            preflight = preflights[key]
+            if raw is None:  # isolate an unreadable ROI from the rest of its batch
+                spectra_key = roi.spectra_storage_key
+                raw = load_roi_spectra_batch(project_path, [spectra_key])[spectra_key]
+                snapshot = next(iter_roi_reference_spectra(project_path, [roi.roi_id]))[1]
+            # Pixels without data are not valid: NaN results, left out.
+            raw, invalid = valid_rows(raw, ignore_value(datasets[roi.dataset_id].loader_metadata))
+            if invalid is not None and invalid.all():
+                log_and_raise("ROI '{}' has no valid pixel: every one holds a value that is "
+                              "not finite or the file's data ignore value", roi.name)
+            signal = roi_to_signal_domain(
+                raw, roi=roi, dataset=datasets[roi.dataset_id],
+                reference_correction=reference_corrections[roi.reference_correction_id], snapshot=snapshot,
+                signal_domain=domain)
+        except (ValueError, KeyError) as exc:
+            refused[roi.roi_id] = str(exc)
+            if isinstance(exc, SignalDomainCompatibilityError):
+                incompatible.add(roi.roi_id)
+            logger.warning("ROI '{}' not predicted with model '{}': {}", roi.name, model_name,
+                           exc)
+            continue
+        del raw, snapshot
+        X = _preprocess_chunk(signal, preflight)
+        del signal
+        yield ModelPixels(roi, X, invalid, preflight)
+        del X
+
+
 def predict_rois(
     *,
     project_path: str,
@@ -180,52 +268,17 @@ def predict_rois(
     The saved model is used (with its projection data, so the pixels get
     DModXPS and T²PS). Nothing is written to the project.
     """
-    from ..modeling import roi_to_signal_domain  # modeling imports prediction
-
-    if model_run.signal_domain_id not in signal_domains:
-        log_and_raise("Model '{}' has an unknown input contract '{}'",
-                      model_run.model_run_id, model_run.signal_domain_id)
-    domain = signal_domains[model_run.signal_domain_id]
     sample_set = sample_sets[model_run.sample_set_id]
-    recipe = PreprocessingRecipe.from_dict(recipes[sample_set.preprocessing_recipe_id])
     training = _training_diagnostics(project_path, model_run)
     result = _empty_prediction(model_run, model_name, sample_set.target_id, training)
-    preflights: dict[tuple[str, str], Any] = {}
-    for roi, raw, snapshot in _roi_inputs(project_path, rois, cancelled):
-        key = (roi.dataset_id, roi.reference_correction_id)
-        try:
-            if key not in preflights:
-                preflights[key] = preflight_prediction(
-                    project_path=project_path, model_run=model_run, signal_domain=domain,
-                    recipe=recipe, dataset=datasets[roi.dataset_id],
-                    reference_correction=reference_corrections[roi.reference_correction_id], model_registry={})
-                warning = preflights[key].wavelength_warning
-                if warning and roi.dataset_id not in result.wavelength_warnings:
-                    result.wavelength_warnings[roi.dataset_id] = str(warning)
-            preflight = preflights[key]
-            if raw is None:  # isolate an unreadable ROI from the rest of its batch
-                spectra_key = roi.spectra_storage_key
-                raw = load_roi_spectra_batch(project_path, [spectra_key])[spectra_key]
-                snapshot = next(iter_roi_reference_spectra(project_path, [roi.roi_id]))[1]
-            # Pixels without data are not valid: NaN results, left out.
-            raw, invalid = valid_rows(raw, ignore_value(datasets[roi.dataset_id].loader_metadata))
-            if invalid is not None and invalid.all():
-                log_and_raise("ROI '{}' has no valid pixel: every one holds a value that is "
-                              "not finite or the file's data ignore value", roi.name)
-            signal = roi_to_signal_domain(
-                raw, roi=roi, dataset=datasets[roi.dataset_id],
-                reference_correction=reference_corrections[roi.reference_correction_id], snapshot=snapshot,
-                signal_domain=domain)
-        except (ValueError, KeyError) as exc:
-            result.refused[roi.roi_id] = str(exc)
-            if isinstance(exc, SignalDomainCompatibilityError):
-                result.incompatible.add(roi.roi_id)
-            logger.warning("ROI '{}' not predicted with model '{}': {}", roi.name, model_name,
-                           exc)
-            continue
-        del raw, snapshot
-        X = _preprocess_chunk(signal, preflight)
-        del signal
+    for pixels in model_pixels(
+            project_path=project_path, model_run=model_run, model_name=model_name, rois=rois,
+            datasets=datasets, reference_corrections=reference_corrections,
+            signal_domains=signal_domains, recipes=recipes, sample_sets=sample_sets,
+            refused=result.refused, incompatible=result.incompatible,
+            wavelength_warnings=result.wavelength_warnings, cancelled=cancelled):
+        roi, X, invalid, preflight = pixels.roi, pixels.X, pixels.invalid, pixels.preflight
+        del pixels
         y = np.asarray(_predict_chunk(X, preflight), dtype=np.float32).reshape(-1)
         if preflight.projection is not None:
             projection = preflight.projection
