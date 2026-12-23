@@ -1,10 +1,13 @@
 # Changelog
 
-## 2.0.0rc3 (not released yet)
+## 2.0.0rc3 (2026-12-23)
 
 The Python API in its final form for 2.x, for programs that use engiNIR. The project file is that
 of 2.0.0rc2, and models predict as before. The guide page "engiNIR in your own program" shows a
 complete example and says what stays the same through 2.x.
+
+As with every release candidate, **use it only with copies of your projects:** the file format can
+still change before 2.0.0.
 
 **Please check**
 
