@@ -144,22 +144,22 @@ wavelength_tables
 wavelength_table
 ~~~~~~~~~~~~~~~~
 
-.. autofunction:: enginir.io.wavelength_tables.wavelength_table
+.. autofunction:: enginir.io.wavelength_table
 
 load_wavelength_table
 ~~~~~~~~~~~~~~~~~~~~~
 
-.. autofunction:: enginir.io.wavelength_tables.load_wavelength_table
+.. autofunction:: enginir.io.load_wavelength_table
 
 user_table_folder
 ~~~~~~~~~~~~~~~~~
 
-.. autofunction:: enginir.io.wavelength_tables.user_table_folder
+.. autofunction:: enginir.io.user_table_folder
 
 WavelengthTable
 ~~~~~~~~~~~~~~~
 
-.. autoclass:: enginir.io.wavelength_tables.WavelengthTable
+.. autoclass:: enginir.io.WavelengthTable
    :members:
 
 Tables of reference values
@@ -179,6 +179,9 @@ Spectral axes
 .. autoclass:: enginir.io.SpectralAxis
    :members: name, symbol, label, table_unit, in_nm, nearest, same_as, mismatch
 
+.. autodata:: enginir.io.AXIS_UNITS
+   :no-value:
+
 project_axis
 ~~~~~~~~~~~~
 
@@ -192,6 +195,9 @@ is_band_numbers
 Project files
 -------------
 
+For tools that keep their own bookkeeping; :class:`enginir.Project` is the normal way to work
+with a project. A minor release may change these functions (:ref:`stability`).
+
 .. automodule:: enginir.io.project_store
    :no-members:
 
@@ -202,6 +208,18 @@ Creating and loading
 
 .. autofunction:: enginir.io.project_store.load_project_store
 
+.. autofunction:: enginir.io.project_store.is_project_file
+
+.. autofunction:: enginir.io.project_store.has_project_meta
+
+.. autofunction:: enginir.io.project_store.format_refusal
+
+.. autofunction:: enginir.io.project_store.compact_project
+
+.. autofunction:: enginir.io.project_store.copy_project_objects
+
+.. autofunction:: enginir.io.project_store.file_writer_label
+
 FILE_SCHEMA_VERSION
 ~~~~~~~~~~~~~~~~~~~
 
@@ -211,6 +229,8 @@ Converting projects of engiNIR 1
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 .. autofunction:: enginir.io.migrate_project
+
+.. autofunction:: enginir.io.project_store.migrated_name
 
 Saving objects
 ~~~~~~~~~~~~~~
@@ -257,6 +277,19 @@ Saving objects
 
 .. autofunction:: enginir.io.project_store.load_roi_band_images
 
+.. autofunction:: enginir.io.project_store.as_roi_storage_array
+
+.. autofunction:: enginir.io.project_store.save_batch
+
+.. autofunction:: enginir.io.project_store.save_dataset_label
+
+.. autofunction:: enginir.io.project_store.save_dataset_orientation
+
+.. autofunction:: enginir.io.project_store.save_model_name
+
+.. autofunction:: enginir.io.project_store.retire_model
+
+.. autofunction:: enginir.io.project_store.remove_dataset
 
 .. autofunction:: enginir.io.project_store.relocate_dataset
 
@@ -300,6 +333,8 @@ Loading arrays on demand
 .. autofunction:: enginir.io.project_store.load_model_artifact_refs
 
 .. autofunction:: enginir.io.project_store.load_model_prediction_artifact
+
+.. autofunction:: enginir.io.project_store.load_model_diagnostics
 
 .. autofunction:: enginir.io.project_store.load_prediction_run_artifact_refs
 

@@ -371,7 +371,7 @@ Required behavior:
 - the ROI-level score is the arithmetic mean of the calibration scores of that
   ROI's fitted pixels (the drawn pixels with a pixel subsample, the kept pixels
   with DModX exclusion), computed and stored by the fit (`diagnostics/
-  roi_scores`, sample-set-model-run contract §7.5); the viewer never
+  roi_scores`, sample-set-calibration-set-model contract §7.5); the viewer never
   reconstructs it from pixel counts
 - an ROI without fitted pixels has no point, and the plot says how many
   ROIs that are

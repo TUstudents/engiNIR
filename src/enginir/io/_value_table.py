@@ -133,6 +133,15 @@ def read_value_table(path: str | os.PathLike[str], *, sheet: str | int = 0,
     table is passed over; so are empty rows, and lines starting with ``#`` before the header, as
     engiNIR's own exports have. A CSV file may separate its cells with commas, semicolons
     or tabs: the one that gives the most rows with as many cells as the header is taken.
+
+    Parameters
+    ----------
+    path:
+        A ``.csv`` or ``.xlsx`` file.
+    sheet:
+        Name or position of the Excel sheet; the first by default.
+    delimiter:
+        What separates the cells of a CSV file; found by itself without it.
     """
     file = require_file(path)
     if file.suffix.lower() == ".xlsx":

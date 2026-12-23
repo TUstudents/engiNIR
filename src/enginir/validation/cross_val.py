@@ -50,13 +50,19 @@ class RoundRobinGroups:
         self.n_splits = check_integer(n_splits, "n_splits", minimum=2)
 
     def get_n_splits(self, X: Any = None, y: Any = None, groups: Any = None) -> int:
-        """Number of folds: ``n_splits``, or the number of groups if smaller."""
+        """Number of folds: ``n_splits``, or the number of ``groups`` if smaller.
+
+        ``X`` and ``y`` are not used.
+        """
         if groups is None:
             return self.n_splits
         return min(self.n_splits, int(np.unique(np.asarray(groups)).size))
 
     def split(self, X: Any, y: Any = None, groups: Any = None):
-        """Yield ``(train_indices, test_indices)`` for every fold."""
+        """Yield ``(train_indices, test_indices)`` for every fold.
+
+        ``X`` gives the number of rows, ``groups`` the group of each; ``y`` is not used.
+        """
         if groups is None:
             log_and_raise("RoundRobinGroups requires groups")
         labels, index = np.unique(np.asarray(groups), return_inverse=True)
@@ -126,7 +132,7 @@ def cross_validate(
         of its calibration samples, as ``fit(X, y, sample_index=...)``.
     scoring:
         Regression metrics to compute, any of ``"rmsecv"``, ``"r2"``,
-        ``"rpd"`` and ``"rpiq"`` (see :mod:`enginir.validation.metrics`).
+        ``"rpd"`` and ``"rpiq"`` (:func:`~enginir.validation.metrics_report`).
         Default: all of them. Ignored for classifiers.
     return_train_score:
         If ``True``, also report per-fold calibration and test errors

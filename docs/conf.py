@@ -115,3 +115,12 @@ exclude_patterns = [
 ]
 
 suppress_warnings = ["app.add_directive", "ref.duplicate"]
+
+# A reference to an engiNIR name that is not documented is a warning, so an error under -W.
+# Not checked: names of other packages, private ones (``_module``, ``_Class``) and names given
+# without their module.
+nitpicky = True
+nitpick_ignore_regex = [
+    (r"py:.*", r"(?!enginir\.).*"),
+    (r"py:.*", r"enginir\.(.*\.)?_.*"),
+]

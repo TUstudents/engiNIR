@@ -218,8 +218,9 @@ def save_xlsx(
 ) -> None:
     """Write spectra to an Excel workbook readable by :func:`load_csv`.
 
-    The parameters are those of :func:`save_csv`; ``notes`` go to a second sheet, "About".
-    Refused when the table has more rows or columns than an Excel sheet holds.
+    ``path``, ``X``, ``wavelengths``, ``sample_names``, ``columns`` and ``x_units`` are those of
+    :func:`save_csv`; ``notes`` go to a second sheet, "About". Refused when the table has more rows
+    or columns than an Excel sheet holds.
     """
     X = np.asarray(X)
     wavelengths = np.asarray(wavelengths)

@@ -1,4 +1,4 @@
-"""PCA models of calibration ROIs: no target, no cross-validation (model-run contract §8)."""
+"""PCA models of calibration ROIs: no target, no cross-validation (calibration-set-model contract §8)."""
 
 from __future__ import annotations
 

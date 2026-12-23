@@ -1,6 +1,9 @@
 enginir.visualization
 =====================
 
+.. automodule:: enginir.visualization
+   :no-members:
+
 .. autofunction:: enginir.visualization.plot_spectra
 .. autofunction:: enginir.visualization.plot_prediction
 .. autofunction:: enginir.visualization.plot_loadings

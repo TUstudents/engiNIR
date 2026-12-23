@@ -56,7 +56,7 @@ class SpectralAxis(NamedTuple):
 
     @property
     def table_unit(self) -> str:
-        """The unit in the head of an exported table: ``"nm"``, ``"cm-1"`` or ``""``."""
+        """The unit as the head of an exported table has it, ``"nm"``, ``"cm-1"`` or ``""``."""
         return self.symbol.replace("⁻¹", "-1")
 
     def in_nm(self) -> np.ndarray | None:

@@ -2,8 +2,9 @@ enginir.project
 ===============
 
 The typed objects of a project and their validators: datasets, their
-reference corrections, ROIs, targets and values, input contracts, calibration sets, models and prediction runs. :class:`enginir.Project` creates and stores them;
-use this package directly for advanced work on project files.
+reference corrections, ROIs, targets and values, input contracts, calibration sets,
+models and prediction runs. :class:`enginir.Project` creates and stores them, and its
+methods return them. Build them yourself only for advanced work on project files.
 
 .. automodule:: enginir.project
    :no-members:
@@ -28,9 +29,8 @@ hydrate_project_store
 
 .. autofunction:: enginir.project.hydrate_project_store
 
-``hydrate_project_store()`` converts the metadata-first dictionary returned by
-``load_project_store()`` into current typed objects and validates all id-based
-relationships without importing Qt.
+``hydrate_project_store()`` turns the dictionary of ``load_project_store()`` into typed
+objects and checks every reference between them.
 
 DatasetRecord
 -------------

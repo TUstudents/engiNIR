@@ -4,7 +4,7 @@ Validation & figures of merit
 Metrics
 -------
 
-enginir provides the standard NIR chemometrics figures of merit.
+engiNIR provides the standard NIR chemometrics figures of merit.
 All metric functions accept ``(y_true, y_pred)`` numpy arrays.
 Inputs must have matching non-empty shapes and finite numeric values.
 
@@ -161,8 +161,7 @@ reproducible (for example sample numbers, not random ids). ``project.fit``
 uses the same rule, but deals the ROIs in the order of the calibration set. The
 folds, and so the RMSECV, agree when the labels sort in that order: number
 the groups by it, since as text ``"S10"`` sorts before ``"S2"``.
-engiNIR up to 1.9.7 used ``GroupKFold`` here; the folds differ when the groups
-have different numbers of spectra. ``cv="loo"`` remains available for explicit
+``cv="loo"`` remains available for explicit
 observation-level leave-one-out, but it ignores groups, logs that choice when
 groups are present, and is not the default.
 

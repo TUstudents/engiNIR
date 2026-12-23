@@ -38,6 +38,13 @@ def noise_components(curve: Mapping[str, Any], *, n_samples: int) -> np.ndarray:
 
     Such a component explains under 1 % of the spectra and does not improve
     the prediction (SIMCA's rule N4 combined with R1).
+
+    Parameters
+    ----------
+    curve:
+        A model's component curve (:attr:`enginir.Model.component_curve`).
+    n_samples:
+        Number of independent samples, which sets *L*.
     """
     q2 = np.nan_to_num(np.asarray(curve["q2"], dtype=np.float64), nan=-np.inf)
     small = delta_r2x(curve) < NOISE_R2X

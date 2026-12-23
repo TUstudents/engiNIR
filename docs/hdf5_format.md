@@ -570,7 +570,8 @@ from their stored arrays, and a refit uses `kernel` or `gram`
 @reporting_level         roi
 @roi_aggregation         mean
 @warnings                comma-separated fold warnings: few_groups, one_level_per_file,
-                         sample_split; empty string when none (§7.4 of the model-run contract)
+                         sample_split; empty string when none (§7.4 of the
+                         calibration-set-model contract)
 ```
 
 #### `fit_spec/`
@@ -902,7 +903,7 @@ with their pixels, and the prediction (`method-contract_v3.md`).
 ## 4. Creating and writing a project
 
 ```python
-from enginir.io import create_project
+from enginir.io.project_store import create_project
 
 create_project("project.h5")
 ```
@@ -942,10 +943,10 @@ chunk is 512 frames; raw chunks retain their stored dtype until reference correc
 
 ## 5. Loading the project graph
 
-Use `load_project_store()` for the canonical v3 read path:
+`load_project_store()` reads a project's objects:
 
 ```python
-from enginir.io import load_project_store
+from enginir.io.project_store import load_project_store
 
 store = load_project_store("project.h5")
 print(store["project_meta"]["FileSchemaVersion"], store["project_meta"]["FileWriter"])
@@ -956,7 +957,7 @@ print(store["rois"]["roi_1"]["dataset_id"])
 Use explicit loaders for heavy arrays:
 
 ```python
-from enginir.io import (
+from enginir.io.project_store import (
     load_model_prediction_artifact,
     load_prediction_run_artifact_refs,
     load_prediction_spatial_map_preview,
@@ -988,7 +989,7 @@ For runtime prediction and large maps, the canonical scalable path is:
 Example:
 
 ```python
-from enginir.io import (
+from enginir.io.project_store import (
     initialize_prediction_run_artifacts,
     open_prediction_run_artifact_writer,
     finalize_prediction_run_artifacts,
@@ -1051,7 +1052,7 @@ h5dump -A -g /project_meta project.h5
 # Show one ROI group
 h5dump -A -g /rois/roi_1 project.h5
 
-# Show one model-run prediction artifact group
+# Show the prediction model of one model
 h5dump -A -g /models/model_1/artifact_refs/prediction_model project.h5
 
 # Show one prediction-run output dataset

@@ -9,7 +9,7 @@ proposed by a search whose own effect is validated.
 Reading VIP and the selectivity ratio
 -------------------------------------
 
-Every model fitted with engiNIR 1.4 or later stores, on the model's bands:
+Every PLS and PCR model stores, on the model's bands:
 
 - **VIP** (variable importance in projection; PLS only). VIP of a band is
   the weight it has in the components, weighted by the Y variance each

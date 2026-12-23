@@ -28,24 +28,12 @@ Log levels
    * - **DEBUG**
      - Internals: preprocessing steps applied, cache invalidation, signal emission, ROI appended
 
-Telemetry rule
---------------
+What an error leaves in the log
+-------------------------------
 
-enginir treats logging as part of its error-reporting contract, not as optional
-debug output.  The viewer Log panel and the persisted log file are used as the
-primary telemetry trail when users report failures.
-
-That means:
-
-- modules must log failures with ``logger.error(...)`` immediately before
-  raising user-facing exceptions
-- recoverable fallbacks and epsilon guards should emit ``logger.warning(...)``
-- logger messages should include enough context to diagnose the problem later:
-  file paths, ids, shapes, parameter values, thresholds, or sample indices
-
-If code raises without logging first, the exception may still surface to the
-caller, but the saved log will be incomplete and much less useful as an error
-report.
+engiNIR logs every error before it raises it, and every fallback it takes, with the file, ids,
+shapes and values concerned. The log file is therefore a complete report of what went wrong:
+attach it when you `report a problem <https://github.com/TUstudents/engiNIR/issues>`_.
 
 Enabling log output
 -------------------
@@ -86,25 +74,22 @@ Loguru's default stderr handler is still installed, it is replaced by an
 identical handler that skips engiNIR records, so engiNIR messages are not
 printed twice and other Loguru messages are unaffected.
 
-Using the logger in your own code
----------------------------------
+Logging in your own program
+---------------------------
 
-Modules inside the engiNIR package obtain their logger with
-``get_logger(__name__)``:
+engiNIR's messages never mix with yours. While its log is off, nothing appears in your log or on
+your console; what goes wrong reaches you as an :class:`~enginir.EnginirError`. While it is on,
+only engiNIR's own messages go to its log file.
+
+Log your own messages as you like. With Loguru, which engiNIR brings along, add a sink of your
+own:
 
 .. code-block:: python
 
-   from enginir._logging import get_logger
-   logger = get_logger(__name__)
+   from loguru import logger
 
-   def my_custom_loader(path):
-       logger.info("Loading custom format from {}", path)
-       ...
-
-Only records of modules whose ``__name__`` starts with ``enginir`` follow the
-configuration of :func:`enginir.enable_logging` and appear in the engiNIR log
-file and the viewer log panel. Code in your own package logs under its own
-name and needs its own Loguru sink, e.g. ``logger.add(sys.stderr)``.
+   logger.add("line.log", filter="my_program")   # your messages only
+   logger.info("Layer {} predicted", 17)
 
 Viewer logging
 --------------

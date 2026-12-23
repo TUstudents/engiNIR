@@ -1,4 +1,4 @@
-"""PLS-DA: which class an ROI or a pixel belongs to (model-run contract §9).
+"""PLS-DA: which class an ROI or a pixel belongs to (calibration-set-model contract §9).
 
 One 0/1 column per class, scaled to unit variance, in one PLS model, as SIMCA. The class with the
 largest prediction wins. Cross-validated and reported per ROI, like every model.
@@ -52,19 +52,19 @@ class ClassReport:
 
     @property
     def sensitivity(self) -> np.ndarray:
-        """Per class: the share of its ROIs that were given it (NaN without ROIs)."""
+        """Per class, the share of its ROIs that were given it (NaN without ROIs)."""
         return _share(np.diag(self.table), self.table.sum(axis=1))
 
     @property
     def specificity(self) -> np.ndarray:
-        """Per class: the share of the other classes' ROIs that were not given it."""
+        """Per class, the share of the other classes' ROIs that were not given it."""
         others = self.table.sum() - self.table.sum(axis=1)
         wrong = self.table.sum(axis=0) - np.diag(self.table)
         return _share(others - wrong, others)
 
     @property
     def balanced_accuracy(self) -> float:
-        """The mean sensitivity: every class counts the same, however many ROIs it has."""
+        """The mean sensitivity, in which every class counts the same, however many ROIs it has."""
         return float(np.nanmean(self.sensitivity))
 
 

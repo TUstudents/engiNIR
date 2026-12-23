@@ -1,5 +1,5 @@
-"""Is a model more than chance? Permutation test, CV-ANOVA and jack-knife (model-run
-contract §10).
+"""Is a model more than chance? Permutation test, CV-ANOVA and jack-knife
+(calibration-set-model contract §10).
 
 All of them count samples (fold groups), never pixels: the pixels of a sample share its target
 value, so counting them would make every model look significant. Nothing is stored.

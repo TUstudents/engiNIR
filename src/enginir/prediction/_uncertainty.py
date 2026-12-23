@@ -134,6 +134,17 @@ def pixel_half_width(t2: np.ndarray, dmodx: np.ndarray, inputs: IntervalInputs |
     calibration ROIs, not the N pixels, as the independent samples (the
     reference values come from the ROIs). NaN where T²PS (or ``y``) is not finite, T²PS >
     T²Crit or DModXPS > DCrit. ``None`` when the run has no pixel interval.
+
+    Parameters
+    ----------
+    t2, dmodx:
+        T²PS and DModXPS of the pixels.
+    inputs:
+        What the model stores for its intervals (:attr:`ModelLimits.intervals`).
+    level:
+        Probability of the interval.
+    y:
+        The predictions; pixels without one get no interval.
     """
     check_level(level)
     if inputs is None or inputs.pixel_rmsee is None:
@@ -157,7 +168,17 @@ def pixel_half_width(t2: np.ndarray, dmodx: np.ndarray, inputs: IntervalInputs |
 
 def mean_half_width(mean_scores: np.ndarray | None, inputs: IntervalInputs | None, *,
                     level: float = DEFAULT_LEVEL) -> float:
-    """Half-width of a ROI mean's interval; NaN without one (contract, Prediction intervals)."""
+    """Half-width of a ROI mean's interval; NaN without one (contract, Prediction intervals).
+
+    Parameters
+    ----------
+    mean_scores:
+        The mean scores of the ROI's pixels, ``(n_components,)``.
+    inputs:
+        What the model stores for its intervals (:attr:`ModelLimits.intervals`).
+    level:
+        Probability of the interval.
+    """
     check_level(level)
     if inputs is None or inputs.rmsee is None or inputs.roi_scores is None \
             or mean_scores is None:
@@ -180,12 +201,12 @@ def interval_coverage(inputs: IntervalInputs, *, pixel_y_true: np.ndarray,
                       pixel_dmodx: np.ndarray | None, roi_y_true: np.ndarray,
                       roi_y_cv: np.ndarray, roi_scores: np.ndarray | None,
                       level: float = DEFAULT_LEVEL) -> dict[str, Any]:
-    """Share of held-out predictions inside their interval (model-run contract §5).
+    """Share of held-out predictions inside their interval (calibration-set-model contract §5).
 
     Each held-out prediction gets the interval around itself with the
     leverage of its observation in the final model; observations without an
     interval are left out. A coverage without any interval is NaN with the
-    count 0 (model-run contract §5).
+    count 0 (calibration-set-model contract §5).
     """
     metrics: dict[str, Any] = {"interval_coverage_pixel": float("nan"),
                                "interval_coverage_pixel_n": 0,

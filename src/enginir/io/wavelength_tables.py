@@ -77,7 +77,8 @@ class WavelengthTable:
 
     @property
     def table_id(self) -> str:
-        """Content id: the same values give the same id, changed values a new one."""
+        """An id made from the values, so equal tables have the same id and a changed one a new id.
+        """
         digest = hashlib.sha256(np.ascontiguousarray(self.wavelengths, dtype="<f4").tobytes())
         return f"wlt-{digest.hexdigest()[:16]}"
 

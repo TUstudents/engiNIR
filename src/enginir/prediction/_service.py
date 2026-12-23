@@ -275,7 +275,7 @@ def preflight_prediction(
     dataset, reference_correction:
         Dataset to predict and its reference correction.
     model_registry:
-        In-memory predictors by model-run id (e.g. models fitted in this
+        In-memory predictors by model id (e.g. models fitted in this
         session); other models are replayed from the saved artifact.
     chunk_size:
         Frames per chunk; default ``min(n_frames, 512)``.
@@ -671,6 +671,17 @@ def make_dataset_record(
     The spectral axis keeps the unit of the file (:func:`enginir.io.project_axis`);
     wavelengths that do not match the band count are replaced by band
     indices (with a warning).
+
+    Parameters
+    ----------
+    data_path:
+        The file, or a name for data in memory.
+    spectral_data:
+        Its content; a header-only load is enough.
+    dataset_id, import_timestamp:
+        Id and time of the record; new ones by default.
+    source_format, source_modality:
+        Instead of those of the file.
     """
     cube_shape = spectral_data.cube_shape
     n_bands = cube_shape[2]

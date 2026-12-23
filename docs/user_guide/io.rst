@@ -1,9 +1,8 @@
 Loading and saving spectra
 ==========================
 
-The :mod:`enginir.io` module provides readers and writers for common NIR
-spectral data formats.  The high-level entry point is :func:`~enginir.io.load_spectra`,
-which auto-detects the format from the file extension.
+The :mod:`enginir.io` module reads and writes the common NIR data formats.
+:func:`~enginir.io.load_spectra` picks the reader from the file extension.
 
 Return type
 -----------
@@ -38,8 +37,8 @@ axis you converted yourself needs its new unit there::
 
 A CSV file names a unit other than nm in a text column ``x_units`` before the
 spectra; ENVI has no name for some units (a Raman shift) and says ``Unknown``.
-HDF5 files saved before engiNIR 1.9.7 do not say their unit and are read as nm,
-with a warning when their metadata name another one.
+An HDF5 file that does not say its unit is read as nm, with a warning when its
+metadata name another one.
 
 Auto-detection
 --------------
@@ -162,25 +161,24 @@ root ``/spectra`` dataset or the KESTRELEYE raw-HDF5 profile with a root
 the ``hdf5plugin`` dependency. If no ``/wavelengths`` dataset exists, band
 indices are used as wavelengths and ``meta["x_units"]`` is ``"band_index"``. KESTRELEYE cube shape is interpreted as
 ``(track, cross_track, bands)``. The track length varies by acquisition, and
-cross-track pixels or band count may vary with camera setup; enginir reads
-those dimensions from the file. Other vendor HDF5 schemas are not covered by
-this profile and should be added explicitly when needed.
+cross-track pixels or band count may vary with camera setup; engiNIR reads
+those dimensions from the file. Files of other vendors with another layout are
+not read: save them with :func:`~enginir.io.save_hdf5` first.
 
 HDF5 project files
 ------------------
 
 A project file (HDF5, format ``enginir-2.0``) records a whole analysis:
 
-- project metadata and schema version
-- dataset references
-- dataset-owned reference correction records
-- calibration ROIs
-- target definitions and assignments
+- project id and format version
+- datasets and their reference corrections
+- ROIs with their raw spectra
+- targets and target values
 - preprocessing recipes
 - input contracts
 - calibration sets
 - models
-- prediction runs
+- predictions that a script stored
 - the audit trail
 
 See :doc:`/hdf5_format` for the schema overview and object layout.
@@ -191,100 +189,8 @@ Writing the objects one by one
 :class:`enginir.Project` is the normal way to write a project (:doc:`workflows`). The
 writers below it take plain dicts, for tools that keep their own bookkeeping:
 
-.. code-block:: python
-
-   import numpy as np
-   from enginir.io.project_store import (
-       create_project,
-       save_dataset_record,
-       save_reference_correction,
-       save_training_roi,
-       save_target_definition,
-       save_target_assignment,
-       load_project_store,
-   )
-
-   wavelengths = np.linspace(900.0, 1700.0, 50, dtype=np.float32)
-   spectra = np.zeros((12, 50), dtype=np.uint16)
-
-   create_project("project.h5")   # refused if the file exists; see overwrite=
-
-   save_dataset_record(
-       "project.h5",
-       "dataset_1",
-       {
-           "source_path": "/data/train_a.eiff",
-           "source_format": "eiff",
-           "source_modality": "evk_raw",
-           "cube_shape": (20, 15, 50),
-           "n_bands": 50,
-           "wavelengths": wavelengths,
-           "created_at": "2026-04-02T10:00:00+00:00",
-           "loader_metadata": {"instrument": "EVK AlphaVision"},
-       },
-   )
-   save_reference_correction(
-       "project.h5",
-       "dataset_1",
-       "cal_1",
-       {
-           "mode": "dark_white_reference",
-           "output_signal_unit": "Absorbance",
-           "black_level": 128.0,
-           "white_level": 3500.0,
-           "created_at": "2026-04-02T10:01:00+00:00",
-       },
-   )
-   save_training_roi(
-       "project.h5",
-       "roi_1",
-       {
-           "dataset_id": "dataset_1",
-           "reference_correction_id": "cal_1",
-           "name": "ROI 1",
-           "source_file": "/data/train_a.eiff",
-           "n_pixels": 12,
-           "created_at": "2026-04-02T10:02:00+00:00",
-           "spatial_bounds": (0, 2, 0, 3),
-           "wavelengths": wavelengths,
-           "provenance": {
-               "dataset_id": "dataset_1",
-               "reference_correction_id": "cal_1",
-               "signal_unit": "Absorbance",
-               "preview_recipe_summary": "SNV preview only",
-               "created_at": "2026-04-02T10:02:00+00:00",
-           },
-       },
-       spectra,
-   )
-   save_target_definition(
-       "project.h5",
-       "target_moisture",
-       {
-           "name": "moisture",
-           "unit": "% w/w",
-           "value_type": "float",
-           "missing_value_policy": "allowed",
-           "created_at": "2026-04-02T10:03:00+00:00",
-       },
-   )
-   save_target_assignment(
-       "project.h5",
-       "target_moisture",
-       "roi_1",
-       {"value": 12.3, "assigned_at": "2026-04-02T10:04:00+00:00"},
-   )
-
-Loading everything back:
-
-.. code-block:: python
-
-   from enginir.io import load_project_store, load_prediction_run_artifact_refs
-
-   store = load_project_store("project.h5")
-
-   # Prediction-run outputs stay disk-backed until explicitly requested.
-   pred_refs = load_prediction_run_artifact_refs("project.h5", "prediction_run_1")
+.. literalinclude:: ../examples/project_store.py
+   :language: python
 
 ``load_project_store()`` reads metadata only by default: ROI spectra and
 model or prediction arrays stay on disk unless you pass
@@ -323,14 +229,14 @@ a warning with the largest difference and records it in
 not part of the reference correction: nothing is written to the project. Its
 provenance (model, dataset with size and modification time, reference correction,
 time, the summary) is on ``prediction.provenance`` and in the log;
-``checksum=True`` adds the SHA-256 of the dataset. Models with ``MSC``
+``checksum=True`` adds the SHA-256 of the file. Models with ``MSC``
 or ``EMSC`` store their fitted preprocessing state; prediction restores it
 without fitting on the new data.
 
 When using the low-level prediction functions, pass the recipe and recipe
 id of the saved model's calibration set. A different recipe, or a reference
-correction belonging to another dataset, raises ``ValueError`` before the
-scan's pixels are predicted.
+correction belonging to another dataset, is refused before the scan's pixels are
+predicted.
 
 Storing a prediction in the project is a low-level operation for scripts
 (``enginir.prediction.predict_with_model(..., persist_artifacts=True)``
@@ -346,7 +252,7 @@ them:
 
 .. code-block:: python
 
-   from enginir.io import load_project_store
+   from enginir.io.project_store import load_project_store
    from enginir.project import hydrate_project_store
 
    workspace = hydrate_project_store(load_project_store("project.h5"))
@@ -354,7 +260,7 @@ them:
    reference_correction = workspace.reference_corrections[roi.reference_correction_id]
    spectra = roi.load_spectra("project.h5")   # (n_pixels, n_bands), read on demand
 
-Invalid stored values raise a :class:`ValueError` that names the object's
+Invalid stored values raise an :class:`~enginir.errors.EnginirError` that names the object's
 location in the file (for example ``/rois/roi_1``).
 
 The services below :class:`~enginir.Project` live in :mod:`enginir.modeling`

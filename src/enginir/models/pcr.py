@@ -174,6 +174,9 @@ class PCR(RegressorMixin, EnginirEstimator):
 
         ``blocks`` selects the blocks (default all), ``columns`` the bands
         (default all). The calibration scores are not computed: ``scores_`` is not set.
+
+        ``stats`` are the sums over the calibration rows. ``single_target`` gives ``coef_`` as a vector
+        (default: when there is one target).
         """
         self._algorithm()
         x_scaling = check_scaling(self.x_scaling, "x_scaling")

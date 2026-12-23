@@ -72,9 +72,8 @@ Guidelines and evidence
        calibration set and input contract; method files with version and state
    * - Data integrity
      - FDA data integrity guidance (ALCOA+)
-     - Raw data as recorded, stable ids, writer version and timestamps, checksums, the audit
-       trail, and a
-       log file of the work done (:doc:`logging`)
+     - Raw data as recorded, stable ids, writer version and timestamps, checksums, the
+       audit trail, and a log file of the work done (:doc:`logging`)
 
 Not covered
 -----------

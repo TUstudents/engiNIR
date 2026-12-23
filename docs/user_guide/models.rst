@@ -27,8 +27,7 @@ PLS2 handles multiple responses simultaneously.
    # VIP scores: values > 1 indicate above-average importance
    vip = model.vip_scores()
 
-`PLSRegression` also exposes public fitted normalization statistics on the
-enginir wrapper:
+A fitted ``PLSRegression`` also has:
 
 - ``x_mean_`` and ``x_std_`` for the calibration X centering/scaling
 - ``y_mean_`` and ``y_std_`` for the calibration Y centering/scaling
@@ -165,6 +164,9 @@ high-dimensional spectral data.
 Choosing a model
 ----------------
 
+In a project you choose among PLS, PCR, O-PLS, PLS-DA and PCA (`Models in a project`_). The
+other estimators work on arrays, in function mode.
+
 .. list-table::
    :header-rows: 1
    :widths: 20 20 60
@@ -174,7 +176,8 @@ Choosing a model
      - When to use
    * - PLSRegression
      - Regression
-     - Primary choice for NIR quantification; interpretable; handles collinear spectra
+     - Primary choice for NIR quantification; interpretable; handles collinear spectra.
+       As PLS-DA in a project also for classes
    * - OPLSRegression
      - Regression
      - As PLS, when you want to read the loadings: one component for the target, the rest apart

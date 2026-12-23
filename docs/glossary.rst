@@ -59,15 +59,14 @@ Signal
 
    Raw counts (DN)
       The uncorrected detector values, before reference correction.
-      Elsewhere: ENVI *DN* (digital number). API: signal unit ``raw_dn``.
+      Elsewhere: ENVI *DN* (digital number). API: signal unit ``"DN"``.
 
    Reference correction
       Converting raw counts to reflectance with dark and white references or
       with detector levels. Elsewhere: HSI vendors *reflectance
       calibration*; related: ENVI *Flat Field Correction*, *Empirical Line*.
       API and project file: ``ReferenceCorrection``, ``reference_correction_id``,
-      ``/reference_corrections/`` (since 1.7; ``CalibrationSpec``,
-      ``calibration_id`` and ``/calibrations/`` before).
+      ``/reference_corrections/``.
 
    Reflectance
       The reference-corrected signal R, nominally between 0 and 1.
@@ -162,11 +161,11 @@ Modeling
    Calibration ROI
    Prediction ROI
    Prediction
-      The two roles of an ROI (the ROI table's "Set"). Calibration ROIs build
-      models; prediction ROIs are predicted and never enter a model; those
-      with target values give the RMSEP (an external test set). Elsewhere:
-      SIMCA *prediction set*. Project file and API: ``role = calibration |
-      prediction``.
+      Two of the three roles of an ROI (the ROI table's "Set"; the third is
+      :term:`excluded <Excluded>`). Calibration ROIs build models; prediction ROIs are
+      predicted and never enter a model; those with target values give the RMSEP (an
+      external test set). Elsewhere: SIMCA *prediction set*. Project file and API:
+      ``role = calibration | prediction``.
 
    Calibration set
       The frozen calibration ROIs, with their target values and the
@@ -263,8 +262,8 @@ Diagnostics and results
       calibration ROIs as the independent samples: h = 1/R + T²PS/(R − 1)
       for a pixel, h̄ = 1/R′ + d²/(R′ − 1) for the mean of a prediction ROI
       (:ref:`prediction-intervals`). The standard's h = 1/N + T²/(N − 1)
-      over N calibration spectra would vanish for image pixels. Elsewhere: SIMCA *YPredPS confidence
-      interval* (jack-knifed, a different number), The Unscrambler
+      over N calibration spectra would vanish for image pixels. Elsewhere: SIMCA *YPredPS
+      confidence interval* (jack-knifed, a different number), The Unscrambler
       *Y-deviation* (a different estimate). API:
       ``prediction.interval_map(level)``.
 
@@ -317,7 +316,7 @@ Diagnostics and results
 
    Component curve
       For 1, 2, … up to 10 components (or the count a fit asks for), the
-      cross-validated RMSECV, Q², R²Y and R²X of a PLS or PCR model; it
+      cross-validated RMSECV, Q², R²Y and R²X of a model; it
       suggests the number of components. API: ``model.component_curve``.
 
    Scores

@@ -6,7 +6,7 @@ engiNIR: a model, a scan and the results. This page shows that part, and what yo
 
 .. code-block:: bash
 
-   pip install "enginir>=2.0,<3"
+   pip install "enginir>=2.0,<3"     # Python 3.12, 3.13 or 3.14
 
 Predicting needs no window system: ``import enginir`` never loads Qt.
 
@@ -33,7 +33,7 @@ Files and data in memory
 ------------------------
 
 :meth:`Model.predict <enginir.Model.predict>` and :meth:`Model.check_input
-<enginir.Model.check_input>` take a file path, a NumPy array or :class:`~enginir.SpectralData`,
+<enginir.Model.check_input>` take a file path, a NumPy array or :class:`~enginir.io.SpectralData`,
 and give the same numbers for the same data:
 
 .. code-block:: python

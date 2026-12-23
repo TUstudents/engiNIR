@@ -10,7 +10,7 @@ collection, keyed by its stable id:
 Group                                                  Object
 =====================================================  ================================
 ``/project_meta`` (attributes)                         project id, file format, writers
-``/datasets/{dataset_id}``                             dataset reference
+``/datasets/{dataset_id}``                             dataset
 ``/datasets/{dataset_id}/reference_corrections/{id}``  reference correction
 ``/targets/{target_id}``                               target definition
 ``/target_assignments/{target_id}/{roi_id}``           target value of one ROI
@@ -31,6 +31,20 @@ the layout.
 
 The functions here work on plain dicts; :mod:`enginir.project` converts them to
 typed objects.
+
+What most of them take:
+
+``path``
+    The project file.
+``..._id``
+    The stable id of the object. For a new object, any text not used yet in its
+    collection.
+``..._dict``
+    The object's fields as ``to_dict()`` of its class in :mod:`enginir.project` gives
+    them; the format's document lists which are required.
+``compression``
+    ``"blosc"`` (default), ``"gzip"``, ``"lzf"`` or ``"none"``. The values do not depend
+    on it.
 """
 # pyright: reportIndexIssue=false, reportAttributeAccessIssue=false
 # pyright: reportArgumentType=false, reportOperatorIssue=false
@@ -323,7 +337,7 @@ def load_project_store(
 def save_dataset_record(
     path: PathLike, dataset_id: str, dataset_dict: dict[str, Any], compression: str = PROJECT_COMPRESSION
 ) -> None:
-    """Save a dataset reference to ``/datasets/{dataset_id}``."""
+    """Save a dataset to ``/datasets/{dataset_id}``; its display fields may change."""
     _save_object(path, "datasets", dataset_id, dataset_dict, "DatasetRecord", compression,
                  mutable_fields=_DATASET_DISPLAY,
                  child_members=frozenset({"reference_corrections", "active_reference_correction_id"}))

@@ -59,14 +59,15 @@ new install or a busy computer.
 
 On Linux and macOS, ``uv tool install --python 3.13 enginir`` installs the
 viewer the same way (``enginir-viewer`` on the ``PATH``). Name the Python
-version: without it uv takes the newest Python it finds, and on a Python
-that a dependency has no wheels for yet (h5py on Python 3.15), uv tries to
-build it and fails for want of the HDF5 library.
+version: without it uv takes the newest Python it finds, also one that h5py has
+no package for, and the installation then fails with "Failed to build h5py".
 
 Requirements
 ------------
 
-- Python >= 3.12
+- Windows, macOS or Linux
+- Python 3.12, 3.13 or 3.14. Python 3.15 has to wait for h5py, which has no package for it
+  yet.
 - `uv <https://docs.astral.sh/uv/>`_ (recommended)
 
 Install from PyPI
@@ -90,6 +91,15 @@ pandas is not installed with engiNIR; only
 .. code-block:: bash
 
    pip install "enginir[pandas]"
+
+Coming from engiNIR 1
+---------------------
+
+Install engiNIR 2 in the same way; it replaces engiNIR 1. Projects are converted into a
+copy when you open them in the viewer, or with ``enginir-migrate`` (:doc:`io`). engiNIR 1
+cannot open the copy, so update every computer that works on a project. Scripts need some new
+names, which the `changelog <https://github.com/TUstudents/engiNIR/blob/main/CHANGELOG.md>`_
+lists.
 
 Install from source
 -------------------
@@ -128,5 +138,5 @@ Building the docs
 
 .. code-block:: bash
 
-   uv run python -m sphinx -b html docs docs/_build/html
+   uv run python -m sphinx -W -E -b html docs docs/_build/html
    # open docs/_build/html/index.html

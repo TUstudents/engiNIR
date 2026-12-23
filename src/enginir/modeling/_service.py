@@ -206,6 +206,19 @@ def plan_calibration_set(
         If an ROI id is unknown or repeated, no selected ROI has a target
         value, or the ROIs have different wavelength axes. Messages name the
         target by ``target_name`` when it is given, else by its id.
+
+    Parameters
+    ----------
+    rois, target_assignments:
+        ROIs by id, and target values by ``(roi_id, target_id)``.
+    target_id, target_name:
+        The target.
+    preprocessing_recipe_id:
+        The recipe the set is built with.
+    roi_ids:
+        The ROIs to use; default every calibration ROI.
+    calibration_set_id, created_at:
+        Id and time of the set; new ones by default.
     """
     planned = _plan_calibration_set(rois=rois, target_assignments=target_assignments,
                                target_id=target_id,
@@ -960,6 +973,17 @@ def fold_warnings(*, roi_ids: Any, roi_index: np.ndarray, splitter: Any, X: np.n
     out in more than one fold, so held-out ROIs have ROIs of their own data
     file in the calibration part. ``sample_split``: ROIs with one sample label
     (``sample_of``) are held out in more than one fold.
+
+    Parameters
+    ----------
+    roi_ids:
+        The ROIs of the calibration set; ``dataset_of``, ``value_of`` and ``sample_of`` give the
+        dataset, target value and sample label of each.
+    roi_index:
+        Per row of ``X``, the position of its ROI in ``roi_ids``.
+    splitter, X, cv_groups, n_groups:
+        The folds: a scikit-learn splitter (or ``"logo"``), what it splits, the fold group of
+        every row and the number of groups.
     """
     warnings: list[str] = []
     if n_groups < 7:
@@ -1027,6 +1051,15 @@ def predicted_fold_warnings(*, roi_ids: Sequence[str], target_id: str,
     For the fit dialog and the readiness line: the same fold groups and folds
     as :func:`fit_model`, over ROIs instead of pixels. ROIs without a value
     for ``target_id`` are left out, as the fit leaves them out.
+
+    Parameters
+    ----------
+    roi_ids, target_id:
+        The ROIs and the target of the fit.
+    rois, target_assignments:
+        ROIs by id, and target values by ``(roi_id, target_id)``.
+    fit_spec, cv:
+        As for :meth:`enginir.Project.fit`.
     """
     from types import SimpleNamespace
 
@@ -1226,6 +1259,13 @@ def aggregate_calibration_set_predictions(
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Average pixel predictions per ROI.
 
+    Parameters
+    ----------
+    calibration_set_data:
+        The calibration set the predictions are of (:func:`build_calibration_set`).
+    y_pred:
+        A prediction per pixel, in its row order.
+
     Returns
     -------
     roi_ids, roi_y_true, roi_y_pred : numpy.ndarray
@@ -1281,6 +1321,17 @@ def roi_to_input_contract(
     ``(dark, white)`` spectra per sensor row. ``pixels`` are the positions of
     ``raw_spectra`` among the ROI's pixels when they are not all of them. The fit and the
     viewer's ROI spectra both call this function.
+
+    Parameters
+    ----------
+    raw_spectra:
+        The ROI's stored spectra, or some of them (``pixels``).
+    roi, dataset, reference_correction:
+        The ROI with its own dataset and correction.
+    input_contract:
+        What the spectra are converted to.
+    stats:
+        Counts clipped values when given.
     """
     if roi.dataset_id != dataset.dataset_id:
         log_and_raise("ROI '{}' belongs to dataset '{}', received '{}'",
@@ -1355,6 +1406,19 @@ def roi_spectrum_summaries(
         ``{roi_id: reason}`` for ROIs that cannot give ``signal_unit`` (for
         example raw-count ROIs asked for absorbance), or whose axis does not fit
         ``recipe`` while that of other ROIs does.
+
+    Parameters
+    ----------
+    project_path, rois:
+        The project file and the ROIs to read from it.
+    datasets, reference_corrections:
+        The project's objects by id.
+    signal_unit:
+        ``"Absorbance"``, ``"Reflectance"`` or ``"DN"``.
+    recipe:
+        Preprocessing; none by default.
+    cancelled:
+        Asked between the ROIs; ``True`` returns what there is.
     """
     summaries: dict[str, RoiSpectrumSummary] = {}
     skipped: dict[str, str] = {}

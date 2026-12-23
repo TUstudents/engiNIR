@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import importlib
+import re
 import runpy
 from pathlib import Path
 
@@ -21,6 +23,31 @@ def test_project_workflow_example_predicts_the_regions(tmp_path, monkeypatch, ca
     guide = (EXAMPLES.parent / "user_guide" / "workflows.rst").read_text(encoding="utf-8")
     for line in capsys.readouterr().out.splitlines():
         assert f"   {line}\n" in guide
+
+
+def test_project_store_example_writes_a_project_that_opens(tmp_path, monkeypatch, capsys):
+    """Its dataset lacked required fields of the 2.0 format: nobody could run it."""
+    from enginir import Project
+
+    monkeypatch.chdir(tmp_path)
+    runpy.run_path(str(EXAMPLES / "project_store.py"))
+    assert capsys.readouterr().out == "ROI 1 (12, 50)\n"
+    assert list(Project.open("project.h5").rois) == ["ROI 1"]
+
+
+def test_every_import_in_the_documentation_exists():
+    """Names that move or go are easily left behind in the guides' code blocks."""
+    root = EXAMPLES.parents[1]
+    pages = [root / "README.md", *root.glob("docs/**/*.rst"), *root.glob("docs/**/*.md")]
+    pattern = re.compile(r"^ *from (enginir[\w.]*) import (\([^)]*\)|[^\n#]+)", re.M)
+    missing, found = [], 0
+    for page in pages:
+        for module, names in pattern.findall(page.read_text(encoding="utf-8")):
+            for name in re.sub(r"[()]|#.*", " ", names).replace(",", " ").split():
+                found += 1
+                if not hasattr(importlib.import_module(module), name):
+                    missing.append(f"{page.name}: {module}.{name}")
+    assert found > 100 and missing == []
 
 
 def test_own_program_example_runs(tmp_path, monkeypatch, capsys):

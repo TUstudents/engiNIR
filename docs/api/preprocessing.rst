@@ -1,6 +1,9 @@
 enginir.preprocessing
 =====================
 
+.. automodule:: enginir.preprocessing
+   :no-members:
+
 Scatter correction
 ------------------
 

@@ -941,6 +941,9 @@ class InputContract(SerializableModel):
         reference context; already corrected input allowed exactly when the
         calibration data were already corrected; an ``"exact"`` band mapping, a
         wavelength tolerance of 0 and ``float32`` output.
+
+        ``required_signal_unit`` is the signal the model works in; ``input_contract_id`` and
+        ``created_at`` are new ones by default.
         """
         from ._ids import new_id, now_iso
 
@@ -1159,7 +1162,7 @@ class ModelRecord(SerializableModel):
 
     @property
     def fit_specification(self) -> FitSpec:
-        """How the run was fitted: its stored specification."""
+        """The stored specification of the fit, as a :class:`FitSpec`."""
         return FitSpec.from_dict(self.fit_spec or {}, stored=True)
 
 

@@ -3,7 +3,7 @@ Viewer
 
 ``enginir-viewer`` is a desktop application for hyperspectral images, built
 on PyQt6 and pyqtgraph. It runs the whole workflow interactively in three
-workspaces and stores every step in a project file through
+workspaces, Explore, Model and Predict, and stores every step in a project file through
 :class:`enginir.Project`, so a project edited in the viewer and one written
 from Python follow the same rules. :doc:`/viewer_architecture` describes
 how it is built, for developers.
@@ -222,8 +222,7 @@ cursor:
   preprocessing;
 - **Band area:** the area of the signal between two wavelengths above the straight line
   that joins them, without preprocessing, for example around an absorption band
-  of a coating.
-
+  of a coating;
 - **Similarity to ROI:** how much the shape of a pixel's spectrum is like the mean spectrum
   of an ROI, from -1 to 1. The ROI may lie in another dataset with the same wavelengths,
   for example a scan of the pure substance;
@@ -700,8 +699,7 @@ later). The dialog asks how the file is corrected:
   white, editable: for a camera that has already corrected its counts with
   its own dark and white reference (EVK cameras do). The levels stored in
   the file, else those of **Edit > Preferences** (128 and 3100 by default,
-  the EVK Helios white balance; 3500 before engiNIR 1.7.3). This is the
-  preselected choice;
+  the EVK Helios white balance). This is the preselected choice;
 - **Raw counts**, without references or levels (only raw counts (DN) can be
   shown and modeled).
 

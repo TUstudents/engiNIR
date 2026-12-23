@@ -613,7 +613,7 @@ predicting again.
 
 For comparison, the 10th, 50th and 90th percentiles of the calibration ROIs'
 stored shares of pixels above DCrit (`roi_share_above_dcrit`, §7.5 of the
-model-run contract) are kept with the result, at level 0.95 only (the
+calibration-set-model contract) are kept with the result, at level 0.95 only (the
 calibration share uses calibration DModX and the drawn pixels). A prediction
 ROI whose share above DCrit (0.95) is above the 90th percentile is **outside
 the model**, and with a PLS-DA also one without a class (Scores and classes; from

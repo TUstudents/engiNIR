@@ -83,7 +83,10 @@ class SavitzkyGolay(TransformerMixin, EnginirEstimator):
         self.edges = edges
 
     def fit(self, X: np.ndarray, y: object = None) -> SavitzkyGolay:
-        """Return ``self`` unchanged; the filter has no fitted state."""
+        """Return ``self`` unchanged: the filter has no fitted state.
+
+        ``X`` and ``y`` are not used; they belong to scikit-learn's interface.
+        """
         return self
 
     def transform(self, X: np.ndarray) -> np.ndarray:

@@ -472,6 +472,17 @@ def predict_rois(
     DModXPS and T²PS). ``limits`` are the model's (:attr:`enginir.Model.limits`). Nothing is
     written to the project. ``cancel`` is asked before each ROI; when it returns ``True``
     the prediction stops with a :class:`~enginir.errors.CancelledError`.
+
+    Parameters
+    ----------
+    project_path, model_record, limits:
+        The project file, the model in it and its limits.
+    rois:
+        The ROIs to predict.
+    datasets, reference_corrections, input_contracts, recipes, calibration_sets:
+        The project's objects by id.
+    cancel:
+        See above.
     """
     result = RoiPrediction(limits, names={roi.roi_id: roi.name for roi in rois})
     for pixels in model_pixels(

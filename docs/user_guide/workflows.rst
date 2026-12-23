@@ -7,9 +7,9 @@ models and validation code; they differ in who keeps track of the analysis.
 **Project mode** (:class:`enginir.Project`) records every step in a project
 file: datasets with their reference corrections, ROIs with target values, the
 preprocessing recipe, the calibration set and the model; predictions of new scans
-are returned in memory and logged, not stored. Results
-are reproducible and traceable without any bookkeeping code. Use it unless you
-know exactly which steps you need; it is also what the viewer uses.
+are returned in memory and logged, not stored. Results are reproducible and
+traceable without any bookkeeping code. It is the right choice for images and
+calibrations, and it is what the viewer uses.
 
 **Function mode** uses the building blocks directly on arrays, as
 scikit-learn estimators, for your own analysis. You decide every step and are
@@ -51,13 +51,14 @@ One call per step:
        different), ``project.compare_models(["first", "second"])``,
        ``model.permutation_test()`` (:doc:`validation`), ``model.report("model.html")``
    * - Predict a new scan
-     - ``model.predict(path)``, then ``prediction.map``, ``prediction.dmodx_map``,
+     - ``prediction = model.predict(path)``, or an array instead of a path
+       (:doc:`own_program`); then ``prediction.map``, ``prediction.dmodx_map``,
        ``prediction.t2_map``, ``prediction.interval_map()`` or
        ``prediction.diagnostics``
    * - Predict tablets (prediction ROIs)
      - ``dataset.add_roi(name, ..., role="prediction")``, then
        ``model.predict_rois()``: per-ROI statistics with the mean's prediction
-       interval, RMSEP (per ROI) over ROIs with a value
+       interval, RMSEP (per ROI) over ROIs with a value; ``save_csv(path)``
    * - Do the same with every new scan
      - ``enginir run method.toml scan.eiff`` (:doc:`method`)
 
@@ -268,7 +269,7 @@ of the smallest ROI). Finding a file never changes the project:
 
 .. code-block:: python
 
-   project = Project.open("Z:/NonKF/demo.h5")   # written on Linux under /mnt/z
+   project = Project.open("Z:/projects/demo.h5")   # written on Linux under /mnt/z
    found = project.find_data_file(dataset_id)   # e.g. "via drive Z:" or "next to the project"
    print(found.path, found.how)
 
@@ -306,7 +307,8 @@ pixels from every ROI, and leaving out outlying pixels by DModX. See
 
 Reopen the project later with ``Project.open("tablets.h5")``; datasets are
 available by path and ROIs, targets and models by name, e.g.
-``project.model("PLS 2 LV, SNV").diagnostics``.
+``project.model("PLS 2 LV, SNV").diagnostics``. A project with one model needs no name:
+``project.model()``.
 
 The layers below :class:`~enginir.Project` (:mod:`enginir.project`,
 :mod:`enginir.modeling`, :mod:`enginir.prediction`, :mod:`enginir.io.project_store`) remain
@@ -365,7 +367,7 @@ same result later use the objects or their ids:
    api = project.target(target_id="91ab…")
    project.set_value(roi, api, 4.2)               # objects instead of names
    model = project.fit(api, n_components=3)
-   same = project.model(model_id=model.record.model_id)
+   same = project.model(model_id=model.id)
 
 A stored model can be fitted again on exactly its own data: ``model.refit()``
 uses its calibration set (the ROI ids), preprocessing, signal, model settings and
@@ -375,7 +377,7 @@ differing metrics are reported in the log:
 
 .. code-block:: python
 
-   again = project.model(model_id=model.record.model_id).refit()
+   again = project.model(model_id=model.id).refit()
    again.metrics["rmsecv"] == model.metrics["rmsecv"]   # True for unchanged data
 
 A model is renamed with ``model.rename("Tablets v2")`` and retired with

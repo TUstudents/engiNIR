@@ -72,7 +72,7 @@ class ModelLimits:
 
     @property
     def has_dmodx_limit(self) -> bool:
-        """Whether the model has a DModX limit: N - 1 - A and K - A of at least 1."""
+        """Whether N - 1 - A and K - A are at least 1, so that a DModX limit is defined."""
         if self.limit_args is None:
             return False
         n, k, a = self.limit_args

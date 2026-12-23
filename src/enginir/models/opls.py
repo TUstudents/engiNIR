@@ -100,8 +100,11 @@ class OPLSRegression(PLSRegression):
         self.y_loadings_ = q
 
     def predict_components(self, X: np.ndarray, n_components: int | None = None) -> np.ndarray:
-        """Not defined for O-PLS: every number of components turns all of them. Fit
-        :class:`PLSRegression`, whose predictions are the same."""
+        """Not defined for O-PLS: every number of components turns all of them.
+
+        Whatever ``X`` and ``n_components``, it raises :class:`NotImplementedError`. Fit
+        :class:`PLSRegression`, whose predictions are the same.
+        """
         log_and_raise("O-PLS has no predictions per number of components; use PLSRegression",
                       error=NotImplementedError)
 

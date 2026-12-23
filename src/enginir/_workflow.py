@@ -261,8 +261,10 @@ class Project:
 
     @property
     def result(self) -> dict[str, Any] | None:
-        """What a method run stored when this file is its result (``enginir run``): status,
-        method, limits and the table per ROI; ``None`` for any other project. Read once."""
+        """What a method run stored in this file, or ``None`` when it is no result of
+        ``enginir run``.
+
+        A dict with the status, the method, the limits and the table per ROI. Read once."""
         if self._result is None:
             self._result = store.load_result(self.path) or {}
         return self._result or None
@@ -523,6 +525,18 @@ class Project:
 
         With ``classes``, e.g. ``add_target("Supplier", classes=["A", "B"])``, its values are
         names, for a PLS-DA model. More can be added later (:meth:`add_class`).
+
+        Parameters
+        ----------
+        name:
+            Target name, new in the project.
+        unit:
+            Unit of the values, shown with every number.
+        classes:
+            The names a value can have; without them the values are numbers.
+        missing_value_policy:
+            ``"allowed"`` (default) or ``"forbidden_for_modeling"``, a note stored with the
+            target. A fit leaves ROIs without a value out either way.
         """
         self._require_new_name(self.workspace.targets.values(), name, "target")
         target = TargetDefinition(target_id=new_id(), name=name, unit=unit,
@@ -623,7 +637,7 @@ class Project:
         progress, cancel:
             ``progress(done, total)`` after each candidate (``total`` is an
             upper bound); ``cancel()`` returning ``True`` stops with
-            :class:`~enginir.modeling.CancelledError`.
+            :class:`~enginir.errors.CancelledError`.
 
         Returns
         -------
@@ -712,13 +726,18 @@ class Project:
             or ``"DN"`` (raw counts, for data without reference correction).
             Default: the unit of the data's reference corrections. Reflectance
             and absorbance convert into each other (e.g. an absorbance model of
-            reflectance files); :func:`training_input_contract`.
+            reflectance files).
+        cancel:
+            Asked between the steps of the fit; ``True`` stops it with a
+            :class:`~enginir.errors.CancelledError`, and nothing is stored.
         **hyperparameters:
-            Estimator parameters, e.g. ``n_components=2``.
+            Estimator parameters: ``n_components`` (a number, or ``"auto"`` to choose it by a
+            rule), ``x_scaling``, ``y_scaling``.
 
         Returns
         -------
         Model
+            The stored model.
         """
         return self.save_fit(self.compute_fit(
             target, recipe=recipe, model=model, name=name, cv=cv, fit_spec=fit_spec, unit=unit,
@@ -737,7 +756,12 @@ class Project:
         cancel: Callable[[], bool] | None = None,
         **hyperparameters: Any,
     ) -> ComputedFit:
-        """As :meth:`fit`, but writing nothing: :meth:`save_fit` stores the result."""
+        """Fit a model as :meth:`fit` does and store nothing; :meth:`save_fit` stores the result.
+
+        ``target``, ``recipe``, ``model``, ``name``, ``cv``, ``fit_spec``, ``unit``, ``cancel`` and the
+        ``hyperparameters`` are those of :meth:`fit`. A window can so compute in the background and
+        write when it suits.
+        """
         ws = self.workspace
         if fit_spec is not None and FitSpec.coerce(fit_spec).groups:
             log_and_raise("fit_spec folds/groups is written by the fit; leave it out and choose "
@@ -838,7 +862,7 @@ class Project:
     # and rereads the project. The viewer stores everything through these.
 
     def save_dataset(self, dataset: DatasetRecord) -> None:
-        """Store a dataset reference.
+        """Store a dataset.
 
         A new dataset gets its ``relative_path`` to the project file here, so
         a moved project still finds it (attachment contract, Missing and
@@ -928,6 +952,15 @@ class Project:
         """Store an ROI of a stored dataset and reference correction with its spectra.
 
         A calibration ROI with pixels without data is refused (ROI/target contract).
+
+        Parameters
+        ----------
+        roi:
+            The ROI, e.g. from :func:`make_roi`.
+        spectra:
+            Its raw pixels ``(n_pixels, n_bands)``, as recorded.
+        dark_ref_spectra, white_ref_spectra:
+            The references of each sensor row, when its correction uses reference spectra.
         """
         self._validate(rois={roi.roi_id: roi}, target_assignments=[])
         self._check_pixels(roi, spectra)
@@ -1211,6 +1244,8 @@ class Project:
         recipe:
             Preprocessing of the pixels; needs ``unit``. MSC and EMSC learn one
             reference from the mean spectra of the ROIs.
+        means:
+            Write the mean spectrum of each ROI instead of its pixels.
 
         Returns
         -------
@@ -1716,7 +1751,11 @@ class Project:
 
     def default_model_name(self, model_record: ModelRecord,
                            recipe: PreprocessingRecipe | None = None) -> str:
-        """A free name like ``"PLS 2 LV, SNV"`` (``"PCR 5 PC, SNV"``) for a model of a stored calibration set."""
+        """A free name such as ``"PLS 2 LV, SNV"`` for a model of a stored calibration set.
+
+        ``model_record`` is the model to name, ``recipe`` its preprocessing (default: that of its
+        calibration set). A number is added when the name is taken.
+        """
         if recipe is None:
             ws = self.workspace
             recipe = PreprocessingRecipe.from_dict(
@@ -2079,8 +2118,9 @@ class Dataset:
     ) -> Dataset:
         """Correct this dataset and all its ROIs with other references or levels.
 
-        The parameters are those of :meth:`Project.add_dataset`. Unlike adding the
-        file again, which changes later ROIs only, every ROI of the dataset is made
+        ``dark``, ``white``, ``unit``, ``dark_frames``, ``white_frames``, ``references_from``,
+        ``black_level`` and ``white_level`` are those of :meth:`Project.add_dataset`. Unlike adding
+        the file again, which changes later ROIs only, every ROI of the dataset is made
         again with the new correction: under a new id, with its name, bounds, raw
         counts, target values, sample label, role and grid position. Without
         parameters the ROIs get the dataset's active correction.
@@ -2251,7 +2291,7 @@ class Model:
 
     @property
     def id(self) -> str:
-        """The model's stable id (``model_id``): its identity, unlike the name."""
+        """The model's stable id (``model_id``), which identifies it; the name can change."""
         return self.record.model_id
 
     @property
@@ -2262,11 +2302,12 @@ class Model:
 
     @property
     def limits(self) -> ModelLimits:
-        """What the model's predictions are judged by: its DModX and T² limits, its own
-        exclusion setting and the inputs of its prediction intervals.
+        """The limits and settings the model's predictions are judged by.
 
-        Data without the model (:meth:`ModelLimits.to_dict <enginir.prediction.ModelLimits.to_dict>`),
-        so a program can keep them with its maps and compute the statistics again later
+        Its DModX and T² limits, its own exclusion setting and the inputs of its prediction
+        intervals. They can be stored as data
+        (:meth:`ModelLimits.to_dict <enginir.prediction.ModelLimits.to_dict>`), so a program can
+        keep them with its maps and compute the statistics again later
         (:meth:`RoiPrediction.from_maps <enginir.prediction.RoiPrediction.from_maps>`).
         Read once per session.
         """
@@ -2280,8 +2321,10 @@ class Model:
 
     @property
     def input_contract(self) -> InputContract:
-        """What a data file must give the model: band count, wavelength axis,
-        signal unit, reference correction mode and binning (a copy).
+        """What a scan must give the model to be predicted (a copy).
+
+        The number of bands, the wavelength axis, the signal unit, the mode of the reference
+        correction and the binning.
 
         A layout on a scan of a binned model is in binned pixels
         (``input_contract.binning``).
@@ -2375,8 +2418,15 @@ class Model:
 
     @property
     def metrics(self) -> dict[str, Any]:
-        """Figures of merit: ROI-level ``rmsecv``, ``r2``, ``bias``, ``rpd``, ``rpiq``,
-        and their pixel-level ``pixel_*`` variants."""
+        """The figures of merit, by name.
+
+        Per ROI, the reported level, and cross-validated: ``rmsecv``, ``r2`` (Q²), ``bias``,
+        ``rpd`` and ``rpiq``; of the fit: ``rmsee`` and ``r2_adj``. The same over single pixels
+        with the prefix ``pixel_``. ``interval_coverage_roi`` and ``interval_coverage_pixel`` are
+        the shares of held-out predictions inside their 0.95 interval. A PCA has ``r2x`` only; a
+        PLS-DA model has ``accuracy``, ``balanced_accuracy``, ``n_wrong_rois``, ``q2`` and
+        ``r2x``. All have
+        the counts ``n_rois``, ``n_pixels`` and ``n_excluded_pixels``."""
         return dict(self.record.metrics)
 
     @property
@@ -2501,6 +2551,23 @@ class Model:
         once; every permutation refits every fold with the model's preprocessing, folds and
         number of components. The same ``seed`` gives the same permutations. Uses the
         current target values; nothing is stored.
+
+        Parameters
+        ----------
+        n_permutations:
+            Number of models to fit; 100 is enough for a p of 0.01.
+        seed:
+            Start of the random numbers.
+        progress:
+            Called as ``progress(done, total)``.
+        cancel:
+            Asked before every model; ``True`` stops with a
+            :class:`~enginir.errors.CancelledError`.
+
+        Returns
+        -------
+        PermutationTest
+            ``q2`` of the model, ``permuted_q2`` of the others and ``p``, the share that reaches it.
         """
         return permutation_test(n_permutations=n_permutations, seed=seed, progress=progress,
                                 cancel=cancel, **self._evidence_inputs())
@@ -2508,7 +2575,16 @@ class Model:
     def jack_knife(self, level: float = 0.95, *,
                    cancel: Callable[[], bool] | None = None) -> JackKnife:
         """Standard errors and intervals of the scaled coefficients and VIP, from the models of
-        the cross-validation folds. The calibration spectra are read once; nothing is stored."""
+        the cross-validation folds. The calibration spectra are read once; nothing is stored.
+
+        Parameters
+        ----------
+        level:
+            Probability of the intervals.
+        cancel:
+            Asked before every fold; ``True`` stops with a
+            :class:`~enginir.errors.CancelledError`.
+        """
         self._require_numbers("The jack-knife")
         shown = self.diagnostics
         axis = np.asarray(shown["wavelengths"], dtype=np.float64)
@@ -2703,8 +2779,8 @@ class Model:
         rois:
             ROI names or objects; default every prediction ROI of the project.
         exclude_dmodx:
-            Remove pixels above the DModX limit at this level from the
-            statistics; ``False`` keeps every pixel; ``None`` (default) the
+            Leave pixels above the DModX limit at this level out of the
+            statistics; ``False`` keeps every pixel; ``None`` (default) takes the
             model's own setting (its fit specification's DModX exclusion).
         cancel:
             Asked before each ROI; ``True`` stops with a
@@ -2729,7 +2805,11 @@ class Model:
 
     def roi_prediction(self, rois: Sequence[str | TrainingROI] | None = None, *,
                        cancel: Callable[[], bool] | None = None) -> RoiPrediction:
-        """The pixel predictions of the prediction ROIs (see :meth:`predict_rois`)."""
+        """Predict the prediction ROIs and return their pixels, for statistics at any exclusion.
+
+        ``rois`` and ``cancel`` are those of :meth:`predict_rois`. The
+        :meth:`~enginir.prediction.RoiPrediction.statistics` of the result need no new prediction.
+        """
         self._require_active("predict")
         ws = self.project.workspace
         chosen = ([roi for roi in ws.rois.values() if roi.role == "prediction"] if rois is None
@@ -2773,7 +2853,7 @@ class Model:
         source:
             The data file, or data in memory, e.g. straight from an instrument: an array of
             one spectrum ``(n_bands,)``, spectra ``(n, n_bands)`` or a cube ``(frames, rows,
-            n_bands)`` with the model's bands, or a :class:`~enginir.SpectralData`, whose
+            n_bands)`` with the model's bands, or a :class:`~enginir.io.SpectralData`, whose
             wavelengths are compared with the model's. Integers are raw counts,
             floating-point values are corrected already, as in a file. The predictions are
             those of a file with the same content; a model fitted on binned data bins them.
@@ -2833,13 +2913,13 @@ class Model:
                     ) -> str | None:
         """Why :meth:`predict` would refuse this source with these choices, or ``None``.
 
-        The same resolution and compatibility check as :meth:`predict`, with
-        the same parameters, but nothing is predicted: the file's header (and
-        reference frames, if named) is read, not its pixels; only a registered
-        dataset's file found at another than its stored path is also compared by
-        the pixels of its smallest ROI. For checking a
-        setup before scans arrive, e.g. a production line's job template.
-        A retired model refuses everything.
+        For checking a setup before scans arrive, e.g. the template of a production line.
+        ``source``, the reference choices (``dark``, ``white``, ``dark_frames``,
+        ``white_frames``, ``black_level``, ``white_level``), ``wavelength_table`` and ``unit``
+        are those of :meth:`predict`, and so are the checks, but nothing is predicted: of a
+        file only the header and the named reference frames are read. (A registered file found
+        at another than its stored path is also compared by the pixels of its smallest ROI.) A
+        retired model refuses everything.
 
         Returns
         -------
@@ -2895,8 +2975,19 @@ class Model:
 
     def explain_roi(self, roi: str | TrainingROI, compared_with: str | TrainingROI | None = None, *,
                     dmodx: bool = True) -> Explanation:
-        """The ROI and what it is compared with, for every kind of :meth:`contributions`
-        without reading the spectra again. ``dmodx=False`` leaves out what only DModX needs."""
+        """An ROI and what it is compared with, for every kind of :meth:`contributions` without
+        reading the spectra again.
+
+        Parameters
+        ----------
+        roi:
+            Name or object, any ROI of the project whose spectra fit the model.
+        compared_with:
+            Another ROI; ``None`` is the average of the calibration.
+        dmodx:
+            ``False`` leaves out what only the contributions to DModX need: the calibration
+            spectra, read once per session.
+        """
         rois = self.project._roi_of
         return self._explain(self._roi_mean(rois(roi)), None if compared_with is None
                              else self._roi_mean(rois(compared_with)), dmodx=dmodx)
@@ -3166,15 +3257,22 @@ class Prediction:
 
     def contributions(self, frame: int, row: int, of: str = "score", *, component: int = 1,
                       compared_with: str | TrainingROI | None = None) -> Contribution:
-        """Which bands make a pixel of the map different: :meth:`Model.contributions` for the
-        spectrum at ``frame`` and ``row`` of the predicted file, which is read again."""
+        """Which bands make a pixel of the map different.
+
+        As :meth:`Model.contributions`, with its ``of``, ``component`` and ``compared_with``, for
+        the spectrum at ``frame`` and ``row`` of the predicted scan. A file is read again for it.
+        """
         return self.explain_pixel(frame, row, compared_with,
                                   dmodx=of == "dmodx").contribution(of, component)
 
     def explain_pixel(self, frame: int, row: int,
                       compared_with: str | TrainingROI | None = None, *,
                       dmodx: bool = True) -> Explanation:
-        """As :meth:`Model.explain_roi`, for one pixel of the map."""
+        """A pixel of the map and what it is compared with, as :meth:`Model.explain_roi`.
+
+        ``frame`` and ``row`` are its position in :attr:`map`; ``compared_with`` and ``dmodx`` are
+        those of :meth:`Model.explain_roi`.
+        """
         dataset, model = self.result.dataset, self.model
         n_frames, height = dataset.cube_shape[:2]
         if not (0 <= frame < n_frames and 0 <= row < height):
@@ -3725,7 +3823,7 @@ def _source_name(source: Any) -> str:
 
 
 def _spectra_in_memory(source: Any, domain: InputContract) -> SpectralData:
-    """``source`` as whole :class:`~enginir.SpectralData`: an array has the model's axis."""
+    """``source`` as whole :class:`~enginir.io.SpectralData`: an array has the model's axis."""
     if isinstance(source, np.ndarray):
         source = SpectralData(np.atleast_2d(source), np.asarray(domain.wavelengths),
                               {"x_units": domain.wavelength_unit})

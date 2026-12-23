@@ -148,6 +148,9 @@ class PLSRegression(RegressorMixin, EnginirEstimator):
         a candidate of the band proposal). The calibration scores are not computed
         (no rows are seen): ``x_scores_`` and ``y_scores_`` are not set,
         ``x_score_ss_`` is.
+
+        ``stats`` are the sums over the calibration rows. ``single_target`` gives ``coef_`` as a vector
+        (default: when there is one target).
         """
         self._algorithm()
         moments = stats.moments(blocks, columns)

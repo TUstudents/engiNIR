@@ -1190,7 +1190,7 @@ class FitModelDialog(QDialog):
 
     @property
     def group_by(self) -> str:
-        """Return which ROIs are held out together: ``"roi"``, ``"sample"`` or ``"target"``."""
+        """Return ``"roi"``, ``"sample"`` or ``"target"``, by which ROIs are held out together."""
         return str(self._group_by_combo.currentData())
 
     @property

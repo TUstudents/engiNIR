@@ -1,6 +1,9 @@
 enginir.models
 ==============
 
+.. automodule:: enginir.models
+   :no-members:
+
 Regression
 ----------
 

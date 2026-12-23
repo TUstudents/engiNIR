@@ -206,7 +206,15 @@ class Method:
     # -- routine ----------------------------------------------------------------------
 
     def cells(self, n_frames: int, height: int, file: str = "") -> list[GridCell]:
-        """The ROIs of a scan: the method's grid; without one a single ROI, the whole scan."""
+        """The ROIs of a scan: the method's grid, or without one a single ROI, the whole scan.
+
+        Parameters
+        ----------
+        n_frames, height:
+            Size of the scan in pixels (binned pixels for a binned model).
+        file:
+            Name of the scan, for grid names with ``{file}``.
+        """
         grid = self.content["roi_grid"]
         if not grid:
             return [GridCell(0, 0, (0, n_frames - 1), (0, height - 1), "scan")]
@@ -382,7 +390,17 @@ class Method:
 
     def validation_report(self, validation: Validation, path: str | os.PathLike[str], *,
                           permutations: int = 0) -> Path:
-        """A report of a validation with that of the model: one HTML file."""
+        """A report of a validation with that of the model: one HTML file.
+
+        Parameters
+        ----------
+        validation:
+            What :meth:`validate` returned.
+        path:
+            The HTML file to write.
+        permutations:
+            Number of models of a permutation test to add; 0 leaves it out.
+        """
         model = self.model
         page = ReportPage(f"Validation of {self.title}")
         self._head(page, validation.status, validation.checks)
@@ -405,7 +423,15 @@ class Method:
         return page.write(path)
 
     def run_report(self, result: RunResult, path: str | os.PathLike[str]) -> Path:
-        """A report of one run: one HTML file."""
+        """A report of one run: one HTML file.
+
+        Parameters
+        ----------
+        result:
+            What :meth:`run` returned.
+        path:
+            The HTML file to write.
+        """
         page = ReportPage(f"Result of {self.title}")
         self._head(page, result.status, result.checks)
         project = Project.open(result.path)

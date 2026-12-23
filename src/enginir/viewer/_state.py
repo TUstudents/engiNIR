@@ -277,7 +277,7 @@ class ProjectState(QObject):
                    ).model_id
 
     def models_for_calibration_sets(self, calibration_set_ids: list[str]) -> list[str]:
-        """Return model-run ids bound to any of the given sample-set ids."""
+        """Return the ids of the models of any of the given calibration sets."""
         wanted = set(calibration_set_ids)
         return [model_id for model_id, model_record in self.models.items()
                 if model_record.calibration_set_id in wanted]
@@ -344,7 +344,7 @@ class ProjectState(QObject):
     # -- writing -------------------------------------------------------------------
 
     def register_dataset(self, dataset: DatasetRecord) -> None:
-        """Persist a dataset reference."""
+        """Persist a dataset."""
         self._require_project("register_dataset").save_dataset(dataset)
         self._written()
         self.datasets_changed.emit()

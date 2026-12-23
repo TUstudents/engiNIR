@@ -1,11 +1,10 @@
 enginir.Project
 ===============
 
-:class:`Project` runs the project workflow in one call per step: register
-datasets, define targets, store ROIs with target values, fit models and
-predict. It creates reference corrections, calibration sets, input contracts, stored recipes
-and provenance itself; see :doc:`/user_guide/workflows` for a complete
-example.
+:class:`~enginir.Project` runs the whole workflow in one call per step: register
+datasets, define targets, store ROIs with target values, fit models and predict. It
+creates reference corrections, calibration sets, input contracts, recipes and provenance
+itself. :doc:`/user_guide/workflows` has a complete example.
 
 .. automodule:: enginir._workflow
    :no-members:
@@ -120,9 +119,10 @@ project and change nothing.
 Shared rules
 ------------
 
-The viewer and :class:`Project` resolve datasets and reference corrections, build
-ROIs, and find the calibration set and input contract of a fit with these functions, so a project written from a script and one written
-in the viewer follow the same rules.
+The viewer and :class:`~enginir.Project` resolve datasets and reference corrections, build
+ROIs, and find the calibration set and input contract of a fit with these functions, so a
+project written from a script and one written in the viewer follow the same rules. They are
+internal, as is every name with a leading underscore.
 
 .. autofunction:: enginir._workflow.resolve_dataset
 

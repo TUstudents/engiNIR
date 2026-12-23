@@ -16,10 +16,10 @@ format is `enginir-2.0`.
 | ROI (calibration, prediction or excluded: its `role`) | `TrainingROI` | `/rois/{roi_id}/` with its raw pixels `spectra` | roi-target |
 | Target | `TargetDefinition` | `/targets/{target_id}/` | roi-target |
 | Target value | `TargetAssignment` | `/target_assignments/{target_id}/{roi_id}/` | roi-target |
-| Preprocessing recipe | `PreprocessingRecipe` | `/recipes/{recipe_id}/` (id from the content) | sample-set-model-run |
-| Input contract | `InputContract` | `/input_contracts/{input_contract_id}/` | sample-set-model-run |
-| Calibration set | `CalibrationSet` | `/calibration_sets/{calibration_set_id}/` | sample-set-model-run |
-| Model | `ModelRecord`; `enginir.Model` wraps it | `/models/{model_id}/` with `artifact_refs/` | sample-set-model-run, model-workspace-diagnostics |
+| Preprocessing recipe | `PreprocessingRecipe` | `/recipes/{recipe_id}/` (id from the content) | calibration-set-model |
+| Input contract | `InputContract` | `/input_contracts/{input_contract_id}/` | calibration-set-model |
+| Calibration set | `CalibrationSet` | `/calibration_sets/{calibration_set_id}/` | calibration-set-model |
+| Model | `ModelRecord`; `enginir.Model` wraps it | `/models/{model_id}/` with `artifact_refs/` | calibration-set-model, model-workspace-diagnostics |
 | Audit trail | `enginir.AuditEntry` | `/audit_trail/` | project-schema |
 | Method, result | `enginir.Method` | `/result/` (only in the result file of a run) | method |
 | Prediction (stored) | `PredictionRun`; `enginir.StoredPrediction` | `/predictions/{prediction_run_id}/` (only when a script stores one) | prediction-runtime |
@@ -58,7 +58,7 @@ From an empty project to a prediction; the viewer calls the same rules.
 | 3. Define a target | `project.add_target(name, unit=)` | target |
 | 4. Draw ROIs | `dataset.add_roi(name, frames=, rows=, values=)` or `dataset.add_rois(roi_grid(...))` | ROI with its pixels, a target value per value |
 | 5. Fit | `project.fit(target, recipe=, model=, n_components=)` | recipe (by content), calibration set (reused), input contract (reused), model |
-| 6. Predict | `model.predict_rois()` (prediction ROIs, from the project file), `model.predict(path)` (a dataset) | nothing (a prediction lives in memory); the low-level writers of `enginir.io.project_store` store one, read back as `project.predictions` |
+| 6. Predict | `model.predict_rois()` (prediction ROIs, from the project file), `model.predict(source)` (a scan, from a file or from memory) | nothing (a prediction lives in memory); the low-level writers of `enginir.io.project_store` store one, read back as `project.predictions` |
 
 Each step validates first and then writes, in dependency order: a failed step
 stores nothing, and no stored object refers to a missing one. In the viewer,
@@ -76,5 +76,5 @@ stores nothing, and no stored object refers to a missing one. In the viewer,
   (`load_model_artifact_refs`), ROI pixels for a fit or the Project ROIs
   tiles.
 - Raw ROI pixels stay in their stored dtype (uint16 counts, or float32 for
-  corrected data); working arrays are float32. Arrays are stored with Blosc
-  (engiNIR 1.7.3; gzip before), see `hdf5_format.md`.
+  corrected data); working arrays are float32. Arrays are stored with Blosc and a
+  checksum, see `hdf5_format.md`.

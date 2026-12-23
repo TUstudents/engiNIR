@@ -407,6 +407,19 @@ def propose_bands(
     ValueError
         If there are fewer than 3 fold groups, ``n_intervals`` is not between
         2 and the band count, or the inputs are inconsistent.
+
+    Parameters
+    ----------
+    project_path:
+        The project file, for the spectra.
+    calibration_set, input_contract_id:
+        The ROIs, target and recipe, and the signal to work in.
+    datasets, reference_corrections, rois, target_assignments, recipes, input_contracts:
+        The project's objects by id.
+    model_type, hyperparameters, fit_spec:
+        As for a fit.
+    n_intervals, max_steps:
+        Number of equal intervals, and of steps at most.
     """
     model_type = _model_type(model_type)
     params = _with_default_scaling(model_type, dict(hyperparameters or {}))
