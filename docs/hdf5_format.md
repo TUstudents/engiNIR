@@ -91,7 +91,8 @@ later major version converts 2.x projects.
 **Earlier versions.** A project of format `enginir-1.7` (engiNIR 1.7 to 1.10) or
 `enginir-1.5` (1.5.1 to 1.6.1) is converted into a new file by
 `enginir-migrate SOURCE TARGET`; the source is not changed. Every id, value and array is
-kept, and the converted models predict exactly as before. What is stored differently:
+kept, so is a root group of another program, and the converted models predict exactly as
+before. What is stored differently:
 
 | engiNIR 1.7 to 1.10 | engiNIR 2 |
 |---|---|

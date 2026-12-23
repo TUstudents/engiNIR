@@ -1193,8 +1193,8 @@ from the earlier formats.
   `enginir-2.0`, below), after an `enginir-1.5` project was brought to the names of
   `enginir-1.7`, and never changes the source; the audit trail begins with one
   `converted` entry (§8). It keeps `project_id`, `FileCreator`, `created_at` and every
-  object id, value and array; staged predictions and groups engiNIR never read are left
-  out with a warning. It ends by reading the new file with the reader and removes it if that
+  object id, value and array, and copies a root group of another program as it is; staged
+  predictions are left out with a warning. It ends by reading the new file with the reader and removes it if that
   fails. The viewer offers the conversion when such a project is opened, with a new
   name next to the old file, which stays as it is
 - a project of any earlier format must be created again

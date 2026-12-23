@@ -138,6 +138,24 @@ def test_references_per_pixel_become_one_spectrum_per_sensor_row(tmp_path):
     assert correction.white_ref_source.frames == (1300, 1800)
 
 
+def test_the_group_of_another_program_is_kept(tmp_path):
+    """engiNIR-PRINT records its layers in the group ``print`` of a project; the conversion
+    of 2.0.0rc1 left such a group out."""
+    source = _copy_1_7(tmp_path)
+    with h5py.File(source, "r+") as f:
+        f.attrs["made_by"] = "another program"
+        layer = f.create_group("print/layers/0001")
+        layer.attrs["state"] = "done"
+        layer["map"] = np.arange(12, dtype=np.float32).reshape(3, 4)
+        f.create_group("staging/unfinished").attrs["dataset_id"] = "x"
+    converted = migrate_project(source, source.with_name("converted.h5"))
+    with h5py.File(converted, "r") as f:
+        assert f.attrs["made_by"] == "another program" and "staging" not in f
+        assert f["print/layers/0001"].attrs["state"] == "done"
+        np.testing.assert_array_equal(f["print/layers/0001/map"], np.arange(12).reshape(3, 4))
+    assert Project.open(converted).verify_audit_trail() == ""
+
+
 def test_references_that_differ_from_frame_to_frame_stop_the_conversion(tmp_path):
     source = _copy_1_7(tmp_path)
     _with_per_pixel_references(source)

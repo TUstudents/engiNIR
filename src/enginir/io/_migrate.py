@@ -18,6 +18,8 @@ and array, and ends by reading the new file with the strict reader. What changes
   wavenumbers of its ENVI file (added before engiNIR 1.9.7) says so;
 - the audit trail begins, with one entry for the conversion.
 
+A root group of another program is copied as it is.
+
 ``enginir-1.5`` is brought to 1.7 first: its names of the reference correction said
 "calibration" (``calibrations/``, ``calibration_id``, ``precalibrated_import``, ...). Every
 model gets the 0.95 limits ``dcrit_095`` and ``t2_crit_095``, computed from its stored
@@ -84,6 +86,10 @@ RENAMED_COLLECTIONS = {"sample_sets": "calibration_sets", "signal_domains": "inp
                        "model_runs": "models"}
 RENAMED_IDS = {"sample_set_id": "calibration_set_id", "signal_domain_id": "input_contract_id",
                "model_run_id": "model_id"}
+#: The collections of 1.x: a root group with another name is not engiNIR's.
+EARLIER_COLLECTIONS = frozenset({"datasets", "targets", "target_assignments", "recipes",
+                                 "signal_domains", "rois", "sample_sets", "model_runs",
+                                 "predictions"})
 #: How 1.x wrote the source of a reference.
 _FRAMES = re.compile(r"^(?P<path>.+) frames (?P<first>\d+)-(?P<last>\d+)$")
 _SHARED = "references of "
@@ -172,14 +178,20 @@ def _convert(source: Path, target: Path, found: str) -> Counter[str]:
         for key, value in old["project_meta"].attrs.items():
             meta[key] = value
         units = _Units(old)
+        new.attrs.update(dict(old.attrs))
         for name, group in old.items():
             collection = RENAMED_COLLECTIONS.get(name, name)
-            if name == "project_meta" or not isinstance(group, h5py.Group):
+            if name == "project_meta":
                 continue
-            if name == STAGING_GROUP or collection not in PROJECT_TOP_LEVEL_GROUPS \
-                    or name in RENAMED_COLLECTIONS.values() or name == _audit.GROUP:
-                logger.warning("Not converted: the group '{}' of {}, which engiNIR never read",
-                               name, source)
+            if name == STAGING_GROUP or (name in PROJECT_TOP_LEVEL_GROUPS
+                                         and name not in EARLIER_COLLECTIONS):
+                logger.warning("Not converted: '{}' of {} (unfinished predictions, or not engiNIR's "
+                               "but with the name of a group of {})", name, source,
+                               FILE_SCHEMA_VERSION)
+                continue
+            if collection not in PROJECT_TOP_LEVEL_GROUPS:
+                old.copy(group, new, name=name)  # another program's, e.g. engiNIR-PRINT's records
+                counts[f"group '{name}' of another program"] = 1
                 continue
             for object_id, stored in group.items():
                 _write(new[collection], object_id, _converted(
