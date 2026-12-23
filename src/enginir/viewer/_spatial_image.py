@@ -22,15 +22,8 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from .._image_maps import (
-    Band,
-    BandArea,
-    ImageCancelledError,
-    PcaScore,
-    ScanImage,
-    Similarity,
-    scan_image,
-)
+from ..errors import CancelledError
+from .._image_maps import Band, BandArea, PcaScore, ScanImage, Similarity, scan_image
 from .._logging import get_logger
 from .._workflow import _recipe_label, roi_mean_spectrum
 from ..preprocessing import PreprocessingRecipe
@@ -175,7 +168,7 @@ class SpatialImage(QObject):
             try:
                 return scan_image(reader, n_frames, height, axis, what(), recipe=recipe,
                                   signal_unit=unit, cancelled=lambda: self._asked != asked)
-            except ImageCancelledError:
+            except CancelledError:
                 return None
 
         def show(image: ScanImage | None) -> None:

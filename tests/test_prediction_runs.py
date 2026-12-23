@@ -18,12 +18,9 @@ from enginir.io.project_store import (
     load_project_store,
     save_prediction_run,
 )
+from enginir.errors import CancelledError
 from enginir.prediction import (
-    PredictionCancelledError,
-    PredictionProgressEvent,
-    build_dataset_ref_from_spectral_data,
-    predict_with_model,
-    preflight_prediction,
+    PredictionProgressEvent, make_dataset_record, predict_with_model, preflight_prediction,
 )
 from enginir.preprocessing import PreprocessingRecipe
 from enginir.project import FitSpec
@@ -296,7 +293,7 @@ def test_reopened_stateful_preprocessing_replays_persisted_training_state(tmp_pa
     # the fitted pipeline itself (an in-memory predictor), not the saved model
     context = fitted.build_prediction_job_context(model_id="model_msc")
     data = load_hdf5(in_memory_path)
-    dataset = build_dataset_ref_from_spectral_data(data_path=in_memory_path, spectral_data=data,
+    dataset = make_dataset_record(data_path=in_memory_path, spectral_data=data,
                                                    dataset_id="dataset_msc_in_memory")
     reference_correction = dataclasses.replace(_msc_prediction_calibration("cal_msc_in_memory"),
                                       dataset_id=dataset.dataset_id)
@@ -359,7 +356,7 @@ def test_saved_prediction_rejects_a_foreign_correction_or_recipe_before_io(tmp_p
             preprocessing_recipe_id="recipe_none" if mismatch == "recipe_id" else "recipe_msc",
             spectral_data=SpectralData(X=np.arange(48, dtype=np.uint16).reshape(4, 4, 3),
                                        wavelengths=context.input_contract.wavelengths, meta={}),
-            progress_callback=events.append, persist_artifacts=True)
+            progress=events.append, persist_artifacts=True)
     assert [event.phase for event in events] == ["preflight"]
     assert not load_project_store(project_path)["predictions"]
 
@@ -460,7 +457,7 @@ def test_hdf5_prediction_reuses_source_and_artifact_file_handles(tmp_path):
         np.array([1000.0, 1100.0, 1200.0], dtype=np.float32),
     )
     metadata = load_hdf5(source_path, header_only=True)
-    dataset = build_dataset_ref_from_spectral_data(
+    dataset = make_dataset_record(
         data_path=source_path,
         spectral_data=metadata,
         source_modality="nir_hsi",
@@ -517,7 +514,7 @@ def test_predict_with_model_cancels_between_chunks_and_discards_artifacts(tmp_pa
         wavelengths=np.array([1000.0, 1100.0, 1200.0], dtype=np.float32),
         meta={"source_modality": "nir_hsi"},
     )
-    dataset = build_dataset_ref_from_spectral_data(
+    dataset = make_dataset_record(
         data_path=str(tmp_path / "prediction_cancel.h5"),
         spectral_data=spectral_data,
     )
@@ -540,7 +537,7 @@ def test_predict_with_model_cancels_between_chunks_and_discards_artifacts(tmp_pa
     def cancel_after_first_chunk() -> bool:
         return any(event.phase == "predicting" and event.completed >= 1 for event in events)
 
-    with pytest.raises(PredictionCancelledError, match="canceled"):
+    with pytest.raises(CancelledError, match="canceled"):
         predict_with_model(
             project_path=context.project_path,
             model_record=context.model_record,
@@ -553,8 +550,8 @@ def test_predict_with_model_cancels_between_chunks_and_discards_artifacts(tmp_pa
             preprocessing_recipe_id=context.preprocessing_recipe_id,
             prediction_run_id="prediction_run_cancelled",
             chunk_size=1,
-            progress_callback=events.append,
-            cancel_callback=cancel_after_first_chunk,
+            progress=events.append,
+            cancel=cancel_after_first_chunk,
             persist_artifacts=True,
             return_arrays=False,
         )
@@ -576,7 +573,7 @@ def test_predict_with_model_rejects_bare_predictor_when_recipe_would_be_skipped(
         wavelengths=np.array([1000.0, 1100.0, 1200.0], dtype=np.float32),
         meta={"source_modality": "nir_hsi"},
     )
-    dataset = build_dataset_ref_from_spectral_data(
+    dataset = make_dataset_record(
         data_path=str(tmp_path / "prediction_bare.h5"),
         spectral_data=spectral_data,
     )
@@ -700,7 +697,7 @@ def _second_review_setup(tmp_path, name: str, X: np.ndarray, **calibration_kwarg
     context = state.build_prediction_job_context(model_id="model_1")
     spectral_data = SpectralData(X=X, wavelengths=np.array([1000.0, 1100.0, 1200.0]),
                                  meta={"source_modality": "nir_hsi"})
-    dataset = build_dataset_ref_from_spectral_data(
+    dataset = make_dataset_record(
         data_path=str(tmp_path / f"{name}_data.h5"), spectral_data=spectral_data,
     )
     levels = {"black_level": 0.0, "white_level": 20.0}
@@ -752,7 +749,7 @@ def test_a_stored_prediction_does_not_hold_the_project_while_it_runs(tmp_path):
         model_registry={context.model_record.model_id: _SumPredictor()},
         spectral_data=spectral_data, preprocessing_recipe_id=context.preprocessing_recipe_id,
         prediction_run_id="prediction_held", persist_artifacts=True, chunk_size=1,
-        progress_callback=read_meanwhile, return_arrays=True)
+        progress=read_meanwhile, return_arrays=True)
     assert reads == [True], "another read did not wait for the run"
     from enginir.io.project_store import load_prediction_run_artifact_refs
 
@@ -814,7 +811,7 @@ def test_progress_text_calls_the_reference_correction_by_its_name(tmp_path):
         input_contract=context.input_contract, recipe=context.recipe, dataset=dataset,
         reference_correction=reference_correction, model_registry={context.model_record.model_id: _SumPredictor()},
         spectral_data=spectral_data, preprocessing_recipe_id=context.preprocessing_recipe_id,
-        chunk_size=1, progress_callback=events.append,
+        chunk_size=1, progress=events.append,
     )
 
     shown = [f"{_phase_label(event.phase)} {event.message}" for event in events]
@@ -924,7 +921,7 @@ def test_image_files_stream_into_the_same_prediction_as_in_memory_data(tmp_path,
         save_envi(path, cube, wavelengths)
     loader_kwargs = {} if frames is None else {"frames": frames}
     selected = load_spectra(path, **loader_kwargs)
-    dataset = build_dataset_ref_from_spectral_data(data_path=str(path), spectral_data=selected,
+    dataset = make_dataset_record(data_path=str(path), spectral_data=selected,
                                                    source_modality="nir_hsi")
     reference_correction = _scalar_reflectance_calibration(dataset.dataset_id)
     input_contract = dataclasses.replace(context.input_contract,
@@ -975,7 +972,7 @@ def test_a_frame_selection_of_a_registered_dataset_predicts_those_frames(tmp_pat
     model = project.fit("API", n_components=2)
     whole = model.predict(path)
     assert whole.map.shape == (n_frames, height)
-    common, recipe_id, _warning = model._prediction_inputs(
+    common, recipe_id, _warning, _data = model._prediction_inputs(
         path, dark=None, white=None, dark_frames=None, white_frames=None, black_level=None,
         white_level=None, wavelength_table=None)
 

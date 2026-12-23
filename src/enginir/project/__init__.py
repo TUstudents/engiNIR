@@ -25,17 +25,15 @@ from ._models import (
     TrainingROI,
 )
 from ._input_contract import (
-    ReferenceCorrectionStats,
-    InputContractCompatibilityError,
-    check_reference_correction_compatibility,
-    check_input_contract_compatibility,
-    transform_spectra_to_input_contract,
-    viewable_signal_units,
+    ReferenceCorrectionStats, check_reference_correction_compatibility,
+    check_input_contract_compatibility, transform_spectra_to_input_contract, viewable_signal_units,
 )
-from ._validation import ProjectRelationshipError, validate_project_relationships
+from ._validation import validate_project_relationships
 from ._hydration import ProjectWorkspace, hydrate_project_store
+from ._data_paths import DataFileCandidate
 
 __all__ = [
+    "DataFileCandidate",
     "FileLink",
     "ReferenceCorrection",
     "FitSpec",
@@ -43,10 +41,8 @@ __all__ = [
     "DatasetRecord",
     "ModelRecord",
     "PredictionRun",
-    "ProjectRelationshipError",
     "ProjectWorkspace",
     "CalibrationSet",
-    "InputContractCompatibilityError",
     "InputContract",
     "TargetAssignment",
     "TargetDefinition",

@@ -28,6 +28,7 @@ from typing import Any, NoReturn
 import numpy as np
 
 from enginir._checks import log_and_raise
+from enginir.errors import IncompatibleInputError
 from enginir._logging import get_logger
 
 from ._models import ReferenceCorrection, DatasetRecord, InputContract
@@ -38,10 +39,6 @@ REFLECTANCE_MIN = np.float32(1e-6)
 REFLECTANCE_MAX = np.float32(1.0)
 _EPS = np.float32(1e-10)
 _WORKING_DTYPE = np.float32
-
-
-class InputContractCompatibilityError(ValueError):
-    """A dataset or reference correction cannot produce the spectra a model was trained on."""
 
 
 @dataclass(slots=True)
@@ -66,7 +63,7 @@ class ReferenceCorrectionStats:
 
 
 def _fail(message: str, *args: Any) -> NoReturn:
-    log_and_raise(message, *args, error=InputContractCompatibilityError, depth=3)
+    log_and_raise(message, *args, error=IncompatibleInputError, depth=3)
 
 
 def check_input_contract_compatibility(
@@ -85,7 +82,7 @@ def check_input_contract_compatibility(
 
     Raises
     ------
-    InputContractCompatibilityError
+    IncompatibleInputError
     """
     if reference_correction.dataset_id != dataset.dataset_id:
         _fail("Reference correction '{}' belongs to dataset '{}', but this scan is dataset '{}'",
@@ -133,7 +130,7 @@ def check_reference_correction_compatibility(
 
     Raises
     ------
-    InputContractCompatibilityError
+    IncompatibleInputError
     """
     mode = reference_correction.mode
     mode_ok = mode == input_contract.required_correction_mode or (
@@ -201,7 +198,7 @@ def transform_spectra_to_input_contract(
 
     Raises
     ------
-    InputContractCompatibilityError
+    IncompatibleInputError
         If the inputs are incompatible.
     ValueError
         If ``raw_spectra`` is not a finite real 2-D array.
@@ -413,7 +410,6 @@ __all__ = [
     "REFLECTANCE_MAX",
     "REFLECTANCE_MIN",
     "ReferenceCorrectionStats",
-    "InputContractCompatibilityError",
     "check_reference_correction_compatibility",
     "check_input_contract_compatibility",
     "transform_spectra_to_input_contract",

@@ -303,7 +303,7 @@ def test_a_model_on_the_trimmed_axis_predicts_like_it_was_trained(tmp_path, unit
     model = project.fit("API", recipe=recipe, n_components=2)
     assert model.name.startswith("PLS 2 LV, AsLS + SG")
     blob_bands = N_BANDS - 4
-    from enginir.io import load_model_prediction_artifact
+    from enginir.io.project_store import load_model_prediction_artifact
 
     blob = load_model_prediction_artifact(project.path, model.record.model_id)
     assert np.shape(blob["coef_"])[0] == np.size(blob["wavelengths"]) == blob_bands

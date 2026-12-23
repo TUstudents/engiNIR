@@ -22,7 +22,8 @@ from ..project._fit_spec import FitSpec
 from ..project._ids import new_id, now_iso
 from ..project._models import CALIBRATION_SET_SEMANTICS, software_versions
 from . import _gram_fit, _service
-from ._cancel import FitCancelledError, cancellable
+from ..errors import CancelledError
+from ._cancel import cancellable
 from ._components import default_max, rank_limit, training_diagnostics
 from ._folds import fold_sums, held_out
 
@@ -144,7 +145,7 @@ def fit_class_run(
             project_path, plan, target_assignments, datasets, reference_corrections,
             retain_raw=recipe.requires_fitting)
         if cancel is not None and cancel():
-            raise FitCancelledError("The fit was canceled after reading the spectra")
+            raise CancelledError("The fit was canceled after reading the spectra")
         Y_roi = np.eye(len(names))[y_roi]
         Y = Y_roi[plan.roi_index]
 

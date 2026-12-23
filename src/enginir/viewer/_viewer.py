@@ -47,6 +47,7 @@ from PyQt6.QtGui import (QAction, QActionGroup, QCloseEvent, QDesktopServices,
                          QFontDatabase, QKeySequence, QShortcut)
 
 from .._checks import log_and_raise
+from ..errors import NotFoundError
 from .._image_maps import roi_values
 from .._workflow import (
     Dataset,
@@ -2921,7 +2922,7 @@ class HSIViewer(QMainWindow):
         """Load a registered data file in the background and show it with its reference correction."""
         dataset = self.project_state.datasets.get(dataset_id)
         if dataset is None:
-            log_and_raise("Unknown dataset '{}'", dataset_id, error=KeyError)
+            log_and_raise("Unknown dataset '{}'", dataset_id, error=NotFoundError)
         path = self.project_state.data_file(dataset_id)
         if path is None:
             box = QMessageBox(QMessageBox.Icon.Warning, "Dataset file not found",
@@ -2988,7 +2989,7 @@ class HSIViewer(QMainWindow):
         """
         dataset = self.project_state.datasets.get(dataset_id)
         if dataset is None:
-            log_and_raise("Unknown dataset '{}'", dataset_id, error=KeyError)
+            log_and_raise("Unknown dataset '{}'", dataset_id, error=NotFoundError)
         old_path = dataset.source_path
         if path is None:
             name = os.path.basename(old_path)

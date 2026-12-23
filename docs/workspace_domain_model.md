@@ -20,7 +20,7 @@ format is `enginir-2.0`.
 | Input contract | `InputContract` | `/input_contracts/{input_contract_id}/` | sample-set-model-run |
 | Calibration set | `CalibrationSet` | `/calibration_sets/{calibration_set_id}/` | sample-set-model-run |
 | Model | `ModelRecord`; `enginir.Model` wraps it | `/models/{model_id}/` with `artifact_refs/` | sample-set-model-run, model-workspace-diagnostics |
-| Audit trail | `enginir.io._audit.AuditEntry` | `/audit_trail/` | project-schema |
+| Audit trail | `enginir.AuditEntry` | `/audit_trail/` | project-schema |
 | Method, result | `enginir.Method` | `/result/` (only in the result file of a run) | method |
 | Prediction (stored) | `PredictionRun`; `enginir.StoredPrediction` | `/predictions/{prediction_run_id}/` (only when a script stores one) | prediction-runtime |
 

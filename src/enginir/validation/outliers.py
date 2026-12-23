@@ -390,7 +390,7 @@ def dmodx_level(value: float | np.ndarray, n_samples: int, n_variables: int,
     value:
         Normalised DModX (DModXPS), a number or an array; NaN gives NaN.
     n_samples, n_variables, n_components:
-        *N*, *K* and *A* of the model (``RoiPrediction.limit_args``).
+        *N*, *K* and *A* of the model (:attr:`enginir.prediction.ModelLimits.limit_args`).
     centred:
         Whether X was centred (*A0* = 1), as engiNIR's limits are.
 

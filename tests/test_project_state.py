@@ -12,7 +12,8 @@ from unittest.mock import patch
 import numpy as np
 import pytest
 
-from enginir.project import PredictionRun, ProjectRelationshipError
+from enginir.errors import ProjectRelationshipError
+from enginir.project import PredictionRun
 from enginir.viewer._state import ProjectState
 
 from tests import _project_payloads as build

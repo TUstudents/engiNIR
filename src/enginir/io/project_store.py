@@ -39,6 +39,7 @@ typed objects.
 from __future__ import annotations
 
 import datetime as dt
+import io
 import os
 import re
 import uuid
@@ -53,6 +54,8 @@ import h5py
 import numpy as np
 
 from enginir._checks import log_and_raise
+from enginir.errors import (ExistingFileError, MissingFileError, NotFoundError,
+                            ProjectFormatError)
 from enginir._logging import get_logger
 from enginir._write_queue import wait_for_queued_writes
 from enginir.preprocessing import PreprocessingRecipe
@@ -202,7 +205,7 @@ def _create_project_file(path: PathLike, project_id: str | None, now: str, write
     if not overwrite and os.path.lexists(path):
         log_and_raise("{} already exists and is not replaced. Open a project with "
                       "Project.open(path); to replace the file and everything in it, create the "
-                      "project with overwrite=True", path, error=FileExistsError)
+                      "project with overwrite=True", path, error=ExistingFileError)
     try:
         # "x" refuses a file made since the check above.
         handle = create_file(path, overwrite=overwrite)
@@ -326,9 +329,6 @@ def save_dataset_record(
                  child_members=frozenset({"reference_corrections", "active_reference_correction_id"}))
 
 
-#: The name until engiNIR 1.10.
-save_dataset_ref = save_dataset_record
-
 #: How a dataset is shown, its orientation and pixel size, and its camera: labels, not content
 #: (project-schema contract §5).
 _DATASET_DISPLAY = frozenset({"flip_frames", "flip_rows", "frame_size_mm", "row_size_mm",
@@ -358,7 +358,7 @@ def save_reference_correction(
         datasets = f["datasets"]
         if not isinstance(datasets.get(dataset_id), h5py.Group):
             log_and_raise("Cannot save reference correction '{}': dataset '{}' is not in {}",
-                          reference_correction_id, dataset_id, path, error=KeyError)
+                          reference_correction_id, dataset_id, path, error=NotFoundError)
         for other_id, other in datasets.items():
             if (other_id != dataset_id and isinstance(other, h5py.Group)
                     and isinstance(other.get("reference_corrections"), h5py.Group)
@@ -496,7 +496,7 @@ def _write_assignments(f: h5py.File, path: PathLike,
             log_and_raise("Not saved: the value of target '{}' for ROI '{}': {} no longer "
                           "has that {} (removed in another window or program); reload the "
                           "project", target_id, roi_id, path,
-                          "ROI" if roi_id not in f["rois"] else "target", error=KeyError,
+                          "ROI" if roi_id not in f["rois"] else "target", error=NotFoundError,
                           depth=2)
     for target_id, roi_id, payload in items:
         target_group = child_group(f["target_assignments"], target_id, create=True)
@@ -634,7 +634,7 @@ def save_batch(
         gone = sorted(roi_id for roi_id, _label in labels if roi_id not in f["rois"])
         if gone:
             log_and_raise("Not saved: {} no longer has ROI(s) {}; reload the project", path, gone,
-                          error=KeyError)
+                          error=NotFoundError)
         undo: list[Callable[[], None]] = []
         try:
             for collection, payloads in new.items():
@@ -718,21 +718,12 @@ def _n_rows(spatial_bounds: Any) -> int:
     return int(spatial_bounds[3]) - int(spatial_bounds[2]) + 1
 
 
-def save_roi_sample(path: PathLike, roi_id: str, sample: str | None) -> None:
-    """Set the sample label of a stored ROI in place; ``None`` clears it (an empty string).
-
-    The label is the only field written: the ROI's identity, spectra and
-    other fields are never touched (roi-target contract, ``sample``). Several
-    labels: :func:`save_roi_samples`.
-    """
-    save_roi_samples(path, [(roi_id, sample)])
-
-
 def save_roi_samples(path: PathLike, changes: Iterable[tuple[str, str | None]]) -> None:
     """Set the sample labels of several stored ROIs (``(roi_id, label)``), opening the file once.
 
-    ``None`` clears a label. Every label and ROI is checked before anything is
-    written (see :func:`save_roi_sample`).
+    ``None`` clears a label. The label is the only field written: the ROIs' identity,
+    spectra and other fields are never touched (roi-target contract, ``sample``). Every
+    label and ROI is checked before anything is written.
     """
     items = [(str(roi_id), sample) for roi_id, sample in changes]
     for _roi_id, sample in items:
@@ -746,20 +737,12 @@ def save_roi_samples(path: PathLike, changes: Iterable[tuple[str, str | None]]) 
         logger.info("Set the sample label of ROI '{}' to {!r} in {}", roi_id, sample, path)
 
 
-def save_roi_role(path: PathLike, roi_id: str, role: str) -> None:
-    """Set an ROI's ``role`` (``"calibration"`` or ``"prediction"``) in place.
-
-    The only field written (roi-target contract, ``role``). Several ROIs:
-    :func:`save_roi_roles`.
-    """
-    save_roi_roles(path, [(roi_id, role)])
-
-
 def save_roi_roles(path: PathLike, changes: Iterable[tuple[str, str]],
                   excluded_reason: str = "") -> None:
     """Set the roles of several stored ROIs (``(roi_id, role)``), opening the file once.
 
-    Every role and ROI is checked before anything is written (see :func:`save_roi_role`).
+    The only field written (roi-target contract, ``role``). Every role and ROI is checked
+    before anything is written.
     ``excluded_reason`` is stored with the ROIs that become ``"excluded"``.
     """
     from enginir.project._models import check_roi_role  # enginir.project imports this module
@@ -780,7 +763,7 @@ def _set_roi_attributes(path: PathLike, name: str, values: list[tuple[str, str]]
         for roi_id, _value in values:
             group = f["rois"].get(roi_id)
             if not isinstance(group, h5py.Group):
-                log_and_raise("No ROI '{}' in {}", roi_id, path, error=KeyError, depth=2)
+                log_and_raise("No ROI '{}' in {}", roi_id, path, error=NotFoundError, depth=2)
             groups.append(group)
         for group, (roi_id, value) in zip(groups, values):
             _audit.note("changed", "ROI", roi_id, name=group.attrs.get("name"),
@@ -828,7 +811,7 @@ def save_prediction_run(
                  compression)
 
 
-def relocate_dataset_ref(path: PathLike, dataset_id: str, source_path: str,
+def relocate_dataset(path: PathLike, dataset_id: str, source_path: str,
                          relative_path: str = "", *, size_bytes: int | None = None,
                          modified_at: str | None = None) -> None:
     """Point a stored dataset at the new location of its data file.
@@ -843,7 +826,7 @@ def relocate_dataset_ref(path: PathLike, dataset_id: str, source_path: str,
     with _open_project(path, writable=True) as f:
         group = f["datasets"].get(dataset_id)
         if not isinstance(group, h5py.Group):
-            log_and_raise("Unknown dataset '{}' in {}", dataset_id, path, error=KeyError)
+            log_and_raise("Unknown dataset '{}' in {}", dataset_id, path, error=NotFoundError)
         previous = group.attrs.get("source_path")
         _audit.note("changed", "dataset", dataset_id, name=_dataset_name(group),
                     field="data file", old=previous, new=str(source_path))
@@ -875,14 +858,14 @@ def set_dataset_wavelengths(path: PathLike, dataset_id: str, wavelengths: np.nda
     with _open_project(path, writable=True) as f:
         group = f["datasets"].get(dataset_id)
         if not isinstance(group, h5py.Group):
-            log_and_raise("Unknown dataset '{}' in {}", dataset_id, path, error=KeyError)
+            log_and_raise("Unknown dataset '{}' in {}", dataset_id, path, error=NotFoundError)
         targets: list[h5py.Group] = [group]
         rois = f["rois"]
         for roi_id in roi_ids:
             roi = rois.get(roi_id)
             if not isinstance(roi, h5py.Group) or roi.attrs.get("dataset_id") != dataset_id:
                 log_and_raise("ROI '{}' is not an ROI of dataset '{}' in {}", roi_id, dataset_id,
-                              path, error=KeyError)
+                              path, error=NotFoundError)
             targets.append(roi)
         for target in targets:
             stored = target.get("wavelengths")
@@ -908,7 +891,7 @@ def save_dataset_label(path: PathLike, dataset_id: str, label: str) -> None:
     with _open_project(path, writable=True) as f:
         group = f["datasets"].get(dataset_id)
         if not isinstance(group, h5py.Group):
-            log_and_raise("Unknown dataset '{}' in {}", dataset_id, path, error=KeyError)
+            log_and_raise("Unknown dataset '{}' in {}", dataset_id, path, error=NotFoundError)
         group.attrs["label"] = str(label).strip()
     logger.info("Dataset '{}' named '{}' in {}", dataset_id, label, path)
 
@@ -923,7 +906,7 @@ def save_dataset_orientation(path: PathLike, dataset_id: str, *, flip_frames: bo
     with _open_project(path, writable=True) as f:
         group = f["datasets"].get(dataset_id)
         if not isinstance(group, h5py.Group):
-            log_and_raise("Unknown dataset '{}' in {}", dataset_id, path, error=KeyError)
+            log_and_raise("Unknown dataset '{}' in {}", dataset_id, path, error=NotFoundError)
         for key, value in (("flip_frames", flip_frames), ("flip_rows", flip_rows)):
             if value:
                 group.attrs[key] = True
@@ -943,7 +926,7 @@ def save_dataset_pixel_size(path: PathLike, dataset_id: str, frame_mm: float,
     with _open_project(path, writable=True) as f:
         group = f["datasets"].get(dataset_id)
         if not isinstance(group, h5py.Group):
-            log_and_raise("Unknown dataset '{}' in {}", dataset_id, path, error=KeyError)
+            log_and_raise("Unknown dataset '{}' in {}", dataset_id, path, error=NotFoundError)
         for key, value in (("frame_size_mm", frame_mm), ("row_size_mm", row_mm)):
             if value:
                 group.attrs[key] = float(value)
@@ -958,7 +941,7 @@ def save_model_name(path: PathLike, model_id: str, name: str) -> None:
     with _open_project(path, writable=True) as f:
         group = f["models"].get(model_id)
         if not isinstance(group, h5py.Group):
-            log_and_raise("Unknown model '{}' in {}", model_id, path, error=KeyError)
+            log_and_raise("Unknown model '{}' in {}", model_id, path, error=NotFoundError)
         _audit.note("changed", "model", model_id, name=name, field="name",
                     old=group.attrs.get("name", ""), new=str(name))
         group.attrs["name"] = str(name)
@@ -982,7 +965,7 @@ def retire_model(path: PathLike, model_id: str, *, retired_at: str, reason: str,
     with _open_project(path, writable=True) as f:
         group = f["models"].get(model_id)
         if not isinstance(group, h5py.Group):
-            log_and_raise("Unknown model '{}' in {}", model_id, path, error=KeyError)
+            log_and_raise("Unknown model '{}' in {}", model_id, path, error=NotFoundError)
         if "retired_at" in group.attrs:
             log_and_raise("Model '{}' is already retired ({})", model_id,
                           group.attrs["retired_at"])
@@ -1200,7 +1183,7 @@ def remove_dataset(path: PathLike, dataset_id: str) -> None:
         datasets = f["datasets"]
         if dataset_id not in datasets:
             log_and_raise("Dataset '{}' not found in project {}", dataset_id, path,
-                          error=KeyError)
+                          error=NotFoundError)
         _refuse_used_dataset(f, path, dataset_id, "removed", ("rois", "predictions"))
         _audit.note("removed", "dataset", dataset_id, name=_dataset_name(datasets[dataset_id]))
         del datasets[dataset_id]
@@ -1302,7 +1285,7 @@ def remove_roi_from_project(path: PathLike, roi_id: str) -> None:
     with _open_project(path, writable=True) as f:
         rois = f["rois"]
         if roi_id not in rois:
-            log_and_raise("ROI '{}' not found in project {}", roi_id, path, error=KeyError)
+            log_and_raise("ROI '{}' not found in project {}", roi_id, path, error=NotFoundError)
         name = rois[roi_id].attrs.get("name")
         for target_id, assignments in f["target_assignments"].items():
             if roi_id in assignments:
@@ -1407,7 +1390,7 @@ def open_prediction_run_artifact_writer(
         y_dataset = artifact_group.get("y_pred")
         if not isinstance(y_dataset, h5py.Dataset):
             log_and_raise("PredictionRun '{}' has no y_pred dataset", prediction_run_id,
-                          error=KeyError)
+                          error=NotFoundError)
         writer = PredictionArtifactWriter(prediction_run_id, y_dataset)
         try:
             yield writer
@@ -1504,7 +1487,7 @@ def _staged_group(f: h5py.File, prediction_run_id: str) -> h5py.Group:
     group = staging.get(prediction_run_id) if isinstance(staging, h5py.Group) else None
     if not isinstance(group, h5py.Group):
         log_and_raise("No staged prediction '{}' in {}", prediction_run_id, f.filename,
-                      error=KeyError)
+                      error=NotFoundError)
     return group
 
 
@@ -1607,7 +1590,7 @@ def load_roi_spectra_batch(path: PathLike, hdf5_keys: Iterable[str]) -> dict[str
         for key in map(str, hdf5_keys):
             dataset = f.get(key)
             if not isinstance(dataset, h5py.Dataset):
-                log_and_raise("HDF5 key '{}' not found in {}", key, path, error=KeyError)
+                log_and_raise("HDF5 key '{}' not found in {}", key, path, error=NotFoundError)
             array = None if cache is None else cache.get(key, dataset)
             if array is None:
                 with readable(dataset):
@@ -1646,7 +1629,7 @@ def load_roi_spectra_matrix(
             dataset = f.get(key)
             if not isinstance(dataset, h5py.Dataset):
                 log_and_raise("ROI spectra dataset '{}' not found in {}", key, path,
-                              error=KeyError)
+                              error=NotFoundError)
             if dataset.ndim != 2 or dataset.shape[1] != n_bands:
                 log_and_raise("ROI spectra '{}' must have shape (n_pixels, {}), got {}", key,
                               n_bands, dataset.shape)
@@ -1682,7 +1665,7 @@ def load_roi_spectra_dtypes(path: PathLike, hdf5_keys: Iterable[str]) -> dict[st
             dataset = f.get(key)
             if not isinstance(dataset, h5py.Dataset):
                 log_and_raise("ROI spectra dataset '{}' not found in {}", key, path,
-                              error=KeyError)
+                              error=NotFoundError)
             dtypes[key] = np.dtype(dataset.dtype)
     return dtypes
 
@@ -1707,7 +1690,7 @@ def load_roi_band_images(
             key = f"/rois/{roi_id}/spectra"
             dataset = f[key]
             if not isinstance(dataset, h5py.Dataset):
-                log_and_raise("ROI '{}' has no stored spectra", roi_id, error=KeyError)
+                log_and_raise("ROI '{}' has no stored spectra", roi_id, error=NotFoundError)
             cached = None if cache is None else cache.get(key, dataset)
             columns = cached[:, order] if cached is not None else read_rows(dataset,
                                                                             columns=order)
@@ -1743,7 +1726,7 @@ def iter_roi_reference_spectra(
                     continue
                 if not isinstance(refs, h5py.Group) or "dark" not in refs or "white" not in refs:
                     log_and_raise("ROI '{}' reference_spectra needs dark and white datasets",
-                                  roi_id, error=KeyError)
+                                  roi_id, error=NotFoundError)
                 pair = (np.asarray(refs["dark"][()], np.float32),
                         np.asarray(refs["white"][()], np.float32))
                 size += pair[0].nbytes + pair[1].nbytes
@@ -1812,7 +1795,7 @@ def load_model_prediction_artifact(
     prediction_model = artifact.get("prediction_model")
     if not isinstance(prediction_model, dict):
         log_and_raise("ModelRecord '{}' has no prediction_model artifact", model_id,
-                      error=KeyError)
+                      error=NotFoundError)
     return prediction_model
 
 
@@ -1890,7 +1873,7 @@ def load_prediction_spatial_map_preview(
         shape = _spatial_map_shape(artifact_group)
         if not isinstance(y_dataset, h5py.Dataset) or shape is None:
             log_and_raise("PredictionRun '{}' has no spatial prediction artifact",
-                          prediction_run_id, error=KeyError)
+                          prediction_run_id, error=NotFoundError)
         if int(np.prod(shape)) != int(np.prod(y_dataset.shape)):
             log_and_raise("PredictionRun '{}' spatial_map_shape does not match y_pred",
                           prediction_run_id)
@@ -2029,10 +2012,25 @@ def _validate_payload(label: str, location: str, payload: dict[str, Any],
     validate_object_payload(label, location, payload, ids)
 
 
+def _opened[T](open_file: Callable[[], T], path: PathLike) -> T:
+    """The file ``open_file`` opens. HDF5's own errors for a file that is missing or no HDF5
+    file name neither the project nor what to do."""
+    try:
+        return open_file()
+    except FileNotFoundError as exc:
+        log_and_raise("The project {} does not exist", path, error=MissingFileError, cause=exc,
+                      depth=3)
+    except OSError as exc:
+        if "file signature not found" not in str(exc):
+            raise
+        log_and_raise("{} is not an engiNIR project file (no HDF5 file)", path,
+                      error=ProjectFormatError, cause=exc, depth=3)
+
+
 @contextmanager
 def _read_file(path: PathLike) -> Iterator[h5py.File]:
     """Open a project file read-only, sharing it with other reads of this process."""
-    with _file_access.reading(path), h5py.File(path, "r") as f:
+    with _file_access.reading(path), _opened(lambda: h5py.File(path, "r"), path) as f:
         yield f
 
 
@@ -2051,11 +2049,11 @@ def _open_project(path: PathLike, *, writable: bool = False) -> Iterator[h5py.Fi
         _backups.back_up_before_write(path)  # a session's first write to a network project
     access = _file_access.writing(path) if writable else _file_access.reading(path)
     if not writable:
-        with access, h5py.File(path, "r") as f:
+        with access, _opened(lambda: h5py.File(path, "r"), path) as f:
             _check_project_file(f, path)
             yield f
         return
-    with access, open_for_writing(path) as f, _audit.journal() as notes:
+    with access, _opened(lambda: open_for_writing(path), path) as f, _audit.journal() as notes:
         _check_project_file(f, path)
         yield f
         now = _now_iso()
@@ -2081,9 +2079,9 @@ def _read_metadata(path: PathLike) -> Iterator[h5py.File]:
         return
     wait_for_queued_writes(path)  # the objects include every queued small edit
     with _file_access.reading(path):
-        cache = _block_cache.BlockCacheFile(path)
+        cache = _opened(lambda: _block_cache.BlockCacheFile(io.FileIO(path, "rb")), path)
         try:
-            with h5py.File(cache, "r") as f:
+            with _opened(lambda: h5py.File(cache, "r"), path) as f:
                 _check_project_file(f, path)
                 yield f
         finally:
@@ -2093,17 +2091,18 @@ def _read_metadata(path: PathLike) -> Iterator[h5py.File]:
 def _check_project_file(f: h5py.File, path: PathLike) -> None:
     """Refuse any file that is not in the current format, before anything else is read."""
     if not is_project_file(f):
-        log_and_raise("{}", format_refusal(f, path), depth=3)
+        log_and_raise("{}", format_refusal(f, path), error=ProjectFormatError, depth=3)
     missing = [name for name in PROJECT_TOP_LEVEL_GROUPS if name not in f]
     if missing:
-        log_and_raise("Project {} is missing top-level group(s) {}", path, missing, depth=3)
+        log_and_raise("Project {} is missing top-level group(s) {}", path, missing,
+                      error=ProjectFormatError, depth=3)
     features = child_group(f["project_meta"], REQUIRED_FEATURES).attrs
     unknown = {name: str(decode(features[name])) for name in features
                if name not in KNOWN_FEATURES}
     if unknown:
         log_and_raise("Project {} needs engiNIR {} or later; this is engiNIR {} (not known "
                       "here: {})", path, max(unknown.values(), key=_version_key), _version(),
-                      ", ".join(sorted(unknown)), depth=3)
+                      ", ".join(sorted(unknown)), error=ProjectFormatError, depth=3)
     extra = tuple(sorted(set(f) - set(PROJECT_TOP_LEVEL_GROUPS) - {STAGING_GROUP, RESULT_GROUP}))
     if extra:
         _warn_extra_groups(str(Path(path).resolve()), extra)
@@ -2129,7 +2128,7 @@ def _object_group(f: h5py.File, collection: str, object_id: str) -> h5py.Group:
     group = f[collection].get(object_id)
     if not isinstance(group, h5py.Group):
         log_and_raise("'{}' not found in /{} of {}", object_id, collection, f.filename,
-                      error=KeyError, depth=2)
+                      error=NotFoundError, depth=2)
     return group
 
 
@@ -2369,7 +2368,7 @@ __all__ = [
     "load_roi_spectra_matrix",
     "migrated_name",
     "open_prediction_run_artifact_writer",
-    "relocate_dataset_ref",
+    "relocate_dataset",
     "remove_dataset",
     "remove_roi_from_project",
     "remove_target_assignment",
@@ -2377,7 +2376,6 @@ __all__ = [
     "save_dataset_label",
     "save_dataset_orientation",
     "save_dataset_record",
-    "save_dataset_ref",
     "save_dataset_sensor",
     "save_result",
     "save_model",
@@ -2385,9 +2383,7 @@ __all__ = [
     "save_prediction_run",
     "save_preprocessing_recipe",
     "save_reference_correction",
-    "save_roi_role",
     "save_roi_roles",
-    "save_roi_sample",
     "save_roi_samples",
     "save_calibration_set",
     "save_input_contract",

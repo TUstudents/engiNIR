@@ -61,7 +61,7 @@ class Explanations(QObject):
             return
         model, rois = self._model(project, model_id), project.workspace.rois
         roi, compared = rois[roi_id], rois[compared_id] if compared_id else None
-        self._run("roi", lambda: model.explain_rois(roi, compared),
+        self._run("roi", lambda: model.explain_roi(roi, compared),
                   lambda found: on_done(self._view(model, found, names)), on_error)
 
     def explain_pixel(self, result: PredictionResult, frame: int, row: int,

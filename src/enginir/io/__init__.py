@@ -16,10 +16,10 @@ EVK EIFF        :func:`load_eiff`                          ``.eiff``
 ==============  =========================================  ======================
 
 :func:`load_spectra` picks the reader from the file extension. Invalid or
-unsupported files of the text and binary formats raise a subclass of
-:class:`EnginirIOError` (itself a :class:`ValueError`); the HDF5 readers raise
-:class:`ValueError` or :class:`KeyError`, or h5py's own errors for damaged
-files. Missing files raise :class:`FileNotFoundError`.
+unsupported files raise an :class:`~enginir.errors.EnginirError`: a missing file a
+:class:`~enginir.errors.MissingFileError`, an invalid one of the text and binary
+formats a :class:`~enginir.errors.DataFileError`. h5py reports damaged HDF5 files
+with its own errors.
 
 The Thermo SPA reader follows the published reverse-engineered layout and has
 only been tested with synthetic files; check its output against OMNIC before
@@ -29,15 +29,15 @@ Files that store no wavelengths (band numbers only) get them from a
 wavelength table: :func:`wavelength_tables`, :func:`wavelength_table`,
 :func:`load_wavelength_table` (:mod:`enginir.io.wavelength_tables`).
 
-Project files (the v3 scientific workspace) are read and written by the
-functions of :mod:`enginir.io.project_store` re-exported here.
+Project files are read and written by :class:`enginir.Project`; the functions
+below it are in :mod:`enginir.io.project_store`. :func:`migrate_project`
+converts a project of engiNIR 1.x.
 """
 
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from ._common import EnginirIOError
 from ._types import SpectralData
 from ._binning import (BINNING_FACTORS, bin_blocks, bin_frame_chunks, bin_rows,
                        bin_spectral_data, binned_frames, check_binning)
@@ -51,38 +51,7 @@ from .._axis import AXIS_UNITS, SpectralAxis, is_band_numbers, project_axis
 from .wavelength_tables import (WavelengthTable, load_wavelength_table,
                                 user_table_folder, wavelength_table, wavelength_tables)
 from ._migrate import migrate_project
-from .project_store import (
-    FILE_SCHEMA_VERSION,
-    PredictionArtifactWriter,
-    create_project,
-    discard_prediction_run_artifacts,
-    discard_staged_predictions,
-    has_prediction_run,
-    finalize_prediction_run_artifacts,
-    initialize_prediction_run_artifacts,
-    iter_roi_reference_spectra,
-    load_model_artifact_refs,
-    load_model_prediction_artifact,
-    load_prediction_run_artifact_refs,
-    load_prediction_spatial_map_preview,
-    load_project_store,
-    load_roi_spectra,
-    load_roi_spectra_batch,
-    load_roi_spectra_matrix,
-    open_prediction_run_artifact_writer,
-    remove_roi_from_project,
-    save_reference_correction,
-    save_dataset_ref,
-    save_model,
-    save_prediction_run,
-    save_preprocessing_recipe,
-    save_calibration_set,
-    save_input_contract,
-    save_target_assignment,
-    save_target_assignments,
-    save_target_definition,
-    save_training_roi,
-)
+from ._value_table import ValueTable, read_value_table
 from .eiff_io import (
     EIFFError,
     EIFFMemoryError,
@@ -125,7 +94,7 @@ def file_format(path: str | Path) -> str:
 
 
 #: Readers that read in blocks and report progress (``progress=`` of :func:`load_spectra`).
-_PROGRESS_READERS = frozenset({"hdf5"})
+_PROGRESS_READERS = frozenset({"eiff", "hdf5"})
 
 
 def load_spectra(path: str | Path, *, binning: int = 1,
@@ -143,7 +112,7 @@ def load_spectra(path: str | Path, *, binning: int = 1,
         then counts binned frames.
     progress:
         Called as ``progress(frames_read, total)`` while the file is read, by
-        the readers that read in blocks (HDF5); other formats do not call it.
+        the readers that read in blocks (EIFF, HDF5); other formats do not call it.
     **kwargs:
         Passed to the format reader (e.g. ``frames=`` for EIFF and HDF5).
 
@@ -172,7 +141,6 @@ def load_spectra(path: str | Path, *, binning: int = 1,
 
 
 __all__ = [
-    "EnginirIOError",
     "BINNING_FACTORS",
     "bin_blocks",
     "bin_frame_chunks",
@@ -212,36 +180,9 @@ __all__ = [
     "user_table_folder",
     "wavelength_table",
     "wavelength_tables",
-    # project files
-    "FILE_SCHEMA_VERSION",
+    # tables of reference values
+    "ValueTable",
+    "read_value_table",
+    # projects of engiNIR 1.x
     "migrate_project",
-    "PredictionArtifactWriter",
-    "create_project",
-    "discard_prediction_run_artifacts",
-    "discard_staged_predictions",
-    "has_prediction_run",
-    "finalize_prediction_run_artifacts",
-    "initialize_prediction_run_artifacts",
-    "iter_roi_reference_spectra",
-    "load_model_artifact_refs",
-    "load_model_prediction_artifact",
-    "load_prediction_run_artifact_refs",
-    "load_prediction_spatial_map_preview",
-    "load_project_store",
-    "load_roi_spectra",
-    "load_roi_spectra_batch",
-    "load_roi_spectra_matrix",
-    "open_prediction_run_artifact_writer",
-    "remove_roi_from_project",
-    "save_reference_correction",
-    "save_dataset_ref",
-    "save_model",
-    "save_prediction_run",
-    "save_preprocessing_recipe",
-    "save_calibration_set",
-    "save_input_contract",
-    "save_target_assignment",
-    "save_target_assignments",
-    "save_target_definition",
-    "save_training_roi",
 ]

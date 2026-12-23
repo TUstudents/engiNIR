@@ -23,10 +23,7 @@ file_format
 
 .. autofunction:: enginir.io.file_format
 
-EnginirIOError
-~~~~~~~~~~~~~~
-
-.. autoexception:: enginir.io.EnginirIOError
+Every reader raises the errors of :mod:`enginir.errors`.
 
 CSV / Excel
 -----------
@@ -165,6 +162,14 @@ WavelengthTable
 .. autoclass:: enginir.io.wavelength_tables.WavelengthTable
    :members:
 
+Tables of reference values
+--------------------------
+
+.. autofunction:: enginir.io.read_value_table
+
+.. autoclass:: enginir.io.ValueTable
+   :members: text, numbers
+
 Spectral axes
 -------------
 
@@ -200,7 +205,7 @@ Creating and loading
 FILE_SCHEMA_VERSION
 ~~~~~~~~~~~~~~~~~~~
 
-.. autodata:: enginir.io.FILE_SCHEMA_VERSION
+.. autodata:: enginir.io.project_store.FILE_SCHEMA_VERSION
 
 Converting projects of engiNIR 1
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -236,11 +241,7 @@ Saving objects
 
 .. autofunction:: enginir.io.project_store.save_training_roi
 
-.. autofunction:: enginir.io.project_store.save_roi_sample
-
 .. autofunction:: enginir.io.project_store.save_roi_samples
-
-.. autofunction:: enginir.io.project_store.save_roi_role
 
 .. autofunction:: enginir.io.project_store.save_roi_roles
 
@@ -257,7 +258,7 @@ Saving objects
 .. autofunction:: enginir.io.project_store.load_roi_band_images
 
 
-.. autofunction:: enginir.io.project_store.relocate_dataset_ref
+.. autofunction:: enginir.io.project_store.relocate_dataset
 
 .. autofunction:: enginir.io.project_store.set_dataset_wavelengths
 

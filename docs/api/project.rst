@@ -117,18 +117,13 @@ PredictionRun
 .. autoclass:: enginir.project.PredictionRun
    :members:
 
-ProjectRelationshipError
-------------------------
-
-.. autoexception:: enginir.project.ProjectRelationshipError
-
 validate_project_relationships
 ------------------------------
 
 .. autofunction:: enginir.project.validate_project_relationships
 
 The validator checks id-based references between first-class project objects
-and logs failures before raising ``ProjectRelationshipError``.
+and raises :class:`~enginir.errors.ProjectRelationshipError`.
 
 Input contract
 --------------
@@ -146,5 +141,3 @@ Input contract
 
 .. autoclass:: enginir.project.ReferenceCorrectionStats
    :members:
-
-.. autoexception:: enginir.project.InputContractCompatibilityError

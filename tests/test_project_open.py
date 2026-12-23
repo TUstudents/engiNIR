@@ -29,9 +29,11 @@ def wavelengths():
 def _save_project_roi(
     path: str, *, roi_id: str, wavelengths: np.ndarray, source_file: str, spectra: np.ndarray
 ) -> None:
-    from enginir.io.project_store import save_reference_correction, save_dataset_ref, save_training_roi
+    from enginir.io.project_store import (
+        save_reference_correction, save_dataset_record, save_training_roi,
+    )
 
-    save_dataset_ref(
+    save_dataset_record(
         path,
         "dataset_1",
         {

@@ -7,10 +7,9 @@ import pytest
 
 from tests._tables import check_all
 
+from enginir.errors import IncompatibleInputError
 from enginir.project import (
-    ReferenceCorrectionStats,
-    InputContractCompatibilityError,
-    check_input_contract_compatibility,
+    ReferenceCorrectionStats, check_input_contract_compatibility,
     transform_spectra_to_input_contract,
 )
 from enginir.project import ReferenceCorrection, DatasetRecord, InputContract
@@ -103,7 +102,7 @@ def test_input_contract_compatibility():
         if error is None:
             check_input_contract_compatibility(**kwargs)
         else:
-            with pytest.raises(InputContractCompatibilityError, match=error):
+            with pytest.raises(IncompatibleInputError, match=error):
                 check_input_contract_compatibility(**kwargs)
 
     check_all([
@@ -142,10 +141,10 @@ def test_per_sensor_references_follow_the_frame_layout():
                                              input_contract=domain)
     np.testing.assert_allclose(out[:, 0], [0.5, 0.05, 0.5, 0.05])
 
-    with pytest.raises(InputContractCompatibilityError, match="spatial layout"):
+    with pytest.raises(IncompatibleInputError, match="spatial layout"):
         transform_spectra_to_input_contract(raw[:3], dataset=dataset, reference_correction=reference_correction,
                                            input_contract=domain)
-    with pytest.raises(InputContractCompatibilityError, match="per-spectrum"):
+    with pytest.raises(IncompatibleInputError, match="per-spectrum"):
         transform_spectra_to_input_contract(raw[:3], dataset=dataset, reference_correction=reference_correction,
                                            input_contract=domain, check_compatibility=False,
                                            per_spectrum_references=True)
@@ -156,7 +155,7 @@ def test_compatibility_rejects_references_that_do_not_fit_the_dataset():
     dark, white = _references(3, 4)  # the dataset has height 2
     reference_correction = _calibration(dark_ref_data=dark, white_ref_data=white)
 
-    with pytest.raises(InputContractCompatibilityError, match="references have shape"):
+    with pytest.raises(IncompatibleInputError, match="references have shape"):
         check_input_contract_compatibility(dataset=_dataset(wavelengths=wavelengths),
                                           reference_correction=reference_correction,
                                           input_contract=_input_contract(wavelengths=wavelengths))

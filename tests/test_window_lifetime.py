@@ -148,8 +148,7 @@ def test_closing_a_window_while_its_job_runs_asks_and_stops_it(qapp, example, bo
 
     from PyQt6.QtWidgets import QMessageBox
 
-    from enginir.modeling import FitCancelledError
-    from enginir.prediction import PredictionCancelledError
+    from enginir.errors import CancelledError
     from enginir.viewer import open_project
     from enginir.viewer._jobs import wait_for_running_jobs
 
@@ -162,7 +161,7 @@ def test_closing_a_window_while_its_job_runs_asks_and_stops_it(qapp, example, bo
             if time.monotonic() > deadline:
                 return []  # never cancelled: ends late, so the exit check below fails
             time.sleep(0.01)
-        raise (FitCancelledError if job == "fit" else PredictionCancelledError)("stopped")
+        raise (CancelledError if job == "fit" else CancelledError)("stopped")
 
     window = open_project(example)
     if job == "fit":
@@ -192,7 +191,7 @@ def _fit_until_cancelled(monkeypatch, started):
     """Patch the fit with one that runs until it is cancelled (10 s at most)."""
     import time
 
-    from enginir.modeling import FitCancelledError
+    from enginir.errors import CancelledError
 
     def runs(*_args, cancel=None, **_kwargs):
         started.set()
@@ -201,7 +200,7 @@ def _fit_until_cancelled(monkeypatch, started):
             if time.monotonic() > deadline:
                 return None  # never cancelled: ends late, so the exit check fails
             time.sleep(0.01)
-        raise FitCancelledError("stopped")
+        raise CancelledError("stopped")
 
     monkeypatch.setattr("enginir.modeling.fit_model", runs)
 
@@ -267,19 +266,20 @@ def test_cancel_stops_a_map_prediction_in_its_roi_phase(qapp, example, boxes, mo
     import threading
     import time
 
+    from enginir.errors import CancelledError
     from enginir.viewer import open_project
     from enginir.viewer._jobs import wait_for_running_jobs
 
     started = threading.Event()
 
-    def rois_until_cancelled(*_args, cancelled=None, **_kwargs):
+    def rois_until_cancelled(*_args, cancel=None, **_kwargs):
         started.set()
         deadline = time.monotonic() + 10
-        while not (cancelled is not None and cancelled()):
+        while not (cancel is not None and cancel()):
             if time.monotonic() > deadline:
                 return None  # never cancelled
             time.sleep(0.01)
-        return None  # stops between ROIs and returns what it has
+        raise CancelledError("The prediction of the ROIs was canceled")
 
     monkeypatch.setattr("enginir.viewer._prediction.predict_with_model", lambda **_k: None)
     monkeypatch.setattr("enginir.viewer._prediction.predict_rois", rois_until_cancelled)

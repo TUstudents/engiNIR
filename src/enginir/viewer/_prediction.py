@@ -7,6 +7,7 @@ import warnings
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from functools import partial
 from threading import Event
 from typing import Any
 
@@ -38,19 +39,12 @@ from .._checks import log_and_raise
 from .._logging import get_logger
 from .._workflow import reference_levels_warning
 from ..prediction import (
-    PredictionCancelledError,
-    PredictionProgressEvent,
-    PredictionResult,
-    RoiPrediction,
-    RoiPredictionSummary,
-    predict_rois,
-    predict_with_model,
-    preflight_prediction,
-    roi_prediction_statistics,
+    PredictionProgressEvent, PredictionResult, RoiPrediction, RoiPredictionSummary, predict_rois,
+    predict_with_model, preflight_prediction,
 )
 from ..project import ReferenceCorrection
-from ..prediction import unusual_rois
-from ..prediction._rois import excluded_mask, outside_model, pixel_classes
+from ..prediction._limits import ModelLimits, excluded_mask, model_limits
+from ..prediction._rois import outside_model, pixel_classes, reference_values
 from ..validation.outliers import LIMIT_LEVEL, dmodx_level, dmodx_limit
 from ._predict_dialogs import ModelChoice, PredictMapDialog, PredictRoisDialog
 from ._jobs import BackgroundWorker, BusyStatusWidget, start_background_job
@@ -832,12 +826,10 @@ class PredictionMapWidget(QWidget):
         self._rendered_layer = self.layer
 
     def show_maps(self, prediction: np.ndarray, *, dmodx: np.ndarray | None = None,
-                  t2: np.ndarray | None = None, unit: str = "", dcrit: float | None = None,
-                  t2crit: float | None = None,
+                  t2: np.ndarray | None = None, limits: ModelLimits | None = None,
                   color_range: tuple[float, float] | None = None,
                   excluded: np.ndarray | None = None,
                   regions: Sequence[Any] | None = None,
-                  limit_args: tuple[int, int, int] | None = None,
                   flip_frames: bool = False, flip_rows: bool = False) -> None:
         """Show maps given as arrays, e.g. read back from a caller's own records.
 
@@ -853,11 +845,14 @@ class PredictionMapWidget(QWidget):
             DModXPS and T²PS as images of the same frames and rows
             (``Prediction.dmodx_map``, ``t2_map``); a layer without its map
             shows why.
-        unit:
-            The target's unit, shown with the Prediction layer.
-        dcrit, t2crit:
-            The 0.95 limits (``Prediction.diagnostics["dcrit_095"]``,
-            ``["t2_crit_095"]``); pixels above them are marked.
+        limits:
+            What the predictions are judged by (:attr:`enginir.Prediction.limits`, or read
+            back with :meth:`enginir.prediction.ModelLimits.from_dict`): the unit of the
+            Prediction layer; DCrit and T²Crit at 0.95, above which pixels are marked; and
+            the level scale on the map side of the DModXPS color bar, ticks at 50, 90, 95
+            and 99 %, each at its DCrit, the levels outside the bar's range or too near
+            another left out. The hover readout then gives a pixel's level. ``None``: a plain
+            map.
         color_range:
             ``(low, high)`` of the color scale of the Prediction layer, e.g. the
             calibration range, so that maps of several scans compare; values
@@ -874,15 +869,6 @@ class PredictionMapWidget(QWidget):
             layer; the stats line, the counts above the limits and of excluded
             pixels, and the scales of the layers without a given range are
             computed inside the cells. A cell outside the map is refused.
-        limit_args:
-            ``(N, K, A)`` of the model's DModX limits
-            (``RoiPrediction.limit_args``; engiNIR's limits are centred). The
-            DModXPS color bar then gets a level scale on its map side: ticks at
-            50, 90, 95 and 99 %, each at its DCrit
-            (:func:`enginir.validation.dmodx_limit`; 95 % at ``dcrit`` when
-            given), the levels outside the bar's range or too near another
-            left out; the hover readout gives a pixel's level
-            (:func:`~enginir.validation.dmodx_level`). ``None``: no level scale.
         flip_frames, flip_rows:
             Show the maps with the frames running right to left and the rows
             bottom to top (a dataset's display orientation,
@@ -892,11 +878,6 @@ class PredictionMapWidget(QWidget):
         """
         from ..io.project_store import _preview_step
 
-        if limit_args is not None:
-            if len(tuple(limit_args)) != 3:
-                log_and_raise("limit_args must be (N, K, A), got {!r}", limit_args)
-            limit_args = (int(limit_args[0]), int(limit_args[1]), int(limit_args[2]))
-            dmodx_limit(*limit_args, 0.95)  # refuses (N, K, A) without a limit
         values = np.asarray(prediction, dtype=np.float32)
         if values.ndim < 2:
             log_and_raise("show_maps needs a prediction image (frames, rows), got shape {}",
@@ -927,7 +908,9 @@ class PredictionMapWidget(QWidget):
         layers: dict[str, np.ndarray] = {}
         complete: dict[str, np.ndarray] = {}
         diagnostics: dict[str, Any] = {}
-        for name, layer_values, crit in (("DModXPS", dmodx, dcrit), ("T²PS", t2, t2crit)):
+        for name, layer_values, crit in (
+                ("DModXPS", dmodx, None if limits is None else limits.dcrit_095),
+                ("T²PS", t2, None if limits is None else limits.t2_crit_095)):
             if layer_values is None:
                 continue
             layer_values = np.asarray(layer_values, dtype=np.float32)
@@ -949,11 +932,13 @@ class PredictionMapWidget(QWidget):
             "spatial_map": np.ascontiguousarray(values[::step, ::step, ...]),
             "layers": layers, "diagnostics": diagnostics, "interval": None,
             "complete": {"spatial_map": values, "layers": complete},
-            "target_unit": unit, "map_step": step, "full_map_shape": full,
+            "target_unit": "" if limits is None else limits.unit, "map_step": step, "full_map_shape": full,
             "colour_range": None if color_range is None else tuple(map(float, color_range)),
             "excluded": None if mask is None else np.ascontiguousarray(mask[::step, ::step]),
             "excluded_count": excluded_count,
-            "regions": cells, "region_counts": True, "limit_args": limit_args,
+            "regions": cells, "region_counts": True,
+            "limit_args": limits.limit_args if limits is not None and limits.has_dmodx_limit
+            else None,
             "flips": (bool(flip_frames), bool(flip_rows)),
         })
 
@@ -1562,7 +1547,7 @@ class PredictionView(QWidget):
     def _update_dcrit_label(self) -> None:
         """The DModXPS limit at the chosen level, per model (empty without results)."""
         level = self._exclusion_level.value()
-        limits = [(p.model_name, p.dmodx_limit_at(level)) for p in self._roi_predictions]
+        limits = [(p.limits.model_name, p.limits.dmodx_limit(level)) for p in self._roi_predictions]
         limits = [(name, limit) for name, limit in limits if limit is not None]
         if not limits:
             self._dcrit_label.setText("")
@@ -1655,20 +1640,16 @@ class PredictionView(QWidget):
         snapshot = {"datasets": dict(state.datasets), "reference_corrections": dict(state.reference_corrections),
                     "input_contracts": dict(state.input_contracts),
                     "recipes": dict(state.recipes), "calibration_sets": dict(state.calibration_sets)}
-        runs = [(state.models[model_id], self._model_name(model_id))
-                for model_id in model_ids]
+        runs = [(state.models[model_id], self._limits_of(model_id)) for model_id in model_ids]
 
         job_project = state.project
 
         def job() -> list[RoiPrediction]:
-            return [predict_rois(project_path=project_path, model_record=run, model_name=name,
-                                 rois=rois, cancelled=cancel_event.is_set, **snapshot)
-                    for run, name in runs]
+            return [predict_rois(project_path=project_path, model_record=run, limits=limits(),
+                                 rois=rois, cancel=cancel_event.is_set, **snapshot)
+                    for run, limits in runs]
 
         def done(predictions: list[RoiPrediction]) -> None:
-            if cancel_event.is_set():
-                self._service_status.set_idle("Service: ROI prediction canceled")
-                return
             if self._result_of_another_project(project_path, "ROI prediction",
                                                job_project=job_project):
                 return
@@ -1679,8 +1660,8 @@ class PredictionView(QWidget):
                 f"(not stored){f'; {refused} refused' if refused else ''}")
             for prediction in predictions:
                 logger.info("Predicted {} ROI(s) of {} with model '{}' ({}); {} refused",
-                            len(prediction.pixels), project_path, prediction.model_name,
-                            prediction.model_id, len(prediction.refused))
+                            len(prediction.pixels), project_path, prediction.limits.model_name,
+                            prediction.limits.model_id, len(prediction.refused))
 
         self._job_project_path = project_path
         self._job_project = job_project
@@ -1695,9 +1676,9 @@ class PredictionView(QWidget):
         self._roi_predictions = predictions
         self._roi_scope = scope
         self._roi_note = None
-        default = next((p.default_exclusion for p in predictions
-                        if p.default_exclusion is not None), None)
-        has_projection = any(p.limit_args is not None for p in predictions)
+        default = next((p.limits.default_exclusion for p in predictions
+                        if p.limits.default_exclusion is not None), None)
+        has_projection = any(p.limits.has_dmodx_limit for p in predictions)
         for widget in (self._exclusion_check, self._exclusion_level):
             widget.blockSignals(True)
         self._exclusion_check.setChecked(default is not None)
@@ -1712,11 +1693,13 @@ class PredictionView(QWidget):
 
     def _recompute_roi_results(self, *_args: Any) -> None:
         """Per-ROI statistics for the current exclusion, without predicting again."""
-        level = self._exclusion_level.value() if self._exclusion_check.isChecked() else None
+        level = self._exclusion_level.value() if self._exclusion_check.isChecked() else False
         self._exclusion_level.setEnabled(self._exclusion_check.isChecked())
-        self._roi_summaries = [roi_prediction_statistics(
-            prediction, target_assignments=self.project_state.target_assignments,
-            exclude_dmodx=level) for prediction in self._roi_predictions]
+        for prediction in self._roi_predictions:  # a value may have been entered since
+            prediction.reference_values = reference_values(self.project_state.target_assignments,
+                                                           prediction.limits.target_id)
+        self._roi_summaries = [prediction.statistics(exclude_dmodx=level)
+                               for prediction in self._roi_predictions]
         self.project_state.set_roi_results(self._roi_summaries)  # the ROI table shows them
         self._update_dcrit_label()
         self._results_revision += 1
@@ -1734,6 +1717,16 @@ class PredictionView(QWidget):
     def _recompute_if_results(self, *_args: Any) -> None:
         if self._roi_predictions:
             self._recompute_roi_results()
+
+    def _limits_of(self, model_id: str) -> Callable[[], ModelLimits]:
+        """Reads the model's limits (:func:`model_limits`), for a job: it opens the file."""
+        state = self.project_state
+        run, target = state.models[model_id], None
+        calibration_set = state.calibration_sets.get(run.calibration_set_id)
+        if calibration_set is not None:
+            target = state.targets.get(calibration_set.target_id)
+        return partial(model_limits, project_path=str(state.project_path), model_record=run,
+                       model_name=self._model_name(model_id), target=target)
 
     def _model_name(self, model_id: str) -> str:
         run = self.project_state.models.get(model_id)
@@ -1759,35 +1752,34 @@ class PredictionView(QWidget):
         rows: list[dict[str, Any]] = []
         rmsep: dict[str, str] = {}
         for prediction, summary in zip(self._roi_predictions, self._roi_summaries, strict=True):
-            # Outside the model by the library's one rule (the ring of the per-ROI plot).
-            outside = set(unusual_rois(prediction))
             for row in summary.rois:
                 roi = state.rois.get(row.roi_id)
                 rows.append({
-                    "roi": row.roi_id if roi is None else roi.name, "roi_id": row.roi_id,
+                    "roi": row.name if roi is None else roi.name, "roi_id": row.roi_id,
                     "data_file": "" if roi is None else state.data_file_label(roi.dataset_id),
-                    "model": prediction.model_name, "model_id": prediction.model_id,
+                    "model": summary.model_name, "model_id": summary.model_id,
                     "pixels": row.n_pixels, "removed": row.n_removed, "mean": row.mean,
                     "median": row.median, "sd": row.sd, "p05": row.p05, "p95": row.p95,
                     "mean_dmodx": row.mean_dmodx, "mean_t2": row.mean_t2,
                     "share_above_dcrit": row.share_above_dcrit,
                     "share_above_t2crit": row.share_above_t2crit,
-                    "unusual": row.roi_id in outside,
+                    # The library's one rule (the ring of the per-ROI plot).
+                    "unusual": bool(row.outside_model),
                     "reference": row.reference, "residual": row.residual,
-                    "class": None if not prediction.classes else row.assigned_class or "none",
-                    "classes": prediction.classes, "class_shares": row.class_shares,
+                    "class": None if not prediction.limits.classes else row.assigned_class or "none",
+                    "classes": prediction.limits.classes, "class_shares": row.class_shares,
                     "true_class": row.reference_class})
-            if prediction.classes:
-                rmsep[prediction.model_name] = _right_classes(summary)
+            if prediction.limits.classes:
+                rmsep[prediction.limits.model_name] = _right_classes(summary)
             if summary.rmsep is not None:
-                rmsep[prediction.model_name] = (f"RMSEP (per ROI) {summary.rmsep:.4g}, bias "
+                rmsep[prediction.limits.model_name] = (f"RMSEP (per ROI) {summary.rmsep:.4g}, bias "
                                                 f"{summary.bias:.4g}, n {summary.n_reference}")
         rows.sort(key=lambda row: row["roi"].lower())  # ROIs in name order, models in order
         level = self._exclusion_level.value() if self._exclusion_check.isChecked() else None
         first = self._roi_predictions[0] if self._roi_predictions else None
         unit = ""
-        if first is not None and first.target_id in state.targets:
-            unit = shown_unit(state.targets[first.target_id].unit)
+        if first is not None and first.limits.target_id in state.targets:
+            unit = shown_unit(state.targets[first.limits.target_id].unit)
         return {"roi_rows": rows, "target_unit": unit, "rmsep": rmsep,
                 "exclusion_text": ("" if not rows else "all pixels kept" if level is None
                                    else f"pixels above DCrit at {level:g} excluded"),
@@ -1805,11 +1797,11 @@ class PredictionView(QWidget):
         for prediction, summary in zip(self._roi_predictions, self._roi_summaries, strict=True):
             text = (f"RMSEP (per ROI) {summary.rmsep:.3g}, bias {summary.bias:.3g} "
                     f"(n {summary.n_reference})" if summary.rmsep is not None
-                    else _right_classes(summary) if prediction.classes
+                    else _right_classes(summary) if prediction.limits.classes
                     else "no target values: no RMSEP (per ROI)")
             if prediction.refused:
                 text += f"; {len(prediction.refused)} ROI(s) refused"
-            lines.append(f"{prediction.model_name}: {text}" if several else text)
+            lines.append(f"{prediction.limits.model_name}: {text}" if several else text)
         lines.append("Values per ROI: ROI table")
         for prediction in self._roi_predictions[:1]:
             lines += [f"Wavelengths of {self.project_state.data_file_label(d)}: {w}"
@@ -1875,7 +1867,7 @@ class PredictionView(QWidget):
         level = self._exclusion_level.value() if self._exclusion_check.isChecked() else None
         series = []
         for prediction in self._roi_predictions:
-            limit = None if level is None else prediction.dmodx_limit_at(level)
+            limit = None if level is None else prediction.limits.dmodx_limit(level)
             kept = []
             for pixels in prediction.pixels.values():
                 keep = np.isfinite(pixels.y)
@@ -1883,8 +1875,8 @@ class PredictionView(QWidget):
                     keep &= ~(np.nan_to_num(pixels.dmodx, nan=-np.inf) > limit)
                 kept.append(pixels.y[keep])
             if kept:
-                series.append((prediction.model_name, np.concatenate(kept)))
-        if self._roi_predictions and all(p.classes for p in self._roi_predictions):
+                series.append((prediction.limits.model_name, np.concatenate(kept)))
+        if self._roi_predictions and all(p.limits.classes for p in self._roi_predictions):
             return self._class_histogram(shown)
         if not any(values.size for _name, values in series):
             return shown
@@ -1899,14 +1891,14 @@ class PredictionView(QWidget):
         """The histogram's payload of PLS-DA models: the pixels of the prediction ROIs per
         class. Models of other classes than the first are left to the ROI table."""
         rows = [row for row in self.roi_results_payload()["roi_rows"]
-                if row["classes"] == self._roi_predictions[0].classes]
+                if row["classes"] == self._roi_predictions[0].limits.classes]
         counts: dict[str, np.ndarray] = {}
         for row in rows:
             given = np.round(np.asarray(row["class_shares"]) * row["pixels"]).astype(int)
             counts[row["model"]] = (counts.get(row["model"], 0)
                                     + np.append(given, row["pixels"] - given.sum()))
         n_rois = len({row["roi_id"] for row in rows})
-        return {"classes": self._roi_predictions[0].classes, "class_series": list(counts.items()),
+        return {"classes": self._roi_predictions[0].limits.classes, "class_series": list(counts.items()),
                 "pixels": f"{n_rois} prediction ROI(s), all pixels",
                 "provenance": {} if shown is None else shown.get("provenance", {})}
 
@@ -1979,7 +1971,7 @@ class PredictionView(QWidget):
             return
         rois = [roi for roi in state.rois.values()
                 if roi.role == "prediction" and roi.dataset_id == dataset_id]
-        name = self._model_name(model_id)
+        limits = self._limits_of(model_id)
         reference_warning = reference_levels_warning(
             context.model_record, state.calibration_sets, state.rois, state.reference_corrections,
             reference_correction)
@@ -2004,15 +1996,12 @@ class PredictionView(QWidget):
                 reference_correction=reference_correction, model_registry=context.model_registry,
                 data_path=data_path,
                 preprocessing_recipe_id=context.preprocessing_recipe_id,
-                progress_callback=emit_progress, cancel_callback=cancel_event.is_set,
+                progress=emit_progress, cancel=cancel_event.is_set,
                 prefer_saved_model=True, reference_warning=reference_warning)
             # The ROI results come from the ROIs' stored pixels, as with Predict ROIs.
             roi_prediction = None if not rois else predict_rois(
                 project_path=context.project_path, model_record=context.model_record,
-                model_name=name, rois=rois, cancelled=cancel_event.is_set, **snapshot)
-            if cancel_event.is_set():  # the ROI phase stops between ROIs
-                logger.info("Prediction of {} canceled during its ROIs", data_path)
-                raise PredictionCancelledError("Prediction canceled during its ROIs")
+                limits=limits(), rois=rois, cancel=cancel_event.is_set, **snapshot)
             return result, roi_prediction
 
         def done(outcome: tuple[PredictionResult, RoiPrediction | None]) -> None:
@@ -2063,7 +2052,7 @@ class PredictionView(QWidget):
         # Before any prediction, the model a prediction would use ("Model: none"
         # while the project has one).
         model_id = (run.model_id if run is not None else
-                        self._roi_predictions[0].model_id if self._roi_predictions else
+                        self._roi_predictions[0].limits.model_id if self._roi_predictions else
                         self._default_model_id())
         model_record = (None if model_id is None
                      else self.project_state.models.get(model_id))
@@ -2126,7 +2115,7 @@ class PredictionView(QWidget):
         if self._roi_predictions:
             n_rois = len({roi_id for p in self._roi_predictions for roi_id in p.pixels})
             headline = (f"{n_rois} prediction ROI(s) of {self._roi_scope} with "
-                        f"{', '.join(p.model_name for p in self._roi_predictions)} "
+                        f"{', '.join(p.limits.model_name for p in self._roi_predictions)} "
                         "(not stored)")
         if result is not None:
             status_text = f"Prediction: {dataset_text} (this session, not stored)"
@@ -2236,12 +2225,12 @@ class PredictionView(QWidget):
                 extras["colour_range"] = fitted
         means: dict[str, str] = {}
         for prediction, summary in zip(self._roi_predictions, self._roi_summaries, strict=True):
-            if prediction.model_id == model_id:
-                means = {row.roi_id: (row.assigned_class or "no class") if prediction.classes
+            if prediction.limits.model_id == model_id:
+                means = {row.roi_id: (row.assigned_class or "no class") if prediction.limits.classes
                          else f"{row.mean:.3g}" for row in summary.rois}
                 if self._exclusion_check.isChecked():
                     extras["grey_removed"] = self._grey_removed.isChecked()
-                    extras["removed_limit"] = prediction.dmodx_limit_at(
+                    extras["removed_limit"] = prediction.limits.dmodx_limit(
                         self._exclusion_level.value())
         from ._project_rois import _short_names
 

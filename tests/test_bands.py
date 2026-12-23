@@ -7,7 +7,7 @@ import pytest
 from enginir import PreprocessingRecipe, Project
 from enginir._workflow import recipe_id_for
 from enginir.io import save_hdf5
-from enginir.modeling import BandProposalCancelledError
+from enginir.errors import CancelledError
 from enginir.modeling._components import band_importance
 from enginir.models import PCR, PLSRegression
 from enginir.preprocessing import BandSelection
@@ -145,7 +145,7 @@ def test_a_model_on_selected_bands_predicts_like_it_was_trained(tmp_path, msc):
     model = project.fit("API", recipe=recipe, n_components=2)
     assert model.name.endswith("bands")
     n_model = N_BANDS - 2 - 2
-    from enginir.io import load_model_prediction_artifact
+    from enginir.io.project_store import load_model_prediction_artifact
 
     blob = load_model_prediction_artifact(project.path, model.record.model_id)
     assert np.shape(blob["coef_"])[0] == np.size(blob["wavelengths"]) == n_model
@@ -392,7 +392,7 @@ def test_band_proposal_limits_memory_across_folds(tmp_path, msc, monkeypatch):
 
     tracemalloc.start()
     try:
-        with pytest.raises(BandProposalCancelledError):
+        with pytest.raises(CancelledError):
             project.propose_bands("API", recipe=PreprocessingRecipe(msc=msc),
                                   n_intervals=2, cancel=cancel,
                                   fit_spec={"folds": {"rule": "leave_one_group_out"}})
@@ -423,7 +423,7 @@ def test_requests_that_cannot_be_met_are_refused(tmp_path):
         project.propose_bands("API", n_intervals=21)
     with pytest.raises(ValueError):
         project.propose_bands("API", n_intervals=1)
-    with pytest.raises(BandProposalCancelledError):
+    with pytest.raises(CancelledError):
         project.propose_bands("API", n_intervals=4, cancel=lambda: True)
     with pytest.raises(ValueError, match="at least 3 fold groups"):
         _two_rois(tmp_path).propose_bands("API", n_intervals=2)

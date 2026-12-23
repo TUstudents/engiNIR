@@ -364,7 +364,7 @@ accepted when it equals the path id and rejected when it contradicts it. An
 ├── @name                   mutable display label
 ├── @sample                 sample label (mutable; empty string: none); ROIs with equal
 │                           labels are one physical sample for fold groups
-├── @role                    calibration | prediction | excluded (mutable, save_roi_role);
+├── @role                    calibration | prediction | excluded (mutable, save_roi_roles);
 │                           only calibration ROIs enter a new calibration set
 ├── @excluded_reason        why ("" when not given); only with role excluded (engiNIR 2.0)
 ├── @source_file
@@ -912,11 +912,10 @@ This creates the full top-level layout and writes `project_meta` with
 later write updates `FileWriter` and `updated_at`. The
 object writers:
 
-- `save_dataset_record()` (`save_dataset_ref()` before 2.0)
+- `save_dataset_record()`
 - `save_reference_correction()`
 - `save_training_roi()`
-- `save_roi_role()`, `save_roi_sample()` (labels, in place; `save_roi_roles()`,
-  `save_roi_samples()` for several ROIs in one open)
+- `save_roi_roles()`, `save_roi_samples()` (labels, in place)
 - `save_target_definition()`, `save_target_classes()`
 - `save_target_assignment()` (`save_target_assignments()` for several values
   and removals in one open)

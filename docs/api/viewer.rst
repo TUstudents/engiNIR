@@ -86,7 +86,7 @@ Window shell and guidance
 -------------------------
 
 The workflow strip, the bottom panels and the verdict line of the fit summary show what
-:meth:`enginir.Project.checks` and :meth:`enginir._workflow.Model.verdict`
+:meth:`enginir.Project.checks` and :meth:`enginir.Model.verdict`
 return. ``HSIViewer.run_fix`` runs the fix a check offers;
 ``HSIViewer.refresh_checks`` recomputes them (after every project change,
 debounced).

@@ -342,11 +342,11 @@ scientific content. Writers enforce, per object:
   `TargetDefinition.name`, `ModelRecord.name`), which may change freely without
   affecting identity; an empty `ModelRecord.name` means no name
 - `TrainingROI.sample` (an empty string means no label) is also a label, but
-  it is set, changed or cleared only by its own writer (`save_roi_sample`), in place; re-saving an
+  it is set, changed or cleared only by its own writer (`save_roi_samples`), in place; re-saving an
   ROI never changes or removes it (a re-save whose `sample` differs from the
   stored one is changed content)
 - `TrainingROI.role` (`calibration` | `prediction` | `excluded`) is set when the
-  ROI is created; afterwards only `save_roi_role` changes it, in place; a re-save
+  ROI is created; afterwards only `save_roi_roles` changes it, in place; a re-save
   whose `role` differs from the stored one is changed content. `excluded_reason`
   is stored with `excluded` and removed with it (engiNIR 2.0)
 - changed scientific content requires a new id
@@ -633,7 +633,7 @@ project.h5
 |   +-- @reference_correction_id
 |   +-- @name
 |   +-- @sample              optional sample label (mutable)
-|   +-- @role                 calibration | prediction | excluded (mutable, save_roi_role)
+|   +-- @role                 calibration | prediction | excluded (mutable, save_roi_roles)
 |   +-- @excluded_reason     stored only with role excluded
 |   +-- @source_file
 |   +-- @n_pixels
@@ -1165,7 +1165,7 @@ Resolved for v3:
   ROI `role` and `sample` labels, and prediction staging are the documented
   in-place exceptions
 - an ROI's `sample` label is a label-only change: it is set, changed or
-  removed in place by `save_roi_sample`, never the ROI's other content
+  removed in place by `save_roi_samples`, never the ROI's other content
 - only the audit trail is append-only (§8)
 
 ### 3. Compatibility policy

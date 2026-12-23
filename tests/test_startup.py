@@ -111,7 +111,7 @@ _PROJECT_FILE_WORK = textwrap.dedent("""
     new_id = str(uuid.uuid4())
     roi.update(roi_id=new_id, name="copy")
     store.save_training_roi(path, new_id, roi, spectra)
-    store.save_roi_sample(path, new_id, "S")
+    store.save_roi_samples(path, [(new_id, "S")])
     recipe_id, recipe = next(iter(contents["recipes"].items()))
     store.save_preprocessing_recipe(path, recipe_id, recipe)
     print(json.dumps(sorted(sys.modules)))

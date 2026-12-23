@@ -386,7 +386,7 @@ each small edit opened, wrote and closed the project on the UI thread, about
 
 - target values, sample labels, ROI roles, dataset names and model names are
   checked against the project and shown at once; their file write follows
-  in the background (`Project.writing_behind`), through `Project.save_*` as
+  in the background (`Project._writing_behind`), through `Project.save_*` as
   every write
 - one write queue per project file in the process, shared by its windows:
   edits reach the file in the order they were made, whichever window made
@@ -860,14 +860,14 @@ Required prediction-map interaction:
   a range) are computed inside the regions; the hover readout is per pixel
   (decided 2026-12-06: a print bed's background would squeeze the tablets
   into one end of a diagnostics scale)
-- with the model's `limit_args` (the viewer's map has them; `show_maps(limit_args=)`),
+- with the model's DModX limits (the viewer's map has them; `show_maps(limits=)`),
   the DModXPS color bar has a level scale on its map side, labelled
   "level": ticks at 50, 90, 95 and 99 %, each at its DCrit (95 % at the
   stored DCrit), a level outside the bar's range or nearer than 4 % of the
   range to one already marked left out (95 % first, then 50, 99 and 90 %);
   the hover readout gives a pixel's level (`dmodx_level`). The gap between
   map and bar is then wider for every layer of that map; without
-  `limit_args` the map is as before (decided 2026-12-09, 1.8.8, asked by
+  them the map is as before (decided 2026-12-09, 1.8.8, asked by
   engiNIR-PRINT)
 - shares in the stats line are written with one decimal (`99.8 %`),
   `0 %` and `100 %` only when exact, `< 0.1 %` and `> 99.9 %` next to them
@@ -879,7 +879,7 @@ Required prediction-map interaction:
 - a per-ROI plot (a plot panel): each ROI's mean with its 5–95 % range,
   the value at each mean and the target value when present, ROIs in name
   order; a ring marks a tablet outside its model, exactly the ROIs of
-  `enginir.prediction.unusual_rois` (a larger share of pixels above DCrit
+  `RoiStatistics.outside_model` (a larger share of pixels above DCrit
   (0.95) than 90 % of the model's calibration ROIs; like for like; the shares
   and the excluded counts are in the ROI table and the CSV); a bar selects
   its ROI; with several models, one bar per ROI and
@@ -1202,7 +1202,7 @@ in the viewer and on the line.
 - `apply_theme(app, dark=None)` uses the user's saved mode; an explicit mode
   is applied without changing the saved choice.
 - `PredictionMapWidget.show_maps` shows maps given as arrays (prediction,
-  DModXPS, T²PS, their 0.95 limits, the unit and a color range) exactly as the
+  DModXPS, T²PS and a color range) exactly as the
   Predict workspace shows a prediction: the same layers, limit overlay and
   counts above the limits, through the same rendering. `excluded=` (a bool
   image of the prediction's shape, e.g. `Prediction.excluded_pixels`) is
@@ -1210,8 +1210,8 @@ in the viewer and on the line.
   counted in the stats line; `regions=` (`GridCell`s) fades the pixels outside
   them as above, the counts made on the full arrays; a cell outside the map,
   a mask of another shape or not bool is refused (decided 2026-12-06, 1.8.7).
-  `limit_args=` (*N*, *K*, *A*, e.g. `Prediction.limit_args`) adds the level
-  scale above; *N*, *K*, *A* without a DModX limit are refused.
+  `limits=` (`ModelLimits`, e.g. `Prediction.limits`) gives the unit, the 0.95 limits and the
+  level scale above; a model without a DModX limit has no scale.
 - `FalseColorCanvas.show_cells` outlines layout cells (`GridCell`) in the
   image's pixels, optionally colored per cell; `cell_hovered` names the cell
   under the cursor (`""` outside every cell). The ROI grid dialog's preview

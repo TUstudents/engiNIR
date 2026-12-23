@@ -1,4 +1,4 @@
-"""Build typed workspace objects from the dicts read by :func:`~enginir.io.load_project_store`."""
+"""Build typed workspace objects from the dicts read by :func:`~enginir.io.project_store.load_project_store`."""
 
 from __future__ import annotations
 
@@ -92,7 +92,7 @@ def hydrate_project_store(
     Parameters
     ----------
     store:
-        Result of :func:`enginir.io.load_project_store`.
+        Result of :func:`enginir.io.project_store.load_project_store`.
     allow_stale_calibration_set_rois:
         If ``True`` (default), calibration sets may reference deleted ROIs (with a
         warning), so that their models stay usable for prediction.

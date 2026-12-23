@@ -138,7 +138,7 @@ def with_unit(name: str, unit: str) -> str:
 
 def write_model_report(model: Model, path: str | os.PathLike[str], *, permutations: int = 0,
                        jack_knife: bool = False) -> Path:
-    """See :meth:`enginir._workflow.Model.report`."""
+    """See :meth:`enginir.Model.report`."""
     page = ReportPage(f"Model report: {model.name}")
     add_model(page, model, permutations=permutations, jack_knife=jack_knife)
     return page.write(path)

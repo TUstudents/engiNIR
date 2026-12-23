@@ -56,7 +56,8 @@ bands)`).
 | `viewer/` | PyQt6 + pyqtgraph viewer; see `docs/viewer_architecture.md` |
 | `_guidance.py` | `Project.checks()`, `Model.checks()`, `Model.verdict()`: what a project needs next, as data (checks with fixes, verdict levels); the viewer shows them and judges nothing itself |
 | `_axis.py` | `SpectralAxis`: the values of a spectral axis with their unit (nm, cm⁻¹, Raman shift, band numbers), its label and the only comparison of two axes |
-| `_checks.py`, `_logging.py` | validators with `log_and_raise`; Loguru setup |
+| `errors.py` | every error engiNIR raises about an input, a file or a project, under `EnginirError` |
+| `_checks.py`, `_logging.py`, `_lazy.py` | validators with `log_and_raise`; Loguru setup; package names that load on first use |
 | `_write_queue.py`, `_local_cache.py` | small edits written behind, one queue per project file (writes and object reads wait for it); the local cache of network projects' ROI pixels (with `io/_roi_cache.py`, `io/_drives.py`, `io/_backups.py`) |
 
 Boundaries:
@@ -67,8 +68,11 @@ Boundaries:
   widgets and writes only through `Project.save_*`; Explore and Predict use
   the shared rules above. The viewer has no direct writer call (checked by
   `test_viewer_writes_projects_only_through_project`).
-- Services take plain callables for progress and cancellation; the viewer
+- Services take plain callables for progress and cancellation (`progress`, `cancel`); the viewer
   adapts them to Qt signals in `viewer/_jobs.py`.
+- What other programs may rely on through 2.x is stated in the headless-workflow contract
+  (Public surface and stability): do not remove or rename a stable name in 2.x, and export every
+  type a public member of the facade takes or returns (`tests/test_public_api.py`).
 
 ## Frozen scientific semantics
 
@@ -94,6 +98,8 @@ These are contract decisions; do not change them without a contract change.
 - Log before raising: use `log_and_raise(...)` from `enginir._checks`, or
   `logger.error(...)` immediately before `raise`. Saved logs are the error
   report users send.
+- Raise the classes of `enginir.errors` (`log_and_raise` defaults to `InvalidInputError`), never a
+  bare `ValueError` or `KeyError`; a call no input can make right is a `TypeError`.
 - Loguru calls use `{}` placeholders, never f-strings or `%s`.
 - Every module that does work has `logger = get_logger(__name__)` from
   `enginir._logging`. The library is muted until `enable_logging()`; the

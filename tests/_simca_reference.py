@@ -22,7 +22,8 @@ import numpy as np
 
 from enginir import Project
 from enginir._workflow import make_roi, read_frames
-from enginir.io import iter_roi_reference_spectra, save_hdf5
+from enginir.io import save_hdf5
+from enginir.io.project_store import iter_roi_reference_spectra
 from enginir.modeling import roi_to_input_contract
 from enginir.project import InputContract, TargetAssignment
 

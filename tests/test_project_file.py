@@ -14,27 +14,13 @@ import numpy as np
 import pytest
 from enginir import PreprocessingRecipe, Project
 from enginir.io.project_store import (
-    load_roi_spectra_batch,
-    create_project,
-    discard_prediction_run_artifacts,
-    load_audit_trail,
-    finalize_prediction_run_artifacts,
-    initialize_prediction_run_artifacts,
-    iter_roi_reference_spectra,
-    load_prediction_run_artifact_refs,
-    load_prediction_spatial_map_preview,
-    load_project_store,
-    open_prediction_run_artifact_writer,
-    save_reference_correction,
-    save_dataset_ref,
-    save_model,
-    save_prediction_run,
-    save_preprocessing_recipe,
-    save_calibration_set,
-    save_input_contract,
-    save_target_assignment,
-    save_target_definition,
-    save_training_roi,
+    load_roi_spectra_batch, create_project, discard_prediction_run_artifacts, load_audit_trail,
+    finalize_prediction_run_artifacts, initialize_prediction_run_artifacts,
+    iter_roi_reference_spectra, load_prediction_run_artifact_refs,
+    load_prediction_spatial_map_preview, load_project_store, open_prediction_run_artifact_writer,
+    save_reference_correction, save_dataset_record, save_model, save_prediction_run,
+    save_preprocessing_recipe, save_calibration_set, save_input_contract, save_target_assignment,
+    save_target_definition, save_training_roi,
 )
 from enginir.project import FitSpec, hydrate_project_store
 from enginir.project._models import software_versions
@@ -79,7 +65,7 @@ def classification_data(rng, wavelengths):
 def _seed_dataset_context(
     path: str, wavelengths: np.ndarray, *, source_file: str = "/data/cube.eiff"
 ) -> None:
-    save_dataset_ref(
+    save_dataset_record(
         path,
         "dataset_1",
         {
@@ -438,7 +424,7 @@ def test_a_staged_prediction_with_rows_missing_is_not_finalized(project_path, wa
 def test_hydration_rejects_calibration_id_collision_across_datasets(project_path, wavelengths):
     create_project(project_path)
     _seed_dataset_context(project_path, wavelengths)
-    save_dataset_ref(
+    save_dataset_record(
         project_path,
         "dataset_2",
         {
@@ -473,7 +459,7 @@ def test_a_crash_while_staging_leaves_a_project_that_opens(project_path, wavelen
     """Fault case of contract §7: the writer dies between initialize and finalize. The project
     still opens, the run is not in /predictions, and discard_staged_predictions removes it
     (as a write)."""
-    from enginir.io import discard_staged_predictions
+    from enginir.io.project_store import discard_staged_predictions
 
     create_project(project_path)
     _seed_dataset_context(project_path, wavelengths)
@@ -1117,7 +1103,7 @@ def test_roi_spectra_preserve_float32_for_already_corrected_sources(project_path
 def test_a_value_for_an_roi_another_handle_removed_is_refused(tmp_path):
     project, _dataset = labelled_project(tmp_path)
     other = Project.open(project.path)
-    project.remove_roi(project.roi("s0").roi_id)
+    project.remove_roi("s0")
     with pytest.raises(KeyError, match="no longer has that ROI"):
         other.set_value("s0", "API", 9.9)
     assert "s0" not in {roi.name for roi in Project.open(project.path).rois.values()}
@@ -1129,7 +1115,7 @@ def test_an_roi_of_a_dataset_another_handle_removed_is_refused(tmp_path):
     project = Project.create(tmp_path / "project.h5")
     dataset = project.add_dataset(scan_file(tmp_path / "scan.h5"))
     other = Project.open(project.path)
-    other.remove_dataset(dataset.record.dataset_id)
+    other.remove_dataset(dataset)
     with pytest.raises(ValueError, match="no longer has"):
         dataset.add_roi("s0", frames=(0, 2), rows=(0, 3))
     assert not Project.open(project.path).rois
@@ -1143,7 +1129,7 @@ def test_a_dataset_another_handle_gave_an_roi_is_not_removed(tmp_path):
     other = Project.open(project.path)
     dataset.add_roi("s0", frames=(0, 2), rows=(0, 3))
     with pytest.raises(ValueError, match="is not removed: rois"):
-        other.remove_dataset(dataset.record.dataset_id)
+        other.remove_dataset(dataset)
     reopened = Project.open(project.path)
     assert len(reopened.datasets) == 1 and len(reopened.rois) == 1
 
@@ -1152,7 +1138,7 @@ def test_a_dataset_is_not_removed_while_a_prediction_of_it_is_written(tmp_path):
     """A prediction stored for a removed dataset makes the project refuse to open
     (relationship validation): removal waits for the staged run, and a run whose dataset
     is gone (removed by an older engiNIR meanwhile) is not stored."""
-    from enginir.io import discard_staged_predictions
+    from enginir.io.project_store import discard_staged_predictions
     from tests._scans import scan_file
 
     project = Project.create(tmp_path / "project.h5")
@@ -1160,7 +1146,7 @@ def test_a_dataset_is_not_removed_while_a_prediction_of_it_is_written(tmp_path):
     run = {"dataset_id": dataset_id, "artifact_refs": {}}
     initialize_prediction_run_artifacts(project.path, "running", run, y_pred_shape=(2,))
     with pytest.raises(ValueError, match="'running' of it are being written"):
-        project.remove_dataset(dataset_id)
+        project.remove_dataset(project.dataset(dataset_id=dataset_id))
     with h5py.File(project.path, "a") as handle:  # what a version without the check did
         del handle[f"datasets/{dataset_id}"]
     with pytest.raises(ValueError, match="is not stored: its dataset"):
@@ -1213,7 +1199,7 @@ def test_a_model_another_handle_retired_does_not_predict(tmp_path):
     model = project.fit("API", recipe=PreprocessingRecipe(snv=True), n_components=2)
     stale = Project.open(project.path).models[model.name]
     model.retire("replaced")
-    refusal = stale.check_file(dataset.record.source_path)
+    refusal = stale.check_input(dataset.record.source_path)
     assert refusal is not None and "retired" in refusal and "another window" in refusal
     with pytest.raises(ValueError, match="was retired"):
         stale.predict(dataset.record.source_path)

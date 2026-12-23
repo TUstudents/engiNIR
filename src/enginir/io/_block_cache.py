@@ -30,14 +30,14 @@ class BlockCacheFile(io.RawIOBase):
     """A read-only file for ``h5py.File(fileobj)`` that reads and keeps aligned blocks.
 
     Adjacent missing blocks are read in one read. ``reads`` counts the reads of
-    the file. Close it after the ``h5py.File`` (h5py does not).
+    the file. Close it after the ``h5py.File`` (h5py does not); it closes ``file``.
     """
 
-    def __init__(self, path: str | os.PathLike[str]) -> None:
+    def __init__(self, file: io.FileIO) -> None:
         super().__init__()
-        self._file = io.FileIO(os.fspath(path), "rb")
-        self._size = os.fstat(self._file.fileno()).st_size
+        self._file = file
         self._blocks: OrderedDict[int, bytes] = OrderedDict()
+        self._size = os.fstat(self._file.fileno()).st_size
         self._pos = 0
         self.reads = 0
 

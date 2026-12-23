@@ -168,7 +168,7 @@ def test_a_model_reports_what_changed_in_its_calibration_set(tmp_path):
     assert added.severity == "info" and added.roi_ids == (project.roi("new").roi_id,)
 
     deleted_id = project.roi("s5").roi_id
-    project.remove_roi(deleted_id, reason="wrong tablet")
+    project.remove_roi("s5", reason="wrong tablet")
     found = _by_id(project.model(model.name).checks())
     assert found["model.rois_deleted"][0].roi_ids == (deleted_id,)
     assert found["model.values_changed"][0].fix is None, "a refit is refused after a deletion"

@@ -46,14 +46,16 @@ _LAZY = {
 }
 
 
-def __getattr__(name: str) -> Any:
-    module = _LAZY.get(name, "._open")
-    try:
-        value = getattr(import_module(module, __name__), name)
-    except AttributeError:
-        raise AttributeError(f"module 'enginir.viewer' has no attribute {name!r}") from None
-    globals()[name] = value  # resolved once
-    return value
+if not TYPE_CHECKING:  # a type checker would take any name, also a misspelt one, for known
+
+    def __getattr__(name: str) -> Any:
+        module = _LAZY.get(name, "._open")
+        try:
+            value = getattr(import_module(module, __name__), name)
+        except AttributeError:
+            raise AttributeError(f"module 'enginir.viewer' has no attribute {name!r}") from None
+        globals()[name] = value  # resolved once
+        return value
 
 
 __all__ = [

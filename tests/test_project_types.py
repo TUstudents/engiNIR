@@ -12,18 +12,10 @@ import pytest
 
 from tests._tables import check_all
 
+from enginir.errors import ProjectRelationshipError
 from enginir.project import (
-    ReferenceCorrection,
-    DatasetRecord,
-    ModelRecord,
-    PredictionRun,
-    ProjectRelationshipError,
-    CalibrationSet,
-    InputContract,
-    TargetAssignment,
-    TargetDefinition,
-    TrainingROI,
-    validate_project_relationships,
+    ReferenceCorrection, DatasetRecord, ModelRecord, PredictionRun, CalibrationSet, InputContract,
+    TargetAssignment, TargetDefinition, TrainingROI, validate_project_relationships,
 )
 from tests import _project_payloads as build
 

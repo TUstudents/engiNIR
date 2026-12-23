@@ -283,7 +283,7 @@ Is the model more than chance?
 ------------------------------
 
 A model with many bands and few samples can fit anything. Three tests ask whether a project
-model is more than that (:class:`~enginir._workflow.Model`, or the **Evidence** page of the
+model is more than that (:class:`~enginir.Model`, or the **Evidence** page of the
 viewer's Model step):
 
 .. code-block:: python

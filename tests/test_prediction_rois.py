@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 
 from enginir import Project
+from enginir.errors import CancelledError
 from enginir.io import save_hdf5
 from tests._scans import TRAY_BANDS as N_BANDS, TRAY_HEIGHT as HEIGHT, warnings_during
 
@@ -83,6 +84,7 @@ def test_predicting_rois_reads_the_project_a_fixed_number_of_times(tray, monkeyp
         assert len(prediction.pixels) == len(chosen) and not prediction.refused
         return len(reads)
 
+    assert model.limits  # read once per session
     assert opens(rois) == opens(rois[:2]), "the reads do not grow with the ROIs"
 
 
@@ -93,7 +95,7 @@ def test_cancelled_roi_prediction_does_not_read_later_batches(tray, monkeypatch)
     model = project.fit("API", n_components=2)
     ws = project.workspace
     rois = [r for r in ws.rois.values() if r.role == "prediction"]
-    expected = model.roi_prediction(rois).pixels[rois[0].roi_id]
+    model.roi_prediction(rois)
     read = _rois.load_roi_spectra_batch
     predict = _rois._predict_chunk
     completed = False
@@ -113,16 +115,9 @@ def test_cancelled_roi_prediction_does_not_read_later_batches(tray, monkeypatch)
     monkeypatch.setattr("enginir.io.project_store._ROI_BATCH_BYTES", 1)
     monkeypatch.setattr(_rois, "_predict_chunk", finish_first)
     monkeypatch.setattr(_rois, "load_roi_spectra_batch", record)
-    prediction = _rois.predict_rois(
-        project_path=project.path, model_record=model.record, model_name=model.name,
-        rois=rois, datasets=ws.datasets, reference_corrections=ws.reference_corrections,
-        input_contracts=ws.input_contracts, recipes=ws.recipes, calibration_sets=ws.calibration_sets,
-        cancelled=lambda: completed)
+    with pytest.raises(CancelledError):
+        model.predict_rois(rois, cancel=lambda: completed)
     assert seen == [rois[0].spectra_storage_key]
-    assert list(prediction.pixels) == [rois[0].roi_id]
-    for field in ("y", "dmodx", "t2", "scores"):
-        np.testing.assert_array_equal(getattr(prediction.pixels[rois[0].roi_id], field),
-                                      getattr(expected, field))
 
 
 def test_the_default_exclusion_is_the_models_own(tray):
@@ -130,8 +125,8 @@ def test_the_default_exclusion_is_the_models_own(tray):
     plain = project.fit("API", n_components=2, cv=3)
     excluding = project.fit("API", n_components=2, cv=3,
                             fit_spec={"exclusion": {"method": "dmodx", "level": 0.95}})
-    assert plain.roi_prediction().default_exclusion is None
-    assert excluding.roi_prediction().default_exclusion == 0.95
+    assert plain.limits.default_exclusion is None
+    assert excluding.limits.default_exclusion == 0.95
     assert excluding.predict_rois().exclusion == 0.95
     assert excluding.predict_rois(exclude_dmodx=False).exclusion is None
 
@@ -141,7 +136,6 @@ def test_the_default_exclusion_is_the_models_own(tray):
 
 def test_a_model_without_calibration_shares_has_no_rule(tmp_path):
     """A converted model (shares renamed to *_099) is never judged with the 0.99 shares."""
-    from enginir.prediction import unusual_rois
     from tests._scans import tray_project
 
     project, _dataset, _path = tray_project(tmp_path, odd="t09")
@@ -150,7 +144,7 @@ def test_a_model_without_calibration_shares_has_no_rule(tmp_path):
         diagnostics = f[f"models/{model.record.model_id}/artifact_refs/diagnostics"]
         diagnostics.move("roi_share_above_dcrit", "roi_share_above_dcrit_099")
     model = Project.open(project.path).model(model_id=model.record.model_id)
-    assert unusual_rois(model.roi_prediction([project.roi("t09")])) == ()
+    assert model.predict_rois(["t09"]).rois[0].outside_model is None
 
 
 # -- A layout on a scan (Prediction.roi_statistics): the statistics of stored ROIs -------
@@ -160,7 +154,6 @@ def test_a_layout_on_a_scan_gives_the_statistics_of_the_same_stored_rois(tmp_pat
     """Per-tablet values on a production line are those of the same pixels stored as
     prediction ROIs: one function, so a tablet has one value everywhere."""
     from enginir import GridCell
-    from enginir.prediction import unusual_rois
     from tests._scans import tray_project
 
     project, _dataset, path = tray_project(tmp_path, odd="t10")
@@ -169,9 +162,9 @@ def test_a_layout_on_a_scan_gives_the_statistics_of_the_same_stored_rois(tmp_pat
     rois = [project.roi(f"t{i:02d}") for i in (8, 9, 10)]
     layout = [GridCell(row=0, column=i, frames=roi.spatial_bounds[:2],
                        rows=roi.spatial_bounds[2:], name=roi.name) for i, roi in enumerate(rois)]
-    stored = {project.workspace.rois[row.roi_id].name: row for row in model.predict_rois(rois).rois}
+    stored = {row.name: row for row in model.predict_rois(rois).rois}
     scan = model.predict(path)
-    on_scan = {row.roi_id: row for row in scan.roi_statistics(layout).rois}
+    on_scan = {row.name: row for row in scan.roi_statistics(layout).rois}
 
     assert set(on_scan) == set(stored) == {"t08", "t09", "t10"}
     for name, row in on_scan.items():
@@ -180,7 +173,7 @@ def test_a_layout_on_a_scan_gives_the_statistics_of_the_same_stored_rois(tmp_pat
         for field in ("mean", "sd", "median", "share_above_dcrit", "share_above_t2crit"):
             assert getattr(row, field) == pytest.approx(getattr(expected, field), rel=1e-4, nan_ok=True,
                                                         abs=1e-6), (name, field)
-    assert unusual_rois(scan.roi_prediction(layout)) == ("t10",)
+    assert [name for name, row in on_scan.items() if row.outside_model] == ["t10"]
     assert scan.roi_statistics(layout, exclude_dmodx=False).exclusion is None
 
 
@@ -246,21 +239,21 @@ def test_check_file_gives_the_refusal_of_predict_without_predicting(tray, tmp_pa
     for file, choice in refused:
         with pytest.raises((ValueError, OSError)) as raised:
             model.predict(file, **choice)
-        reason = model.check_file(file, **choice)
+        reason = model.check_input(file, **choice)
         assert reason is not None and without_ids(reason) == without_ids(str(raised.value)), \
             (file, choice, reason)
 
-    reason = model.check_file(new, wavelength_table="no such table")
+    reason = model.check_input(new, wavelength_table="no such table")
     assert reason is not None and reason.startswith("Unknown wavelength table 'no such table'")
 
     def no_prediction(**_kwargs):
         raise AssertionError("check_file predicted the file")
 
     monkeypatch.setattr(workflow, "predict_with_model", no_prediction)
-    assert model.check_file(new, black_level=120, white_level=3400) is None
-    assert model.check_file(path) is None
+    assert model.check_input(new, black_level=120, white_level=3400) is None
+    assert model.check_input(path) is None
     model.retire("replaced")
-    assert "is retired" in (model.check_file(new) or "")
+    assert "is retired" in (model.check_input(new) or "")
 
 
 def test_predicting_rois_reads_only_the_per_roi_training_diagnostics(tray, monkeypatch):
@@ -279,7 +272,7 @@ def test_predicting_rois_reads_only_the_per_roi_training_diagnostics(tray, monke
 
     monkeypatch.setattr(h5py.Dataset, "__getitem__", recording)
     prediction = model.roi_prediction()
-    assert prediction.pixels and prediction.training_share_range is not None
+    assert prediction.pixels and prediction.limits.training_share_range is not None
     diagnostics = [name for name in read if "/artifact_refs/diagnostics/" in name]
     assert not any(name.rsplit("/", 1)[1] in ("x_scores_", "scores_", "t2", "dmodx")
                    for name in diagnostics), diagnostics
@@ -305,7 +298,7 @@ def test_the_excluded_pixels_are_the_ones_the_statistics_leave_out(tmp_path):
     for setting in (None, False, 0.5):
         mask = scan.excluded_pixels(setting)
         assert mask.dtype == bool and mask.shape == scan.map.shape
-        rows = {row.roi_id: row for row in scan.roi_statistics(layout, exclude_dmodx=setting).rois}
+        rows = {row.name: row for row in scan.roi_statistics(layout, exclude_dmodx=setting).rois}
         for cell in layout:
             window = (slice(cell.frames[0], cell.frames[1] + 1),
                       slice(cell.rows[0], cell.rows[1] + 1))

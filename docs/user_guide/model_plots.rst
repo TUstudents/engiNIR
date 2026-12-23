@@ -156,8 +156,8 @@ Evidence page
 
 Is the model more than chance? Press **Test**: the model is fitted again with exchanged
 target values, and without each fold. All three tests count samples, never pixels: many
-pixels of few samples prove little. From Python: :meth:`enginir._workflow.Model.permutation_test`,
-:meth:`~enginir._workflow.Model.cv_anova` and :meth:`~enginir._workflow.Model.jack_knife`.
+pixels of few samples prove little. From Python: :meth:`enginir.Model.permutation_test`,
+:meth:`~enginir.Model.cv_anova` and :meth:`~enginir.Model.jack_knife`.
 
 **Permutation test**
 
@@ -191,7 +191,7 @@ Contributions page
 Why is this ROI different? Choose the ROI above the plots, or select it in any plot, the
 image or the ROI table, and what it is compared with. The spectra are read when the page
 is opened. In Predict, a click on a map pixel and **Why?** show the same plots for that
-pixel. From Python: :meth:`enginir._workflow.Model.contributions`.
+pixel. From Python: :meth:`enginir.Model.contributions`.
 
 The figures follow SIMCA 18. Its help does not say how the weights of all components are
 combined for T²; engiNIR takes the combination that makes the difference in T², so these

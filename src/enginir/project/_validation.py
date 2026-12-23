@@ -6,6 +6,7 @@ from collections.abc import Collection, Iterable, Mapping
 from typing import Any, NoReturn
 
 from enginir._checks import log_and_raise
+from enginir.errors import ProjectRelationshipError
 from enginir._logging import get_logger
 
 from ._fit_spec import FitSpec, fold_groups_problem
@@ -22,10 +23,6 @@ from ._models import (
 )
 
 logger = get_logger(__name__)
-
-
-class ProjectRelationshipError(ValueError):
-    """An object references a missing object, or one belonging to another dataset."""
 
 
 def validate_project_relationships(
@@ -208,4 +205,4 @@ def _fail(message: str, *args: Any) -> NoReturn:
     log_and_raise(message, *args, error=ProjectRelationshipError, depth=3)
 
 
-__all__ = ["ProjectRelationshipError", "validate_project_relationships"]
+__all__ = ["validate_project_relationships"]

@@ -600,8 +600,7 @@ Per ROI and model, over its pixels:
 above the limit at a chosen level are excluded. The limit is
 `dmodx_limit(n_train, K, A, level, centred=True)` with the run's stored
 `n_train`, *K* the band count on the model's axis (after a band selection)
-and *A* its components (`limit_args`, on `RoiPrediction`, `PredictionResult`
-and `Prediction`); at 0.95 it is the stored DCrit. Its inverse,
+and *A* its components (`ModelLimits.limit_args`); at 0.95 it is the stored DCrit. Its inverse,
 `dmodx_level(value, N, K, A, centred=True)`, is the level whose DCrit a
 DModXPS reaches: the F distribution's cdf at DModXPS² with the same degrees
 of freedom (decided 2026-12-09, 1.8.8, asked by engiNIR-PRINT). DModXPS is
@@ -618,9 +617,9 @@ model-run contract) are kept with the result, at level 0.95 only (the
 calibration share uses calibration DModX and the drawn pixels). A prediction
 ROI whose share above DCrit (0.95) is above the 90th percentile is **outside
 the model**, and with a PLS-DA also one without a class (Scores and classes; from
-2.0): `enginir.prediction.unusual_rois` is the one rule, used by the
+2.0): `RoiStatistics.outside_model` is the one rule, used by the
 guidance check `predict.rois_outside` and by the Predict page's ring.
-Unavailable for runs without the 0.95 shares (a converted model before its
+`None` for runs without the 0.95 shares (a converted model before its
 refit).
 
 Per ROI the half-width of the mean interval at 0.95 (Prediction intervals)
@@ -634,11 +633,23 @@ statistics above are computed for the cells of a layout on a scan prediction
 unique name and inclusive frame and row ranges in the scan's pixels (binned
 pixels for a binned model; `GridCell`, e.g. from `roi_grid`); its pixels are
 the scan prediction's pixels there, with the scan's reference correction. The
-same function gives the statistics, the exclusion and `unusual_rois`, so a
+same function gives the statistics, the exclusion and `outside_model`, so a
 cell has the numbers an ROI stored with the same pixels and reference
 correction has. Keyed by cell name; no values, so no residuals or RMSEP; the
 interval of a cell's mean is NaN (a scan prediction keeps no pixel scores).
 A cell outside the scan or a repeated name is refused.
+
+**The limits without the model** (decided 2026-12-23, 2.0): `Model.limits` is a
+`ModelLimits`: the model's id and name, the target's id, name and unit, *N*, *K*, *A*, DCrit and
+T²Crit at 0.95, the model's own exclusion, the percentiles of the calibration ROIs' shares, the
+inputs of the prediction intervals and the classes. `to_dict()` is strict JSON data (a limit
+that is not defined is `None`), `from_dict()` gives it back and refuses a field it does not
+know. `RoiPrediction.from_maps(limits, layout, prediction, dmodx=, t2=)` with
+`statistics(exclude_dmodx=)` gives the statistics of kept maps, equal to those of
+`Prediction.roi_statistics` on the day, without the project;
+`ModelLimits.excluded_pixels(prediction, dmodx, exclude_dmodx)` is the mask of kept maps. A result names each ROI
+(`RoiStatistics.name`; `roi_id` is empty for a cell) and the target with its unit;
+`RoiPredictionSummary.rows()` and `save_csv()` are its table.
 
 **The excluded pixels of a scan** (decided 2026-12-06, 1.8.7):
 `Prediction.excluded_pixels(exclude_dmodx)` is the image `(frames, height)` of
@@ -649,7 +660,23 @@ it for the mask and for the statistics, so inside a cell the mask holds
 exactly the pixels its statistics remove. All False for a model without
 projection data (warned); nothing is read but the model's limits.
 
-**Checking a file before predicting it** (decided 2026-11-24): `Model.check_file`
+**Data in memory** (decided 2026-12-23, 2.0): `Model.predict` and `Model.check_input` take, in
+place of a path, a NumPy array of the model's bands (one spectrum, spectra or a cube) or
+`SpectralData`. The rules are those of a file with the same content, and so is the result, bit
+for bit:
+
+- integers are raw counts, floating-point values are already corrected; what they hold is asked
+  for as with a file (`unit=`)
+- the reference correction is given with the same arguments; reference frames are frames of the
+  cube, before binning; otherwise the detector levels in `meta`, or the defaults. A registered
+  dataset is never recognized in them, so its stored references are not used
+- the model's binning is applied, unless `meta["binning"]` says that they are binned
+- an array has the model's axis; the axis of `SpectralData` is compared with it and a difference
+  only warns; band numbers get the model's axis, as in a file
+- format and modality are checked when `meta` states them
+- the provenance names no file; a checksum of a file and a wavelength table are refused
+
+**Checking a file before predicting it** (decided 2026-11-24): `Model.check_input`
 takes the parameters of `Model.predict` and returns the refusal `predict`
 would raise (its message), or `None`. It resolves the file and its reference
 correction and runs the same preflight, reading the header and named
@@ -675,7 +702,7 @@ content: by default nothing of a prediction is written to the project file.
 Required behavior:
 
 - `model.predict(...)` and the viewer return an in-memory result
-  (`Prediction`, `enginir._workflow`): the prediction map and vector, the DModXPS and
+  (`enginir.Prediction`): the prediction map and vector, the DModXPS and
   T²PS maps (`dmodx_map`, `t2_map`), the limits and summary
   (`diagnostics`), and the provenance (model id and name, dataset,
   reference correction settings, clipping counts, time)
@@ -836,7 +863,7 @@ Runtime tests must cover:
   band count) without the "no wavelengths" warning, as with the table given
 - the statistics of a layout's cells on a scan equal those of ROIs stored with
   the same pixels; a cell outside the scan or a repeated name is refused
-- `check_file` returns `predict`'s refusal for another band count, levels with
+- `check_input` returns `predict`'s refusal for another band count, levels with
   references, reference frames outside the scan, a missing file and a retired
   model, and `None` for an accepted file, without predicting; a scan read with
   the model's binning has the prediction map's shape and the binned pixels;

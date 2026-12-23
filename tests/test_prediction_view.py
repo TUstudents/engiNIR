@@ -353,7 +353,7 @@ def test_the_prediction_interval_layer_shows_the_pixel_intervals_and_none_outsid
     args = payload["limit_args"]
     assert args is not None
     assert dmodx_limit(*args, 0.95) == pytest.approx(payload["diagnostics"]["dcrit_095"])
-    assert predicted.limit_args == args, "a script's Prediction has the same (N, K, A)"
+    assert predicted.limits.limit_args == args, "a script's Prediction has the same (N, K, A)"
     widget.set_layer("DModXPS")
     assert widget._level_axis.get_visible() == bool(widget._view.levels)
     assert "level " in widget.describe_pixel(int(frame), int(row))
@@ -379,7 +379,7 @@ def test_predict_rois_compares_models_and_the_exclusion_needs_no_new_prediction(
     calls: list[str] = []
     real = _prediction.predict_rois
     monkeypatch.setattr(_prediction, "predict_rois",
-                        lambda **kw: calls.append(kw["model_name"]) or real(**kw))
+                        lambda **kw: calls.append(kw["limits"].model_name) or real(**kw))
     view = PredictionView(state)
     view.predict_rois_clicked()
     wait_until(qapp, lambda: len(view._roi_predictions) == 2, timeout=30)
@@ -644,7 +644,7 @@ def test_the_summary_names_file_and_model_once_and_controls_change_the_map(
 
 def test_an_roi_with_some_pixels_above_dcrit_inside_the_model_is_not_ringed(qapp, tmp_path):
     """Between the calibration median and 90th percentile: inside, no ring (one rule)."""
-    from enginir.prediction import RoiPixels, RoiPrediction, roi_prediction_statistics
+    from enginir.prediction import ModelLimits, RoiPixels, RoiPrediction
     from enginir.viewer._prediction import PredictionView
     from enginir.viewer._state import ProjectState
 
@@ -652,14 +652,14 @@ def test_an_roi_with_some_pixels_above_dcrit_inside_the_model_is_not_ringed(qapp
         dmodx = np.where(np.arange(20) < round(20 * share), 2.0, 0.5).astype(np.float32)
         return RoiPixels(y=np.ones(20, np.float32), dmodx=dmodx, t2=np.zeros(20, np.float32))
 
-    prediction = RoiPrediction(model_id="m", model_name="PLS", target_id="t",
-                               pixels={"inside": pixels(0.1), "outside": pixels(0.5)},
-                               dcrit_095=1.0, training_share_range=(0.0, 0.02, 0.3))
+    limits = ModelLimits(model_id="m", model_name="PLS", target_id="t", dcrit_095=1.0,
+                         training_share_range=(0.0, 0.02, 0.3))
+    prediction = RoiPrediction(limits, {"inside": pixels(0.1), "outside": pixels(0.5)})
     view = PredictionView(ProjectState())
     view._roi_predictions = [prediction]
-    view._roi_summaries = [roi_prediction_statistics(prediction, target_assignments={})]
+    view._roi_summaries = [prediction.statistics()]
     view._results_revision += 1
-    rows = {row["roi_id"]: row for row in view.roi_results_payload()["roi_rows"]}
+    rows = {row["roi"]: row for row in view.roi_results_payload()["roi_rows"]}
     assert rows["inside"]["share_above_dcrit"] == pytest.approx(0.1)
     assert (rows["inside"]["unusual"], rows["outside"]["unusual"]) == (False, True)
 

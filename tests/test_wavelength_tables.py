@@ -121,7 +121,7 @@ def test_set_wavelengths_changes_the_dataset_and_its_rois_and_keeps_the_pixels(t
     path = stream_file(tmp_path / "stream_hsi.h5")
     project = Project.create(tmp_path / "p.h5")
     dataset = labelled(project, path)
-    from enginir.io import load_roi_spectra
+    from enginir.io.project_store import load_roi_spectra
 
     before = {roi_id: load_roi_spectra(project.path, f"/rois/{roi_id}/spectra")
               for roi_id in project.workspace.rois}

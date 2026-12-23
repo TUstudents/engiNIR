@@ -195,7 +195,7 @@ def test_calibration_follows_the_data_and_unit(tmp_path, dtype, kwargs, mode, le
 
 
 def test_reference_spectra_calibrate_and_travel_with_each_roi(tmp_path):
-    from enginir.io import iter_roi_reference_spectra
+    from enginir.io.project_store import iter_roi_reference_spectra
 
     dark = np.full((HEIGHT, N_BANDS), 100.0)
     white = np.full((2, HEIGHT, N_BANDS), 3000.0)  # a cube: averaged over frames
@@ -335,7 +335,7 @@ def test_refit_reports_changed_values_and_refuses_deleted_rois(tmp_path):
     with pytest.raises(ValueError, match="model called 'PLS 1 LV, raw' already exists"):
         model.refit(name="PLS 1 LV, raw")
 
-    project.remove_roi(project.roi("s0").roi_id, reason="wrong tablet")
+    project.remove_roi("s0", reason="wrong tablet")
     with pytest.raises(ValueError, match="Cannot refit the model: calibration set .* lists deleted"):
         model.refit()
 
@@ -410,7 +410,7 @@ def test_a_corrected_file_at_a_new_path_holds_what_the_calibration_files_held(tm
     np.testing.assert_allclose(model.predict(copy, unit="Reflectance").map, registered,
                                rtol=1e-5)
     assert not np.allclose(model.predict(copy, unit="Absorbance").map, registered, rtol=0.1)
-    assert model.check_file(copy) is None
+    assert model.check_input(copy) is None
     with pytest.raises(ValueError, match="must be 'Reflectance' or 'Absorbance'"):
         model.predict(copy, unit="DN")
     with pytest.raises(ValueError, match="registered as holding reflectance"):
@@ -422,7 +422,7 @@ def test_a_corrected_file_needs_its_unit_when_the_calibration_files_disagree(tmp
         tmp_path, units=("Reflectance", "Absorbance"))
     copy = tmp_path / "copy.h5"
     copy.write_bytes(open(reflectance, "rb").read())
-    assert "give unit=" in (model.check_file(copy) or "")
+    assert "give unit=" in (model.check_input(copy) or "")
     np.testing.assert_allclose(model.predict(copy, unit="Reflectance").map,
                                model.predict(reflectance).map, rtol=1e-5)
     counts = scan_file(tmp_path / "counts.h5")
@@ -583,7 +583,7 @@ def test_a_calibration_roi_needs_data_in_every_pixel(tmp_path, marked):
     assert np.isnan(values).sum() == 1 and np.isfinite(values).sum() == 2 * HEIGHT - 1
 
     # A project that already has one: the fit names it.
-    project_store.save_roi_role(project.path, edge.roi_id, "calibration")
+    project_store.save_roi_roles(project.path, [(edge.roi_id, "calibration")])
     with pytest.raises(ValueError, match=refused):
         Project.open(project.path).fit("API", n_components=1)
 

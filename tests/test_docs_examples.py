@@ -23,6 +23,14 @@ def test_project_workflow_example_predicts_the_regions(tmp_path, monkeypatch, ca
         assert f"   {line}\n" in guide
 
 
+def test_own_program_example_runs(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    runpy.run_path(str(EXAMPLES / "own_program.py"))
+    guide = (EXAMPLES.parent / "user_guide" / "own_program.rst").read_text(encoding="utf-8")
+    lines = capsys.readouterr().out.splitlines()
+    assert lines and all(f"   {line}\n" in guide for line in lines)
+
+
 def test_method_example_validates_and_runs(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     runpy.run_path(str(EXAMPLES / "method_workflow.py"))

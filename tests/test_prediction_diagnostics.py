@@ -9,11 +9,11 @@ import pytest
 
 from scipy import stats
 from enginir import PreprocessingRecipe, Project
-from enginir.io import load_model_prediction_artifact, load_spectra
+from enginir.io import load_spectra
+from enginir.io.project_store import load_model_prediction_artifact
 from enginir.prediction import (
     _diagnostics,
     _service,
-    roi_prediction_statistics,
 )
 from enginir.project import transform_spectra_to_input_contract
 from tests._scans import (
@@ -231,12 +231,12 @@ def test_another_scan_at_a_moved_projects_relative_path_is_not_predicted(tmp_pat
     scan_file(copy / "scan.h5", offset=300.0)  # same name and header, other pixels
     moved = Project.open(copy / "project.h5")
     model = moved.model(model_name)
-    assert "pixels of ROI" in model.check_file(copy / "scan.h5")
+    assert "pixels of ROI" in model.check_input(copy / "scan.h5")
     with pytest.raises(ValueError, match="Not predicted: .*pixels of ROI"):
         model.predict(copy / "scan.h5")
 
     shutil.copy(first / "scan.h5", copy / "scan.h5")  # the dataset's own file, moved
-    assert model.check_file(copy / "scan.h5") is None
+    assert model.check_input(copy / "scan.h5") is None
     assert model.predict(copy / "scan.h5").map.shape[0] > 0
 
 
@@ -315,8 +315,7 @@ def test_the_mean_interval_of_a_prediction_roi_uses_the_calibration_roi_scores(t
             return float("nan")
         return q * model.metrics["rmsee"] * np.sqrt(1 + 1 / r + d2 / (r - 1))
 
-    assignments = project.workspace.target_assignments
-    summary = roi_prediction_statistics(prediction, target_assignments=assignments)
+    summary = prediction.statistics(exclude_dmodx=False)
     for row in summary.rois:
         pixels = prediction.pixels[row.roi_id]
         assert pixels.scores is not None
@@ -332,11 +331,10 @@ def test_the_mean_interval_of_a_prediction_roi_uses_the_calibration_roi_scores(t
     dmodx[:3] = 50.0
     prediction.pixels[roi_id] = type(pixels)(y=pixels.y, dmodx=dmodx, t2=pixels.t2,
                                              scores=scores)
-    glare = next(row for row in roi_prediction_statistics(
-        prediction, target_assignments=assignments).rois if row.roi_id == roi_id)
+    glare = next(row for row in prediction.statistics(
+        exclude_dmodx=False).rois if row.roi_id == roi_id)
     assert np.isnan(glare.interval), "the glare moves the mean beyond the ROI-level limit"
-    cleaned = next(row for row in roi_prediction_statistics(
-        prediction, target_assignments=assignments, exclude_dmodx=0.99).rois
+    cleaned = next(row for row in prediction.statistics(exclude_dmodx=0.99).rois
         if row.roi_id == roi_id)
     np.testing.assert_allclose(cleaned.interval, expected(scores[3:].mean(axis=0)), rtol=1e-5)
 

@@ -1,5 +1,62 @@
 # Changelog
 
+## 2.0.0rc3 (not released yet)
+
+The Python API in its final form for 2.x, for programs that use engiNIR. The project file is that
+of 2.0.0rc2, and models predict as before. The guide page "engiNIR in your own program" shows a
+complete example and says what stays the same through 2.x.
+
+**Please check**
+
+- **Scripts need the new names** below. There are no old names beside them.
+
+### Added
+
+- **Predict data in memory:** `model.predict` takes a NumPy array or `SpectralData` as well as a
+  file, with the same result.
+- `progress=` and `cancel=` for `model.predict`, `cancel=` for `model.predict_rois`.
+- **`model.limits`**: the few numbers that judge a prediction, as data (`to_dict`, `from_dict`).
+  With them, `RoiPrediction.from_maps` computes the statistics of kept maps without the project,
+  and `limits.excluded_pixels` their mask.
+- **Results name the ROI**, the target and the unit, and say whether an ROI is outside the model
+  (`outside_model`); `rows()` and `save_csv()` give the table.
+- **One error class, `EnginirError`,** for everything engiNIR raises about an input, a file or a
+  project; its kinds are in `enginir.errors`. They are still `ValueError`, `KeyError` and so on.
+- `model.type`; `project.model()` without a name for a project with one model.
+- `Dataset`, `Model`, `Prediction` and what they return can be imported from `enginir`.
+- `enginir.io.read_value_table`.
+
+### Changed
+
+| 2.0.0rc2 | now |
+|---|---|
+| `model.check_file` | `model.check_input` |
+| `roi_prediction_statistics(p, target_assignments=, exclude_dmodx=)` | `p.statistics(exclude_dmodx=)`; `None` is now the model's own setting, `False` no exclusion |
+| `unusual_rois(p)` | `RoiStatistics.outside_model` |
+| `row.roi_id` of a layout's cell | `row.name` |
+| `RoiPrediction.model_name`, `limit_args`, `dcrit_095` ... | `RoiPrediction.limits` |
+| `Prediction.limit_args` | `Prediction.limits` |
+| `show_maps(unit=, dcrit=, t2crit=, limit_args=)` | `show_maps(limits=)` |
+| `PredictionCancelledError`, `FitCancelledError`, `BandProposalCancelledError` | `enginir.errors.CancelledError` |
+| `InputContractCompatibilityError`, `EnginirIOError` | `IncompatibleInputError`, `DataFileError` in `enginir.errors` |
+| writers and loaders of project objects in `enginir.io` | `enginir.io.project_store` |
+| `save_dataset_ref`, `relocate_dataset_ref`, `build_dataset_ref_from_spectral_data` | `save_dataset_record`, `relocate_dataset`, `make_dataset_record` |
+| `Project.save_roi_role`, `save_roi_sample`, `save_assignment`, `remove_assignment` | `save_roi_roles`, `save_roi_samples`, `save_assignments` (`remove=`) |
+| `project.remove_roi(id)`, `remove_dataset(id)` | take the ROI or its name, the dataset or its path |
+| `model.explain_rois` | `model.explain_roi` |
+| `progress_callback=`, `cancel_callback=` | `progress=`, `cancel=` |
+
+- `model.limits` is read once per session, so the statistics of many scans read the project once.
+
+### Fixed
+
+- **Some errors were logged in the name of the calling program:** printed although engiNIR's log
+  was off, and missing in its log file when it was on.
+- `prediction.contributions` failed for a scan that is not registered in the project.
+- Opening a missing project printed a traceback besides the error.
+- A type checker took every name of `enginir` for known, also a misspelt one.
+- An example in the guide imported a name that did not exist.
+
 ## 2.0.0rc2 (2026-12-23)
 
 The first published release candidate of 2.0.0, for testing (rc1 was tagged, but not published).
@@ -71,8 +128,7 @@ is made to last: every engiNIR 2 will read the projects of every earlier engiNIR
   | `fit_model_run`, `predict_with_model_run` | `fit_model`, `predict_with_model` |
   | `spectral_axis_in_nm`, `wavelength_mismatch` | `enginir.io.project_axis`, `SpectralAxis.mismatch` |
 
-  Other names change in the same way. `save_dataset_ref` is now `save_dataset_record`; that old
-  name still works.
+  Other names change in the same way.
 - **Project files are smaller:** an ROI keeps one dark and one white spectrum per sensor row, not
   per pixel, and small arrays take less space. Other programs need HDF5 1.10 (2016) or later to
   open a project.

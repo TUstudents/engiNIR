@@ -19,56 +19,56 @@ Project
 Dataset
 -------
 
-.. autoclass:: enginir._workflow.Dataset
+.. autoclass:: enginir.Dataset
    :members:
 
 Model
 -----
 
-.. autoclass:: enginir._workflow.Model
+.. autoclass:: enginir.Model
    :members:
 
 Prediction
 ----------
 
-.. autoclass:: enginir._workflow.Prediction
+.. autoclass:: enginir.Prediction
    :members:
 
 StoredPrediction
 ----------------
 
-.. autoclass:: enginir._workflow.StoredPrediction
+.. autoclass:: enginir.StoredPrediction
    :members:
 
 Tables and values from files
 ----------------------------
 
-:meth:`enginir._workflow.Dataset.add_rois_from_rows` makes the rows of a table ROIs;
+:meth:`enginir.Dataset.add_rois_from_rows` makes the rows of a table ROIs;
 :meth:`enginir.Project.import_values` matches a table of target values with the ROIs and
 returns:
 
-.. autoclass:: enginir._tables.ValueImport
+.. autoclass:: enginir.ValueImport
    :members:
 
-.. autoclass:: enginir._tables.ValueChange
+.. autoclass:: enginir.ValueChange
    :members:
 
 Contributions and comparison
 ----------------------------
 
-What :meth:`enginir._workflow.Model.contributions` and
+What :meth:`enginir.Model.contributions` and
 :meth:`enginir.Project.compare_models` return:
 
-.. autoclass:: enginir._contributions.Contribution
+.. autoclass:: enginir.Contribution
    :members:
 
-.. autoclass:: enginir._contributions.Explanation
+.. autoclass:: enginir.Explanation
    :members:
 
-.. autoclass:: enginir._comparison.ModelComparison
+.. autoclass:: enginir.ModelComparison
    :members:
 
-.. autoclass:: enginir._comparison.ComparedModel
+.. autoclass:: enginir.ComparedModel
    :members:
 
 Audit trail
@@ -76,20 +76,20 @@ Audit trail
 
 :meth:`enginir.Project.audit_trail` returns:
 
-.. autoclass:: enginir.io._audit.AuditEntry
+.. autoclass:: enginir.AuditEntry
    :no-members:
 
 Fits that are not stored yet
 ----------------------------
 
-.. autoclass:: enginir._workflow.ComputedFit
+.. autoclass:: enginir.ComputedFit
    :no-members:
 
 Checks and verdicts
 -------------------
 
-:meth:`enginir.Project.checks`, :meth:`enginir._workflow.Model.checks` and
-:meth:`enginir._workflow.Model.verdict` say what a project needs next: which
+:meth:`enginir.Project.checks`, :meth:`enginir.Model.checks` and
+:meth:`enginir.Model.verdict` say what a project needs next: which
 steps are done, what needs attention and how a model stands. They read the
 project and change nothing.
 
@@ -101,13 +101,13 @@ project and change nothing.
    verdict = project.model("PLS 6 LV, SNV").verdict()
    print(verdict.level, verdict.summary)
 
-.. autoclass:: enginir._guidance.Check
+.. autoclass:: enginir.Check
    :members:
 
-.. autoclass:: enginir._guidance.Fix
+.. autoclass:: enginir.Fix
    :members:
 
-.. autoclass:: enginir._guidance.Verdict
+.. autoclass:: enginir.Verdict
    :members:
 
 .. autofunction:: enginir._guidance.project_checks
@@ -177,7 +177,7 @@ Data files across platforms
 .. automodule:: enginir.project._data_paths
    :no-members:
 
-.. autoclass:: enginir.project._data_paths.DataFileCandidate
+.. autoclass:: enginir.project.DataFileCandidate
    :no-members:
 
 .. autofunction:: enginir.project._data_paths.data_file_candidates

@@ -12,7 +12,8 @@ from typing import Any
 import numpy as np
 
 from enginir import Project
-from enginir.io import load_project_store, save_hdf5
+from enginir.io import save_hdf5
+from enginir.io.project_store import load_project_store
 
 #: The labelled scan: N_SAMPLES samples of FRAMES_PER_SAMPLE frames x HEIGHT rows.
 N_SAMPLES, FRAMES_PER_SAMPLE, HEIGHT, N_BANDS = 6, 3, 4, 12

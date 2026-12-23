@@ -23,6 +23,7 @@ import h5py
 import numpy as np
 
 from enginir._checks import log_and_raise
+from enginir.errors import DamagedFileError, NotFoundError
 
 NONE_SENTINEL = "__enginir_none__"
 #: The numeric vectors stored as attributes: their length is given by what they are.
@@ -210,7 +211,7 @@ def readable(item: h5py.Group | h5py.Dataset, name: str = "") -> Iterator[None]:
         log_and_raise("{} cannot be read from {} ({}). If the file is within reach, it is damaged "
                       "there: open a backup or another copy of the project",
                       f"{item.name}/{name}".replace("//", "/") if name else item.name,
-                      item.file.filename, exc, error=OSError, cause=exc, depth=3)
+                      item.file.filename, exc, error=DamagedFileError, cause=exc, depth=3)
 
 
 def stored_members(group: h5py.Group) -> Iterator[tuple[str, Any]]:
@@ -268,7 +269,7 @@ def child_group(parent: h5py.Group, name: str, *, create: bool = False) -> h5py.
     if item is None and create:
         return parent.create_group(name)
     if not isinstance(item, h5py.Group):
-        log_and_raise("Expected HDF5 group '{}' under {}", name, parent.name, error=KeyError,
+        log_and_raise("Expected HDF5 group '{}' under {}", name, parent.name, error=NotFoundError,
                       depth=2)
     return item
 

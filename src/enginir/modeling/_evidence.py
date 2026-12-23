@@ -201,7 +201,7 @@ def permutation_test(*, n_permutations: int = 100, seed: int = 0,
                      progress: Callable[[int, int], None] | None = None,
                      cancel: Callable[[], bool] | None = None,
                      **project: Any) -> PermutationTest:
-    """See :meth:`enginir._workflow.Model.permutation_test`."""
+    """See :meth:`enginir.Model.permutation_test`."""
     n_permutations = check_integer(n_permutations, "n_permutations", minimum=1)
     with cancellable(cancel):
         inputs = _inputs(**project)
@@ -260,7 +260,7 @@ def _intercept(x: np.ndarray, y: np.ndarray, at_one: float) -> float:
 def jack_knife(*, level: float = 0.95, wavelengths: np.ndarray, wavelength_unit: str, coef_cs: np.ndarray,
                vip: np.ndarray | None, cancel: Callable[[], bool] | None = None,
                **project: Any) -> JackKnife:
-    """See :meth:`enginir._workflow.Model.jack_knife`."""
+    """See :meth:`enginir.Model.jack_knife`."""
     if not 0.5 < level < 1:
         log_and_raise("level must be between 0.5 and 1, got {}", level)
     run: ModelRecord = project["run"]

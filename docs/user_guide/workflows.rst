@@ -110,13 +110,14 @@ predicts them from the project file alone, each ROI with its own reference corre
        tray.add_roi(f"tablet{i + 1}", frames=(first, last), rows=(70, 179), role="prediction")
    result = model.predict_rois(exclude_dmodx=0.99)   # leave glare and substrate out
    for row in result.rois:
-       print(project.workspace.rois[row.roi_id].name, row.mean, row.interval, row.n_removed)
+       print(row.name, row.mean, row.interval, row.n_removed)
    result.rmsep, result.bias, result.n_reference      # over ROIs with a value
 
 ``exclude_dmodx`` defaults to the model's own fit specification;
-``model.roi_prediction()`` returns the pixel predictions, and
-:func:`~enginir.prediction.roi_prediction_statistics` recalculates the
-statistics for another exclusion without predicting again. ``model.predict(path)``
+``model.roi_prediction()`` returns the pixel predictions, whose
+:meth:`~enginir.prediction.RoiPrediction.statistics` give the
+results for another exclusion without predicting again. ``result.save_csv(path)`` writes the
+table, ``result.rows()`` gives it to pandas. ``model.predict(path)``
 of a registered dataset uses the file's own reference correction. An already
 corrected (floating-point) file that is not registered is taken to hold what
 the model's calibration files held; ``model.predict(path, unit="Reflectance")``
@@ -150,19 +151,18 @@ applied to the scan's prediction. The statistics are those of
                      spacing=(10, 10))
    prediction = model.predict("layer_017/stream_hsi.h5", black_level=128, white_level=3100)
    for row in prediction.roi_statistics(layout).rois:   # one row per cell, by name
-       print(row.roi_id, row.mean, row.sd, row.share_above_dcrit, row.n_removed)
+       print(row.name, row.mean, row.sd, row.outside_model, row.n_removed)
 
 ``model.predict`` takes the reference choices of ``project.add_dataset``:
 ``dark``/``white`` files, ``dark_frames``/``white_frames`` of the scan, or
 ``black_level``/``white_level`` (levels exclude references). A new scan that
 stores band numbers only is given the model's wavelength axis when the band
 counts match. ``prediction.roi_prediction(layout)`` returns the pixel
-predictions, for :func:`~enginir.prediction.unusual_rois` or another
-exclusion. ``prediction.excluded_pixels()`` is the image of the pixels the
+predictions. ``prediction.excluded_pixels()`` is the image of the pixels the
 statistics leave out (the same argument as ``exclude_dmodx``), for showing
 or recording what a cell's value is made of.
 
-A setup is checked before the scans arrive: ``model.check_file(path, ...)``
+A setup is checked before the scans arrive: ``model.check_input(path, ...)``
 takes the parameters of ``model.predict`` and returns why the file would be
 refused, or ``None``, reading the file's header but not its pixels. The
 layout is drawn on the scan read with the model's binning, so its cells are
@@ -172,7 +172,7 @@ the prediction map's pixels:
 
    from enginir import read_frames, read_header
 
-   problem = model.check_file("layer_001/stream_hsi.h5", black_level=128, white_level=3100)
+   problem = model.check_input("layer_001/stream_hsi.h5", black_level=128, white_level=3100)
    k = model.input_contract.binning        # band count, axis, unit, binning of the model
    header = read_header("layer_001/stream_hsi.h5", binning=k)
    image = read_frames("layer_001/stream_hsi.h5", 0, header.cube_shape[0] - 1, binning=k)
@@ -309,8 +309,9 @@ available by path and ROIs, targets and models by name, e.g.
 ``project.model("PLS 2 LV, SNV").diagnostics``.
 
 The layers below :class:`~enginir.Project` (:mod:`enginir.project`,
-:mod:`enginir.modeling`, :mod:`enginir.prediction`) remain available for
-advanced use. The project file layout is in :doc:`/hdf5_format`, the objects
+:mod:`enginir.modeling`, :mod:`enginir.prediction`, :mod:`enginir.io.project_store`) remain
+available for advanced use. How to use engiNIR inside another program, and what stays the same
+through 2.x, is in :doc:`own_program`. The project file layout is in :doc:`/hdf5_format`, the objects
 and their rules in :doc:`/workspace_domain_model`.
 
 .. _prediction-intervals:
@@ -381,7 +382,7 @@ A model is renamed with ``model.rename("Tablets v2")`` and retired with
 ``model.retire("superseded by v3")``: a retired model stays in the project as
 a record (``project.retired_models``), with its metrics and predictive core,
 but predicts nothing and loses its per-pixel diagnostics; ``refit()`` gives it
-again as a new model. ``project.remove_dataset(dataset_id)`` removes a dataset
+again as a new model. ``project.remove_dataset(path)`` removes a dataset
 that no ROI, calibration set or stored prediction refers to (the data file is
 not touched), and ``project.compact()`` rewrites the project file without the
 space such deletions leave (HDF5 never shrinks a file by itself):

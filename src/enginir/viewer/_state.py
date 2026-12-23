@@ -41,6 +41,7 @@ from ..preprocessing.recipe import SG_FILTERS
 from .._axis import SpectralAxis, project_axis
 from ..prediction import PredictionResult, RoiPredictionSummary
 from .._checks import log_and_raise
+from ..errors import NotFoundError
 from .._logging import get_logger
 from .._tables import ValueImport
 from .._write_queue import WriteQueue, write_queue
@@ -244,7 +245,7 @@ class ProjectState(QObject):
         """Write the small edits of the block behind."""
         if self._queue is None:
             log_and_raise("No write queue for {}", project.path, error=RuntimeError, depth=2)
-        return project.writing_behind(self._queue)
+        return project._writing_behind(self._queue)
 
     def _on_queued_write_failed(self, message: str) -> None:
         if self.project is None or self._closed:
@@ -389,7 +390,7 @@ class ProjectState(QObject):
         project = self._require_project("locate_data_file")
         ref = self.datasets.get(dataset_id)
         if ref is None:
-            log_and_raise("Unknown dataset '{}'", dataset_id, error=KeyError)
+            log_and_raise("Unknown dataset '{}'", dataset_id, error=NotFoundError)
         Dataset(project, ref).locate(path)
         self._written()
         self.datasets_changed.emit()
@@ -400,7 +401,7 @@ class ProjectState(QObject):
         project = self._require_project("set_dataset_label", behind=True)
         ref = self.datasets.get(dataset_id)
         if ref is None:
-            log_and_raise("Unknown dataset '{}'", dataset_id, error=KeyError)
+            log_and_raise("Unknown dataset '{}'", dataset_id, error=NotFoundError)
         with self._behind(project):
             Dataset(project, ref).set_label(label)
         self._written()
@@ -413,7 +414,7 @@ class ProjectState(QObject):
         project = self._require_project("set_dataset_orientation", behind=True)
         ref = self.datasets.get(dataset_id)
         if ref is None:
-            log_and_raise("Unknown dataset '{}'", dataset_id, error=KeyError)
+            log_and_raise("Unknown dataset '{}'", dataset_id, error=NotFoundError)
         with self._behind(project):
             Dataset(project, ref).set_orientation(flip_frames=flip_frames, flip_rows=flip_rows)
         self._written()
@@ -441,7 +442,7 @@ class ProjectState(QObject):
         for dataset_id in dataset_ids:
             ref = self.datasets.get(dataset_id)
             if ref is None:
-                log_and_raise("Unknown dataset '{}'", dataset_id, error=KeyError)
+                log_and_raise("Unknown dataset '{}'", dataset_id, error=NotFoundError)
             Dataset(project, ref).set_wavelengths(table)
         self._written()
         self.datasets_changed.emit()
@@ -533,7 +534,7 @@ class ProjectState(QObject):
         """Persist one ROI/target assignment."""
         project = self._require_project("assign_target_to_roi", behind=True)
         with self._behind(project):
-            project.save_assignment(assignment)
+            project.save_assignments([assignment])
         self._written()
         self.target_assignments_changed.emit()
         target = self.targets.get(assignment.target_id)
@@ -709,16 +710,18 @@ class ProjectState(QObject):
 
     def remove_dataset(self, dataset_id: str) -> None:
         """Remove a dataset nothing refers to (see :meth:`enginir.Project.remove_dataset`)."""
+        from .._workflow import Dataset
+
         project = self._require_project("remove_dataset")
-        path = self.datasets[dataset_id].source_path if dataset_id in self.datasets else dataset_id
-        project.remove_dataset(dataset_id)
+        dataset = Dataset(project, project.workspace.datasets[dataset_id])
+        project.remove_dataset(dataset)
         self._written()
         self.datasets_changed.emit()
         self.reference_corrections_changed.emit()
-        self.saved.emit(f"Dataset removed: {os.path.basename(path)} (the file is unchanged)")
+        self.saved.emit(f"Dataset removed: {os.path.basename(dataset.record.source_path)} (the file is unchanged)")
 
     def retire_model(self, model_id: str, reason: str = "") -> None:
-        """Retire a model (see :meth:`enginir._workflow.Model.retire`)."""
+        """Retire a model (see :meth:`enginir.Model.retire`)."""
         from .._workflow import Model
 
         project = self._require_project("retire_model")
@@ -737,7 +740,7 @@ class ProjectState(QObject):
         return sizes
 
     def rename_model(self, model_id: str, name: str) -> None:
-        """Give a model another name (see :meth:`enginir._workflow.Model.rename`)."""
+        """Give a model another name (see :meth:`enginir.Model.rename`)."""
         from .._workflow import Model
 
         project = self._require_project("rename_model", behind=True)
@@ -848,7 +851,7 @@ class ProjectState(QObject):
         go_on, reason = self._reason(project.removal_needing_reason(roi_id))
         if not go_on:
             return
-        affected_calibration_set_ids = project.remove_roi(roi_id, reason=reason)
+        affected_calibration_set_ids = project.remove_roi(self.rois[roi_id], reason=reason)
         self._written()
         logger.info("Removed ROI '{}'", roi_id)
         self.rois_changed.emit()

@@ -397,7 +397,7 @@ def prediction_roi_checks(project: Project) -> list[Check]:
     ``predict.rois_ready`` names the prediction ROIs the newest model can predict;
     ``predict.rois_refused`` (attention) those it refuses (another source format, a
     missing reference correction), with the first reason; ``predict.rois_outside``
-    (attention) names those outside the model by :func:`enginir.prediction.unusual_rois`.
+    (attention) names those outside the model by ``RoiStatistics.outside_model``.
     With none outside, ``predict.rois_ready`` says so. A model without
     calibration shares at 0.95 (converted, not refitted) gives neither
     sentence. The result per (project file, model, ROI) is cached: the model
@@ -466,8 +466,6 @@ def _roi_outcomes(model: Model, roi_ids: tuple[str, ...]
     model refuses with the reason, predicting only the ones not seen yet."""
     import os
 
-    from .prediction import unusual_rois
-
     key = (os.path.normcase(os.path.abspath(model.project.path)), model.record.model_id)
     has_rule, known, refused = _OUTSIDE.get(key, (True, {}, {}))
     missing = [roi_id for roi_id in roi_ids if roi_id not in known and roi_id not in refused]
@@ -475,15 +473,14 @@ def _roi_outcomes(model: Model, roi_ids: tuple[str, ...]
     if missing:  # also without the rule: an ROI added later may be refused
         ws = model.project.workspace
         prediction = model.roi_prediction([ws.rois[roi_id] for roi_id in missing])
-        if prediction.pixels:  # the limits are known only when an ROI was predicted
-            has_rule = (prediction.training_share_range is not None
-                        and prediction.dcrit_095 is not None)
-        outside = set(unusual_rois(prediction))
+        outside = {row.roi_id: row.outside_model for row in prediction.statistics().rois}
+        if outside:
+            has_rule = None not in outside.values()
         refused = {**refused, **{roi_id: reason for roi_id, reason in prediction.refused.items()
                                  if roi_id in prediction.incompatible}}
         passing = {roi_id: reason for roi_id, reason in prediction.refused.items()
                    if roi_id not in prediction.incompatible}
-        known = {**known, **{roi_id: roi_id in outside for roi_id in missing
+        known = {**known, **{roi_id: bool(outside.get(roi_id)) for roi_id in missing
                              if roi_id not in prediction.refused}}
         _OUTSIDE[key] = (has_rule, known, refused)
     chosen_refused = {roi_id: refused.get(roi_id) or passing[roi_id] for roi_id in roi_ids

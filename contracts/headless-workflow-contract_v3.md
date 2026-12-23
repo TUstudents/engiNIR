@@ -63,14 +63,13 @@ defined in [Project Facade Rules](#project-facade-rules). The layers below
 remain public for advanced use; the facade adds no rule they do not enforce
 and writes nothing they would reject.
 
-### 1. Persistence (`enginir.io`)
+### 1. Persistence (`enginir.io.project_store`)
 
 - `create_project` initializes an empty v3 workspace
 - `load_project_store` is the canonical metadata-first reader
-- object writers persist first-class objects (`save_dataset_record`, before 2.0
-  `save_dataset_ref`, which stays as another name for it;
-  `save_reference_correction`, `save_training_roi`, `save_roi_sample`,
-  `save_roi_role`,
+- object writers persist first-class objects (`save_dataset_record`,
+  `save_reference_correction`, `save_training_roi`, `save_roi_samples`,
+  `save_roi_roles`,
   `save_target_definition`,
   `save_target_assignment`, `save_preprocessing_recipe`,
   `save_input_contract`, `save_calibration_set`, `save_model`,
@@ -85,7 +84,7 @@ and writes nothing they would reject.
   `finalize_prediction_run_artifacts`, `discard_prediction_run_artifacts`,
   and `discard_staged_predictions` for staging groups left by a crash;
   `project-schema-contract_v3.md` §7)
-- spectral file loading (`load_spectra` and the per-format loaders)
+- spectral file loading (`enginir.io`: `load_spectra` and the per-format loaders)
 
 ### 2. Typed domain (`enginir.project`)
 
@@ -112,14 +111,14 @@ and writes nothing they would reject.
 - `preflight_prediction` runs the compatibility checks and resolves runtime
   state
 - `predict_with_model` executes the chunked runtime contract
-- `build_dataset_ref_from_spectral_data` creates prediction dataset identity
+- `make_dataset_record` creates prediction dataset identity
 
 ## Project facade rules
 
 ### Entry points
 
 - `Project.create(path)` creates an empty project. An existing file at `path`
-  is refused (`FileExistsError`) and stays as it is; `overwrite=True` replaces
+  is refused (`ExistingFileError`) and stays as it is; `overwrite=True` replaces
   it with everything in it. The viewer passes it after its save dialog asked
   (decided 2026-12-22; before 1.9.7 the file was emptied without a word).
   `Project.open(path)` opens
@@ -166,7 +165,7 @@ and writes nothing they would reject.
 - `project.set_sample(roi, label)` sets the sample label of an ROI (name or
   object); `None` or an empty or blank text removes it
   (`roi-target-contract_v3.md`). The typed, id-based form is
-  `project.save_roi_sample(roi_id, label)`; the viewer's `ProjectState`
+  `project.save_roi_samples([(roi_id, label)])`; the viewer's `ProjectState`
   writes labels only through it. `project.fit(..., fit_spec={"folds":
   {"group_by": "sample"}})` holds the ROIs of one sample out together
   (`calibration-set-model-contract_v3.md` §4.1); `model.refit()` uses the
@@ -188,11 +187,11 @@ and writes nothing they would reject.
   file (`method-contract_v3.md`, Reports)
 - `enginir.Method.load(path)` with `validate()` and `run(scan)`, and the command
   `enginir` (`method-contract_v3.md`); `project.result` is the outcome a result file holds
-- `model.predict(path, *, dark=None, white=None, unit=None, checksum=False)` predicts a
-  dataset and returns an in-memory `Prediction` (`enginir._workflow.Prediction`: `map`, `y_pred`,
+- `model.predict(source, *, dark=None, white=None, unit=None, checksum=False, progress=None,
+  cancel=None)` predicts a data file or data in memory (`prediction-runtime-contract_v3.md`,
+  Data in memory) and returns an in-memory `Prediction` (`enginir.Prediction`: `map`, `y_pred`,
   `dmodx_map`, `t2_map`, `diagnostics` with limits and summary,
-  `limit_args` (the model's *N*, *K*, *A* of the DModX limits, `None`
-  without projection data),
+  `limits` (the model's `ModelLimits`),
   `provenance`, and `interval_map(level=0.95)`, the pixel prediction
   interval's half-width as an image, NaN outside the model, `None` without
   the interval inputs; `prediction-runtime-contract_v3.md`, Prediction
@@ -207,15 +206,15 @@ and writes nothing they would reject.
   raw counts, which are converted to the model's unit; at a registered path
   it must agree with the registration. Before 1.9.3 such a file was taken to
   hold the model's unit (dataset-reference-correction contract §2; review of
-  1.9.1). `model.check_file(path, ..., unit=None)` answers the same
+  1.9.1). `model.check_input(source, ..., unit=None)` answers the same
 - `model.predict_rois(rois=None, *, exclude_dmodx=None)` predicts the
   prediction ROIs (all, or the given ones) from the project file alone and
   returns per-ROI results (`prediction-runtime-contract_v3.md`, Prediction
   ROIs), each with its mean interval's half-width at 0.95 (`interval`);
   `exclude_dmodx` a level, `False` for none, `None` the model's own
-  setting. `roi_prediction_statistics(...)` recalculates them for another
-  exclusion without predicting again. `project.set_role(roi, role)` marks an
-  ROI (by id: `project.save_roi_role(roi_id, role)`; `"excluded"` takes a `reason`);
+  setting. `model.roi_prediction(rois).statistics(exclude_dmodx=...)` recalculates them for
+  another exclusion without predicting again. `project.set_role(roi, role)` marks an
+  ROI (by id: `project.save_roi_roles([(roi_id, role)])`; `"excluded"` takes a `reason`);
   `scan.add_roi(..., role="prediction")` creates one
 - read access: `project.datasets`, `project.rois`, `project.targets`,
   `project.models`, `project.predictions`, keyed by name (datasets by path,
@@ -441,7 +440,7 @@ Checks (id, severity when not `ok`):
 | `model.calibration_set` | ROIs and pixels of the fit | | |
 | `predict.no_rois` / `predict.rois_ready` | models exist; no prediction ROI / the number the newest model can predict (none when it refuses them all); when predicted with the newest model and none is outside, "all lie within" it | info | `predict_rois` with the newest model |
 | `predict.rois_refused` | prediction ROIs the newest model refuses (another source format, a reference correction it cannot use), with the first one's reason; from the same cached prediction (decided 2026-12-01, review) | attention | `select_roi` (the first one named) |
-| `predict.rois_outside` | prediction ROIs outside the newest model by `enginir.prediction.unusual_rois` (prediction-runtime contract, Prediction ROIs); none for a model without calibration shares at 0.95 | attention | `select_roi` (the first one named) |
+| `predict.rois_outside` | prediction ROIs outside the newest model by `RoiStatistics.outside_model` (prediction-runtime contract, Prediction ROIs); none for a model without calibration shares at 0.95 | attention | `select_roi` (the first one named) |
 
 Not a check: reflectance clipped by the reference correction. Values above
 the white reference are light reflected directly from the surface (specular
@@ -457,7 +456,7 @@ Required behavior:
   `PredictionProgressEvent` value objects, as defined by
   `prediction-runtime-contract_v3.md`
 - cancellation is requested through a plain boolean-returning callable;
-  cancellation raises `PredictionCancelledError` and discards staged artifacts
+  cancellation raises `CancelledError` and discards staged artifacts
 - no service signature may require a Qt type; the viewer adapts callables to
   signals on its side of the boundary (`_jobs.py`), never the reverse
 
@@ -493,6 +492,46 @@ Required behavior:
   must have test coverage that never constructs a QApplication
 - the facade rules (names, derived objects, failures) each have a test, and
   the documented workflow example runs as a test
+
+## Public surface and stability
+
+Decided 2026-12-23 for 2.0: other programs build on engiNIR, so what they may rely on is
+stated.
+
+- **Stable through 2.x** (changed or removed only in 3.0): every name in `__all__` of
+  `enginir`, `enginir.errors`, `enginir.io`, `enginir.preprocessing`, `enginir.models`,
+  `enginir.validation` and `enginir.visualization`; `Project`, `Method` and the objects they
+  return with their public members, `ModelLimits`, `RoiPrediction` and its results included;
+  and the widgets of `enginir.viewer` that the viewer contract names
+- **Advanced:** `enginir.io.project_store`, the services of `enginir.modeling` and
+  `enginir.prediction`, the constructors of the typed objects of `enginir.project`,
+  `Project.save_*` with the other id-based members of `Project`, and `Prediction.result`.
+  For tools that keep their own bookkeeping; a minor release may change them, and the
+  changelog says so
+- **Internal:** every module and name that starts with `_`, and the rest of `enginir.viewer`
+- a minor release may add names, parameters with a default, fields of a result and members
+  of an enumeration-like text (a new model type); a program must not rely on their absence
+- every type that a public member of `Project`, `Dataset`, `Model`, `Prediction` or
+  `StoredPrediction` takes or returns can be imported from a public package
+- an argument that names an ROI, a target, a model or a dataset takes the object or its name
+  (a dataset: its path); an argument `..._id` takes an id. Without a name, `project.model()`
+  is the only active model and an error when there are none or several
+- long calls take `progress(done, total)` and `cancel() -> bool`
+
+## Errors
+
+Decided 2026-12-23 for 2.0: `enginir.errors`.
+
+- every error about an input, a file or a project is an `EnginirError`, and also the built-in
+  error of its kind: `InvalidInputError` and its subclasses `DataFileError`,
+  `ProjectFormatError`, `ProjectRelationshipError` and `IncompatibleInputError` are a
+  `ValueError`, `NotFoundError` a `KeyError`, `MissingFileError` a `FileNotFoundError`,
+  `ExistingFileError` a `FileExistsError`, `DamagedFileError` an `OSError`, `CancelledError` a
+  `RuntimeError`. The text is meant to be shown
+- a call that no input can make right (a name and an id at once) is a `TypeError`; errors of the
+  operating system and of HDF5 keep their class
+- the record in the log is engiNIR's own, whoever called: silent while logging is off, in
+  engiNIR's log file while it is on
 
 ## Out of scope for v3
 

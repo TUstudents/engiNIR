@@ -31,20 +31,16 @@ def test_load_spectra_rejects_unknown_extension(tmp_path):
 
 
 def test_project_store_round_trip_keeps_v3_workspace_objects(tmp_path):
-    from enginir.io import (
-        create_project,
-        load_project_store,
-        load_roi_spectra,
-        save_reference_correction,
-        save_dataset_ref,
-        save_training_roi,
+    from enginir.io.project_store import (
+        create_project, load_project_store, load_roi_spectra, save_reference_correction,
+        save_dataset_record, save_training_roi,
     )
 
     path = tmp_path / "project.h5"
     wavelengths = np.linspace(900.0, 1700.0, 6, dtype=np.float32)
     spectra = np.arange(24, dtype=np.uint16).reshape(4, 6)
     create_project(str(path))
-    save_dataset_ref(
+    save_dataset_record(
         str(path),
         "dataset_1",
         {
@@ -122,7 +118,7 @@ def test_parallel_frame_workers_read_and_report_like_one_worker(synthetic_eiff, 
     monkeypatch.setattr(eiff_io, "_PARALLEL_FRAME_THRESHOLD", 1)
     progress: dict[int, list[tuple[int, int]]] = {1: [], 2: []}
     loaded = {workers: eiff_io.load_eiff(path, frame_workers=workers,
-                                         progress_callback=lambda *p, w=workers:
+                                         progress=lambda *p, w=workers:
                                          progress[w].append(p))
               for workers in (1, 2)}
     np.testing.assert_array_equal(loaded[2].X, loaded[1].X)

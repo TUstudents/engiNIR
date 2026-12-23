@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import atexit
-import sys
 import threading
 import time
 from collections.abc import Callable
@@ -13,32 +12,13 @@ from PyQt6.QtCore import QObject, QThread, pyqtSignal, pyqtSlot
 from PyQt6.QtWidgets import QLabel, QProgressBar, QVBoxLayout, QWidget
 
 from .._logging import get_logger
+from ..errors import CancelledError
 from ._theme import secondary_text_style
 
 if TYPE_CHECKING:
     from ._loading import LoadingProgressEvent
 
 logger = get_logger(__name__)
-
-
-#: The library's cancellation errors, by the module that defines them: reported to the
-#: caller and logged as info, not as a failure.
-_CANCELLATIONS = (("enginir.modeling._bands", "BandProposalCancelledError"),
-                  ("enginir.modeling._service", "FitCancelledError"),
-                  ("enginir.prediction._service", "PredictionCancelledError"))
-
-
-def _is_cancellation(exc: BaseException) -> bool:
-    """Whether ``exc`` is a cancellation, without importing anything.
-
-    A module that is not loaded cannot have raised its error, so the classes are
-    looked up in ``sys.modules`` (an import here could run during shutdown).
-    """
-    for module_name, class_name in _CANCELLATIONS:
-        cls = getattr(sys.modules.get(module_name), class_name, None)
-        if isinstance(cls, type) and isinstance(exc, cls):
-            return True
-    return False
 
 
 class BackgroundWorker(QObject):
@@ -63,7 +43,7 @@ class BackgroundWorker(QObject):
         try:
             result = self._fn()
         except Exception as exc:
-            if _is_cancellation(exc):
+            if isinstance(exc, CancelledError):
                 logger.info("Background viewer job canceled: {}", exc)
             else:
                 logger.exception("Background viewer job failed: {}", exc)

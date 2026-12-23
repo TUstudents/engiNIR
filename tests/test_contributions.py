@@ -39,7 +39,7 @@ def fitted(request, tmp_path_factory):
 
 def test_the_bands_add_up_to_the_figures_of_the_model(fitted):
     model, _path = fitted
-    explanation = model.explain_rois(model.project.roi("T8"), model.project.roi("T1"))
+    explanation = model.explain_roi(model.project.roi("T8"), model.project.roi("T1"))
     for component in (1, 2):
         score = explanation.contribution("score", component)
         signs = np.sign(explanation.projection.rotations[:, component - 1])
@@ -50,7 +50,7 @@ def test_the_bands_add_up_to_the_figures_of_the_model(fitted):
     assert np.sum(prediction.values) * np.linalg.norm(explanation.coefficients) == pytest.approx(
         prediction.amount - prediction.compared_amount, rel=1e-6)
     assert prediction.wavelengths.shape == prediction.values.shape == (29,), "one band left out"
-    average = model.explain_rois(model.project.roi("T8"), dmodx=False)
+    average = model.explain_roi(model.project.roi("T8"), dmodx=False)
     np.testing.assert_allclose(average.compared, 0)
     with pytest.raises(ValueError, match="no component 3"):
         model.contributions("T8", component=3)
@@ -58,7 +58,7 @@ def test_the_bands_add_up_to_the_figures_of_the_model(fitted):
 
 def test_the_explained_share_of_each_band_is_that_of_the_calibration_spectra(fitted):
     model, _path = fitted
-    explanation = model.explain_rois(model.project.roi("T8"))
+    explanation = model.explain_roi(model.project.roi("T8"))
     rows = []
     ws = model.project.workspace
     for pixels in model._model_pixels([ws.rois[i] for i in ws.calibration_sets[

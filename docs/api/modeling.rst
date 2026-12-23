@@ -53,12 +53,6 @@ groups for validation, ROI-mean reporting) are listed in
 .. autoclass:: enginir.modeling.BandStep
    :no-members:
 
-.. autoclass:: enginir.modeling.BandProposalCancelledError
-   :no-members:
-
-.. autoclass:: enginir.modeling.FitCancelledError
-   :no-members:
-
 .. autoclass:: enginir.modeling.RoiSpectrumSummary
    :no-members:
 

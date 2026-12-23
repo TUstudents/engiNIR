@@ -126,11 +126,11 @@ v3 rule:
   split one physical sample into two groups, a fit warns when two labels of
   its calibration set are equal after case folding. A stored model keeps the
   fold groups it used, so later label edits do not change how it refits.
-  Only `save_roi_sample` sets, changes or removes the label; re-saving an
+  Only `save_roi_samples` sets, changes or removes the label; re-saving an
   ROI never changes it
 - `role` is set when the ROI is created (the ROI and ROI grid dialogs,
   `Dataset.add_roi(..., role=...)`); afterwards it is mutable like `sample`:
-  only `save_roi_role` changes it, in place;
+  only `save_roi_roles` changes it, in place;
   it never changes the ROI's identity, spectra or other fields. Switching an
   ROI to `prediction` leaves stored calibration sets and models that contain
   it unchanged (they refit as they were fitted); new calibration sets leave it
@@ -417,7 +417,7 @@ nothing (decided 2026-12-22, engiNIR 1.9.7):
 
 - one row per ROI, showing its dataset, name and pixel count
 - a "Set" column, Calibration, Prediction or Excluded, chosen from a drop-down and
-  switched in place (`save_roi_role`)
+  switched in place (`save_roi_roles`)
 - the cell of a class target is a drop-down of its classes; a pasted or typed name must
   be one of them
 - a change that needs a reason asks for it once per edit or paste; without a reason

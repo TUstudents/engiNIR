@@ -29,7 +29,8 @@ from ..project._ids import new_id, now_iso
 from ..project._models import CALIBRATION_SET_SEMANTICS, software_versions
 from ..validation.components import NOISE_R2X
 from . import _service
-from ._cancel import FitCancelledError, cancellable
+from ..errors import CancelledError
+from ._cancel import cancellable
 from ._components import CURVE_COMPONENTS, projection_data, training_diagnostics
 
 logger = get_logger(__name__)
@@ -110,7 +111,7 @@ def fit_pca_run(
             project_path, plan, {(roi.roi_id, ""): zero for roi in selected},
             dict(datasets), dict(reference_corrections), retain_raw=recipe.requires_fitting)
         if cancel is not None and cancel():
-            raise FitCancelledError("The fit was canceled after reading the spectra")
+            raise CancelledError("The fit was canceled after reading the spectra")
         whole = X if not recipe.requires_fitting else apply_preprocessing_recipe(
             X, recipe=recipe, wavelengths=data.wavelengths,
             signal_unit=domain.required_signal_unit)

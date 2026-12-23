@@ -14,14 +14,11 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 
 from .._logging import get_logger
+from ..errors import CancelledError
 
 logger = get_logger(__name__)
 
 _LOCAL = threading.local()
-
-
-class FitCancelledError(RuntimeError):
-    """A fit stopped because its ``cancel`` callable returned ``True``."""
 
 
 @contextmanager
@@ -36,8 +33,8 @@ def cancellable(cancel: Callable[[], bool] | None) -> Iterator[None]:
 
 
 def stop_if_cancelled(during: str) -> None:
-    """Raise :class:`FitCancelledError` when the fit of this thread is canceled."""
+    """Raise :class:`CancelledError` when the fit of this thread is canceled."""
     cancel = getattr(_LOCAL, "cancel", None)
     if cancel is not None and cancel():
         logger.info("Fit canceled during {}", during)
-        raise FitCancelledError(f"The fit was canceled during {during}")
+        raise CancelledError(f"The fit was canceled during {during}")

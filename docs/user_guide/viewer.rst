@@ -943,17 +943,16 @@ predictions as the viewer does, with the viewer's own widgets and look:
 
    maps = PredictionMapWidget()              # Prediction, DModXPS and T²PS, as in Predict
    maps.show_maps(prediction.map, dmodx=prediction.dmodx_map, t2=prediction.t2_map,
-                  unit="%", dcrit=prediction.diagnostics["dcrit_095"],
-                  t2crit=prediction.diagnostics["t2_crit_095"], color_range=(80, 120),
+                  limits=prediction.limits,                # unit, DCrit, T²Crit, levels
+                  color_range=(80, 120),
                   excluded=prediction.excluded_pixels(),   # grayed, as in Predict
-                  regions=layout,                          # the rest faded
-                  limit_args=prediction.limit_args)        # levels on the DModXPS bar
+                  regions=layout)                          # the rest faded
 
 ``excluded`` grays the pixels the statistics leave out on the Prediction
 layer; ``regions`` fades everything outside the layout's cells and computes
 the stats line, the counts and the diagnostics scales inside them.
-``limit_args`` (the model's *N*, *K*, *A*) adds a level scale to the DModXPS
-color bar, as in Predict: 50, 90, 95 and 99 % at their DCrit, so a DModXPS
+``limits`` (:class:`~enginir.prediction.ModelLimits`) also gives the DModXPS color bar a
+level scale, as in Predict: 50, 90, 95 and 99 % at their DCrit, so a DModXPS
 reads in the terms of the exclusion level
 (:func:`~enginir.validation.dmodx_level` gives the level of any value).
 ``show_maps`` takes plain arrays, so maps read back from the application's

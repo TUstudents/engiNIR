@@ -21,6 +21,7 @@ import numpy as np
 
 from enginir._axis import project_axis, unit_in_file
 from enginir._checks import check_integer, log_and_raise
+from enginir.errors import CancelledError
 from enginir._logging import get_logger
 
 from ..io import (
@@ -82,10 +83,6 @@ _WORKING_DTYPE = np.float32
 DEFAULT_CHUNK_SIZE = 512
 # Used when neither the caller nor the loader metadata names a modality.
 _DEFAULT_SOURCE_MODALITY = "NIR"
-
-
-class PredictionCancelledError(RuntimeError):
-    """The prediction was cancelled through its ``cancel_callback``."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -304,7 +301,7 @@ def preflight_prediction(
 
     Raises
     ------
-    InputContractCompatibilityError
+    IncompatibleInputError
         If the dataset or reference correction does not fit the model.
     ValueError
         If ``chunk_size`` is not positive, the prediction run id is taken, an
@@ -456,8 +453,8 @@ def predict_with_model(
     prediction_run_id: str | None = None,
     created_at: str | None = None,
     loader_kwargs: dict[str, Any] | None = None,
-    progress_callback: PredictionProgressCallback | None = None,
-    cancel_callback: PredictionCancelCallback | None = None,
+    progress: PredictionProgressCallback | None = None,
+    cancel: PredictionCancelCallback | None = None,
     chunk_size: int | None = None,
     persist_artifacts: bool = False,
     return_arrays: bool = True,
@@ -486,9 +483,9 @@ def predict_with_model(
         binned dataset) of an HDF5 or EIFF file; ``dataset`` may describe the
         whole file or the selection. A selection is predicted in memory only:
         a stored prediction covers its whole dataset.
-    progress_callback:
+    progress:
         Called with :class:`PredictionProgressEvent` objects.
-    cancel_callback:
+    cancel:
         Polled after every progress step; returning ``True`` cancels.
     chunk_size:
         Frames per chunk; see :func:`preflight_prediction`.
@@ -514,9 +511,9 @@ def predict_with_model(
 
     Raises
     ------
-    PredictionCancelledError
-        If ``cancel_callback`` returned ``True``.
-    InputContractCompatibilityError, ValueError, KeyError
+    CancelledError
+        If ``cancel`` returned ``True``.
+    IncompatibleInputError, ValueError, KeyError
         See :func:`preflight_prediction`.
 
     Notes
@@ -530,8 +527,8 @@ def predict_with_model(
     run_id = prediction_run_id or new_id()
     n_frames = (None if spectral_data is not None and np.shape(spectral_data.X)[0] > 0
                 else _selected_frames(data_path, dataset, loader_kwargs, persist_artifacts))
-    progress = _Progress(progress_callback, cancel_callback)
-    progress.report("preflight", "Validating prediction inputs")
+    steps = _Progress(progress, cancel)
+    steps.report("preflight", "Validating prediction inputs")
     preflight = preflight_prediction(
         project_path=project_path,
         model_record=model_record,
@@ -546,7 +543,7 @@ def predict_with_model(
         prefer_saved_model=prefer_saved_model,
         n_frames=n_frames,
     )
-    progress.total = preflight.n_chunks
+    steps.total = preflight.n_chunks
     run_payload = {
         "dataset_id": dataset.dataset_id,
         "reference_correction_id": reference_correction.reference_correction_id,
@@ -570,13 +567,13 @@ def predict_with_model(
         chunks = _iter_input_chunks(data_path, spectral_data, dataset, loader_kwargs,
                                     preflight.chunk_size)
         while True:
-            step = f"chunk {progress.completed + 1} of {preflight.n_chunks}"
-            if progress.completed < preflight.n_chunks:
-                progress.report("loading", f"Loading {step}")
+            step = f"chunk {steps.completed + 1} of {preflight.n_chunks}"
+            if steps.completed < preflight.n_chunks:
+                steps.report("loading", f"Loading {step}")
             chunk = next(chunks, None)
             if chunk is None:
                 break
-            progress.report("correcting", f"Applying the reference correction to {step}")
+            steps.report("correcting", f"Applying the reference correction to {step}")
             raw, invalid = valid_rows(chunk.raw_matrix, ignore)
             if invalid is not None:
                 invalid_pixels += int(invalid.sum())
@@ -592,10 +589,10 @@ def predict_with_model(
             )
             row_start = chunk.row_start
             del chunk, raw  # the raw block is not needed after reference correction
-            progress.report("preprocessing", f"Preprocessing {step}")
+            steps.report("preprocessing", f"Preprocessing {step}")
             X_ready = _preprocess_chunk(signal, preflight)
             del signal  # one working chunk at a time (X_ready may be signal itself)
-            progress.report("predicting", f"Predicting {step}")
+            steps.report("predicting", f"Predicting {step}")
             y_chunk = _predict_chunk(X_ready, preflight)
             diagnostics = (None if preflight.projection is None
                            else chunk_diagnostics(X_ready, preflight.projection))
@@ -606,11 +603,11 @@ def predict_with_model(
                 if diagnostics is not None:
                     diagnostics[0][invalid] = np.nan
                     diagnostics[1][invalid] = np.nan
-            progress.report("writing", f"Writing {step}")
+            steps.report("writing", f"Writing {step}")
             outputs.add(row_start, y_chunk, diagnostics)
-            progress.completed += 1
+            steps.completed += 1
             del y_chunk
-        progress.report("finalizing", "Finalizing prediction artifacts")
+        steps.report("finalizing", "Finalizing prediction artifacts")
         artifact_refs = outputs.finish(stats)
     prediction_run = PredictionRun(
         prediction_run_id=run_id, artifact_refs=artifact_refs, **run_payload
@@ -626,7 +623,9 @@ def predict_with_model(
                            model_record.name or model_record.model_id)
     provenance = {
         "model_id": model_record.model_id, "model_name": model_record.name,
-        "files": file_records(data_path, checksum=checksum),
+        # Data in memory have no file: ``data_path`` only names them in messages.
+        "files": ([] if spectral_data is not None and not os.path.isfile(data_path)
+                  else file_records(data_path, checksum=checksum)),
         "reference_correction_id": reference_correction.reference_correction_id, "correction_mode": reference_correction.mode,
         "clip_low_count": stats.clip_low_count, "clip_high_count": stats.clip_high_count,
         "wavelength_warning": preflight.wavelength_warning,
@@ -635,7 +634,7 @@ def predict_with_model(
         "created_at": run_payload["created_at"],
     }
     log_prediction(provenance, summary)
-    progress.report("finalizing", f"Finalized prediction {run_id}", check_cancel=False)
+    steps.report("finalizing", f"Finalized prediction {run_id}", check_cancel=False)
     return PredictionResult(
         dataset=dataset,
         reference_correction=reference_correction,
@@ -656,7 +655,7 @@ def predict_with_model(
     )
 
 
-def build_dataset_ref_from_spectral_data(
+def make_dataset_record(
     *,
     data_path: str,
     spectral_data: SpectralData,
@@ -992,15 +991,15 @@ class _Progress:
     def __init__(
         self,
         callback: PredictionProgressCallback | None,
-        cancel_callback: PredictionCancelCallback | None,
+        cancel: PredictionCancelCallback | None,
     ) -> None:
         self._callback = callback
-        self._cancel_callback = cancel_callback
+        self._cancel = cancel
         self.completed = 0
         self.total = 0
 
     def report(self, phase: str, message: str, *, check_cancel: bool = True) -> None:
-        """Send a progress event; raise ``PredictionCancelledError`` if cancelled."""
+        """Send a progress event; raise ``CancelledError`` if cancelled."""
         if self._callback is not None:
             self._callback(PredictionProgressEvent(
                 phase=phase,
@@ -1010,20 +1009,19 @@ class _Progress:
                 unit="chunk" if self.total else "",
                 indeterminate=self.total <= 0,
             ))
-        if check_cancel and self._cancel_callback is not None and self._cancel_callback():
+        if check_cancel and self._cancel is not None and self._cancel():
             logger.info("Prediction canceled during {}", phase)
-            raise PredictionCancelledError(f"Prediction canceled during {phase}")
+            raise CancelledError(f"Prediction canceled during {phase}")
 
 
 __all__ = [
     "DEFAULT_CHUNK_SIZE",
     "PredictionCancelCallback",
-    "PredictionCancelledError",
     "PredictionPreflight",
     "PredictionProgressCallback",
     "PredictionProgressEvent",
     "PredictionResult",
-    "build_dataset_ref_from_spectral_data",
+    "make_dataset_record",
     "predict_with_model",
     "preflight_prediction",
 ]

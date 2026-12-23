@@ -19,8 +19,9 @@ Serializable pipelines
     prediction.
 """
 
-from importlib import import_module
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
+
+from .._lazy import lazy_names
 
 if TYPE_CHECKING:  # the names below load on first use (PEP 562), see __getattr__
     from .baseline import AsLSBaseline, Detrend, Smoother
@@ -39,19 +40,8 @@ _LAZY = {
     "BandSelection": ".selection",
 }
 
-
-def __getattr__(name: str) -> Any:
-    module = _LAZY.get(name)
-    if module is None:
-        raise AttributeError(f"module 'enginir.preprocessing' has no attribute {name!r}")
-    value = getattr(import_module(module, __name__), name)
-    globals()[name] = value  # resolved once
-    return value
-
-
-def __dir__() -> list[str]:
-    return sorted({*globals(), *_LAZY})
-
+if not TYPE_CHECKING:
+    __getattr__, __dir__ = lazy_names(__name__, _LAZY)
 
 __all__ = [
     "AsLSBaseline",

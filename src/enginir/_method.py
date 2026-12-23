@@ -21,6 +21,7 @@ from typing import Any
 import numpy as np
 
 from ._checks import log_and_raise
+from .errors import ExistingFileError
 from ._grid import GridCell, roi_grid
 from ._logging import get_logger
 from ._report import ReportPage, add_model, correction_text, with_unit
@@ -244,7 +245,7 @@ class Method:
         target = Path(output) if output is not None else Path(scan + ".result.h5")
         if target.exists():
             log_and_raise("{} exists; a result is never replaced. Give another output name",
-                          target, error=FileExistsError)
+                          target, error=ExistingFileError)
         model, section = self.model, self.content["reference_correction"]
         references: dict[str, Any] = {key: tuple(value) if isinstance(value, list) else value
                                       for key, value in section.items()}

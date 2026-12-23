@@ -10,7 +10,8 @@ import numpy as np
 import pytest
 
 from enginir import Project
-from enginir.io import iter_roi_reference_spectra, load_project_store, migrate_project
+from enginir.io import migrate_project
+from enginir.io.project_store import iter_roi_reference_spectra, load_project_store
 from enginir.io import _migrate
 from enginir.io._hdf5_groups import values_equal
 from tests._scans import warnings_during

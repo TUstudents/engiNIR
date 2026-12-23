@@ -92,6 +92,7 @@ scikit-learn estimators:
    user_guide/visualization
    user_guide/viewer
    user_guide/method
+   user_guide/own_program
    user_guide/logging
 
 .. toctree::
@@ -99,6 +100,7 @@ scikit-learn estimators:
    :caption: API Reference
 
    api/workflow
+   api/errors
    api/method
    api/io
    api/preprocessing

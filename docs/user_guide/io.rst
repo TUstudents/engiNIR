@@ -194,7 +194,7 @@ writers below it take plain dicts, for tools that keep their own bookkeeping:
 .. code-block:: python
 
    import numpy as np
-   from enginir.io import (
+   from enginir.io.project_store import (
        create_project,
        save_dataset_record,
        save_reference_correction,

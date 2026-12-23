@@ -55,7 +55,8 @@ from ..project import (
 )
 from ..project._fit_spec import FitSpec, fold_groups_problem
 from . import _gram_fit
-from ._cancel import FitCancelledError, cancellable, stop_if_cancelled
+from ..errors import CancelledError, InvalidInputError
+from ._cancel import cancellable, stop_if_cancelled
 from ._components import component_curve, default_max, rank_limit, training_diagnostics
 from ._exclusion import DModXExclusion
 from ..project._ids import new_id, now_iso
@@ -85,7 +86,7 @@ _CURVE_ESTIMATORS = {**_ESTIMATORS, "OPLS": PLSRegression}
 def _stop_if_cancelled(cancel: Callable[[], bool] | None, after: str) -> None:
     if cancel is not None and cancel():
         logger.info("Fit canceled after {}", after)
-        raise FitCancelledError(f"The fit was canceled after {after}")
+        raise CancelledError(f"The fit was canceled after {after}")
 
 
 def _cancellable_fit(fit: Callable[..., Any]) -> Callable[..., Any]:
@@ -525,7 +526,7 @@ def fit_model(
     cancel:
         Polled between the steps of the fit (the spectra read, the component
         curve, the cross-validation, the final fit); returning ``True`` stops
-        it with :class:`FitCancelledError`. Nothing is written either way.
+        it with :class:`CancelledError`. Nothing is written either way.
 
     Returns
     -------
@@ -536,7 +537,7 @@ def fit_model(
     ValueError
         If the inputs are inconsistent, ``cv`` is not ROI-grouped, or the
         model type is unknown.
-    FitCancelledError
+    CancelledError
         If ``cancel`` returned ``True``.
     """
     model_type = _model_type(model_type)
@@ -1459,7 +1460,7 @@ def roi_pixel_spectra(
         except ValueError as exc:
             problems[axis] = str(exc)
     if not steps:
-        raise ValueError(next(iter(problems.values())))  # logged where it arose
+        raise InvalidInputError(next(iter(problems.values())))  # logged where it arose
     skipped.update({roi_id: problems[axis] for roi_id, axis in axis_of.items()
                     if axis in problems})
     if recipe.requires_fitting:

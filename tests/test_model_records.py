@@ -7,16 +7,9 @@ import pytest
 from enginir import PreprocessingRecipe, Project
 from enginir.io import save_hdf5
 from enginir.io.project_store import (
-    create_project,
-    load_project_store,
-    load_roi_band_images,
-    save_reference_correction,
-    save_dataset_ref,
-    save_preprocessing_recipe,
-    save_input_contract,
-    save_target_assignment,
-    save_target_definition,
-    save_training_roi,
+    create_project, load_project_store, load_roi_band_images, save_reference_correction,
+    save_dataset_record, save_preprocessing_recipe, save_input_contract, save_target_assignment,
+    save_target_definition, save_training_roi,
 )
 from enginir.modeling import build_calibration_set, fit_model, roi_spectrum_summaries
 from enginir.models import PLSRegression
@@ -38,7 +31,7 @@ from tests._project_payloads import recipe_payload, roi_provenance
 def _create_model_project(path: str, *, seed_rois: bool = True) -> None:
     wavelengths = np.array([1000.0, 1100.0, 1200.0], dtype=np.float32)
     create_project(path)
-    save_dataset_ref(
+    save_dataset_record(
         path,
         "dataset_1",
         {
@@ -341,7 +334,7 @@ def _create_two_roi_project(path: str, *, mismatch_second_roi: bool = False) -> 
         np.array([1000.0, 1150.0, 1200.0], dtype=np.float32) if mismatch_second_roi else wavelengths
     )
     create_project(path)
-    save_dataset_ref(
+    save_dataset_record(
         path,
         "dataset_1",
         {
@@ -670,7 +663,7 @@ def test_model_working_arrays_are_float32(tmp_path):
 
 
 def test_fit_model_rejects_a_input_contract_the_training_data_cannot_produce(tmp_path):
-    from enginir.project import InputContractCompatibilityError
+    from enginir.errors import IncompatibleInputError
 
     project_path = str(tmp_path / "model_incompatible.h5")
     _create_model_project(project_path)
@@ -684,7 +677,7 @@ def test_fit_model_rejects_a_input_contract_the_training_data_cannot_produce(tmp
                             target_id="target_moisture", preprocessing_recipe_id="recipe_none",
                             roi_ids=["roi_1", "roi_2"], calibration_set_id="calibration_set_swir")
 
-    with pytest.raises(InputContractCompatibilityError, match="source_modality"):
+    with pytest.raises(IncompatibleInputError, match="source_modality"):
         fit_model(**_fit_kwargs(project_path, state, data.calibration_set,
                                     input_contract_id="input_contract_swir"))
 
@@ -702,7 +695,8 @@ def _fit_again(project, model, cancel):
 
 
 def test_cancelled_fit_stops_before_reading_the_next_batch(tmp_path, monkeypatch):
-    from enginir.modeling import FitCancelledError, _service
+    from enginir.errors import CancelledError
+    from enginir.modeling import _service
     from tests._scans import labelled_project
 
     project, _dataset = labelled_project(tmp_path)
@@ -716,7 +710,7 @@ def test_cancelled_fit_stops_before_reading_the_next_batch(tmp_path, monkeypatch
         return original(*args, **kwargs)
 
     monkeypatch.setattr(_service, "load_roi_spectra_batch", read_batch)
-    with pytest.raises(FitCancelledError):
+    with pytest.raises(CancelledError):
         _fit_again(project, model, lambda: bool(reads))
     assert len(reads) == 1
 
@@ -729,7 +723,7 @@ def test_a_fit_stops_between_its_steps_when_cancelled(tmp_path, monkeypatch, end
     """Closing a window cancels its fit (viewer-workspace-ui, Window lifetime); the fit
     polls ``cancel`` between its steps and stops without a result. Here ``cancel`` turns
     true when the step before ``after`` ends."""
-    from enginir.modeling import FitCancelledError
+    from enginir.errors import CancelledError
     from enginir.modeling import _service
     from tests._scans import labelled_project
 
@@ -745,7 +739,7 @@ def test_a_fit_stops_between_its_steps_when_cancelled(tmp_path, monkeypatch, end
             return result
 
         monkeypatch.setattr(_service, ends, ended)
-    with pytest.raises(FitCancelledError, match=f"after {after}"):
+    with pytest.raises(CancelledError, match=f"after {after}"):
         _fit_again(project, model, lambda: cancelled[0])
 
 
@@ -756,7 +750,7 @@ def test_a_fit_stops_within_its_cross_validation_when_cancelled(
     """Review of 1.9.1: a fit was cancelled only between its steps, and its
     cross-validation can take minutes; the folds poll ``cancel`` too (on
     statistics, on the pixels, and with DModX exclusion)."""
-    from enginir.modeling import FitCancelledError
+    from enginir.errors import CancelledError
     from enginir.modeling import _service
     from tests._scans import EXCLUSION, labelled_project
 
@@ -775,6 +769,6 @@ def test_a_fit_stops_within_its_cross_validation_when_cancelled(
         polls.append(1)
         return len(polls) >= 2
 
-    with pytest.raises(FitCancelledError, match="during the (component curve|DModX)"):
+    with pytest.raises(CancelledError, match="during the (component curve|DModX)"):
         _fit_again(project, model, cancel)
     assert curve_ended == [], "stopped within the component curve"

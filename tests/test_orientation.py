@@ -63,7 +63,7 @@ def test_a_re_save_and_a_registration_keep_the_flags(tmp_path):
     record = dataset.record
     dataset.set_orientation(flip_frames=True, flip_rows=True)
     # The record of before the change, saved again: the flags are labels, not content.
-    store.save_dataset_ref(project.path, record.dataset_id, record.to_dict())
+    store.save_dataset_record(project.path, record.dataset_id, record.to_dict())
     again = Project.open(project.path)
     path = record.source_path
     assert (again.dataset(path).flip_frames, again.dataset(path).flip_rows) == (True, True)
@@ -240,6 +240,7 @@ def test_the_sensor_frame_and_profile_rows_run_with_the_image(qapp):
 
 
 def test_the_map_runs_its_axes_as_the_dataset_is_shown(qapp):
+    from enginir.prediction import ModelLimits
     from enginir.viewer import PredictionMapWidget
 
     rng = np.random.default_rng(3)
@@ -247,7 +248,8 @@ def test_the_map_runs_its_axes_as_the_dataset_is_shown(qapp):
     dmodx = rng.uniform(0, 2, (40, 12)).astype(np.float32)
     widget = PredictionMapWidget()
     widget._canvas.resize(900, 450)
-    widget.show_maps(prediction, dmodx=dmodx, dcrit=1.5, flip_frames=True, flip_rows=True)
+    widget.show_maps(prediction, dmodx=dmodx, flip_frames=True, flip_rows=True,
+                     limits=ModelLimits("m", "PLS", "t", dcrit_095=1.5))
     places = set()
     for layer in ("Prediction", "DModXPS", "Prediction"):
         widget.set_layer(layer)

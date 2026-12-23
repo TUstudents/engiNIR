@@ -28,7 +28,8 @@ import numpy as np
 from enginir._checks import check_integer, log_and_raise
 from enginir._logging import get_logger
 
-from ._common import EnginirIOError, base_meta, read_exact, require_file
+from ..errors import DataFileError
+from ._common import base_meta, read_exact, require_file
 from ._types import SpectralData
 
 logger = get_logger(__name__)
@@ -60,7 +61,7 @@ EIFFProgressCallback = Callable[[int, int], None]
 _MIN_FILE_SIZE = 128
 
 
-class EIFFError(EnginirIOError):
+class EIFFError(DataFileError):
     """Raised for invalid, corrupted, or unreadable EIFF files."""
 
 
@@ -395,7 +396,7 @@ def _decode_frames(
     cube: np.ndarray,
     position_of_frame: dict[int, int],
     workers: int,
-    progress_callback: EIFFProgressCallback | None,
+    progress: EIFFProgressCallback | None,
 ) -> np.ndarray:
     """Decode frame payloads into ``cube``; return a mask of the filled cube rows."""
     total = cube.shape[0]
@@ -406,11 +407,11 @@ def _decode_frames(
     def report_one() -> None:
         nonlocal done
         done += 1
-        if progress_callback is not None and (done == total or done % interval == 0):
-            progress_callback(done, total)
+        if progress is not None and (done == total or done % interval == 0):
+            progress(done, total)
 
-    if progress_callback is not None:
-        progress_callback(0, total)
+    if progress is not None:
+        progress(0, total)
     if workers <= 1 or total < _PARALLEL_FRAME_THRESHOLD:
         for index, body in bodies:
             position = position_of_frame[index]
@@ -535,7 +536,7 @@ def load_eiff(
     header_only: bool = False,
     max_bytes: int = _DEFAULT_MAX_BYTES,
     frame_workers: int | None = None,
-    progress_callback: EIFFProgressCallback | None = None,
+    progress: EIFFProgressCallback | None = None,
 ) -> SpectralData:
     """Load a hyperspectral cube from an EVK EIFF file.
 
@@ -555,8 +556,8 @@ def load_eiff(
     frame_workers:
         Number of threads decompressing frames. Default: up to 4. ``1`` reads
         sequentially.
-    progress_callback:
-        Called as ``progress_callback(frames_done, frames_requested)`` while
+    progress:
+        Called as ``progress(frames_done, frames_requested)`` while
         frames are decoded.
 
     Returns
@@ -618,7 +619,7 @@ def load_eiff(
             cube,
             {frame: position for position, frame in enumerate(frame_indices)},
             workers,
-            progress_callback,
+            progress,
         )
 
     n_loaded = int(filled.sum())

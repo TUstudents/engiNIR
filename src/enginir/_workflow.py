@@ -16,11 +16,12 @@ from contextlib import contextmanager
 from dataclasses import fields, replace
 from functools import partial
 from pathlib import Path
-from typing import Any, ContextManager, NamedTuple
+from typing import Any, ContextManager, NamedTuple, NoReturn, TypeGuard
 
 import numpy as np
 
 from ._checks import log_and_raise
+from .errors import EnginirError, MissingFileError, NotFoundError
 from ._comparison import ModelComparison, compare_models
 from ._contributions import Contribution, Explanation, explain, explained_share
 from ._grid import GridCell, roi_grid
@@ -38,7 +39,7 @@ from ._tables import (
 )
 from ._write_queue import WriteQueue, wait_for_queued_writes
 from .io import bin_rows, file_format, load_spectra, save_csv, save_xlsx
-from .io._binning import check_binning
+from .io._binning import bin_spectral_data, check_binning
 from ._axis import SpectralAxis, project_axis, unit_in_file
 from .io.envi_io import reflectance_scale_factor
 from .io._no_data import check_calibration_pixels, ignore_value, pixels_without_data
@@ -47,7 +48,6 @@ from .io import project_store as store
 # Through the package, never a submodule first: a thread importing a submodule while
 # another runs the package's __init__ deadlocks Python's import locks.
 from .io import SpectralData, WavelengthTable, wavelength_table
-from .io import wavelength_table as _wavelength_table  # where a parameter has its name
 from .io import hdf5_io  # through the package (see above)
 from .io._audit import AuditEntry
 from .io._value_table import ValueTable
@@ -72,10 +72,8 @@ from .modeling._evidence import (
 from .modeling._unsupervised import fit_pca_run, plan_pca_set
 from .modeling._service import _plan_calibration_set, fold_groups, roi_pixel_spectra
 from .prediction import (
-    PredictionResult,
-    build_dataset_ref_from_spectral_data,
-    predict_with_model,
-    preflight_prediction,
+    PredictionProgressEvent,
+    PredictionResult, make_dataset_record, predict_with_model, preflight_prediction,
 )
 from .preprocessing import PreprocessingRecipe
 from .project import (
@@ -114,16 +112,13 @@ from .prediction._rois import (
     ModelPixels,
     RoiPrediction,
     RoiPredictionSummary,
-    excluded_mask,
-    exclusion_level,
-    exclusion_limit,
     model_pixels,
     outside_model,
     pixel_classes,
     predict_rois,
-    roi_prediction_statistics,
-    scan_roi_prediction,
+    reference_values,
 )
+from .prediction._limits import ModelLimits, model_limits
 
 logger = get_logger(__name__)
 
@@ -191,14 +186,16 @@ class Project:
         #: Per model: the share of each band it explains (``Model.contributions``), read
         #: from the calibration spectra once.
         self._explained: dict[str, np.ndarray] = {}
+        #: Per model: its limits (:attr:`Model.limits`), read once.
+        self._limits: dict[str, ModelLimits] = {}
         #: The group ``result``, ``{}`` when the file has none; ``None``: not read yet.
         self._result: dict[str, Any] | None = None
-        #: While :meth:`writing_behind` runs: the queue that writes small edits to the file.
+        #: While :meth:`_writing_behind` runs: the queue that writes small edits to the file.
         self._write_behind: WriteQueue | None = None
         self._reload(store_contents)
 
     @contextmanager
-    def writing_behind(self, queue: WriteQueue) -> Iterator[Project]:
+    def _writing_behind(self, queue: WriteQueue) -> Iterator[Project]:
         """Within the block, small edits are validated and kept at once and written by
         ``queue`` (:func:`enginir._write_queue.write_queue` of this file) afterwards.
 
@@ -362,7 +359,15 @@ class Project:
         return _one_named(self.workspace.targets.values(), str(name), "target")
 
     def model(self, name: str | None = None, *, model_id: str | None = None) -> Model:
-        """Return the model called ``name``, or the model with ``model_id``."""
+        """Return the model called ``name``, or the one with ``model_id``; without either, the
+        project's only active model (as in a file made by :meth:`copy_model`)."""
+        if name is None and model_id is None:
+            active = [run for run in self.workspace.models.values() if not run.retired_at]
+            if len(active) != 1:
+                log_and_raise("{} has {} active models; say which one: {}", self.path, len(active),
+                              ", ".join(repr(self._model_name(run)) for run in active) or "none",
+                              error=NotFoundError)
+            return Model(self, active[0])
         if _by_id_or_name(name, model_id, "model"):
             return Model(self, _with_id(self.workspace.models, model_id, "model"))
         runs = [run for run in self.workspace.models.values()
@@ -379,7 +384,7 @@ class Project:
             return Dataset(self, _with_id(self.workspace.datasets, dataset_id, "dataset"))
         ref = self._dataset_ref(os.path.abspath(os.fspath(str(path))))
         if ref is None:
-            log_and_raise("No dataset is registered for {}", path, error=KeyError)
+            log_and_raise("No dataset is registered for {}", path, error=NotFoundError)
         return Dataset(self, ref)
 
     def _roi_of(self, roi: str | TrainingROI) -> TrainingROI:
@@ -546,7 +551,7 @@ class Project:
         ``fit_spec={"folds": {"group_by": "sample"}}`` they are held out
         together. The label never changes the ROI itself.
         """
-        self.save_roi_sample(self._roi_of(roi).roi_id, label)
+        self.save_roi_samples([(self._roi_of(roi).roi_id, label)])
 
     def set_role(self, roi: str | TrainingROI, role: str, *, reason: str | None = None) -> None:
         """Set the role of ``roi`` (name or object): ``"calibration"``, ``"prediction"`` or
@@ -618,7 +623,7 @@ class Project:
         progress, cancel:
             ``progress(done, total)`` after each candidate (``total`` is an
             upper bound); ``cancel()`` returning ``True`` stops with
-            :class:`~enginir.modeling.BandProposalCancelledError`.
+            :class:`~enginir.modeling.CancelledError`.
 
         Returns
         -------
@@ -917,14 +922,6 @@ class Project:
         models = self._models_with_value(roi_id)
         return f"Removing an ROI that model '{models[0]}' was fitted with" if models else None
 
-    def remove_assignment(self, roi_id: str, target_id: str) -> None:
-        """Delete the reference value of ``target_id`` for ``roi_id`` (it becomes missing)."""
-        self.save_assignments([], remove=[(roi_id, target_id)])
-
-    def save_assignment(self, assignment: TargetAssignment) -> None:
-        """Store (or replace) the reference value of one target for one ROI."""
-        self.save_assignments([assignment])
-
     def save_roi(self, roi: TrainingROI, spectra: np.ndarray, *,
                  dark_ref_spectra: np.ndarray | None = None,
                  white_ref_spectra: np.ndarray | None = None) -> None:
@@ -944,11 +941,6 @@ class Project:
         if roi.role == "calibration":
             check_calibration_pixels(roi.name or roi.roi_id, np.asarray(spectra), ignore_value(
                 self.workspace.datasets[roi.dataset_id].loader_metadata))
-
-    def save_roi_role(self, roi_id: str, role: str, *, reason: str | None = None) -> None:
-        """Set a stored ROI's role: ``"calibration"``, or ``"prediction"`` or ``"excluded"``
-        (never in a calibration set)."""
-        self.save_roi_roles([(roi_id, role)], reason=reason)
 
     def save_roi_roles(self, changes: Sequence[tuple[str, str]], *,
                       reason: str | None = None) -> None:
@@ -973,10 +965,6 @@ class Project:
                         [(roi_id, roi.role) for roi_id, roi in updated.items()],
                         excluded_reason=reason or "" if excluding else "")
         self.workspace.rois.update(updated)
-
-    def save_roi_sample(self, roi_id: str, sample: str | None) -> None:
-        """Set (or, with ``None`` or blank text, remove) the sample label of a stored ROI."""
-        self.save_roi_samples([(roi_id, sample)])
 
     def save_roi_samples(self, changes: Sequence[tuple[str, str | None]]) -> None:
         """Set (or remove) the sample labels of several stored ROIs (``(roi_id, label)``) in
@@ -1146,7 +1134,7 @@ class Project:
         """
         return store.compact_project(self.path)
 
-    def remove_dataset(self, dataset_id: str) -> None:
+    def remove_dataset(self, dataset: str | os.PathLike[str] | Dataset) -> None:
         """Remove a dataset that nothing refers to, with its reference corrections.
 
         The data file on disk is never touched; the file can be added again,
@@ -1156,7 +1144,8 @@ class Project:
         is refused.
         """
         ws = self.workspace
-        dataset = _with_id(ws.datasets, dataset_id, "dataset")
+        dataset_id = (dataset if isinstance(dataset, Dataset) else self.dataset(dataset)).record.dataset_id
+        record = _with_id(ws.datasets, dataset_id, "dataset")
         rois = sorted(roi.name for roi in ws.rois.values() if roi.dataset_id == dataset_id)
         sets = sorted(calibration_set_id for calibration_set_id, calibration_set in ws.calibration_sets.items()
                       if dataset_id in calibration_set.dataset_ids)
@@ -1166,7 +1155,7 @@ class Project:
             reasons = [f"its ROIs {', '.join(rois)}" if rois else "",
                        f"calibration set(s) {', '.join(sets)}" if sets else "",
                        f"stored prediction(s) {', '.join(predictions)}" if predictions else ""]
-            log_and_raise("Dataset {} is not removed: {} refer to it", dataset.source_path,
+            log_and_raise("Dataset {} is not removed: {} refer to it", record.source_path,
                           "; ".join(reason for reason in reasons if reason))
         store.remove_dataset(self.path, dataset_id)
         ws.datasets.pop(dataset_id)
@@ -1176,15 +1165,16 @@ class Project:
                               if correction.dataset_id == dataset_id]:
             del ws.reference_corrections[correction_id]
         logger.info("Removed dataset '{}' ({}) from {}; the file is unchanged",
-                    dataset_id, dataset.source_path, self.path)
+                    dataset_id, record.source_path, self.path)
 
-    def remove_roi(self, roi_id: str, *, reason: str | None = None) -> list[str]:
+    def remove_roi(self, roi: str | TrainingROI, *, reason: str | None = None) -> list[str]:
         """Delete an ROI and its reference values; return the calibration sets still listing it.
 
         Models of those calibration sets stay usable for prediction, but the
         calibration sets can no longer be refitted; give a ``reason`` then.
         Excluding it (:meth:`set_role`) keeps the models refittable.
         """
+        roi_id = self._roi_of(roi).roi_id
         change = self.removal_needing_reason(roi_id)
         if change is not None:
             reason = self._reason_for(reason, change)
@@ -1280,7 +1270,7 @@ class Project:
                       table: ValueTable | None = None) -> ValueImport:
         """Match a table of target values (``.csv``, ``.xlsx``) with the ROIs; writes nothing.
 
-        The result says what would change; its :meth:`~enginir._tables.ValueImport.apply`
+        The result says what would change; its :meth:`~enginir.ValueImport.apply`
         writes that. An empty cell changes nothing. The ROI table exported by the viewer can
         be filled in and read back: only what was changed in it changes in the project.
 
@@ -1363,11 +1353,11 @@ class Project:
     def checks(self, *, files: bool = True, predict: bool = True) -> list[Check]:
         """What is done and what needs attention, per step of the workflow.
 
-        One :class:`~enginir._guidance.Check` per item, in the order data,
+        One :class:`~enginir.Check` per item, in the order data,
         ROIs, values, model, predict: its severity (``ok``, ``info``,
         ``attention``, ``blocking``), a sentence, the ROIs, datasets, target
         or model it refers to and, where one exists, the
-        :class:`~enginir._guidance.Fix` that resolves it. Nothing is
+        :class:`~enginir.Fix` that resolves it. Nothing is
         changed. ``files=False`` skips looking for the dataset files;
         ``predict=False`` skips predicting the prediction ROIs, which
         ``predict.rois_outside`` needs (the first call per model and ROI
@@ -1507,7 +1497,7 @@ class Project:
             return self._found[dataset_id]
         ref = self.workspace.datasets.get(dataset_id)
         if ref is None:
-            log_and_raise("Unknown dataset '{}'", dataset_id, error=KeyError)
+            log_and_raise("Unknown dataset '{}'", dataset_id, error=NotFoundError)
         rois = [roi for roi in self.workspace.rois.values() if roi.dataset_id == dataset_id]
         smallest = [min(rois, key=lambda roi: (roi.n_pixels, roi.roi_id))] if rois else []
         stored = stored_path(ref.source_path)
@@ -1566,10 +1556,9 @@ class Project:
         """
         ws = self.workspace
         levels_given = black_level is not None or white_level is not None
-        if levels_given and any(value is not None for value in (
-                dark, white, dark_frames, white_frames, references_from)):
-            log_and_raise("Detector levels correct without references; do not combine "
-                          "black_level/white_level with dark/white references")
+        _refuse_levels_with_references(
+            dark=dark, white=white, dark_frames=dark_frames, white_frames=white_frames,
+            references_from=references_from, black_level=black_level, white_level=white_level)
         abs_path = _native_path(path)
         registered = self._dataset_ref(abs_path)
         if binning is None:
@@ -1586,9 +1575,7 @@ class Project:
             if np.dtype(data.X.dtype).kind == "f":
                 unit = corrected_unit() if callable(corrected_unit) else corrected_unit
             elif not callable(corrected_unit):
-                log_and_raise("unit= names what an already corrected (floating-point) file "
-                              "holds; {} holds raw counts, which are converted to the "
-                              "model's unit", abs_path)
+                _refuse_unit_of_counts(abs_path)
         _refuse_unused_references(abs_path, data, unit, dark=dark, white=white,
                                   dark_frames=dark_frames, white_frames=white_frames,
                                   references_from=references_from, black_level=black_level,
@@ -1620,13 +1607,8 @@ class Project:
                               f"the table '{dataset.wavelength_table}'" if dataset.wavelength_table
                               else "band numbers" if dataset.wavelength_unit == "band_index"
                               else "its own wavelengths")
-        if new_dataset and np.dtype(data.X.dtype).kind == "f":
-            factor = reflectance_scale_factor(data.meta)
-            if factor is not None:
-                log_and_raise("{} holds floating-point values with 'reflectance scale factor = "
-                              "{:g}' in its header; they would be taken as reflectance {:g} times "
-                              "too large. Divide the values by the factor, or remove the field "
-                              "if the values are already divided", abs_path, factor, factor)
+        if new_dataset:
+            _refuse_unscaled_reflectance(abs_path, data)
         # A registered dataset keeps the levels its file gave when it was added: engiNIR
         # before 1.9.7 did not read the scale factor of an ENVI file.
         file_levels = data.meta if new_dataset else dataset.loader_metadata
@@ -1665,17 +1647,15 @@ class Project:
             dark=dark_ref, white=white_ref, dark_source=dark_source, white_source=white_source,
             black_level=file_levels.get("black_level") if black_level is None else black_level,
             white_level=file_levels.get("white_level") if white_level is None else white_level)
-        if candidate.black_level is not None and candidate.white_level is not None \
-                and not candidate.white_level > candidate.black_level:
-            log_and_raise("The white level ({:g}) must be above the black level ({:g})",
-                          candidate.white_level, candidate.black_level)
+        _check_levels(candidate)
         reference_correction, new_reference_correction = resolve_reference_correction(dataset, ws.reference_corrections, candidate)
         return dataset, reference_correction, new_dataset, new_reference_correction
 
     @staticmethod
-    def _one_reference(abs_path, file, frames, sensor, n_frames, label, binning=1):
+    def _one_reference(abs_path, file, frames, sensor, n_frames, label, binning=1, *, own=None):
         """The dark or white reference from ``file``, from ``frames`` of it, or from
-        ``frames`` of the data file ``abs_path`` (frames as stored, ``n_frames`` of them)."""
+        ``frames`` of the data file ``abs_path`` (frames as stored, ``n_frames`` of them), or
+        of the cube ``own`` in memory."""
         if frames is None:
             if file is None:
                 return _ReadReference()
@@ -1690,6 +1670,10 @@ class Project:
             path = os.path.abspath(os.fspath(file))
             n_frames = read_header(path).cube_shape[0]
         first, last = _frame_range(frames, n_frames, label)
+        if own is not None and file is None:
+            raw = own[first:last + 1]
+            return _ReadReference(_reference(raw, sensor, label, binning), None,
+                                  (row_means(raw), first))
         raw = read_frames(path, first, last)
         return _ReadReference(_reference(raw, sensor, label, binning),
                               _file_link(path, first_frame=first, last_frame=last),
@@ -1849,7 +1833,7 @@ class Dataset:
         check_data_file_location(project.path, self.record, rois, abs_path)
         relative = relative_data_path(project.path, abs_path)
         size, modified_at = file_stamp(abs_path)
-        store.relocate_dataset_ref(project.path, self.record.dataset_id, abs_path, relative,
+        store.relocate_dataset(project.path, self.record.dataset_id, abs_path, relative,
                                    size_bytes=size, modified_at=modified_at)
         self.record = replace(self.record, source_path=abs_path, relative_path=relative,
                               source_size_bytes=size, source_modified_at=modified_at)
@@ -2115,7 +2099,7 @@ class Dataset:
         path = project.data_file(dataset_id)
         if path is None:
             log_and_raise("The file of dataset {} is not found; locate it first", self.path,
-                          error=FileNotFoundError)
+                          error=MissingFileError)
         _dataset, correction, _new, _new_correction = project._resolve_dataset(
             path, dark=dark, white=white, unit=unit, dark_frames=dark_frames,
             white_frames=white_frames, references_from=references_from,
@@ -2269,6 +2253,30 @@ class Model:
     def id(self) -> str:
         """The model's stable id (``model_id``): its identity, unlike the name."""
         return self.record.model_id
+
+    @property
+    def type(self) -> str:
+        """``"PLS"``, ``"PCR"`` or ``"OPLS"`` for a model that predicts a number, ``"PLS-DA"``
+        for classes, ``"PCA"`` for scores."""
+        return self.record.model_type
+
+    @property
+    def limits(self) -> ModelLimits:
+        """What the model's predictions are judged by: its DModX and T² limits, its own
+        exclusion setting and the inputs of its prediction intervals.
+
+        Data without the model (:meth:`ModelLimits.to_dict <enginir.prediction.ModelLimits.to_dict>`),
+        so a program can keep them with its maps and compute the statistics again later
+        (:meth:`RoiPrediction.from_maps <enginir.prediction.RoiPrediction.from_maps>`).
+        Read once per session.
+        """
+        cache, target = self.project._limits, self.target
+        if self.id not in cache:
+            cache[self.id] = model_limits(project_path=self.project.path, model_record=self.record,
+                                          model_name=self.name, target=target)
+        # Labels may have changed since: the numbers cannot.
+        return replace(cache[self.id], model_name=self.name, target_name=target.name,
+                       unit=target.unit or "")
 
     @property
     def input_contract(self) -> InputContract:
@@ -2681,7 +2689,8 @@ class Model:
         return changed
 
     def predict_rois(self, rois: Sequence[str | TrainingROI] | None = None, *,
-                     exclude_dmodx: float | bool | None = None) -> RoiPredictionSummary:
+                     exclude_dmodx: float | bool | None = None,
+                     cancel: Callable[[], bool] | None = None) -> RoiPredictionSummary:
         """Predict the prediction ROIs from the project file alone, with per-ROI statistics.
 
         Each ROI's stored pixels are converted with its own reference correction (as the
@@ -2697,19 +2706,20 @@ class Model:
             Remove pixels above the DModX limit at this level from the
             statistics; ``False`` keeps every pixel; ``None`` (default) the
             model's own setting (its fit specification's DModX exclusion).
+        cancel:
+            Asked before each ROI; ``True`` stops with a
+            :class:`~enginir.errors.CancelledError`.
 
         Returns
         -------
         RoiPredictionSummary
             Per-ROI statistics, RMSEP and bias over ROIs with a value. Call
-            :meth:`roi_prediction` and
-            :func:`~enginir.prediction.roi_prediction_statistics` to change
+            :meth:`roi_prediction` and its
+            :meth:`~enginir.prediction.RoiPrediction.statistics` to change
             the exclusion without predicting again.
         """
-        prediction = self.roi_prediction(rois)
-        summary = roi_prediction_statistics(
-            prediction, target_assignments=self.project.workspace.target_assignments,
-            exclude_dmodx=exclusion_level(prediction, exclude_dmodx))
+        prediction = self.roi_prediction(rois, cancel=cancel)
+        summary = prediction.statistics(exclude_dmodx=exclude_dmodx)
         logger.info("Predicted {} ROI(s) of {} with model '{}' ({}); exclusion {}; {} refused; "
                     "RMSEP (per ROI) {} over {} ROI(s) with a value", len(prediction.pixels),
                     self.project.path, self.name, self.record.model_id,
@@ -2717,7 +2727,8 @@ class Model:
                     len(prediction.refused), summary.rmsep, summary.n_reference)
         return summary
 
-    def roi_prediction(self, rois: Sequence[str | TrainingROI] | None = None) -> RoiPrediction:
+    def roi_prediction(self, rois: Sequence[str | TrainingROI] | None = None, *,
+                       cancel: Callable[[], bool] | None = None) -> RoiPrediction:
         """The pixel predictions of the prediction ROIs (see :meth:`predict_rois`)."""
         self._require_active("predict")
         ws = self.project.workspace
@@ -2725,12 +2736,16 @@ class Model:
                   else [self.project._roi_of(roi) for roi in rois])
         if not chosen:
             log_and_raise("No prediction ROIs to predict; mark ROIs with role='prediction'")
-        return predict_rois(
-            project_path=self.project.path, model_record=self.record, model_name=self.name,
+        prediction = predict_rois(
+            project_path=self.project.path, model_record=self.record, limits=self.limits,
             rois=chosen, datasets=ws.datasets, reference_corrections=ws.reference_corrections,
-            input_contracts=ws.input_contracts, recipes=ws.recipes, calibration_sets=ws.calibration_sets)
+            input_contracts=ws.input_contracts, recipes=ws.recipes,
+            calibration_sets=ws.calibration_sets, cancel=cancel or (lambda: False))
+        prediction.reference_values = reference_values(ws.target_assignments,
+                                                       prediction.limits.target_id)
+        return prediction
 
-    def predict(self, path: str | os.PathLike[str], *,
+    def predict(self, source: str | os.PathLike[str] | np.ndarray | SpectralData, *,
                 dark: str | os.PathLike[str] | np.ndarray | None = None,
                 white: str | os.PathLike[str] | np.ndarray | None = None,
                 dark_frames: tuple[int, int] | None = None,
@@ -2739,10 +2754,12 @@ class Model:
                 white_level: float | None = None,
                 wavelength_table: str | os.PathLike[str] | WavelengthTable | None = None,
                 unit: str | None = None,
-                checksum: bool = False) -> Prediction:
-        """Predict the target for every spectrum of a data file, in memory.
+                checksum: bool = False,
+                progress: Callable[[int, int], None] | None = None,
+                cancel: Callable[[], bool] | None = None) -> Prediction:
+        """Predict the target for every spectrum of a data file, or of data in memory.
 
-        The file and its reference correction are resolved as by
+        A file and its reference correction are resolved as by
         :meth:`Project.add_dataset`, in the model's signal unit, but nothing
         is written to the project: a registered file reuses its stored
         reference correction unless references or levels are given, a new
@@ -2753,9 +2770,16 @@ class Model:
 
         Parameters
         ----------
+        source:
+            The data file, or data in memory, e.g. straight from an instrument: an array of
+            one spectrum ``(n_bands,)``, spectra ``(n, n_bands)`` or a cube ``(frames, rows,
+            n_bands)`` with the model's bands, or a :class:`~enginir.SpectralData`, whose
+            wavelengths are compared with the model's. Integers are raw counts,
+            floating-point values are corrected already, as in a file. The predictions are
+            those of a file with the same content; a model fitted on binned data bins them.
         dark, white, dark_frames, white_frames, black_level, white_level:
             The reference correction, as for :meth:`Project.add_dataset`:
-            reference files or arrays, reference frames of this file (frames
+            reference files or arrays, reference frames of this file or cube (frames
             as stored), or detector levels (which exclude references).
             Without any, the file's own levels or engiNIR's defaults.
         wavelength_table:
@@ -2768,6 +2792,13 @@ class Model:
             calibration files held (:func:`calibration_file_unit`); a file is
             refused without it when they disagree. Raw counts are converted to
             the model's unit and take no ``unit``.
+        checksum:
+            Record the SHA-256 of the data file.
+        progress:
+            Called as ``progress(frames_done, frames)`` while a scan is predicted.
+        cancel:
+            Asked between the steps of each block of frames; ``True`` stops with a
+            :class:`~enginir.errors.CancelledError`.
 
         Returns
         -------
@@ -2776,27 +2807,31 @@ class Model:
             their 0.95 limits and summary, and the provenance.
         """
         self._require_active("predict")
-        common, recipe_id, warning = self._prediction_inputs(
-            path, dark=dark, white=white, dark_frames=dark_frames, white_frames=white_frames,
+        if checksum and not _is_path(source):
+            log_and_raise("checksum=True records the checksum of a file; the data are in memory")
+        common, recipe_id, warning, data = self._prediction_inputs(
+            source, dark=dark, white=white, dark_frames=dark_frames, white_frames=white_frames,
             black_level=black_level, white_level=white_level, wavelength_table=wavelength_table,
             unit=unit)
         result: PredictionResult = predict_with_model(
             # The file the caller named (a registered dataset may be found there, e.g. at Z:).
-            **common, data_path=_native_path(path), preprocessing_recipe_id=recipe_id,
-            checksum=checksum, reference_warning=warning)
-        return Prediction(self, result)
+            **common, data_path=_source_name(source), spectral_data=data,
+            preprocessing_recipe_id=recipe_id, checksum=checksum, reference_warning=warning,
+            progress=None if progress is None else _frames_done(
+                progress, common["dataset"].cube_shape[0]), cancel=cancel)
+        return Prediction(self, result, data)
 
-    def check_file(self, path: str | os.PathLike[str], *,
-                   dark: str | os.PathLike[str] | np.ndarray | None = None,
-                   white: str | os.PathLike[str] | np.ndarray | None = None,
-                   dark_frames: tuple[int, int] | None = None,
-                   white_frames: tuple[int, int] | None = None,
-                   black_level: float | None = None,
-                   white_level: float | None = None,
-                   wavelength_table: str | os.PathLike[str] | WavelengthTable | None = None,
-                   unit: str | None = None,
-                   ) -> str | None:
-        """Why :meth:`predict` would refuse this file with these choices, or ``None``.
+    def check_input(self, source: str | os.PathLike[str] | np.ndarray | SpectralData, *,
+                    dark: str | os.PathLike[str] | np.ndarray | None = None,
+                    white: str | os.PathLike[str] | np.ndarray | None = None,
+                    dark_frames: tuple[int, int] | None = None,
+                    white_frames: tuple[int, int] | None = None,
+                    black_level: float | None = None,
+                    white_level: float | None = None,
+                    wavelength_table: str | os.PathLike[str] | WavelengthTable | None = None,
+                    unit: str | None = None,
+                    ) -> str | None:
+        """Why :meth:`predict` would refuse this source with these choices, or ``None``.
 
         The same resolution and compatibility check as :meth:`predict`, with
         the same parameters, but nothing is predicted: the file's header (and
@@ -2804,7 +2839,7 @@ class Model:
         dataset's file found at another than its stored path is also compared by
         the pixels of its smallest ROI. For checking a
         setup before scans arrive, e.g. a production line's job template.
-        A retired model refuses every file.
+        A retired model refuses everything.
 
         Returns
         -------
@@ -2814,20 +2849,14 @@ class Model:
         """
         try:
             self._require_active("predict")
-            if wavelength_table is not None:
-                try:
-                    wavelength_table = _wavelength_table(wavelength_table)
-                except KeyError as exc:  # no table of this name
-                    return str(exc.args[0])
             self._prediction_inputs(
-                path, dark=dark, white=white, dark_frames=dark_frames,
+                source, dark=dark, white=white, dark_frames=dark_frames,
                 white_frames=white_frames, black_level=black_level, white_level=white_level,
                 wavelength_table=wavelength_table, unit=unit)
-        except (ValueError, OSError) as exc:
-            # ValueError covers the refusals (InputContractCompatibilityError among them);
-            # OSError a missing or unreadable file. Both are logged where they arise.
+        except (EnginirError, ValueError, OSError) as exc:
+            # The last two: h5py's own errors for a damaged or unreadable file.
             return str(exc)
-        logger.info("File {} can be predicted with model '{}'", _native_path(path), self.name)
+        logger.info("{} can be predicted with model '{}'", _source_name(source), self.name)
         return None
 
     def contributions(self, roi: str | TrainingROI, of: str = "score", *, component: int = 1,
@@ -2861,18 +2890,16 @@ class Model:
         >>> why = model.contributions("tablet 7", of="dmodx")                 # doctest: +SKIP
         >>> why.wavelengths[abs(why.values).argmax()]   # the band that fits worst
         """
-        project = self.project
-        rois = [project._roi_of(roi), *([] if compared_with is None
-                                        else [project._roi_of(compared_with)])]
-        return self.explain_rois(rois[0], None if len(rois) == 1 else rois[1],
-                                 dmodx=of == "dmodx").contribution(of, component)
+        return self.explain_roi(roi, compared_with,
+                                dmodx=of == "dmodx").contribution(of, component)
 
-    def explain_rois(self, roi: TrainingROI, compared_with: TrainingROI | None = None, *,
-                     dmodx: bool = True) -> Explanation:
+    def explain_roi(self, roi: str | TrainingROI, compared_with: str | TrainingROI | None = None, *,
+                    dmodx: bool = True) -> Explanation:
         """The ROI and what it is compared with, for every kind of :meth:`contributions`
         without reading the spectra again. ``dmodx=False`` leaves out what only DModX needs."""
-        return self._explain(self._roi_mean(roi), None if compared_with is None
-                             else self._roi_mean(compared_with), dmodx=dmodx)
+        rois = self.project._roi_of
+        return self._explain(self._roi_mean(rois(roi)), None if compared_with is None
+                             else self._roi_mean(rois(compared_with)), dmodx=dmodx)
 
     def _roi_mean(self, roi: TrainingROI) -> np.ndarray:
         """The mean of an ROI's spectra as the model takes them."""
@@ -2882,15 +2909,15 @@ class Model:
             return valid.mean(axis=0, dtype=np.float64)
         log_and_raise("ROI '{}' cannot be explained: {}", roi.name, refused[roi.roi_id])
 
-    def _file_spectrum(self, path: str, dataset: DatasetRecord,
-                       reference_correction: ReferenceCorrection, frame: int,
-                       row: int) -> np.ndarray:
-        """One pixel of a data file as the model takes it."""
+    def _pixel_spectrum(self, name: str, frames: np.ndarray, dataset: DatasetRecord,
+                        reference_correction: ReferenceCorrection, frame: int,
+                        row: int) -> np.ndarray:
+        """One pixel of the predicted data as the model takes it; ``frames`` holds its frame."""
         ws, run = self.project.workspace, self.record
         domain = ws.input_contracts[run.input_contract_id]
-        raw = read_frames(path, frame, frame, dataset.binning)
+        raw = frames[:, np.newaxis, :] if frames.ndim == 2 else frames
         if raw.shape[1:] != tuple(dataset.cube_shape[1:]):
-            log_and_raise("{} has frames of shape {}, the prediction {}: it was changed", path,
+            log_and_raise("{} has frames of shape {}, the prediction {}: it was changed", name,
                           raw.shape[1:], tuple(dataset.cube_shape[1:]))
         flat, invalid = valid_rows(raw.reshape(-1, raw.shape[-1]),
                                    ignore_value(dataset.loader_metadata))
@@ -2954,14 +2981,46 @@ class Model:
             input_contracts=ws.input_contracts, recipes=ws.recipes, calibration_sets=ws.calibration_sets,
             refused=refused, incompatible=set(), wavelength_warnings={})
 
-    def _prediction_inputs(self, path: str | os.PathLike[str], *, dark, white, dark_frames,
-                           white_frames, black_level, white_level, wavelength_table,
-                           unit=None) -> tuple[dict[str, Any], str, str | None]:
-        """Resolve ``path`` and its reference correction for this model and run the preflight."""
+    def _prediction_inputs(self, source: str | os.PathLike[str] | np.ndarray | SpectralData, *,
+                           dark, white, dark_frames, white_frames, black_level, white_level,
+                           wavelength_table, unit=None
+                           ) -> tuple[dict[str, Any], str, str | None, SpectralData | None]:
+        """Resolve ``source`` and its reference correction for this model and run the preflight;
+        the last is the data to predict, ``None`` for a file."""
         project, ws = self.project, self.project.workspace
         domain = ws.input_contracts[self.record.input_contract_id]
         recipe_id = ws.calibration_sets[self.record.calibration_set_id].preprocessing_recipe_id
         recipe = PreprocessingRecipe.from_dict(ws.recipes[recipe_id])
+        if unit is not None:
+            unit = _corrected_unit(unit)
+        references = dict(dark=dark, white=white, dark_frames=dark_frames,
+                          white_frames=white_frames, black_level=black_level,
+                          white_level=white_level)
+        data = None
+        if _is_path(source):
+            dataset, reference_correction = self._file_inputs(source, domain, references,
+                                                              wavelength_table, unit)
+        elif wavelength_table is not None:
+            log_and_raise("A wavelength table is for files that store none; give data in memory "
+                          "their wavelengths as SpectralData")
+        else:
+            data, dataset, reference_correction = self._memory_inputs(source, domain, references,
+                                                                      unit)
+        common: dict[str, Any] = dict(project_path=project.path, model_record=self.record, input_contract=domain,
+                      recipe=recipe, dataset=dataset, reference_correction=reference_correction,
+                      model_registry={})
+        preflight_prediction(**common)
+        warning = reference_levels_warning(self.record, ws.calibration_sets, ws.rois,
+                                           ws.reference_corrections, reference_correction)
+        if warning is not None:
+            logger.warning("{}: {} (model '{}')", _source_name(source), warning, self.name)
+        return common, recipe_id, warning, data
+
+    def _file_inputs(self, path: str | os.PathLike[str], domain: InputContract,
+                     references: dict[str, Any], wavelength_table: Any, unit: str | None
+                     ) -> tuple[DatasetRecord, ReferenceCorrection]:
+        """The dataset of a file, registered or new, and its reference correction."""
+        project, ws = self.project, self.project.workspace
         registered = project._dataset_ref(_native_path(path))
         if registered is not None:
             # A file at a registered path must still be that dataset (attachment contract,
@@ -2970,11 +3029,6 @@ class Model:
             if mismatch is not None:
                 log_and_raise("Not predicted: {}; add the file again under another path, or "
                               "locate the dataset's own file", mismatch)
-        if unit is not None:
-            unit = _corrected_unit(unit)
-        references = dict(dark=dark, white=white, dark_frames=dark_frames,
-                          white_frames=white_frames, black_level=black_level,
-                          white_level=white_level)
         if registered is not None and wavelength_table is None \
                 and all(value is None for value in references.values()):
             # A registered file is predicted with its own active reference correction, the one its
@@ -2996,15 +3050,51 @@ class Model:
                     self._calibration_unit_for, _native_path(path), domain),
                 wavelength_table=wavelength_table, model_axis=model_axis,
                 binning=None if registered is not None else domain.binning)
-        common: dict[str, Any] = dict(project_path=project.path, model_record=self.record, input_contract=domain,
-                      recipe=recipe, dataset=dataset, reference_correction=reference_correction,
-                      model_registry={})
-        preflight_prediction(**common)
-        warning = reference_levels_warning(self.record, ws.calibration_sets, ws.rois,
-                                           ws.reference_corrections, reference_correction)
-        if warning is not None:
-            logger.warning("{}: {} (model '{}')", _native_path(path), warning, self.name)
-        return common, recipe_id, warning
+        return dataset, reference_correction
+
+    def _memory_inputs(self, source: Any, domain: InputContract, references: dict[str, Any],
+                       unit: str | None
+                       ) -> tuple[SpectralData, DatasetRecord, ReferenceCorrection]:
+        """Data in memory as the model's input contract takes them (binned like the model), and
+        a dataset and reference correction that describe them, by the rules of a file."""
+        name = _source_name(source)
+        data = _spectra_in_memory(source, domain)
+        _refuse_unscaled_reflectance(name, data)
+        corrected = np.dtype(data.X.dtype).kind == "f"
+        if corrected:
+            unit = unit or self._calibration_unit_for(name, domain)
+        elif unit is not None:
+            _refuse_unit_of_counts(name)
+        _refuse_levels_with_references(**references)
+        _refuse_unused_references(name, data, unit, **references)
+        recorded = data
+        binning = int(data.meta.get("binning", 1))
+        if binning == 1 and domain.binning > 1:
+            binning, data = domain.binning, bin_spectral_data(data, domain.binning)
+        dataset = replace(
+            make_dataset_record(
+                data_path=name, spectral_data=data,
+                source_format=str(data.meta.get("format") or domain.input_format),
+                source_modality=str(data.meta.get("source_modality") or domain.source_modality)),
+            binning=binning)
+        if _stores_band_numbers(data) and dataset.n_bands == domain.n_bands:  # as for a file
+            dataset = replace(dataset, wavelengths=np.array(domain.wavelengths, copy=True),
+                              wavelength_unit=domain.wavelength_unit)
+        dark, white = (
+            self.project._one_reference(name, references[label], references[f"{label}_frames"],
+                                        dataset.cube_shape[1:], recorded.X.shape[0], label,
+                                        domain.binning, own=recorded.X)
+            for label in ("dark", "white"))
+        for warning in reference_frame_warnings(dark.rows, white.rows):
+            logger.warning("{}: {}", name, warning)
+        levels = {key: data.meta.get(key) if references[key] is None else references[key]
+                  for key in ("black_level", "white_level")}
+        reference_correction = make_reference_correction(
+            dataset, unit=unit if corrected and unit else domain.required_signal_unit,
+            already_corrected=corrected, dark=dark.data, white=white.data,
+            dark_source=dark.source, white_source=white.source, **levels)
+        _check_levels(reference_correction)
+        return data, dataset, reference_correction
 
     def _calibration_unit_for(self, path: str, domain: InputContract) -> str:
         """The unit an already corrected file at ``path`` is taken to hold: that of the
@@ -3025,7 +3115,7 @@ class Model:
 
 
 class Prediction:
-    """A prediction of one model for one data file, held in memory (never stored).
+    """A prediction of one model for one data file or data in memory; never stored.
 
     ``map``/``y_pred`` are the predictions, ``dmodx_map``/``t2_map`` the
     applicability diagnostics (``None`` for a model fitted before engiNIR 1.3:
@@ -3034,9 +3124,11 @@ class Prediction:
     record also written to the log.
     """
 
-    def __init__(self, model: Model, result: PredictionResult) -> None:
+    def __init__(self, model: Model, result: PredictionResult,
+                 data: SpectralData | None = None) -> None:
         self.model = model
         self.result = result
+        self._data = data  # what was predicted, when it came from memory
 
     def __repr__(self) -> str:
         return f"Prediction(model={self.model.name!r}, file={self.result.dataset.source_path!r})"
@@ -3067,43 +3159,45 @@ class Prediction:
         if self.model.record.model_type != "PLS-DA":
             log_and_raise("Model '{}' has no classes", self.model.name)
         values = self.map
-        limits = self.result.diagnostics or {}
-        outside = outside_model(self.dmodx_map, self.t2_map, limits.get("dcrit_095"),
-                                limits.get("t2_crit_095"), values.shape[:2])
+        limits = self.limits
+        outside = outside_model(self.dmodx_map, self.t2_map, limits.dcrit_095, limits.t2_crit_095,
+                                values.shape[:2])
         return pixel_classes(values, outside)
 
     def contributions(self, frame: int, row: int, of: str = "score", *, component: int = 1,
                       compared_with: str | TrainingROI | None = None) -> Contribution:
         """Which bands make a pixel of the map different: :meth:`Model.contributions` for the
         spectrum at ``frame`` and ``row`` of the predicted file, which is read again."""
-        return self.explain_pixel(frame, row, None if compared_with is None else
-                                  self.model.project._roi_of(compared_with),
+        return self.explain_pixel(frame, row, compared_with,
                                   dmodx=of == "dmodx").contribution(of, component)
 
-    def explain_pixel(self, frame: int, row: int, compared_with: TrainingROI | None = None, *,
+    def explain_pixel(self, frame: int, row: int,
+                      compared_with: str | TrainingROI | None = None, *,
                       dmodx: bool = True) -> Explanation:
-        """As :meth:`Model.explain_rois`, for one pixel of the map."""
+        """As :meth:`Model.explain_roi`, for one pixel of the map."""
         dataset, model = self.result.dataset, self.model
         n_frames, height = dataset.cube_shape[:2]
         if not (0 <= frame < n_frames and 0 <= row < height):
             log_and_raise("The map has frames 0..{} and rows 0..{}; got frame {}, row {}",
                           n_frames - 1, height - 1, frame, row)
-        path = model.project.data_file(dataset.dataset_id) or dataset.source_path
-        spectrum = model._file_spectrum(path, dataset, self.result.reference_correction, frame,
-                                        row)
-        compared = None if compared_with is None else model._roi_mean(compared_with)
+        if self._data is not None:
+            name, frames = dataset.source_path, self._data.X[frame:frame + 1]
+        else:
+            registered = dataset.dataset_id in model.project.workspace.datasets
+            name = (model.project.data_file(dataset.dataset_id) if registered else None
+                    ) or dataset.source_path
+            frames = read_frames(name, frame, frame, dataset.binning)
+        spectrum = model._pixel_spectrum(name, frames, dataset, self.result.reference_correction,
+                                         frame, row)
+        compared = (None if compared_with is None
+                    else model._roi_mean(model.project._roi_of(compared_with)))
         return model._explain(spectrum, compared, dmodx=dmodx)
 
     @property
-    def limit_args(self) -> tuple[int, int, int] | None:
-        """``(N, K, A)`` of the model's DModX limits, or ``None`` without projection data.
-
-        :func:`~enginir.validation.dmodx_limit` gives DCrit at any level from
-        them, :func:`~enginir.validation.dmodx_level` the level a DModXPS
-        reaches; ``PredictionMapWidget.show_maps(limit_args=)`` marks the levels
-        on the DModXPS color bar.
-        """
-        return self.result.limit_args
+    def limits(self) -> ModelLimits:
+        """The model's limits (:attr:`Model.limits`), e.g. for ``show_maps(limits=)`` of
+        :class:`enginir.viewer.PredictionMapWidget`."""
+        return self.model.limits
 
     def interval_map(self, level: float = 0.95) -> np.ndarray | None:
         """Half-width of each pixel's prediction interval at ``level``, as an image.
@@ -3128,15 +3222,8 @@ class Prediction:
 
     def roi_prediction(self, layout: Sequence[GridCell]) -> RoiPrediction:
         """The pixel predictions inside each cell of ``layout`` (see :meth:`roi_statistics`)."""
-        from .prediction._rois import layout_roi_prediction
-
-        ws = self.model.project.workspace
-        record = self.model.record
-        return layout_roi_prediction(
-            project_path=self.model.project.path, model_record=record, model_name=self.model.name,
-            target_id=ws.calibration_sets[record.calibration_set_id].target_id, layout=layout,
-            prediction_map=self.map, dmodx_map=self.dmodx_map, t2_map=self.t2_map,
-            intervals=self.result.intervals)
+        return RoiPrediction.from_maps(self.limits, layout, self.map, dmodx=self.dmodx_map,
+                                       t2=self.t2_map)
 
     def excluded_pixels(self, exclude_dmodx: float | bool | None = None) -> np.ndarray:
         """The pixels left out of the statistics at an exclusion setting, as an image.
@@ -3160,17 +3247,7 @@ class Prediction:
             all False when nothing is excluded or the model has no projection
             data (warned).
         """
-        ws = self.model.project.workspace
-        record = self.model.record
-        base = scan_roi_prediction(
-            project_path=self.model.project.path, model_record=record, model_name=self.model.name,
-            target_id=ws.calibration_sets[record.calibration_set_id].target_id, intervals=None)
-        limit = exclusion_limit(base, exclusion_level(base, exclude_dmodx))
-        values = self.map
-        dmodx = self.dmodx_map
-        if dmodx is None:
-            return np.zeros(values.shape[:2], dtype=bool)
-        return excluded_mask(values, dmodx, limit)
+        return self.limits.excluded_pixels(self.map, self.dmodx_map, exclude_dmodx)
 
     def roi_statistics(self, layout: Sequence[GridCell], *,
                        exclude_dmodx: float | bool | None = None) -> RoiPredictionSummary:
@@ -3196,14 +3273,10 @@ class Prediction:
         Returns
         -------
         RoiPredictionSummary
-            One row per cell, keyed by the cell's name (``roi_id``); no
-            reference values, so no RMSEP. The interval of a cell's mean is
+            One row per cell, with the cell's ``name``; no reference values, so no RMSEP. The interval of a cell's mean is
             NaN (a scan prediction keeps no pixel scores).
         """
-        prediction = self.roi_prediction(layout)
-        summary = roi_prediction_statistics(prediction, target_assignments={},
-                                            exclude_dmodx=exclusion_level(prediction,
-                                                                          exclude_dmodx))
+        summary = self.roi_prediction(layout).statistics(exclude_dmodx=exclude_dmodx)
         logger.info("Statistics of {} cell(s) of {} with model '{}'; exclusion {}",
                     len(summary.rois), self.result.dataset.source_path, self.model.name,
                     "none" if summary.exclusion is None else f"DModX {summary.exclusion}")
@@ -3553,7 +3626,7 @@ def resolve_dataset(
         registered = next((ref for ref in datasets.values()
                            if is_data_file_of(project_path, ref, abs_path)), None)
     if registered is None:
-        return build_dataset_ref_from_spectral_data(
+        return make_dataset_record(
             data_path=abs_path, spectral_data=data, dataset_id=dataset_id,
             import_timestamp=created_at), True
     # Wavelength values are metadata, not a compatibility gate (see the
@@ -3611,6 +3684,77 @@ def make_reference_correction(
                 white_level=float(DEFAULT_WHITE_LEVEL if white_level is None else white_level))
     return ReferenceCorrection(reference_correction_id=new_id(), dataset_id=dataset.dataset_id, mode=mode,
                            output_signal_unit=unit, created_at=created_at or now_iso(), **fields)
+
+
+def _refuse_levels_with_references(*, black_level: float | None, white_level: float | None,
+                                   **references: Any) -> None:
+    if (black_level is not None or white_level is not None) \
+            and any(value is not None for value in references.values()):
+        log_and_raise("Detector levels correct without references; do not combine "
+                      "black_level/white_level with dark/white references", depth=2)
+
+
+def _refuse_unit_of_counts(name: str) -> NoReturn:
+    log_and_raise("unit= names what already corrected (floating-point) values are; {} holds raw "
+                  "counts, which are converted to the model's unit", name, depth=2)
+
+
+def _refuse_unscaled_reflectance(name: str, data: SpectralData) -> None:
+    factor = reflectance_scale_factor(data.meta) if np.dtype(data.X.dtype).kind == "f" else None
+    if factor is not None:
+        log_and_raise("{} holds floating-point values with 'reflectance scale factor = {:g}' in "
+                      "its header; they would be taken as reflectance {:g} times too large. Divide "
+                      "the values by the factor, or remove the field if the values are already "
+                      "divided", name, factor, factor, depth=2)
+
+
+def _check_levels(reference_correction: ReferenceCorrection) -> None:
+    black, white = reference_correction.black_level, reference_correction.white_level
+    if black is not None and white is not None and not white > black:
+        log_and_raise("The white level ({:g}) must be above the black level ({:g})", white, black,
+                      depth=2)
+
+
+def _is_path(source: Any) -> TypeGuard[str | os.PathLike[str]]:
+    return isinstance(source, (str, os.PathLike))
+
+
+def _source_name(source: Any) -> str:
+    """The absolute path of a file to predict, or what data in memory are called in messages."""
+    return _native_path(source) if _is_path(source) else "the scan in memory"
+
+
+def _spectra_in_memory(source: Any, domain: InputContract) -> SpectralData:
+    """``source`` as whole :class:`~enginir.SpectralData`: an array has the model's axis."""
+    if isinstance(source, np.ndarray):
+        source = SpectralData(np.atleast_2d(source), np.asarray(domain.wavelengths),
+                              {"x_units": domain.wavelength_unit})
+    elif not isinstance(source, SpectralData):
+        log_and_raise("Predict a file (its path), a NumPy array or SpectralData, not {}",
+                      type(source).__name__, error=TypeError, depth=3)
+    X = np.atleast_2d(np.asarray(source.X))
+    if X.ndim > 3 or X.dtype.kind not in "uif" or not X.size:
+        log_and_raise("Data to predict are spectra (n, n_bands) or a cube (frames, rows, n_bands) "
+                      "of numbers, got shape {} of {}", X.shape, X.dtype, depth=3)
+    # The shape is that of X: a cut-out of loaded data still names the file's.
+    meta = {key: value for key, value in (source.meta or {}).items()
+            if key not in ("source_shape", "frames_total")}
+    return SpectralData(X, np.asarray(source.wavelengths), meta)
+
+
+def _frames_done(progress: Callable[[int, int], None], n_frames: int
+                 ) -> Callable[[PredictionProgressEvent], None]:
+    """The prediction service's events as ``progress(frames_done, frames)``, once per step."""
+    last = -1
+
+    def report(event: PredictionProgressEvent) -> None:
+        nonlocal last
+        done = n_frames * event.completed // event.total if event.total else 0
+        if done != last:
+            last = done
+            progress(done, n_frames)
+
+    return report
 
 
 def _refuse_unused_references(path: str, data: SpectralData, unit: str | None,
@@ -4193,7 +4337,7 @@ def _edits(count: int, what: str) -> str:
 
 def _with_id(objects: Mapping[str, Any], object_id: str | None, kind: str):
     if object_id not in objects:
-        log_and_raise("No {} with id '{}'", kind, object_id, error=KeyError, depth=3)
+        log_and_raise("No {} with id '{}'", kind, object_id, error=NotFoundError, depth=3)
     return objects[str(object_id)]
 
 
@@ -4210,7 +4354,7 @@ def _by_name(objects, kind: str, id_field: str, key=lambda obj: obj.name) -> dic
     if repeated:
         log_and_raise("{} names repeat ({}); use the objects by id instead (project.workspace)",
                       kind, "; ".join(f"'{name}': {ids}" for name, ids in repeated.items()),
-                      error=KeyError, depth=3)
+                      error=NotFoundError, depth=3)
     return named
 
 
@@ -4221,10 +4365,10 @@ def _one_named(objects, name: str, kind: str):
 
 def _only(matches: list, name: str, kind: str, *, id_field: str):
     if not matches:
-        log_and_raise("No {} called '{}'", kind, name, error=KeyError, depth=3)
+        log_and_raise("No {} called '{}'", kind, name, error=NotFoundError, depth=3)
     if len(matches) > 1:
         log_and_raise("{} {}s share the name '{}' (ids {}); address them by id", len(matches),
-                      kind, name, [getattr(obj, id_field) for obj in matches], error=KeyError,
+                      kind, name, [getattr(obj, id_field) for obj in matches], error=NotFoundError,
                       depth=3)
     return matches[0]
 

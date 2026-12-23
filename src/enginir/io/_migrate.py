@@ -48,6 +48,7 @@ import numpy as np
 
 from .._axis import SpectralAxis, is_band_numbers, project_axis, unit_in_file
 from .._checks import log_and_raise
+from ..errors import ExistingFileError, MissingFileError
 from .._logging import get_logger
 from . import _audit, _file_access
 from ._hdf5_groups import PROJECT_COMPRESSION, create_file, decode, read_mapping, write_mapping
@@ -127,10 +128,10 @@ def migrate_project(source: str | os.PathLike[str], target: str | os.PathLike[st
     """
     source, target = Path(source), Path(target)
     if not source.is_file():
-        log_and_raise("Not converted: {} does not exist", source, error=FileNotFoundError)
+        log_and_raise("Not converted: {} does not exist", source, error=MissingFileError)
     if target.exists() or target.resolve() == source.resolve():
         log_and_raise("Not converted: {} exists; choose a new file name", target,
-                      error=FileExistsError)
+                      error=ExistingFileError)
     found = _file_format(source)
     if found not in EARLIER_FILE_SCHEMA_VERSIONS:
         log_and_raise("Not converted: {} is in format {!r}; only projects of the formats {} are "

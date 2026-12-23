@@ -278,7 +278,7 @@ def _render_roi_results(fig: Figure, payload: Any, colors: Mapping[str, str]
     ax.set_xlabel(f"ROI ({note})" if note else "ROI", color=colors["fg"], fontsize=8)
     handles, labels_ = ax.get_legend_handles_labels()
     # Unusual spectra: the ROIs outside their model by the library's rule
-    # (enginir.prediction.unusual_rois, marked per row); the shares are in the ROI table.
+    # (RoiStatistics.outside_model, marked per row); the shares are in the ROI table.
     ring_x, ring_y = [], []
     for m, model in enumerate(models):
         mine = [row for row in rows if row["model"] == model]

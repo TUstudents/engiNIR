@@ -64,7 +64,7 @@ def test_a_dataset_without_rois_is_removed_and_its_file_can_be_added_again(tray,
     corrections = {cid for cid, c in project.workspace.reference_corrections.items()
                    if c.dataset_id == dataset.record.dataset_id}
     assert corrections
-    project.remove_dataset(dataset.record.dataset_id)
+    project.remove_dataset(dataset)
 
     reopened = Project.open(project.path)
     assert dataset.record.dataset_id not in reopened.workspace.datasets
@@ -79,13 +79,13 @@ def test_a_dataset_something_refers_to_is_not_removed_and_nothing_is_written(tmp
     scan = project.dataset(tmp_path / "scan.h5")
     before = _digest(project.path)
     with pytest.raises(ValueError, match="its ROIs s0, s1"):
-        project.remove_dataset(scan.record.dataset_id)
+        project.remove_dataset(scan)
     for name in [f"s{i}" for i in range(6)]:
-        project.remove_roi(project.roi(name).roi_id, reason="not needed")
+        project.remove_roi(name, reason="not needed")
     stored = _digest(project.path)
     with pytest.raises(ValueError, match=r"calibration set\(s\) .*stored prediction\(s\) "
                                          r"stored-prediction"):
-        project.remove_dataset(scan.record.dataset_id)
+        project.remove_dataset(scan)
     assert before != stored and _digest(project.path) == stored, "a refusal writes nothing"
 
 

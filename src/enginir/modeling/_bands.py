@@ -18,6 +18,7 @@ import numpy as np
 from sklearn.model_selection import LeaveOneGroupOut
 
 from .._checks import check_integer, log_and_raise
+from ..errors import CancelledError
 from .._logging import get_logger
 from ..preprocessing import PreprocessingRecipe
 from ..preprocessing._pipeline import apply_preprocessing_recipe, transform_preprocessing_steps
@@ -49,10 +50,6 @@ logger = get_logger(__name__)
 _EPS = 1e-10
 _WORKING_DTYPE = np.float32
 _FOLD_CACHE_BYTES = 64 * 1024**2  # per search, at most one outer and one inner search live
-
-
-class BandProposalCancelledError(RuntimeError):
-    """The band proposal was cancelled through its ``cancel`` callback."""
 
 
 @dataclass(frozen=True)
@@ -403,7 +400,7 @@ def propose_bands(
     fit specification's folds, fold groups, pixel subsample and component rule
     (``headless-workflow-contract_v3.md``, Band proposal). ``progress(done,
     total)`` counts candidate evaluations (``total`` is an upper bound);
-    ``cancel()`` returning ``True`` raises :class:`BandProposalCancelledError`.
+    ``cancel()`` returning ``True`` raises :class:`CancelledError`.
 
     Raises
     ------
@@ -450,7 +447,7 @@ def propose_bands(
 
     def tick() -> None:
         if cancel is not None and cancel():
-            raise BandProposalCancelledError("Band proposal canceled")
+            raise CancelledError("Band proposal canceled")
         done[0] += 1
         if progress is not None:
             progress(done[0], total)
@@ -543,4 +540,4 @@ def _proposal(calibration_set: CalibrationSet, steps: list[BandStep], intervals:
     return proposal
 
 
-__all__ = ["BandProposal", "BandProposalCancelledError", "BandStep", "propose_bands"]
+__all__ = ["BandProposal", "BandStep", "propose_bands"]

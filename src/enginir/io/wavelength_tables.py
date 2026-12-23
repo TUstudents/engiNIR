@@ -26,6 +26,7 @@ from pathlib import Path
 import numpy as np
 
 from .._checks import log_and_raise
+from ..errors import NotFoundError
 from .._logging import get_logger
 
 logger = get_logger(__name__)
@@ -176,7 +177,7 @@ def wavelength_table(table: str | os.PathLike[str] | WavelengthTable) -> Wavelen
     if text.lower().endswith(".csv") and Path(text).is_file():
         return load_wavelength_table(text)
     log_and_raise("Unknown wavelength table '{}'; known: {}", text,
-                  ", ".join(repr(t.name) for t in wavelength_tables()) or "none", error=KeyError)
+                  ", ".join(repr(t.name) for t in wavelength_tables()) or "none", error=NotFoundError)
 
 
 __all__ = ["WavelengthTable", "load_wavelength_table", "user_table_folder",

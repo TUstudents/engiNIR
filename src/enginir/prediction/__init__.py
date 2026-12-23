@@ -12,25 +12,19 @@ from ._rois import (
     RoiPredictionSummary,
     RoiStatistics,
     predict_rois,
-    roi_prediction_statistics,
-    unusual_rois,
 )
-from ._uncertainty import IntervalInputs, mean_half_width, pixel_half_width
+from ._limits import ModelLimits
+from ._uncertainty import IntervalInputs, RoiScoreStatistics, mean_half_width, pixel_half_width
 from ._service import (
-    DEFAULT_CHUNK_SIZE,
-    PredictionCancelCallback,
-    PredictionCancelledError,
-    PredictionPreflight,
-    PredictionProgressCallback,
-    PredictionProgressEvent,
-    PredictionResult,
-    build_dataset_ref_from_spectral_data,
-    predict_with_model,
+    DEFAULT_CHUNK_SIZE, PredictionCancelCallback, PredictionPreflight, PredictionProgressCallback,
+    PredictionProgressEvent, PredictionResult, make_dataset_record, predict_with_model,
     preflight_prediction,
 )
 
 __all__ = [
     "IntervalInputs",
+    "ModelLimits",
+    "RoiScoreStatistics",
     "mean_half_width",
     "pixel_half_width",
     "RoiPixels",
@@ -38,16 +32,13 @@ __all__ = [
     "RoiPredictionSummary",
     "RoiStatistics",
     "predict_rois",
-    "roi_prediction_statistics",
-    "unusual_rois",
     "DEFAULT_CHUNK_SIZE",
     "PredictionCancelCallback",
-    "PredictionCancelledError",
     "PredictionPreflight",
     "PredictionProgressCallback",
     "PredictionProgressEvent",
     "PredictionResult",
-    "build_dataset_ref_from_spectral_data",
+    "make_dataset_record",
     "predict_with_model",
     "preflight_prediction",
 ]
